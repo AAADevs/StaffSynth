@@ -1,0 +1,510 @@
+import { sql } from "drizzle-orm";
+import { pgTable, text, varchar, timestamp, integer, boolean, serial, time, index, jsonb, numeric, date } from "drizzle-orm/pg-core";
+import { relations } from "drizzle-orm";
+import { createInsertSchema } from "drizzle-zod";
+import { z } from "zod";
+
+// Departments table
+export const departments = pgTable("departments", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  description: text("description"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// Shifts table
+export const shifts = pgTable("shifts", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  startTime: time("start_time").notNull(), // e.g., "09:00:00"
+  endTime: time("end_time").notNull(), // e.g., "17:00:00"
+  daysOfWeek: text("days_of_week").array().notNull(), // ["monday", "tuesday", "wednesday", ...]
+  description: text("description"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// Employees table
+export const employees = pgTable("employees", {
+  id: serial("id").primaryKey(),
+  employeeId: varchar("employee_id", { length: 50 }).notNull().unique(),
+  firstName: text("first_name").notNull(),
+  lastName: text("last_name").notNull(),
+  email: text("email").notNull().unique(),
+  phone: varchar("phone", { length: 20 }),
+  departmentId: integer("department_id").references(() => departments.id),
+  shiftId: integer("shift_id").references(() => shifts.id),
+  position: text("position"),
+  status: text("status").notNull().default("active"), // active, inactive, on_leave
+  biometricId: varchar("biometric_id", { length: 50 }), // ZKTeco device user ID
+  bitrix24Id: varchar("bitrix24_id", { length: 50 }), // Bitrix24 contact ID
+  photoUrl: text("photo_url"),
+  // Payroll fields
+  basicSalary: numeric("basic_salary", { precision: 10, scale: 2 }).default("0"), // Base monthly salary
+  medicalAllowance: numeric("medical_allowance", { precision: 10, scale: 2 }).default("0"), // Monthly medical allowance
+  transportationAllowance: numeric("transportation_allowance", { precision: 10, scale: 2 }).default("0"), // Monthly transportation allowance
+  hourlyRate: numeric("hourly_rate", { precision: 10, scale: 2 }), // Hourly wage rate (for hourly employees)
+  monthlySalary: numeric("monthly_salary", { precision: 10, scale: 2 }), // Fixed monthly salary (deprecated - use basicSalary + allowances)
+  salaryType: text("salary_type").default("monthly"), // "hourly" or "monthly"
+  overtimeRate: numeric("overtime_rate", { precision: 10, scale: 2 }).default("1.5"), // Overtime multiplier (e.g., 1.5x)
+  monthlyTaxDeduction: numeric("monthly_tax_deduction", { precision: 10, scale: 2 }), // Optional monthly tax deduction (if empty, auto-calculated)
+  currency: varchar("currency", { length: 3 }).default("PKR").notNull(), // Currency code: USD, PKR, AED, EUR
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// Attendance records table
+export const attendanceRecords = pgTable("attendance_records", {
+  id: serial("id").primaryKey(),
+  employeeId: integer("employee_id").references(() => employees.id).notNull(),
+  clockIn: timestamp("clock_in").notNull(),
+  clockOut: timestamp("clock_out"),
+  biometricStatus: text("biometric_status").notNull().default("success"), // success, failed, manual
+  deviceId: varchar("device_id", { length: 50 }),
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// Sync logs table - track Bitrix24 sync operations
+export const syncLogs = pgTable("sync_logs", {
+  id: serial("id").primaryKey(),
+  syncType: text("sync_type").notNull(), // employee_to_bitrix24, attendance_to_bitrix24
+  status: text("status").notNull(), // success, failed, pending
+  recordsProcessed: integer("records_processed").default(0),
+  errorMessage: text("error_message"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// Biometric devices table - comprehensive device configuration
+export const biometricDevices = pgTable("biometric_devices", {
+  id: serial("id").primaryKey(),
+  // Device Identification
+  deviceName: text("device_name").notNull(), // User-friendly label
+  deviceId: varchar("device_id", { length: 100 }).notNull().unique(), // Unique device identifier
+  deviceModel: varchar("device_model", { length: 50 }).notNull(), // e.g., K50, K30, ZK4500
+  deviceType: varchar("device_type", { length: 50 }).default("ZKTeco"), // ZKTeco, Suprema, etc.
+  
+  // Connectivity
+  connectionType: varchar("connection_type", { length: 20 }).default("Ethernet"), // Ethernet, USB, Serial
+  ipAddress: varchar("ip_address", { length: 50 }),
+  gatewayIp: varchar("gateway_ip", { length: 50 }),
+  dhcpEnabled: boolean("dhcp_enabled").default(false),
+  port: integer("port").notNull().default(4370),
+  protocol: varchar("protocol", { length: 20 }).default("TCP/IP"), // TCP/IP, UDP, HTTP
+  timeout: integer("timeout").default(10000), // milliseconds
+  retryCount: integer("retry_count").default(3),
+  retryDelay: integer("retry_delay").default(1000), // milliseconds
+  
+  // Authentication & Security
+  adminUsername: varchar("admin_username", { length: 50 }),
+  adminPassword: varchar("admin_password", { length: 255 }), // Encrypted
+  authenticationKey: text("authentication_key"), // For secure handshake
+  encryptionEnabled: boolean("encryption_enabled").default(false),
+  
+  // Data Synchronization
+  syncMode: varchar("sync_mode", { length: 20 }).default("scheduled"), // realtime, scheduled, manual
+  syncInterval: integer("sync_interval").default(300), // seconds (5 minutes default)
+  syncFingerprints: boolean("sync_fingerprints").default(true),
+  syncFaceTemplates: boolean("sync_face_templates").default(false),
+  syncCardTemplates: boolean("sync_card_templates").default(false),
+  syncAttendanceLogs: boolean("sync_attendance_logs").default(true),
+  lastSyncAt: timestamp("last_sync_at"),
+  lastSyncStatus: varchar("last_sync_status", { length: 20 }), // success, failed, partial
+  lastSyncError: text("last_sync_error"),
+  conflictResolution: varchar("conflict_resolution", { length: 20 }).default("server_wins"), // server_wins, device_wins, merge
+  
+  // Device Status
+  isOnline: boolean("is_online").default(false),
+  isActive: boolean("is_active").default(true), // Enable/disable device
+  lastSeenAt: timestamp("last_seen_at"),
+  connectionStatus: varchar("connection_status", { length: 20 }).default("disconnected"), // connected, disconnected, error
+  
+  // Device Information
+  firmwareVersion: text("firmware_version"),
+  serialNumber: varchar("serial_number", { length: 100 }),
+  location: text("location"), // Physical location
+  branchId: integer("branch_id"), // Link to branch/office
+  departmentId: integer("department_id").references(() => departments.id), // Link to department
+  
+  // Device Capabilities
+  maxUserCapacity: integer("max_user_capacity").default(1000),
+  supportsFaceRecognition: boolean("supports_face_recognition").default(false),
+  supportsCardReader: boolean("supports_card_reader").default(false),
+  supportsPassword: boolean("supports_password").default(false),
+  supportsAntiPassback: boolean("supports_anti_passback").default(false),
+  
+  // Time & Access Settings
+  timezone: varchar("timezone", { length: 50 }).default("UTC"),
+  allowedShifts: text("allowed_shifts").array(), // Array of shift IDs
+  accessControlEnabled: boolean("access_control_enabled").default(false),
+  
+  // Metadata
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// Device sync logs table - track synchronization operations
+export const deviceSyncLogs = pgTable("device_sync_logs", {
+  id: serial("id").primaryKey(),
+  deviceId: integer("device_id").references(() => biometricDevices.id).notNull(),
+  syncType: varchar("sync_type", { length: 50 }).notNull(), // users, attendance, templates
+  status: varchar("status", { length: 20 }).notNull(), // success, failed, partial
+  recordsProcessed: integer("records_processed").default(0),
+  recordsCreated: integer("records_created").default(0),
+  recordsUpdated: integer("records_updated").default(0),
+  recordsFailed: integer("records_failed").default(0),
+  errorMessage: text("error_message"),
+  startedAt: timestamp("started_at").defaultNow().notNull(),
+  completedAt: timestamp("completed_at"),
+  duration: integer("duration"), // milliseconds
+});
+
+// Device status table - track ZKTeco device connection (legacy, kept for compatibility)
+export const deviceStatus = pgTable("device_status", {
+  id: serial("id").primaryKey(),
+  deviceId: varchar("device_id", { length: 50 }).notNull().unique(),
+  deviceName: text("device_name").notNull(),
+  ipAddress: varchar("ip_address", { length: 50 }).notNull(),
+  port: integer("port").notNull(),
+  isOnline: boolean("is_online").default(false),
+  lastSync: timestamp("last_sync"),
+  firmwareVersion: text("firmware_version"),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// Session storage table - required for Crossway Consulting Auth
+export const sessions = pgTable(
+  "sessions",
+  {
+    sid: varchar("sid").primaryKey(),
+    sess: jsonb("sess").notNull(),
+    expire: timestamp("expire").notNull(),
+  },
+  (table) => [index("IDX_session_expire").on(table.expire)],
+);
+
+// Users table - Crossway Consulting Auth + HR-specific fields
+export const users = pgTable("users", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`), // User ID from authentication claims
+  email: varchar("email").unique(),
+  firstName: varchar("first_name"),
+  lastName: varchar("last_name"),
+  profileImageUrl: varchar("profile_image_url"),
+  password: varchar("password"), // Optional: for local password management
+  role: text("role").notNull().default("user"), // 'super_admin', 'admin', 'user'
+  employeeId: integer("employee_id").references(() => employees.id), // Link to employee record if user is an employee
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// Subscriptions table - track user subscription plans and trial periods
+export const subscriptions = pgTable("subscriptions", {
+  id: serial("id").primaryKey(),
+  userId: varchar("user_id").notNull().references(() => users.id),
+  planType: text("plan_type").notNull().default("trial"), // "trial" or "paid"
+  status: text("status").notNull().default("active"), // "active", "expired", "cancelled"
+  startDate: timestamp("start_date").notNull().defaultNow(),
+  expiryDate: timestamp("expiry_date").notNull(), // 3 days for trial, 30 days for paid
+  monthlyPrice: numeric("monthly_price", { precision: 10, scale: 2 }).default("0"), // $5.00 for paid plans
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// Payroll records table - track monthly salary calculations
+export const payrollRecords = pgTable("payroll_records", {
+  id: serial("id").primaryKey(),
+  employeeId: integer("employee_id").references(() => employees.id).notNull(),
+  payPeriodStart: date("pay_period_start").notNull(),
+  payPeriodEnd: date("pay_period_end").notNull(),
+  // Hours worked
+  regularHours: numeric("regular_hours", { precision: 10, scale: 2 }).notNull(),
+  overtimeHours: numeric("overtime_hours", { precision: 10, scale: 2 }).default("0"),
+  totalHours: numeric("total_hours", { precision: 10, scale: 2 }).notNull(),
+  // Salary components
+  basicSalary: numeric("basic_salary", { precision: 10, scale: 2 }).notNull(), // Base monthly salary
+  medicalAllowance: numeric("medical_allowance", { precision: 10, scale: 2 }).default("0"), // Medical allowance
+  transportationAllowance: numeric("transportation_allowance", { precision: 10, scale: 2 }).default("0"), // Transportation allowance
+  // Hours-based pay
+  regularPay: numeric("regular_pay", { precision: 10, scale: 2 }).default("0"), // Pay based on regular hours
+  overtimePay: numeric("overtime_pay", { precision: 10, scale: 2 }).default("0"), // Pay based on overtime hours
+  // Calculated totals
+  grossSalary: numeric("gross_salary", { precision: 10, scale: 2 }).notNull(), // Basic + Allowances + Hours pay
+  taxDeduction: numeric("tax_deduction", { precision: 10, scale: 2 }).default("0"), // Tax amount
+  netSalary: numeric("net_salary", { precision: 10, scale: 2 }).notNull(), // Gross - Tax (final amount)
+  totalPay: numeric("total_pay", { precision: 10, scale: 2 }).notNull(), // Deprecated - use netSalary
+  currency: varchar("currency", { length: 3 }).default("USD").notNull(), // Currency code: USD, PKR, AED, EUR
+  status: text("status").notNull().default("pending"), // pending, approved, paid
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// Company settings table - stores organization information
+export const companySettings = pgTable("company_settings", {
+  id: serial("id").primaryKey(),
+  companyName: text("company_name").notNull(),
+  address: text("address"),
+  city: text("city"),
+  state: text("state"),
+  zipCode: varchar("zip_code", { length: 20 }),
+  country: text("country"),
+  phone: varchar("phone", { length: 20 }),
+  email: varchar("email"),
+  website: text("website"),
+  taxId: varchar("tax_id", { length: 50 }),
+  logoUrl: text("logo_url"),
+  // System settings
+  defaultCurrency: varchar("default_currency", { length: 3 }).default("PKR"), // Default currency for new employees
+  zktecoDeviceType: varchar("zkteco_device_type", { length: 50 }), // Selected ZKTeco device model
+  zktecoDeviceIp: varchar("zkteco_device_ip", { length: 50 }), // Device IP address
+  zktecoDevicePort: integer("zkteco_device_port"), // Device port (default 4370)
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// Relations
+export const departmentsRelations = relations(departments, ({ many }) => ({
+  employees: many(employees),
+}));
+
+export const shiftsRelations = relations(shifts, ({ many }) => ({
+  employees: many(employees),
+}));
+
+export const employeesRelations = relations(employees, ({ one, many }) => ({
+  department: one(departments, {
+    fields: [employees.departmentId],
+    references: [departments.id],
+  }),
+  shift: one(shifts, {
+    fields: [employees.shiftId],
+    references: [shifts.id],
+  }),
+  attendanceRecords: many(attendanceRecords),
+}));
+
+export const attendanceRecordsRelations = relations(attendanceRecords, ({ one }) => ({
+  employee: one(employees, {
+    fields: [attendanceRecords.employeeId],
+    references: [employees.id],
+  }),
+}));
+
+export const payrollRecordsRelations = relations(payrollRecords, ({ one }) => ({
+  employee: one(employees, {
+    fields: [payrollRecords.employeeId],
+    references: [employees.id],
+  }),
+}));
+
+export const usersRelations = relations(users, ({ one, many }) => ({
+  employee: one(employees, {
+    fields: [users.employeeId],
+    references: [employees.id],
+  }),
+  subscriptions: many(subscriptions),
+}));
+
+export const subscriptionsRelations = relations(subscriptions, ({ one }) => ({
+  user: one(users, {
+    fields: [subscriptions.userId],
+    references: [users.id],
+  }),
+}));
+
+// Insert schemas
+export const insertDepartmentSchema = createInsertSchema(departments).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertShiftSchema = createInsertSchema(shifts).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertEmployeeSchema = createInsertSchema(employees).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+}).extend({
+  // Accept strings or numbers from forms, but convert to numbers for database
+  basicSalary: z.union([z.string(), z.number()]).optional().transform((val) => {
+    if (val === undefined || val === null || val === "") return 0;
+    const num = typeof val === 'string' ? parseFloat(val) : val;
+    return isNaN(num) ? 0 : num;
+  }),
+  medicalAllowance: z.union([z.string(), z.number()]).optional().transform((val) => {
+    if (val === undefined || val === null || val === "") return 0;
+    const num = typeof val === 'string' ? parseFloat(val) : val;
+    return isNaN(num) ? 0 : num;
+  }),
+  transportationAllowance: z.union([z.string(), z.number()]).optional().transform((val) => {
+    if (val === undefined || val === null || val === "") return 0;
+    const num = typeof val === 'string' ? parseFloat(val) : val;
+    return isNaN(num) ? 0 : num;
+  }),
+  hourlyRate: z.union([z.string(), z.number()]).optional().transform((val) => {
+    if (val === undefined || val === null || val === "") return undefined;
+    const num = typeof val === 'string' ? parseFloat(val) : val;
+    return isNaN(num) ? undefined : num;
+  }),
+  monthlySalary: z.union([z.string(), z.number()]).optional().transform((val) => {
+    if (val === undefined || val === null || val === "") return undefined;
+    const num = typeof val === 'string' ? parseFloat(val) : val;
+    return isNaN(num) ? undefined : num;
+  }),
+  overtimeRate: z.union([z.string(), z.number()]).optional().transform((val) => {
+    if (val === undefined || val === null || val === "") return 1.5;
+    const num = typeof val === 'string' ? parseFloat(val) : val;
+    return isNaN(num) ? 1.5 : num;
+  }),
+  monthlyTaxDeduction: z.union([z.string(), z.number()]).optional().transform((val) => {
+    if (val === undefined || val === null || val === "") return undefined;
+    const num = typeof val === 'string' ? parseFloat(val) : val;
+    return isNaN(num) ? undefined : num;
+  }),
+  currency: z.string().optional().default("PKR"),
+});
+
+export const insertAttendanceRecordSchema = createInsertSchema(attendanceRecords).omit({
+  id: true,
+  createdAt: true,
+}).extend({
+  clockIn: z.union([z.date(), z.string().transform((val) => new Date(val))]),
+  clockOut: z.union([z.date(), z.string().transform((val) => new Date(val)), z.null()]).optional(),
+});
+
+export const insertSyncLogSchema = createInsertSchema(syncLogs).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertDeviceStatusSchema = createInsertSchema(deviceStatus).omit({
+  id: true,
+  updatedAt: true,
+});
+
+export const insertUserSchema = createInsertSchema(users).omit({
+  createdAt: true,
+  updatedAt: true,
+}).extend({
+  role: z.enum(["super_admin", "admin", "user"]).default("user"),
+});
+
+export const upsertUserSchema = createInsertSchema(users).omit({
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertPayrollRecordSchema = createInsertSchema(payrollRecords).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertCompanySettingsSchema = createInsertSchema(companySettings).omit({
+  id: true,
+  updatedAt: true,
+});
+
+export const insertSubscriptionSchema = createInsertSchema(subscriptions).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+// Biometric device insert schema with validation
+export const insertBiometricDeviceSchema = createInsertSchema(biometricDevices).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+}).extend({
+  // Connection type validation
+  connectionType: z.enum(["Ethernet", "USB", "Serial"]).default("Ethernet"),
+  // IP address validation - optional, validate only if provided
+  ipAddress: z.string().optional().refine((val) => {
+    if (!val || val === '') return true;
+    const ipRegex = /^(\d{1,3}\.){3}\d{1,3}$/;
+    if (!ipRegex.test(val)) return false;
+    const parts = val.split('.').map(Number);
+    return parts.every(part => part >= 0 && part <= 255);
+  }, { message: "Invalid IP address format" }),
+  gatewayIp: z.string().optional().refine((val) => {
+    if (!val || val === '') return true;
+    const ipRegex = /^(\d{1,3}\.){3}\d{1,3}$/;
+    if (!ipRegex.test(val)) return false;
+    const parts = val.split('.').map(Number);
+    return parts.every(part => part >= 0 && part <= 255);
+  }, { message: "Invalid gateway IP address format" }),
+  dhcpEnabled: z.boolean().default(false),
+  // Port validation
+  port: z.number().int().min(1).max(65535),
+  // Device ID validation - auto-generate if not provided
+  deviceId: z.string().min(1).max(100).optional(),
+  // Timeout validation
+  timeout: z.number().int().min(1000).max(60000).default(10000),
+  // Retry validation
+  retryCount: z.number().int().min(0).max(10).default(3),
+  retryDelay: z.number().int().min(100).max(10000).default(1000),
+  // Sync interval validation
+  syncInterval: z.number().int().min(60).max(86400).default(300), // 1 minute to 24 hours
+  // Password encryption will be handled in backend
+  adminPassword: z.string().optional(),
+});
+
+// Device sync log insert schema
+export const insertDeviceSyncLogSchema = createInsertSchema(deviceSyncLogs).omit({
+  id: true,
+  startedAt: true,
+});
+
+// Types
+export type Department = typeof departments.$inferSelect;
+export type InsertDepartment = z.infer<typeof insertDepartmentSchema>;
+
+export type Shift = typeof shifts.$inferSelect;
+export type InsertShift = z.infer<typeof insertShiftSchema>;
+
+export type Employee = typeof employees.$inferSelect;
+export type InsertEmployee = z.infer<typeof insertEmployeeSchema>;
+
+export type AttendanceRecord = typeof attendanceRecords.$inferSelect;
+export type InsertAttendanceRecord = z.infer<typeof insertAttendanceRecordSchema>;
+
+export type SyncLog = typeof syncLogs.$inferSelect;
+export type InsertSyncLog = z.infer<typeof insertSyncLogSchema>;
+
+export type DeviceStatus = typeof deviceStatus.$inferSelect;
+export type InsertDeviceStatus = z.infer<typeof insertDeviceStatusSchema>;
+
+export type User = typeof users.$inferSelect;
+export type InsertUser = z.infer<typeof insertUserSchema>;
+export type UpsertUser = z.infer<typeof upsertUserSchema>;
+
+export type PayrollRecord = typeof payrollRecords.$inferSelect;
+export type InsertPayrollRecord = z.infer<typeof insertPayrollRecordSchema>;
+
+export type CompanySettings = typeof companySettings.$inferSelect;
+export type InsertCompanySettings = z.infer<typeof insertCompanySettingsSchema>;
+
+export type Subscription = typeof subscriptions.$inferSelect;
+export type InsertSubscription = z.infer<typeof insertSubscriptionSchema>;
+
+// Biometric device types
+export type BiometricDevice = typeof biometricDevices.$inferSelect;
+export type InsertBiometricDevice = z.infer<typeof insertBiometricDeviceSchema>;
+export type DeviceSyncLog = typeof deviceSyncLogs.$inferSelect;
+export type InsertDeviceSyncLog = z.infer<typeof insertDeviceSyncLogSchema>;
+
+// Extended types for API responses
+export type PayrollRecordWithEmployee = PayrollRecord & {
+  employee?: Employee | null;
+};
+export type EmployeeWithDepartment = Employee & {
+  department?: Department | null;
+  shift?: Shift | null;
+};
+
+export type AttendanceWithEmployee = AttendanceRecord & {
+  employee?: Employee | null;
+};

@@ -1,0 +1,139 @@
+import { Switch, Route } from "wouter";
+import { queryClient } from "./lib/queryClient";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { Toaster } from "@/components/ui/toaster";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
+import { AppSidebar } from "@/components/app-sidebar";
+import { ThemeProvider } from "@/components/theme-provider";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { useAuth } from "@/hooks/useAuth";
+
+import Landing from "@/pages/landing";
+import Dashboard from "@/pages/dashboard";
+import Employees from "@/pages/employees";
+import Departments from "@/pages/departments";
+import Attendance from "@/pages/attendance";
+import BulkCalendar from "@/pages/bulk-calendar";
+import Shifts from "@/pages/shifts";
+import Payroll from "@/pages/payroll";
+import Reports from "@/pages/reports";
+import Integrations from "@/pages/integrations";
+import Settings from "@/pages/settings";
+import Users from "@/pages/users";
+import NotFound from "@/pages/not-found";
+
+function Router() {
+  const { isAuthenticated, isLoading } = useAuth();
+
+  // Show landing page while loading or when not authenticated
+  if (isLoading || !isAuthenticated) {
+    return (
+      <Switch>
+        <Route path="/" component={Landing} />
+        <Route component={Landing} />
+      </Switch>
+    );
+  }
+
+  // Show authenticated app
+  return (
+    <Switch>
+      <Route path="/" component={Dashboard} />
+      <Route path="/employees" component={Employees} />
+      <Route path="/departments" component={Departments} />
+      <Route path="/attendance" component={Attendance} />
+      <Route path="/bulk-calendar" component={BulkCalendar} />
+      <Route path="/shifts" component={Shifts} />
+      <Route path="/payroll" component={Payroll} />
+      <Route path="/reports" component={Reports} />
+      <Route path="/integrations" component={Integrations} />
+      <Route path="/users" component={Users} />
+      <Route path="/settings" component={Settings} />
+      <Route component={NotFound} />
+    </Switch>
+  );
+}
+
+function AuthenticatedLayout() {
+  const { user } = useAuth();
+  const style = {
+    "--sidebar-width": "16rem",
+    "--sidebar-width-icon": "3rem",
+  };
+
+  return (
+    <SidebarProvider style={style as React.CSSProperties}>
+      <div className="flex h-screen w-full">
+        <AppSidebar />
+        <div className="flex flex-col flex-1 overflow-hidden">
+          <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-background">
+            <SidebarTrigger data-testid="button-sidebar-toggle" />
+            <div className="flex items-center gap-4">
+              {user && (
+                <div className="flex items-center gap-3">
+                  {user.profileImageUrl && (
+                    <img
+                      src={user.profileImageUrl}
+                      alt={`${user.firstName} ${user.lastName}`}
+                      className="w-8 h-8 rounded-full object-cover"
+                      data-testid="img-user-avatar"
+                    />
+                  )}
+                  <div className="hidden sm:block">
+                    <p className="text-sm font-medium" data-testid="text-user-name">
+                      {user.firstName} {user.lastName}
+                    </p>
+                    <p className="text-xs text-muted-foreground capitalize" data-testid="text-user-role">
+                      {user.role}
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => {
+                      window.location.href = "/api/logout";
+                    }}
+                    className="text-sm text-muted-foreground hover:text-foreground transition-colors"
+                    data-testid="button-logout"
+                  >
+                    Logout
+                  </button>
+                </div>
+              )}
+              <ThemeToggle />
+            </div>
+          </header>
+          <main className="flex-1 overflow-auto">
+            <div className="max-w-7xl mx-auto px-6 py-8">
+              <Router />
+            </div>
+          </main>
+        </div>
+      </div>
+    </SidebarProvider>
+  );
+}
+
+function AppContent() {
+  const { isAuthenticated, isLoading } = useAuth();
+
+  if (isLoading || !isAuthenticated) {
+    return <Router />;
+  }
+
+  return <AuthenticatedLayout />;
+}
+
+function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <ThemeProvider defaultTheme="light">
+        <TooltipProvider>
+          <AppContent />
+          <Toaster />
+        </TooltipProvider>
+      </ThemeProvider>
+    </QueryClientProvider>
+  );
+}
+
+export default App;

@@ -1,0 +1,611 @@
+import { useState, useEffect } from "react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
+import {
+  Form,
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from "@/components/ui/form";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { useToast } from "@/hooks/use-toast";
+import { queryClient, apiRequest } from "@/lib/queryClient";
+import { insertEmployeeSchema, type Employee, type Department, type Shift } from "@shared/schema";
+import { z } from "zod";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+
+const formSchema = insertEmployeeSchema.extend({
+  departmentId: z.coerce.number().optional(),
+  shiftId: z.coerce.number().optional(),
+  basicSalary: z.coerce.number().min(0).default(0),
+  medicalAllowance: z.coerce.number().min(0).default(0),
+  transportationAllowance: z.coerce.number().min(0).default(0),
+  hourlyRate: z.coerce.number().min(0).optional(),
+  monthlySalary: z.coerce.number().min(0).optional(),
+  overtimeRate: z.coerce.number().min(1).default(1.5),
+  monthlyTaxDeduction: z.coerce.number().min(0).optional(),
+  currency: z.string().default("PKR"),
+});
+
+type EmployeeFormProps = {
+  employee?: Employee;
+  onSuccess?: () => void;
+};
+
+export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
+  const { toast } = useToast();
+  const isEditing = !!employee;
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [pendingData, setPendingData] = useState<z.infer<typeof formSchema> | null>(null);
+
+  const { data: departments } = useQuery<Department[]>({
+    queryKey: ["/api/departments"],
+  });
+
+  const { data: shifts } = useQuery<Shift[]>({
+    queryKey: ["/api/shifts"],
+  });
+
+  const form = useForm<z.infer<typeof formSchema>>({
+    resolver: zodResolver(formSchema),
+    defaultValues: {
+      employeeId: employee?.employeeId || "",
+      firstName: employee?.firstName || "",
+      lastName: employee?.lastName || "",
+      email: employee?.email || "",
+      phone: employee?.phone || "",
+      departmentId: employee?.departmentId || undefined,
+      shiftId: employee?.shiftId || undefined,
+      position: employee?.position || "",
+      status: employee?.status || "active",
+      biometricId: employee?.biometricId || "",
+      bitrix24Id: employee?.bitrix24Id || "",
+      basicSalary: typeof employee?.basicSalary === "number" ? employee.basicSalary : 0,
+      medicalAllowance: typeof employee?.medicalAllowance === "number" ? employee.medicalAllowance : 0,
+      transportationAllowance: typeof employee?.transportationAllowance === "number" ? employee.transportationAllowance : 0,
+      hourlyRate: typeof employee?.hourlyRate === "number" ? employee.hourlyRate : undefined,
+      monthlySalary: typeof employee?.monthlySalary === "number" ? employee.monthlySalary : undefined,
+      salaryType: employee?.salaryType || "monthly",
+      overtimeRate: typeof employee?.overtimeRate === "number" ? employee.overtimeRate : 1.5,
+      monthlyTaxDeduction: typeof employee?.monthlyTaxDeduction === "number" ? employee.monthlyTaxDeduction : undefined,
+      currency: employee?.currency || "PKR",
+    },
+  });
+
+  // Reset form when employee changes (for editing)
+  useEffect(() => {
+    if (employee) {
+      form.reset({
+        employeeId: employee.employeeId || "",
+        firstName: employee.firstName || "",
+        lastName: employee.lastName || "",
+        email: employee.email || "",
+        phone: employee.phone || "",
+        departmentId: employee.departmentId || undefined,
+        shiftId: employee.shiftId || undefined,
+        position: employee.position || "",
+        status: employee.status || "active",
+        biometricId: employee.biometricId || "",
+        bitrix24Id: employee.bitrix24Id || "",
+        basicSalary: typeof employee.basicSalary === "number" ? employee.basicSalary : 0,
+        medicalAllowance: typeof employee.medicalAllowance === "number" ? employee.medicalAllowance : 0,
+        transportationAllowance: typeof employee.transportationAllowance === "number" ? employee.transportationAllowance : 0,
+        hourlyRate: typeof employee.hourlyRate === "number" ? employee.hourlyRate : undefined,
+        monthlySalary: typeof employee.monthlySalary === "number" ? employee.monthlySalary : undefined,
+        salaryType: employee.salaryType || "monthly",
+        overtimeRate: typeof employee.overtimeRate === "number" ? employee.overtimeRate : 1.5,
+        monthlyTaxDeduction: typeof employee.monthlyTaxDeduction === "number" ? employee.monthlyTaxDeduction : undefined,
+        currency: employee.currency || "PKR",
+      });
+    }
+  }, [employee, form]);
+
+  const mutation = useMutation({
+    mutationFn: async (data: z.infer<typeof formSchema>) => {
+      console.log("Sending employee data:", JSON.stringify(data, null, 2));
+      if (isEditing) {
+        const res = await apiRequest("PATCH", `/api/employees/${employee.id}`, data);
+        const result = await res.json();
+        console.log("Update response:", JSON.stringify(result, null, 2));
+        return result;
+      } else {
+        const res = await apiRequest("POST", "/api/employees", data);
+        const result = await res.json();
+        console.log("Create response:", JSON.stringify(result, null, 2));
+        return result;
+      }
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      toast({
+        title: "Success",
+        description: `Employee ${isEditing ? "updated" : "created"} successfully`,
+      });
+      onSuccess?.();
+    },
+    onError: (error: any) => {
+      console.error("Employee mutation error:", error);
+      toast({
+        title: "Error",
+        description: error.message || `Failed to ${isEditing ? "update" : "create"} employee`,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const onSubmit = (data: z.infer<typeof formSchema>) => {
+    // Clean up data for backend - ensure proper numeric values
+    const cleanedData = {
+      ...data,
+      // Convert any remaining string values to numbers and ensure proper defaults
+      basicSalary: data.basicSalary || 0,
+      medicalAllowance: data.medicalAllowance || 0,
+      transportationAllowance: data.transportationAllowance || 0,
+      overtimeRate: data.overtimeRate || 1.5,
+      
+      // Handle optional numeric fields - ensure they're numbers or undefined
+      hourlyRate: data.hourlyRate || undefined,
+      monthlySalary: data.monthlySalary || undefined,
+      
+      // Ensure other fields have proper defaults
+      currency: data.currency || "PKR",
+      salaryType: data.salaryType || "monthly",
+      monthlyTaxDeduction: data.monthlyTaxDeduction || undefined,
+    };
+    
+    console.log("Form submitted with cleaned data:", JSON.stringify(cleanedData, null, 2));
+    
+    setPendingData(cleanedData);
+    setShowConfirm(true);
+  };
+
+  const handleConfirm = () => {
+    if (pendingData) {
+      mutation.mutate(pendingData);
+    }
+  };
+
+  return (
+    <Form {...form}>
+      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
+        <div className="grid grid-cols-2 gap-4">
+          <FormField
+            control={form.control}
+            name="employeeId"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Employee ID</FormLabel>
+                <FormControl>
+                  <Input placeholder="EMP001" {...field} data-testid="input-employee-id" />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name="status"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Status</FormLabel>
+                <Select onValueChange={field.onChange} defaultValue={field.value}>
+                  <FormControl>
+                    <SelectTrigger data-testid="select-status">
+                      <SelectValue placeholder="Select status" />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent>
+                    <SelectItem value="active">Active</SelectItem>
+                    <SelectItem value="inactive">Inactive</SelectItem>
+                    <SelectItem value="on_leave">On Leave</SelectItem>
+                  </SelectContent>
+                </Select>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-4">
+          <FormField
+            control={form.control}
+            name="firstName"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>First Name</FormLabel>
+                <FormControl>
+                  <Input placeholder="John" {...field} data-testid="input-first-name" />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name="lastName"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Last Name</FormLabel>
+                <FormControl>
+                  <Input placeholder="Doe" {...field} data-testid="input-last-name" />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-4">
+          <FormField
+            control={form.control}
+            name="email"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Email</FormLabel>
+                <FormControl>
+                  <Input type="email" placeholder="john.doe@company.com" {...field} data-testid="input-email" />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name="phone"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Phone (Optional)</FormLabel>
+                <FormControl>
+                  <Input placeholder="+1 234 567 8900" {...field} value={field.value ?? ""} data-testid="input-phone" />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-4">
+          <FormField
+            control={form.control}
+            name="departmentId"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Department (Optional)</FormLabel>
+                <Select
+                  onValueChange={(value) => field.onChange(value ? parseInt(value) : undefined)}
+                  defaultValue={field.value?.toString()}
+                >
+                  <FormControl>
+                    <SelectTrigger data-testid="select-department">
+                      <SelectValue placeholder="Select department" />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent>
+                    {departments?.map((dept) => (
+                      <SelectItem key={dept.id} value={dept.id.toString()}>
+                        {dept.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name="shiftId"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Shift (Optional)</FormLabel>
+                <Select
+                  onValueChange={(value) => field.onChange(value ? parseInt(value) : undefined)}
+                  defaultValue={field.value?.toString()}
+                >
+                  <FormControl>
+                    <SelectTrigger data-testid="select-shift">
+                      <SelectValue placeholder="Select shift" />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent>
+                    {shifts?.map((shift) => (
+                      <SelectItem key={shift.id} value={shift.id.toString()}>
+                        {shift.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </div>
+
+        <div className="grid grid-cols-1 gap-4">
+          <FormField
+            control={form.control}
+            name="position"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Position (Optional)</FormLabel>
+                <FormControl>
+                  <Input placeholder="Software Engineer" {...field} value={field.value ?? ""} data-testid="input-position" />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-4">
+          <FormField
+            control={form.control}
+            name="biometricId"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Biometric ID (Optional)</FormLabel>
+                <FormControl>
+                  <Input placeholder="Device user ID" {...field} value={field.value ?? ""} data-testid="input-biometric-id" />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name="bitrix24Id"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Bitrix24 ID (Optional)</FormLabel>
+                <FormControl>
+                  <Input placeholder="Bitrix24 contact ID" {...field} value={field.value ?? ""} data-testid="input-bitrix24-id" />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </div>
+
+        <div className="border-t border-border pt-6 mt-6">
+          <h3 className="text-base font-semibold mb-4">Payroll Information</h3>
+          
+          <div className="grid grid-cols-2 gap-4">
+            <FormField
+              control={form.control}
+              name="salaryType"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Salary Type</FormLabel>
+                  <Select onValueChange={field.onChange} value={field.value ?? "monthly"}>
+                    <FormControl>
+                      <SelectTrigger data-testid="select-salary-type">
+                        <SelectValue placeholder="Select salary type" />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      <SelectItem value="hourly">Hourly</SelectItem>
+                      <SelectItem value="monthly">Monthly</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="currency"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Currency</FormLabel>
+                  <Select onValueChange={field.onChange} value={field.value ?? "PKR"}>
+                    <FormControl>
+                      <SelectTrigger data-testid="select-currency">
+                        <SelectValue placeholder="Select currency" />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      <SelectItem value="PKR">PKR - Pakistani Rupee</SelectItem>
+                      <SelectItem value="USD">USD - US Dollar</SelectItem>
+                      <SelectItem value="AED">AED - UAE Dirham</SelectItem>
+                      <SelectItem value="EUR">EUR - Euro</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </div>
+
+          {/* Salary Components - shown for all employees */}
+          <div className="grid grid-cols-3 gap-4 mt-4">
+            <FormField
+              control={form.control}
+              name="basicSalary"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Basic Salary</FormLabel>
+                  <FormControl>
+                    <Input 
+                      type="number" 
+                      step="0.01" 
+                      placeholder="5000.00" 
+                      value={field.value || ""}
+                      onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
+                      name={field.name}
+                      onBlur={field.onBlur}
+                      ref={field.ref}
+                      data-testid="input-basic-salary" 
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="medicalAllowance"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Medical Allowance</FormLabel>
+                  <FormControl>
+                    <Input 
+                      type="number" 
+                      step="0.01" 
+                      placeholder="500.00" 
+                      value={field.value || ""}
+                      onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
+                      name={field.name}
+                      onBlur={field.onBlur}
+                      ref={field.ref}
+                      data-testid="input-medical-allowance" 
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="transportationAllowance"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Transportation Allowance</FormLabel>
+                  <FormControl>
+                    <Input 
+                      type="number" 
+                      step="0.01" 
+                      placeholder="300.00" 
+                      value={field.value || ""}
+                      onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
+                      name={field.name}
+                      onBlur={field.onBlur}
+                      ref={field.ref}
+                      data-testid="input-transportation-allowance" 
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </div>
+
+          {/* Hourly Rate Fields - only for hourly employees */}
+          {form.watch("salaryType") === "hourly" && (
+            <div className="grid grid-cols-2 gap-4 mt-4">
+              <FormField
+                control={form.control}
+                name="hourlyRate"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Hourly Rate</FormLabel>
+                    <FormControl>
+                      <Input 
+                        type="number" 
+                        step="0.01" 
+                        placeholder="25.00" 
+                        value={field.value || ""}
+                        onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
+                        name={field.name}
+                        onBlur={field.onBlur}
+                        ref={field.ref}
+                        data-testid="input-hourly-rate" 
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="overtimeRate"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Overtime Multiplier</FormLabel>
+                    <FormControl>
+                      <Input 
+                        type="number" 
+                        step="0.1" 
+                        placeholder="1.5" 
+                        value={field.value || ""}
+                        onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
+                        name={field.name}
+                        onBlur={field.onBlur}
+                        ref={field.ref}
+                        data-testid="input-overtime-rate" 
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Tax Deduction Field */}
+        <div className="mt-4">
+          <FormField
+            control={form.control}
+            name="monthlyTaxDeduction"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Monthly Tax Deduction</FormLabel>
+                <FormControl>
+                  <Input 
+                    type="number" 
+                    step="0.01" 
+                    placeholder="0.00" 
+                    value={field.value || ""}
+                    onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
+                    name={field.name}
+                    onBlur={field.onBlur}
+                    ref={field.ref}
+                    data-testid="input-monthly-tax-deduction" 
+                  />
+                </FormControl>
+                <FormMessage />
+                <p className="text-sm text-muted-foreground">
+                  Enter the monthly tax deduction amount. Leave empty to set as 0.
+                </p>
+              </FormItem>
+            )}
+          />
+        </div>
+
+        <div className="flex justify-end gap-3 pt-4 border-t border-border">
+          <Button
+            type="submit"
+            disabled={mutation.isPending}
+            data-testid="button-save-employee"
+          >
+            {mutation.isPending ? "Saving..." : isEditing ? "Update Employee" : "Create Employee"}
+          </Button>
+        </div>
+      </form>
+      <ConfirmDialog
+        open={showConfirm}
+        onOpenChange={setShowConfirm}
+        onConfirm={handleConfirm}
+        title={isEditing ? "Update Employee" : "Create Employee"}
+        description={
+          isEditing
+            ? `Are you sure you want to update ${pendingData?.firstName} ${pendingData?.lastName}'s information?`
+            : `Are you sure you want to create a new employee record for ${pendingData?.firstName} ${pendingData?.lastName}?`
+        }
+        confirmText={isEditing ? "Update" : "Create"}
+      />
+    </Form>
+  );
+}

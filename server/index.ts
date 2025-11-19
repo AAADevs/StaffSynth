@@ -1,0 +1,211 @@
+import "dotenv/config";
+import express, { type Request, Response, NextFunction } from "express";
+import { registerRoutes } from "./routes";
+import { setupVite, serveStatic, log } from "./vite";
+import { connectDB } from "./db"; // Import MongoDB connection
+import net from "net";
+import { exec } from "child_process";
+
+const app = express();
+
+declare module 'http' {
+  interface IncomingMessage {
+    rawBody: unknown
+  }
+}
+app.use(express.json({
+  verify: (req, _res, buf) => {
+    req.rawBody = buf;
+  }
+}));
+app.use(express.urlencoded({ extended: false }));
+
+app.use((req, res, next) => {
+  const start = Date.now();
+  const path = req.path;
+  let capturedJsonResponse: Record<string, any> | undefined = undefined;
+
+  const originalResJson = res.json;
+  res.json = function (bodyJson, ...args) {
+    capturedJsonResponse = bodyJson;
+    return originalResJson.apply(res, [bodyJson, ...args]);
+  };
+
+  res.on("finish", () => {
+    const duration = Date.now() - start;
+    if (path.startsWith("/api")) {
+      let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
+      if (capturedJsonResponse) {
+        logLine += ` :: ${JSON.stringify(capturedJsonResponse)}`;
+      }
+
+      if (logLine.length > 80) {
+        logLine = logLine.slice(0, 79) + "…";
+      }
+
+      log(logLine);
+    }
+  });
+
+  next();
+});
+
+// Helper function to check if port is in use
+async function isPortInUse(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.listen(port, () => {
+      server.once('close', () => resolve(false));
+      server.close();
+    });
+    server.on('error', () => resolve(true));
+  });
+}
+
+// Helper function to kill process on port
+async function killProcessOnPort(port: number): Promise<void> {
+  return new Promise((resolve) => {
+    const isWindows = process.platform === 'win32';
+    
+    if (isWindows) {
+      exec(`netstat -ano | findstr :${port}`, (error: any, stdout: string) => {
+        if (stdout) {
+          const lines = stdout.trim().split('\n');
+          const pids = new Set<string>();
+          lines.forEach((line: string) => {
+            const parts = line.trim().split(/\s+/);
+            const pid = parts[parts.length - 1];
+            if (pid && pid !== '0') {
+              pids.add(pid);
+            }
+          });
+          
+          pids.forEach((pid) => {
+            exec(`taskkill /PID ${pid} /F`, () => {
+              // Ignore errors - process might already be dead
+            });
+          });
+          
+          // Wait a bit for processes to be killed
+          setTimeout(resolve, 1000);
+        } else {
+          resolve();
+        }
+      });
+    } else {
+      exec(`lsof -ti:${port} | xargs kill -9`, () => {
+        // Ignore errors - process might already be dead
+        setTimeout(resolve, 1000);
+      });
+    }
+  });
+}
+
+(async () => {
+  try {
+    // Connect to MongoDB first
+    log("Connecting to MongoDB...");
+    await connectDB();
+    log("MongoDB connected successfully");
+
+    const server = await registerRoutes(app);
+
+    // Error handling middleware - don't throw, just log and respond
+    app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+      const status = err.status || err.statusCode || 500;
+      const message = err.message || "Internal Server Error";
+
+      log(`Error: ${message}`, "error");
+      console.error(err);
+      
+      res.status(status).json({ message });
+    });
+
+    // importantly only setup vite in development and after
+    // setting up all the other routes so the catch-all route
+    // doesn't interfere with the other routes
+    try {
+      if (app.get("env") === "development") {
+        log("Setting up Vite development server...");
+        await setupVite(app, server);
+        log("Vite development server ready");
+      } else {
+        log("Serving static files...");
+        serveStatic(app);
+        log("Static files ready");
+      }
+    } catch (viteError: any) {
+      log(`Vite setup error (non-fatal): ${viteError.message}`, "warn");
+      // Continue anyway - static files might still work
+    }
+
+    // ALWAYS serve the app on the port specified in the environment variable PORT
+    // Other ports are firewalled. Default to 3000 if not specified.
+    // this serves both the API and the client.
+    // It is the only port that is not firewalled.
+    const port = parseInt(process.env.PORT || '3000', 10);
+    
+    // Check if port is in use
+    const portInUse = await isPortInUse(port);
+    if (portInUse) {
+      log(`Port ${port} is already in use. Attempting to free it...`, "warn");
+      await killProcessOnPort(port);
+      // Wait a bit more for port to be released
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+
+    server.listen(port, "0.0.0.0", () => {
+      log(`✓ Server running on http://localhost:${port}`);
+      log(`✓ Server is accessible on all network interfaces`);
+      log(`✓ Ready to accept connections`);
+    });
+
+    // Handle server errors gracefully
+    server.on('error', (error: any) => {
+      if (error.code === 'EADDRINUSE') {
+        log(`Port ${port} is still in use. Please free the port and restart.`, "error");
+        log(`You can kill the process using: netstat -ano | findstr :${port}`, "info");
+      } else {
+        log(`Server error: ${error.message}`, "error");
+        console.error(error);
+      }
+    });
+
+    // Graceful shutdown handlers
+    const gracefulShutdown = (signal: string) => {
+      log(`Received ${signal}. Shutting down gracefully...`);
+      server.close(() => {
+        log("Server closed successfully");
+        process.exit(0);
+      });
+      
+      // Force close after 10 seconds
+      setTimeout(() => {
+        log("Forcing shutdown...");
+        process.exit(1);
+      }, 10000);
+    };
+
+    process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+    process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+
+    // Handle uncaught exceptions
+    process.on('uncaughtException', (error) => {
+      log(`Uncaught Exception: ${error.message}`, "error");
+      console.error(error);
+      // Don't exit - let the server continue running
+    });
+
+    // Handle unhandled promise rejections
+    process.on('unhandledRejection', (reason, promise) => {
+      log(`Unhandled Rejection at: ${promise}, reason: ${reason}`, "error");
+      console.error(reason);
+      // Don't exit - let the server continue running
+    });
+
+  } catch (error: any) {
+    log(`Fatal startup error: ${error.message}`, "error");
+    console.error(error);
+    process.exit(1);
+  }
+})();

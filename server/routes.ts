@@ -1,0 +1,1522 @@
+import type { Express } from "express";
+import { createServer, type Server } from "http";
+import { storage } from "./storage";
+import { zktecoService } from "./services/zkteco-service";
+import { bitrix24Service } from "./services/bitrix24-service";
+import { payrollService } from "./services/payroll-service";
+import { setupAuth, isAuthenticated } from "./auth";
+import type { InsertEmployee } from "@shared/schema";
+import {
+  insertEmployeeSchema,
+  insertDepartmentSchema,
+  insertShiftSchema,
+  insertAttendanceRecordSchema,
+  insertPayrollRecordSchema,
+  insertCompanySettingsSchema,
+  insertBiometricDeviceSchema,
+} from "@shared/schema";
+import { biometricDeviceService } from "./services/biometric-device-service";
+import { ObjectStorageService, ObjectNotFoundError } from "./objectStorage";
+import { ObjectPermission } from "./objectAcl";
+
+export async function registerRoutes(app: Express): Promise<Server> {
+  // Setup authentication
+  await setupAuth(app);
+  
+  // Load company settings and initialize ZKTeco service
+  try {
+    const settings = await storage.getCompanySettings();
+    if (settings) {
+      if (settings.zktecoDeviceIp || settings.zktecoDevicePort || settings.zktecoDeviceType) {
+        zktecoService.updateDeviceConfig(
+          settings.zktecoDeviceIp || undefined,
+          settings.zktecoDevicePort || undefined,
+          settings.zktecoDeviceType || undefined
+        );
+      }
+    }
+  } catch (error) {
+    console.error("Error loading company settings:", error);
+  }
+
+  // Compatibility middleware - converts new user format to old claims format
+  app.use((req: any, res, next) => {
+    if (req.user && req.user.id && !req.user.claims) {
+      req.user.claims = {
+        sub: req.user.id,
+        email: req.user.email,
+        first_name: req.user.firstName,
+        last_name: req.user.lastName,
+      };
+    }
+    next();
+  });
+
+  // Auth routes
+  app.get("/api/auth/user", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const user = await storage.getUser(userId);
+      res.json(user);
+    } catch (error) {
+      console.error("Error fetching user:", error);
+      res.status(500).json({ message: "Failed to fetch user" });
+    }
+  });
+
+  // Quick endpoint to promote current user to super_admin (for testing)
+  app.post("/api/auth/promote-to-super-admin", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const user = await storage.updateUser(userId, { role: "super_admin" });
+      res.json({ 
+        message: "Successfully promoted to Super Admin",
+        user 
+      });
+    } catch (error: any) {
+      console.error("Error promoting user:", error);
+      res.status(500).json({ error: error.message || "Failed to promote user" });
+    }
+  });
+
+  // User Management Routes (Admin only)
+  app.get("/api/users", isAuthenticated, async (req: any, res) => {
+    try {
+      const currentUser = await storage.getUser(req.user.claims.sub);
+      if (!currentUser || (currentUser.role !== "admin" && currentUser.role !== "super_admin")) {
+        return res.status(403).json({ error: "Forbidden: Admin access required" });
+      }
+      
+      const users = await storage.getUsers();
+      res.json(users);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get("/api/users/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const currentUser = await storage.getUser(req.user.claims.sub);
+      if (!currentUser || (currentUser.role !== "admin" && currentUser.role !== "super_admin")) {
+        return res.status(403).json({ error: "Forbidden: Admin access required" });
+      }
+      
+      const user = await storage.getUser(req.params.id);
+      if (!user) {
+        return res.status(404).json({ error: "User not found" });
+      }
+      res.json(user);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/users", isAuthenticated, async (req: any, res) => {
+    try {
+      const currentUser = await storage.getUser(req.user.claims.sub);
+      if (!currentUser || (currentUser.role !== "admin" && currentUser.role !== "super_admin")) {
+        return res.status(403).json({ error: "Forbidden: Admin access required" });
+      }
+      
+      const { email, password, firstName, lastName, role, employeeId } = req.body;
+      
+      if (!email || !password || !firstName || !lastName) {
+        return res.status(400).json({ error: "Email, password, first name, and last name are required" });
+      }
+      
+      // Check if user already exists
+      const existingUser = await storage.getUserByEmail(email);
+      if (existingUser) {
+        return res.status(400).json({ error: "User with this email already exists" });
+      }
+      
+      const user = await storage.createUserWithPassword({
+        email,
+        password,
+        firstName,
+        lastName,
+        role: role || "user",
+      });
+      
+      // Link to employee if employeeId provided
+      if (employeeId) {
+        await storage.updateUser(user.id, { employeeId });
+      }
+      
+      res.json(user);
+    } catch (error: any) {
+      console.error("Error creating user:", error);
+      res.status(400).json({ error: error.message || "Failed to create user" });
+    }
+  });
+
+  app.patch("/api/users/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const currentUser = await storage.getUser(req.user.claims.sub);
+      if (!currentUser || (currentUser.role !== "admin" && currentUser.role !== "super_admin")) {
+        return res.status(403).json({ error: "Forbidden: Admin access required" });
+      }
+      
+      const { id } = req.params;
+      const updateData: any = {};
+      
+      // Only allow updating specific fields
+      if (req.body.firstName !== undefined) updateData.firstName = req.body.firstName;
+      if (req.body.lastName !== undefined) updateData.lastName = req.body.lastName;
+      if (req.body.email !== undefined) {
+        // Check if email is already taken by another user
+        const existingUser = await storage.getUserByEmail(req.body.email);
+        if (existingUser && existingUser.id !== id) {
+          return res.status(400).json({ error: "Email already in use" });
+        }
+        updateData.email = req.body.email;
+      }
+      if (req.body.role !== undefined) updateData.role = req.body.role;
+      if (req.body.employeeId !== undefined) updateData.employeeId = req.body.employeeId;
+      if (req.body.password !== undefined && req.body.password !== '') {
+        updateData.password = req.body.password;
+      }
+      
+      const user = await storage.updateUser(id, updateData);
+      res.json(user);
+    } catch (error: any) {
+      console.error("Error updating user:", error);
+      res.status(400).json({ error: error.message || "Failed to update user" });
+    }
+  });
+
+  app.delete("/api/users/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const currentUser = await storage.getUser(req.user.claims.sub);
+      if (!currentUser || (currentUser.role !== "admin" && currentUser.role !== "super_admin")) {
+        return res.status(403).json({ error: "Forbidden: Admin access required" });
+      }
+      
+      const { id } = req.params;
+      
+      // Prevent deleting yourself
+      if (id === currentUser.id) {
+        return res.status(400).json({ error: "Cannot delete your own account" });
+      }
+      
+      await storage.deleteUser(id);
+      res.json({ success: true });
+    } catch (error: any) {
+      console.error("Error deleting user:", error);
+      res.status(400).json({ error: error.message || "Failed to delete user" });
+    }
+  });
+
+  app.post("/api/auth/change-password", isAuthenticated, async (req: any, res) => {
+    try {
+      const { currentPassword, newPassword } = req.body;
+
+      if (!currentPassword || !newPassword) {
+        return res.status(400).json({ message: "Current password and new password are required" });
+      }
+
+      if (newPassword.length < 8) {
+        return res.status(400).json({ message: "New password must be at least 8 characters long" });
+      }
+
+      // Validate password strength
+      const hasUppercase = /[A-Z]/.test(newPassword);
+      const hasLowercase = /[a-z]/.test(newPassword);
+      const hasNumber = /[0-9]/.test(newPassword);
+      const hasSpecial = /[^A-Za-z0-9]/.test(newPassword);
+
+      if (!hasUppercase || !hasLowercase || !hasNumber || !hasSpecial) {
+        return res.status(400).json({
+          message: "Password must contain uppercase, lowercase, number, and special character",
+        });
+      }
+
+      const userId = req.user.claims.sub;
+
+      // Check if user has a password set
+      const user = await storage.getUser(userId);
+      if (!user) {
+        return res.status(404).json({ message: "User not found" });
+      }
+
+      if (!user.password) {
+        return res.status(400).json({
+          message:
+            "No password is currently set for this account. Please contact your administrator to set up password authentication.",
+        });
+      }
+
+      // Change the password through storage
+      const success = await storage.changeUserPassword(userId, currentPassword, newPassword);
+
+      if (!success) {
+        return res.status(401).json({ message: "Current password is incorrect" });
+      }
+
+      res.json({ message: "Password changed successfully" });
+    } catch (error: any) {
+      console.error("Error changing password:", error);
+      res.status(500).json({ message: error.message || "Failed to change password" });
+    }
+  });
+
+  // Email/Password Sign Up
+  app.post("/api/auth/signup", async (req: any, res) => {
+    try {
+      const { email, password, firstName, lastName } = req.body;
+
+      if (!email || !password || !firstName || !lastName) {
+        return res.status(400).json({ message: "All fields are required" });
+      }
+
+      if (password.length < 8) {
+        return res.status(400).json({ message: "Password must be at least 8 characters long" });
+      }
+
+      // Check if user already exists
+      const existingUser = await storage.getUserByEmail(email);
+      if (existingUser) {
+        return res.status(409).json({ message: "An account with this email already exists" });
+      }
+
+      // Create new user with password
+      const newUser = await storage.createUserWithPassword({
+        email,
+        password,
+        firstName,
+        lastName,
+      });
+
+      // Create 3-day free trial subscription
+      const trialExpiryDate = new Date();
+      trialExpiryDate.setDate(trialExpiryDate.getDate() + 3); // 3 days from now
+
+      await storage.createSubscription({
+        userId: newUser.id,
+        planType: "trial",
+        status: "active",
+        startDate: new Date(),
+        expiryDate: trialExpiryDate,
+        monthlyPrice: "0",
+      });
+
+      // Create session for the new user (compatible with existing OIDC session structure)
+      const userSession = {
+        id: newUser.id,
+        email: newUser.email,
+        firstName: newUser.firstName,
+        lastName: newUser.lastName,
+        expires_at: Date.now() + 7 * 24 * 60 * 60 * 1000, // 7 days from now
+      };
+
+      req.login(userSession, (err: any) => {
+        if (err) {
+          console.error("Login error:", err);
+          return res.status(500).json({ message: "Failed to create session" });
+        }
+        // Remove password from response
+        const { password, ...userWithoutPassword } = newUser;
+        res.json({ message: "Account created successfully with 3-day free trial", user: userWithoutPassword });
+      });
+    } catch (error: any) {
+      console.error("Error during signup:", error);
+      res.status(500).json({ message: error.message || "Failed to create account" });
+    }
+  });
+
+  // Email/Password Sign In
+  app.post("/api/auth/signin", async (req: any, res) => {
+    try {
+      const { email, password } = req.body;
+
+      if (!email || !password) {
+        return res.status(400).json({ message: "Email and password are required" });
+      }
+
+      // Authenticate user
+      const user = await storage.authenticateUser(email, password);
+      if (!user) {
+        return res.status(401).json({ message: "Invalid email or password" });
+      }
+
+      // Check subscription status
+      const subscriptionStatus = await storage.checkSubscriptionStatus(user.id);
+      if (!subscriptionStatus.isActive) {
+        return res.status(403).json({
+          message: "Your trial has expired. Please subscribe to a paid plan to continue using StaffSynth.",
+          subscriptionExpired: true,
+          subscription: subscriptionStatus.subscription,
+        });
+      }
+
+      // Create session (compatible with existing OIDC session structure)
+      const userSession = {
+        id: user.id,
+        email: user.email,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        expires_at: Date.now() + 7 * 24 * 60 * 60 * 1000, // 7 days from now
+      };
+
+      req.login(userSession, (err: any) => {
+        if (err) {
+          console.error("Login error:", err);
+          return res.status(500).json({ message: "Failed to create session" });
+        }
+        // Remove password from response
+        const { password, ...userWithoutPassword } = user;
+        res.json({ message: "Signed in successfully", user: userWithoutPassword });
+      });
+    } catch (error: any) {
+      console.error("Error during signin:", error);
+      res.status(500).json({ message: error.message || "Failed to sign in" });
+    }
+  });
+
+  // Forgot Password (Password Reset Request)
+  app.post("/api/auth/forgot-password", async (req: any, res) => {
+    try {
+      const { email } = req.body;
+
+      if (!email) {
+        return res.status(400).json({ message: "Email is required" });
+      }
+
+      // Check if user exists
+      const user = await storage.getUserByEmail(email);
+      if (!user) {
+        // For security, don't reveal if email exists or not
+        return res.json({ message: "If an account with that email exists, a password reset link has been sent" });
+      }
+
+      // TODO: generate token, store, send email
+
+      console.log(`Password reset requested for: ${email}`);
+      res.json({ message: "If an account with that email exists, a password reset link has been sent" });
+    } catch (error: any) {
+      console.error("Error during forgot password:", error);
+      res.status(500).json({ message: error.message || "Failed to process password reset request" });
+    }
+  });
+
+  // Subscription routes
+  app.get("/api/subscription/status", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const subscriptionStatus = await storage.checkSubscriptionStatus(userId);
+
+      if (!subscriptionStatus.subscription) {
+        return res.status(404).json({ message: "No subscription found" });
+      }
+
+      // Calculate days remaining
+      const now = new Date();
+      const expiryDate = new Date(subscriptionStatus.subscription.expiryDate);
+      const daysRemaining = Math.ceil((expiryDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+
+      res.json({
+        ...subscriptionStatus.subscription,
+        isActive: subscriptionStatus.isActive,
+        daysRemaining: daysRemaining > 0 ? daysRemaining : 0,
+      });
+    } catch (error: any) {
+      console.error("Error fetching subscription status:", error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/subscription/upgrade", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const subscription = await storage.getUserSubscription(userId);
+
+      if (!subscription) {
+        return res.status(404).json({ message: "No subscription found" });
+      }
+
+      // Calculate new expiry date (30 days from now for monthly plan)
+      const now = new Date();
+      const newExpiryDate = new Date(now);
+      newExpiryDate.setDate(newExpiryDate.getDate() + 30);
+
+      // Update subscription to paid plan
+      const updatedSubscription = await storage.updateSubscription(subscription.id, {
+        planType: "paid",
+        status: "active",
+        monthlyPrice: "5.00",
+        expiryDate: newExpiryDate,
+      });
+
+      res.json({
+        message: "Successfully upgraded to paid plan!",
+        subscription: updatedSubscription,
+      });
+    } catch (error: any) {
+      console.error("Error upgrading subscription:", error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Employee routes
+
+// Get all employees
+app.get("/api/employees", async (req, res) => {
+  try {
+    const employees = await storage.getEmployees();
+    res.json(employees);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Get a single employee
+app.get("/api/employees/:id", async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    const employee = await storage.getEmployee(id);
+    if (!employee) return res.status(404).json({ error: "Employee not found" });
+    res.json(employee);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Create a new employee
+app.post("/api/employees", async (req, res) => {
+  try {
+    // Validate incoming data with Zod
+    const validatedRaw = insertEmployeeSchema.parse(req.body);
+
+    // Get default currency from company settings
+    const companySettings = await storage.getCompanySettings();
+    const defaultCurrency = companySettings?.defaultCurrency || "PKR";
+
+    // Build a complete InsertEmployee object with all required fields
+    // Ensure status is always a string
+    const employeeStatus = validatedRaw.status ? String(validatedRaw.status) : "active";
+    
+    const validated = {
+      employeeId: validatedRaw.employeeId,
+      firstName: validatedRaw.firstName,
+      lastName: validatedRaw.lastName,
+      email: validatedRaw.email,
+      phone: validatedRaw.phone ?? null,
+      departmentId: validatedRaw.departmentId ?? null,
+      shiftId: validatedRaw.shiftId ?? null,
+      position: validatedRaw.position ?? "",
+      photoUrl: validatedRaw.photoUrl ?? "",
+      basicSalary: validatedRaw.basicSalary ?? 0,
+      medicalAllowance: validatedRaw.medicalAllowance ?? 0,
+      transportationAllowance: validatedRaw.transportationAllowance ?? 0,
+      hourlyRate: validatedRaw.hourlyRate ?? undefined,
+      monthlySalary: validatedRaw.monthlySalary ?? undefined,
+      salaryType: validatedRaw.salaryType ?? "monthly",
+      overtimeRate: validatedRaw.overtimeRate ?? 1.5,
+      monthlyTaxDeduction: validatedRaw.monthlyTaxDeduction ?? undefined,
+      currency: validatedRaw.currency ?? defaultCurrency,
+      status: employeeStatus,
+      bitrix24Id: validatedRaw.bitrix24Id ?? null,
+    } satisfies InsertEmployee;
+
+    // Create employee
+    const employee = await storage.createEmployee(validated);
+
+    // Optionally sync to Bitrix24
+    if (bitrix24Service.isConfigured()) {
+      try {
+        const completeEmployee = await storage.getEmployee(employee.id);
+        if (completeEmployee) {
+          const bitrix24Id = await bitrix24Service.syncEmployeeToBitrix24(completeEmployee as any);
+          await storage.updateEmployee(employee.id, { bitrix24Id });
+        }
+      } catch (error) {
+        console.error("Failed to sync to Bitrix24:", error);
+      }
+    }
+
+    res.json(employee);
+  } catch (error: any) {
+    console.error("Error creating employee:", error);
+    res.status(400).json({ error: error.message });
+  }
+});
+
+// Update an existing employee
+app.patch("/api/employees/:id", async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    console.log(`Updating employee ${id} with data:`, JSON.stringify(req.body, null, 2));
+
+    // Validate update data (all fields optional)
+    // The schema will handle type coercion (strings to numbers) automatically
+    const validated = insertEmployeeSchema.partial().parse(req.body);
+    console.log("Validated update data:", JSON.stringify(validated, null, 2));
+
+    // Ensure salary fields are properly handled - use validated values or keep existing defaults
+    const finalData: any = { ...validated };
+    
+    // Only include salary fields if they were provided in the request
+    // The schema validation already converted them to numbers if needed
+    if ('basicSalary' in req.body) {
+      finalData.basicSalary = validated.basicSalary ?? 0;
+    }
+    if ('medicalAllowance' in req.body) {
+      finalData.medicalAllowance = validated.medicalAllowance ?? 0;
+    }
+    if ('transportationAllowance' in req.body) {
+      finalData.transportationAllowance = validated.transportationAllowance ?? 0;
+    }
+    if ('hourlyRate' in req.body) {
+      finalData.hourlyRate = validated.hourlyRate ?? null;
+    }
+    if ('monthlySalary' in req.body) {
+      finalData.monthlySalary = validated.monthlySalary ?? null;
+    }
+    if ('overtimeRate' in req.body) {
+      finalData.overtimeRate = validated.overtimeRate ?? 1.5;
+    }
+    if ('monthlyTaxDeduction' in req.body) {
+      finalData.monthlyTaxDeduction = validated.monthlyTaxDeduction ?? null;
+    }
+    if ('currency' in req.body) {
+      finalData.currency = validated.currency ?? "PKR";
+    }
+    if ('salaryType' in req.body) {
+      finalData.salaryType = validated.salaryType ?? "monthly";
+    }
+
+    console.log("Final data being sent to storage:", JSON.stringify(finalData, null, 2));
+
+    const employee = await storage.updateEmployee(id, finalData);
+    console.log("Updated employee returned:", JSON.stringify(employee, null, 2));
+    
+    res.json(employee);
+  } catch (error: any) {
+    console.error(`Error updating employee ${req.params.id}:`, error);
+    res.status(400).json({ error: error.message });
+  }
+});
+
+// Delete employee
+app.delete("/api/employees/:id", async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    await storage.deleteEmployee(id);
+    res.json({ success: true });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+
+  // Department routes
+  app.get("/api/departments", async (req, res) => {
+    try {
+      const departments = await storage.getDepartments();
+      res.json(departments);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/departments", async (req, res) => {
+    try {
+      const validated = insertDepartmentSchema.parse(req.body);
+      const department = await storage.createDepartment(validated);
+      res.json(department);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.patch("/api/departments/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const validated = insertDepartmentSchema.partial().parse(req.body);
+      const department = await storage.updateDepartment(id, validated);
+      res.json(department);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.delete("/api/departments/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      await storage.deleteDepartment(id);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Shift routes
+  app.get("/api/shifts", async (req, res) => {
+    try {
+      const shifts = await storage.getShifts();
+      res.json(shifts);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get("/api/shifts/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const shift = await storage.getShift(id);
+      if (!shift) {
+        return res.status(404).json({ error: "Shift not found" });
+      }
+      res.json(shift);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/shifts", async (req, res) => {
+    try {
+      const validated = insertShiftSchema.parse(req.body);
+      const shift = await storage.createShift(validated);
+      res.json(shift);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.patch("/api/shifts/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const validated = insertShiftSchema.partial().parse(req.body);
+      const shift = await storage.updateShift(id, validated);
+      res.json(shift);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.delete("/api/shifts/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      await storage.deleteShift(id);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Attendance routes
+  app.get("/api/attendance", async (req, res) => {
+    try {
+      const { employeeId, month, year } = req.query;
+
+      let records = await storage.getAttendanceRecords();
+
+      // Filter by employee if provided
+      if (employeeId) {
+        const empId = parseInt(employeeId as string, 10);
+        records = records.filter((r) => r.employeeId === empId);
+      }
+
+      // Filter by month and year if provided
+      if (month !== undefined && year !== undefined) {
+        const targetMonth = parseInt(month as string, 10);
+        const targetYear = parseInt(year as string, 10);
+
+        records = records.filter((r) => {
+          const clockInDate = new Date(r.clockIn);
+          return clockInDate.getMonth() === targetMonth && clockInDate.getFullYear() === targetYear;
+        });
+      }
+
+      res.json(records);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get("/api/attendance/recent", async (req, res) => {
+    try {
+      const limit = parseInt(req.query.limit as string, 10) || 10;
+      const records = await storage.getRecentAttendance(limit);
+      res.json(records);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/attendance", async (req, res) => {
+    try {
+      const validated = insertAttendanceRecordSchema.parse(req.body);
+      const record = await storage.createAttendanceRecord(validated);
+      res.json(record);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/attendance/bulk", async (req, res) => {
+    try {
+      const { records } = req.body;
+
+      if (!Array.isArray(records) || records.length === 0) {
+        return res.status(400).json({ error: "Records array is required" });
+      }
+
+      const createdRecords: any[] = [];
+      const errors: any[] = [];
+
+      for (const record of records) {
+        try {
+          const validated = insertAttendanceRecordSchema.parse(record);
+          const created = await storage.createAttendanceRecord(validated);
+          createdRecords.push(created);
+        } catch (error: any) {
+          errors.push({ record, error: error.message });
+        }
+      }
+
+      res.json({
+        success: createdRecords.length,
+        failed: errors.length,
+        createdRecords,
+        errors,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Clock-out route
+  app.post("/api/attendance/:id/clock-out", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const record = await storage.clockOut(id);
+      res.json(record);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Stats route
+  app.get("/api/stats", async (req, res) => {
+    try {
+      const stats = await storage.getStats();
+      res.json(stats);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // ZKTeco device routes
+  app.get("/api/device/status", async (req, res) => {
+    try {
+      const deviceInfo = zktecoService.getDeviceInfo();
+      let deviceStatus = await storage.getDeviceStatus(deviceInfo.deviceId);
+
+      if (!deviceStatus) {
+        // Create initial device status
+        const status = await zktecoService.checkDeviceStatus();
+        deviceStatus = await storage.upsertDeviceStatus({
+          ...deviceInfo,
+          isOnline: status.isOnline,
+          firmwareVersion: status.firmwareVersion || null,
+          lastSync: status.lastSync || null,
+        });
+      } else {
+        // Update device online status
+        const status = await zktecoService.checkDeviceStatus();
+        deviceStatus = await storage.upsertDeviceStatus({
+          ...deviceInfo,
+          isOnline: status.isOnline,
+          firmwareVersion: status.firmwareVersion || deviceStatus.firmwareVersion,
+          lastSync: status.lastSync || deviceStatus.lastSync,
+        });
+      }
+
+      res.json(deviceStatus);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get("/api/device/diagnostics", async (req, res) => {
+    try {
+      const diagnostics = await zktecoService.runDiagnostics();
+      res.json(diagnostics);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/device/user/add", async (req, res) => {
+    try {
+      const { userId, name } = req.body;
+
+      if (!userId || !name) {
+        return res.status(400).json({ error: "userId and name are required" });
+      }
+
+      const success = await zktecoService.addUserToDevice(userId, name);
+
+      if (success) {
+        res.json({ success: true, message: "User added to device successfully" });
+      } else {
+        res.status(500).json({ error: "Failed to add user to device" });
+      }
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/device/user/remove", async (req, res) => {
+    try {
+      const { userId } = req.body;
+
+      if (!userId) {
+        return res.status(400).json({ error: "userId is required" });
+      }
+
+      const success = await zktecoService.removeUserFromDevice(userId);
+
+      if (success) {
+        res.json({ success: true, message: "User removed from device successfully" });
+      } else {
+        res.status(500).json({ error: "Failed to remove user from device" });
+      }
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/device/sync", async (req, res) => {
+    try {
+      const deviceInfo = zktecoService.getDeviceInfo();
+
+      // Fetch attendance records from device
+      const records = await zktecoService.fetchAttendanceRecords();
+
+      let synced = 0;
+      const employees = await storage.getEmployees();
+
+      for (const record of records) {
+        // Find employee by biometric ID
+        const employee = employees.find((e) => e.biometricId === record.biometricUserId);
+
+        if (employee) {
+          // Check if employee already has an active session
+          const activeSession = await storage.getActiveAttendance(employee.id);
+
+          if (activeSession) {
+            // Clock out the active session
+            await storage.clockOut(activeSession.id);
+          } else {
+            // Clock in
+            await storage.createAttendanceRecord({
+              employeeId: employee.id,
+              clockIn: record.timestamp,
+              clockOut: null,
+              biometricStatus: "success",
+              deviceId: deviceInfo.deviceId,
+              notes: null,
+            });
+          }
+          synced++;
+        }
+      }
+
+      // Update device last sync time
+      await storage.upsertDeviceStatus({
+        ...deviceInfo,
+        isOnline: true,
+        lastSync: new Date(),
+        firmwareVersion: null,
+      });
+
+      res.json({ success: true, recordsSynced: synced });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/device/sync-month", async (req, res) => {
+    try {
+      const { employeeId, month, year } = req.body;
+
+      if (!employeeId || month === undefined || year === undefined) {
+        return res.status(400).json({ error: "employeeId, month, and year are required" });
+      }
+
+      const employee = await storage.getEmployee(employeeId);
+      if (!employee) {
+        return res.status(404).json({ error: "Employee not found" });
+      }
+
+      if (!employee.biometricId) {
+        return res.status(400).json({ error: "Employee does not have a biometric ID" });
+      }
+
+      const deviceInfo = zktecoService.getDeviceInfo();
+
+      // Fetch all attendance records from device
+      const allRecords = await zktecoService.fetchAttendanceRecords();
+
+      // Filter records for the specific employee and month/year
+      const monthRecords = allRecords.filter((record) => {
+        if (record.biometricUserId !== employee.biometricId) {
+          return false;
+        }
+
+        const recordDate = new Date(record.timestamp);
+        return recordDate.getMonth() === month && recordDate.getFullYear() === year;
+      });
+
+      let synced = 0;
+      for (const record of monthRecords) {
+        // Check if this record already exists
+        const existingRecords = await storage.getAttendanceRecords();
+        const alreadyExists = existingRecords.some((existing) => {
+          const existingDate = new Date(existing.clockIn);
+          const recordDate = new Date(record.timestamp);
+          return existing.employeeId === employeeId && existingDate.getTime() === recordDate.getTime();
+        });
+
+        if (!alreadyExists) {
+          await storage.createAttendanceRecord({
+            employeeId: employee.id,
+            clockIn: record.timestamp,
+            clockOut: null,
+            biometricStatus: "success",
+            deviceId: deviceInfo.deviceId,
+            notes: null,
+          });
+          synced++;
+        }
+      }
+
+      res.json({ success: true, recordsSynced: synced });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Bitrix24 sync routes
+  app.post("/api/sync/employees", async (req, res) => {
+    try {
+      if (!bitrix24Service.isConfigured()) {
+        return res.status(400).json({ error: "Bitrix24 not configured" });
+      }
+
+      const employees = await storage.getEmployees();
+
+      // Build formattedEmployees first (no forward reference)
+      const formattedEmployees = employees.map((e: any) => {
+        // pick and normalize the fields you need for Bitrix
+        return {
+          biometricId: e.biometricId ?? null,
+          id: e.id,
+          employeeId: e.employeeId ?? null,
+          firstName: e.firstName ?? "",
+          lastName: e.lastName ?? "",
+          email: e.email ?? "",
+          phone: e.phone ?? "",
+          createdAt: e.createdAt ?? null,
+          updatedAt: e.updatedAt ?? null,
+          departmentId: e.departmentId ?? null,
+          shiftId: e.shiftId ?? null,
+          position: e.position ?? null,
+          photoUrl: e.photoUrl ?? null,
+          basicSalary: e.basicSalary ?? null,
+          medicalAllowance: e.medicalAllowance ?? null,
+          transportationAllowance: e.transportationAllowance ?? null,
+          hourlyRate: e.hourlyRate ?? null,
+          monthlySalary: e.monthlySalary ?? null,
+          salaryType: e.salaryType ?? "monthly",
+          overtimeRate: e.overtimeRate ?? 1.5,
+          monthlyTaxDeduction: e.monthlyTaxDeduction ?? null,
+          currency: e.currency ?? "PKR",
+          status: e.status ?? "active",
+          bitrix24Id: e.bitrix24Id ?? null,
+        };
+      });
+
+      const result = await bitrix24Service.syncEmployeesToBitrix24(formattedEmployees);
+
+      // Create sync log
+      await storage.createSyncLog({
+        syncType: "employee_to_bitrix24",
+        status: result.failed === 0 ? "success" : "failed",
+        recordsProcessed: result.success,
+        errorMessage: result.errors && result.errors.length > 0 ? result.errors.join("; ") : null,
+      });
+
+      res.json(result);
+    } catch (error: any) {
+      await storage.createSyncLog({
+        syncType: "employee_to_bitrix24",
+        status: "failed",
+        recordsProcessed: 0,
+        errorMessage: error.message,
+      });
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/sync/employees/manual", async (req, res) => {
+    try {
+      if (!bitrix24Service.isConfigured()) {
+        return res.status(400).json({ error: "Bitrix24 not configured" });
+      }
+
+      const { employeeIds } = req.body;
+
+      if (!employeeIds || !Array.isArray(employeeIds)) {
+        return res.status(400).json({ error: "employeeIds array is required" });
+      }
+
+      // Fetch the selected employees from storage
+      const allEmployees = await storage.getEmployees();
+      const selectedEmployees = allEmployees.filter((e) => employeeIds.includes(e.id));
+
+      if (selectedEmployees.length === 0) {
+        return res.status(400).json({ error: "No valid employees found with the provided IDs" });
+      }
+
+      const result = await bitrix24Service.syncEmployeesToBitrix24(selectedEmployees as unknown as any[]);
+
+      // Create sync log
+      await storage.createSyncLog({
+        syncType: "employee_to_bitrix24",
+        status: result.failed === 0 ? "success" : "partial",
+        recordsProcessed: result.success,
+        errorMessage: result.errors && result.errors.length > 0 ? result.errors.join("; ") : null,
+      });
+
+      res.json(result);
+    } catch (error: any) {
+      await storage.createSyncLog({
+        syncType: "employee_to_bitrix24",
+        status: "failed",
+        recordsProcessed: 0,
+        errorMessage: error.message,
+      });
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get("/api/sync/logs", async (req, res) => {
+    try {
+      const limit = parseInt(req.query.limit as string, 10) || 50;
+      const logs = await storage.getSyncLogs(limit);
+      res.json(logs);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Reports routes
+  app.get("/api/reports", async (req, res) => {
+    try {
+      const period = (req.query.period as string) || "month";
+      const reportData = await storage.getReportData(period);
+      res.json(reportData);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Payroll routes
+  app.get("/api/payroll", async (req, res) => {
+    try {
+      const records = await storage.getPayrollRecords();
+      res.json(records);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get("/api/payroll/employee/:employeeId", async (req, res) => {
+    try {
+      const employeeId = parseInt(req.params.employeeId, 10);
+      const records = await storage.getPayrollRecordsByEmployee(employeeId);
+      res.json(records);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/payroll/calculate", async (req, res) => {
+    try {
+      const { startDate, endDate, employeeId } = req.body;
+
+      if (!startDate || !endDate) {
+        return res.status(400).json({ error: "startDate and endDate are required" });
+      }
+
+      const start = new Date(startDate);
+      const end = new Date(endDate);
+
+      if (employeeId) {
+        // Calculate for specific employee
+        const summary = await payrollService.getEmployeePayrollSummary(parseInt(employeeId, 10), start, end);
+        res.json(summary);
+      } else {
+        // Calculate for all employees
+        const summaries = await payrollService.generatePayrollPeriod(start, end);
+        res.json(summaries);
+      }
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/payroll", async (req, res) => {
+    try {
+      const validated = insertPayrollRecordSchema.parse(req.body);
+      const record = await storage.createPayrollRecord(validated);
+      res.json(record);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.patch("/api/payroll/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const validated = insertPayrollRecordSchema.partial().parse(req.body);
+      const record = await storage.updatePayrollRecord(id, validated);
+      res.json(record);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.delete("/api/payroll/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      await storage.deletePayrollRecord(id);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Company settings routes
+  app.get("/api/settings/company", isAuthenticated, async (req: any, res) => {
+    try {
+      const settings = await storage.getCompanySettings();
+      if (!settings) {
+        return res.status(404).json({ error: "Settings not found" });
+      }
+      res.json(settings);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.put("/api/settings/company", isAuthenticated, async (req: any, res) => {
+    try {
+      const validated = insertCompanySettingsSchema.parse(req.body);
+      const settings = await storage.upsertCompanySettings(validated);
+      
+      // Update ZKTeco service configuration if device settings are provided
+      if (settings.zktecoDeviceIp || settings.zktecoDevicePort || settings.zktecoDeviceType) {
+        zktecoService.updateDeviceConfig(
+          settings.zktecoDeviceIp || undefined,
+          settings.zktecoDevicePort || undefined,
+          settings.zktecoDeviceType || undefined
+        );
+      }
+      
+      res.json(settings);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  // Biometric Device Management Routes
+  app.get("/api/biometric-devices", isAuthenticated, async (req: any, res) => {
+    try {
+      const devices = await storage.getBiometricDevices();
+      res.json(devices);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get("/api/biometric-devices/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const device = await storage.getBiometricDevice(id);
+      if (!device) {
+        return res.status(404).json({ error: "Device not found" });
+      }
+      res.json(device);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/biometric-devices", isAuthenticated, async (req: any, res) => {
+    try {
+      console.log("POST /api/biometric-devices - Request received");
+      console.log("Request body:", JSON.stringify(req.body, null, 2));
+      
+      // Clean up the request body - handle optional fields
+      const body = { ...req.body };
+      
+      // If DHCP is enabled, IP address is optional
+      if (body.dhcpEnabled && (!body.ipAddress || body.ipAddress === '')) {
+        body.ipAddress = undefined;
+      }
+      
+      // Remove empty strings
+      Object.keys(body).forEach(key => {
+        if (body[key] === '' || body[key] === null) {
+          delete body[key];
+        }
+      });
+      
+      console.log("Cleaned body:", JSON.stringify(body, null, 2));
+      
+      let validated;
+      try {
+        validated = insertBiometricDeviceSchema.parse(body);
+        console.log("Validation passed");
+      } catch (validationError: any) {
+        console.error("Validation error:", validationError);
+        console.error("Validation error details:", JSON.stringify(validationError.errors || validationError, null, 2));
+        return res.status(400).json({ 
+          error: validationError.message || "Validation failed",
+          details: validationError.errors || validationError.issues
+        });
+      }
+      
+      const device = await storage.createBiometricDevice(validated);
+      console.log("Device created successfully:", device.id);
+      res.json(device);
+    } catch (error: any) {
+      console.error("Error creating biometric device:", error);
+      console.error("Error stack:", error.stack);
+      res.status(400).json({ 
+        error: error.message || "Failed to create device",
+        details: error.stack
+      });
+    }
+  });
+
+  app.patch("/api/biometric-devices/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      
+      // Clean up the request body - handle optional fields
+      const body = { ...req.body };
+      
+      // If DHCP is enabled, IP address is optional
+      if (body.dhcpEnabled && (!body.ipAddress || body.ipAddress === '')) {
+        body.ipAddress = undefined;
+      }
+      
+      // Remove empty strings
+      Object.keys(body).forEach(key => {
+        if (body[key] === '' || body[key] === null) {
+          delete body[key];
+        }
+      });
+      
+      const validated = insertBiometricDeviceSchema.partial().parse(body);
+      const device = await storage.updateBiometricDevice(id, validated);
+      res.json(device);
+    } catch (error: any) {
+      console.error("Error updating biometric device:", error);
+      res.status(400).json({ error: error.message || "Failed to update device" });
+    }
+  });
+
+  app.delete("/api/biometric-devices/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      await storage.deleteBiometricDevice(id);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  // Test device connection
+  app.post("/api/biometric-devices/:id/test-connection", isAuthenticated, async (req: any, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const device = await storage.getBiometricDevice(id);
+      if (!device) {
+        return res.status(404).json({ error: "Device not found" });
+      }
+      
+      const result = await biometricDeviceService.testConnection(device);
+      
+      // Update device status based on connection result
+      await storage.updateBiometricDevice(id, {
+        isOnline: result.success,
+        lastSeenAt: result.success ? new Date() : device.lastSeenAt,
+        connectionStatus: result.success ? 'connected' : 'disconnected',
+        firmwareVersion: result.deviceInfo?.firmwareVersion || device.firmwareVersion,
+        serialNumber: result.deviceInfo?.serialNumber || device.serialNumber,
+      });
+      
+      res.json(result);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Sync users from device
+  app.post("/api/biometric-devices/:id/sync-users", isAuthenticated, async (req: any, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const result = await biometricDeviceService.syncUsers(id);
+      res.json(result);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Sync attendance logs from device
+  app.post("/api/biometric-devices/:id/sync-attendance", isAuthenticated, async (req: any, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const result = await biometricDeviceService.syncAttendanceLogs(id);
+      res.json(result);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Get device sync logs
+  app.get("/api/biometric-devices/:id/sync-logs", isAuthenticated, async (req: any, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const limit = parseInt(req.query.limit as string) || 100;
+      const logs = await storage.getDeviceSyncLogs(id, limit);
+      res.json(logs);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Check device status
+  app.get("/api/biometric-devices/:id/status", isAuthenticated, async (req: any, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const status = await biometricDeviceService.checkDeviceStatus(id);
+      res.json(status);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Security routes
+  app.get("/api/sessions", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const sessions = await storage.getUserSessions(userId);
+      res.json(sessions);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.delete("/api/sessions/:sessionId", isAuthenticated, async (req: any, res) => {
+    try {
+      const { sessionId } = req.params;
+      await storage.deleteSession(sessionId);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Object Storage routes - for protected file uploading (company logo)
+  // Endpoint to get upload URL for protected files
+  app.post("/api/objects/upload", isAuthenticated, async (req: any, res) => {
+    try {
+      const objectStorageService = new ObjectStorageService();
+      const uploadURL = await objectStorageService.getObjectEntityUploadURL();
+      res.json({ uploadURL });
+    } catch (error: any) {
+      console.error("Error getting upload URL:", error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Endpoint to update company logo after upload
+  app.put("/api/settings/company/logo", isAuthenticated, async (req: any, res) => {
+    try {
+      if (!req.body.logoURL) {
+        return res.status(400).json({ error: "logoURL is required" });
+      }
+
+      const userId = req.user.claims.sub;
+      const objectStorageService = new ObjectStorageService();
+
+      // Set ACL policy for the uploaded logo (public visibility for company logo)
+      const objectPath = await objectStorageService.trySetObjectEntityAclPolicy(req.body.logoURL, {
+        owner: userId,
+        visibility: "public", // Company logo should be public
+      });
+
+      // Update company settings with the logo path
+      const settings = await storage.getCompanySettings();
+      if (settings) {
+        await storage.upsertCompanySettings({
+          ...settings,
+          logoUrl: objectPath,
+        });
+      } else {
+        // Create new settings with just the logo
+        await storage.upsertCompanySettings({
+          companyName: "My Company",
+          logoUrl: objectPath,
+        });
+      }
+
+      res.status(200).json({ objectPath });
+    } catch (error: any) {
+      console.error("Error setting company logo:", error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Endpoint to serve protected objects (with ACL check)
+  app.get("/objects/:objectPath(*)", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const objectStorageService = new ObjectStorageService();
+
+      // Use the route param (decode it) rather than req.path
+      const rawPath = req.params.objectPath || "";
+      const objectPath = decodeURIComponent(rawPath);
+
+      const objectFile = await objectStorageService.getObjectEntityFile(objectPath);
+
+      const canAccess = await objectStorageService.canAccessObjectEntity({
+        objectFile,
+        userId: userId,
+        requestedPermission: ObjectPermission.READ,
+      });
+
+      if (!canAccess) {
+        return res.sendStatus(401);
+      }
+
+      objectStorageService.downloadObject(objectFile, res);
+    } catch (error) {
+      console.error("Error checking object access:", error);
+      if (error instanceof ObjectNotFoundError) {
+        return res.sendStatus(404);
+      }
+      return res.sendStatus(500);
+    }
+  });
+
+  const httpServer = createServer(app);
+  return httpServer;
+}

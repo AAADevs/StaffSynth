@@ -1,0 +1,419 @@
+import { useState, useEffect } from "react";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Separator } from "@/components/ui/separator";
+import { Mail, Lock, User, ArrowRight, Sparkles } from "lucide-react";
+import { SiGoogle } from "react-icons/si";
+import { useToast } from "@/hooks/use-toast";
+
+interface AuthDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  defaultMode?: "signin" | "signup";
+}
+
+export function AuthDialog({ open, onOpenChange, defaultMode = "signin" }: AuthDialogProps) {
+  const [mode, setMode] = useState<"signin" | "signup" | "forgot">(defaultMode);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+  const { toast } = useToast();
+
+  // Sync mode with defaultMode prop when dialog opens
+  useEffect(() => {
+    if (open) {
+      setMode(defaultMode);
+      // Reset form when dialog opens
+      resetForm();
+    }
+  }, [open, defaultMode]);
+
+  const handleGoogleSignIn = () => {
+    window.location.href = "/api/login";
+  };
+
+  const handleEmailPasswordAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoading(true);
+
+    try {
+      if (mode === "signup") {
+        // Validation for signup
+        if (!firstName || !lastName || !email || !password || !confirmPassword) {
+          toast({
+            title: "Missing fields",
+            description: "Please fill in all fields",
+            variant: "destructive",
+          });
+          setIsLoading(false);
+          return;
+        }
+
+        if (password !== confirmPassword) {
+          toast({
+            title: "Passwords don't match",
+            description: "Please make sure both passwords are identical",
+            variant: "destructive",
+          });
+          setIsLoading(false);
+          return;
+        }
+
+        if (password.length < 8) {
+          toast({
+            title: "Password too short",
+            description: "Password must be at least 8 characters long",
+            variant: "destructive",
+          });
+          setIsLoading(false);
+          return;
+        }
+
+        // Call signup API
+        const response = await fetch("/api/auth/signup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password, firstName, lastName }),
+        });
+
+        if (!response.ok) {
+          const error = await response.json();
+          throw new Error(error.message || "Failed to create account");
+        }
+
+        toast({
+          title: "Account created!",
+          description: "Signing you in...",
+        });
+
+        // Auto sign-in after signup
+        setTimeout(() => {
+          window.location.href = "/";
+        }, 1000);
+
+      } else if (mode === "signin") {
+        // Sign in
+        if (!email || !password) {
+          toast({
+            title: "Missing credentials",
+            description: "Please enter your email and password",
+            variant: "destructive",
+          });
+          setIsLoading(false);
+          return;
+        }
+
+        const response = await fetch("/api/auth/signin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password }),
+        });
+
+        if (!response.ok) {
+          const error = await response.json();
+          
+          // Check if subscription has expired
+          if (error.subscriptionExpired) {
+            toast({
+              title: "Trial Expired",
+              description: error.message || "Your trial has expired. Please subscribe to continue.",
+              variant: "destructive",
+              duration: 8000,
+            });
+            setIsLoading(false);
+            return;
+          }
+          
+          throw new Error(error.message || "Invalid email or password");
+        }
+
+        toast({
+          title: "Welcome back!",
+          description: "Signing you in...",
+        });
+
+        setTimeout(() => {
+          window.location.href = "/";
+        }, 1000);
+
+      } else if (mode === "forgot") {
+        // Password reset request
+        if (!email) {
+          toast({
+            title: "Email required",
+            description: "Please enter your email address",
+            variant: "destructive",
+          });
+          setIsLoading(false);
+          return;
+        }
+
+        const response = await fetch("/api/auth/forgot-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email }),
+        });
+
+        if (!response.ok) {
+          const error = await response.json();
+          throw new Error(error.message || "Failed to send reset email");
+        }
+
+        toast({
+          title: "Reset email sent!",
+          description: "Check your inbox for password reset instructions",
+        });
+
+        // Return to signin after 2 seconds
+        setTimeout(() => {
+          setMode("signin");
+          setEmail("");
+        }, 2000);
+      }
+    } catch (error: any) {
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive",
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const resetForm = () => {
+    setEmail("");
+    setPassword("");
+    setConfirmPassword("");
+    setFirstName("");
+    setLastName("");
+  };
+
+  const switchMode = (newMode: "signin" | "signup" | "forgot") => {
+    setMode(newMode);
+    resetForm();
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md" data-testid="dialog-auth">
+        <DialogHeader>
+          <div className="flex items-center justify-center mb-2">
+            <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-primary to-primary/80 flex items-center justify-center">
+              <Sparkles className="w-6 h-6 text-primary-foreground" />
+            </div>
+          </div>
+          <DialogTitle className="text-center text-2xl" data-testid="text-dialog-title">
+            {mode === "signin" && "Welcome Back"}
+            {mode === "signup" && "Get Started"}
+            {mode === "forgot" && "Reset Password"}
+          </DialogTitle>
+          <DialogDescription className="text-center" data-testid="text-dialog-description">
+            {mode === "signin" && "Sign in to access your StaffSynth account"}
+            {mode === "signup" && "Create your account to start your 3-day trial"}
+            {mode === "forgot" && "Enter your email to receive reset instructions"}
+          </DialogDescription>
+        </DialogHeader>
+
+        <form onSubmit={handleEmailPasswordAuth} className="space-y-4 mt-4">
+          {mode === "signup" && (
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label htmlFor="firstName" className="text-sm font-medium">
+                  First Name
+                </Label>
+                <div className="relative">
+                  <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <Input
+                    id="firstName"
+                    type="text"
+                    value={firstName}
+                    onChange={(e) => setFirstName(e.target.value)}
+                    placeholder="John"
+                    className="pl-10"
+                    data-testid="input-firstname"
+                  />
+                </div>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="lastName" className="text-sm font-medium">
+                  Last Name
+                </Label>
+                <div className="relative">
+                  <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <Input
+                    id="lastName"
+                    type="text"
+                    value={lastName}
+                    onChange={(e) => setLastName(e.target.value)}
+                    placeholder="Doe"
+                    className="pl-10"
+                    data-testid="input-lastname"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <Label htmlFor="email" className="text-sm font-medium">
+              Email
+            </Label>
+            <div className="relative">
+              <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+              <Input
+                id="email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="pl-10"
+                data-testid="input-email"
+              />
+            </div>
+          </div>
+
+          {mode !== "forgot" && (
+            <div className="space-y-2">
+              <Label htmlFor="password" className="text-sm font-medium">
+                Password
+              </Label>
+              <div className="relative">
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                <Input
+                  id="password"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="pl-10"
+                  data-testid="input-password"
+                />
+              </div>
+            </div>
+          )}
+
+          {mode === "signup" && (
+            <div className="space-y-2">
+              <Label htmlFor="confirmPassword" className="text-sm font-medium">
+                Confirm Password
+              </Label>
+              <div className="relative">
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                <Input
+                  id="confirmPassword"
+                  type="password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="pl-10"
+                  data-testid="input-confirm-password"
+                />
+              </div>
+            </div>
+          )}
+
+          {mode === "signin" && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => switchMode("forgot")}
+                className="text-sm text-primary hover:underline"
+                data-testid="link-forgot-password"
+              >
+                Forgot password?
+              </button>
+            </div>
+          )}
+
+          <Button
+            type="submit"
+            className="w-full"
+            disabled={isLoading}
+            data-testid="button-submit"
+          >
+            {isLoading ? (
+              "Please wait..."
+            ) : (
+              <>
+                {mode === "signin" && "Sign In"}
+                {mode === "signup" && "Create Account"}
+                {mode === "forgot" && "Send Reset Link"}
+                <ArrowRight className="w-4 h-4 ml-2" />
+              </>
+            )}
+          </Button>
+
+          {mode !== "forgot" && (
+            <>
+              <div className="relative">
+                <Separator />
+                <div className="absolute inset-0 flex items-center justify-center">
+                  <span className="bg-background px-2 text-xs text-muted-foreground">
+                    OR
+                  </span>
+                </div>
+              </div>
+
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full"
+                onClick={handleGoogleSignIn}
+                data-testid="button-google-signin"
+              >
+                <SiGoogle className="w-4 h-4 mr-2" />
+                Continue with Google
+              </Button>
+            </>
+          )}
+
+          <div className="text-center text-sm">
+            {mode === "signin" ? (
+              <p className="text-muted-foreground">
+                Don't have an account?{" "}
+                <button
+                  type="button"
+                  onClick={() => switchMode("signup")}
+                  className="text-primary hover:underline font-medium"
+                  data-testid="link-switch-signup"
+                >
+                  Sign up
+                </button>
+              </p>
+            ) : mode === "signup" ? (
+              <p className="text-muted-foreground">
+                Already have an account?{" "}
+                <button
+                  type="button"
+                  onClick={() => switchMode("signin")}
+                  className="text-primary hover:underline font-medium"
+                  data-testid="link-switch-signin"
+                >
+                  Sign in
+                </button>
+              </p>
+            ) : (
+              <p className="text-muted-foreground">
+                Remember your password?{" "}
+                <button
+                  type="button"
+                  onClick={() => switchMode("signin")}
+                  className="text-primary hover:underline font-medium"
+                  data-testid="link-back-signin"
+                >
+                  Sign in
+                </button>
+              </p>
+            )}
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
