@@ -7,6 +7,7 @@ import { CompanyInfoForm } from "@/components/company-info-form";
 import { SecuritySettings } from "@/components/security-settings";
 import { SystemSettings } from "@/components/system-settings";
 import { BiometricDeviceManager } from "@/components/biometric-device-manager";
+import { UnifiedBiometricManager } from "@/components/unified-biometric-manager";
 
 export default function Settings() {
   const [location] = useLocation();
@@ -93,7 +94,10 @@ export default function Settings() {
         </TabsContent>
 
         <TabsContent value="devices" className="space-y-4 mt-6">
-          <BiometricDeviceManager />
+          <UnifiedBiometricManager />
+          <div className="mt-6">
+            <BiometricDeviceManager />
+          </div>
         </TabsContent>
       </Tabs>
     </div>

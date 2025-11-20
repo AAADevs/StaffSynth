@@ -151,6 +151,8 @@ export default function Shifts() {
         endTime: "17:00:00",
         daysOfWeek: [],
         description: "",
+        clockInLateMargin: 0,
+        clockOutEarlyMargin: 0,
       },
     });
 
@@ -164,12 +166,16 @@ export default function Shifts() {
         endTime: shift.endTime || "17:00:00",
         daysOfWeek: Array.isArray(shift.daysOfWeek) ? shift.daysOfWeek : [],
         description: shift.description || "",
+        clockInLateMargin: (shift as any).clockInLateMargin || 0,
+        clockOutEarlyMargin: (shift as any).clockOutEarlyMargin || 0,
       } : {
         name: "",
         startTime: "09:00:00",
         endTime: "17:00:00",
         daysOfWeek: [],
         description: "",
+        clockInLateMargin: 0,
+        clockOutEarlyMargin: 0,
       };
       
       form.reset(defaultValues);
@@ -355,6 +361,50 @@ export default function Shifts() {
                   </FormItem>
                 )}
               />
+              <div className="grid grid-cols-2 gap-4">
+                <FormField
+                  control={form.control}
+                  name="clockInLateMargin"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Clock In Late Margin (minutes)</FormLabel>
+                      <FormControl>
+                        <Input
+                          type="number"
+                          min="0"
+                          placeholder="0"
+                          data-testid="input-clock-in-late-margin"
+                          {...field}
+                          value={field.value || 0}
+                          onChange={(e) => field.onChange(parseInt(e.target.value) || 0)}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="clockOutEarlyMargin"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Clock Out Early Margin (minutes)</FormLabel>
+                      <FormControl>
+                        <Input
+                          type="number"
+                          min="0"
+                          placeholder="0"
+                          data-testid="input-clock-out-early-margin"
+                          {...field}
+                          value={field.value || 0}
+                          onChange={(e) => field.onChange(parseInt(e.target.value) || 0)}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
               <DialogFooter>
                 <Button
                   type="button"

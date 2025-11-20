@@ -12,9 +12,11 @@ import { Link } from "wouter";
 import type { Employee, AttendanceRecord } from "@shared/schema";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 
+type AttendanceStatus = "present" | "absent" | "half_day" | "paid_leave" | null;
+
 interface DayAttendance {
   date: Date;
-  isPresent: boolean | null;
+  status: AttendanceStatus;
   timeIn: string;
   timeOut: string;
   recordId?: number;
@@ -30,6 +32,18 @@ export default function BulkCalendar() {
   const [attendanceData, setAttendanceData] = useState<Map<string, DayAttendance>>(new Map());
   const [showSyncConfirm, setShowSyncConfirm] = useState(false);
   const [showSaveConfirm, setShowSaveConfirm] = useState(false);
+
+  // Fetch current user to check if super admin
+  const { data: currentUser } = useQuery<any>({
+    queryKey: ["/api/auth/user"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/auth/user");
+      if (!res.ok) return null;
+      return await res.json();
+    },
+  });
+
+  const isSuperAdmin = currentUser?.role === "super_admin";
 
   const { data: employees, isLoading: employeesLoading } = useQuery<Employee[]>({
     queryKey: ["/api/employees"],
@@ -85,9 +99,13 @@ export default function BulkCalendar() {
       const clockInDate = new Date(record.clockIn);
       const dateKey = clockInDate.toISOString().split('T')[0];
       
+      // Map attendanceStatus from record, default to "present" for backward compatibility
+      const status: AttendanceStatus = (record as any).attendanceStatus || 
+        (record.clockOut ? "present" : "present");
+      
       newData.set(dateKey, {
         date: clockInDate,
-        isPresent: true,
+        status,
         timeIn: clockInDate.toTimeString().substring(0, 5),
         timeOut: record.clockOut ? new Date(record.clockOut).toTimeString().substring(0, 5) : "",
         recordId: record.id,
@@ -115,33 +133,57 @@ export default function BulkCalendar() {
     }
   };
 
-  const handlePresent = (date: Date) => {
-    const dateKey = date.toISOString().split('T')[0];
-    const currentData = attendanceData.get(dateKey);
-    
-    const newMap = new Map(attendanceData);
-    newMap.set(dateKey, {
-      date,
-      isPresent: true,
-      timeIn: currentData?.timeIn || "09:00",
-      timeOut: currentData?.timeOut || "17:00",
-      recordId: currentData?.recordId,
-    });
-    setAttendanceData(newMap);
+  // Check if date is weekend (Saturday or Sunday)
+  const isWeekend = (date: Date): boolean => {
+    const day = date.getDay();
+    return day === 0 || day === 6; // 0 = Sunday, 6 = Saturday
   };
 
-  const handleAbsent = (date: Date) => {
+  const handleStatusChange = (date: Date, status: AttendanceStatus) => {
+    // Check if weekend and user is not super admin
+    if (isWeekend(date) && !isSuperAdmin) {
+      toast({
+        title: "Weekend Editing Restricted",
+        description: "Only super admins can edit weekend attendance. Please contact your administrator.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     const dateKey = date.toISOString().split('T')[0];
     const currentData = attendanceData.get(dateKey);
     
     const newMap = new Map(attendanceData);
-    newMap.set(dateKey, {
-      date,
-      isPresent: false,
-      timeIn: currentData?.timeIn || "",
-      timeOut: currentData?.timeOut || "",
-      recordId: currentData?.recordId,
-    });
+    
+    if (status === "absent" || status === "paid_leave") {
+      // No time tracking for absent or paid leave
+      newMap.set(dateKey, {
+        date,
+        status,
+        timeIn: "",
+        timeOut: "",
+        recordId: currentData?.recordId,
+      });
+    } else if (status === "half_day") {
+      // Half day - keep existing times or set defaults
+      newMap.set(dateKey, {
+        date,
+        status,
+        timeIn: currentData?.timeIn || "09:00",
+        timeOut: currentData?.timeOut || "13:30", // 4.5 hours default
+        recordId: currentData?.recordId,
+      });
+    } else {
+      // Present - full day
+      newMap.set(dateKey, {
+        date,
+        status: "present",
+        timeIn: currentData?.timeIn || "09:00",
+        timeOut: currentData?.timeOut || "17:00",
+        recordId: currentData?.recordId,
+      });
+    }
+    
     setAttendanceData(newMap);
   };
 
@@ -200,7 +242,7 @@ export default function BulkCalendar() {
       if (!selectedEmployeeId) throw new Error("No employee selected");
       
       const bulkData = Array.from(attendanceData.values())
-        .filter((data) => data.isPresent && data.timeIn)
+        .filter((data) => data.status && data.status !== "absent" && data.timeIn)
         .map((data) => ({
           employeeId: selectedEmployeeId,
           clockIn: new Date(`${data.date.toISOString().split('T')[0]}T${data.timeIn}:00`),
@@ -208,6 +250,7 @@ export default function BulkCalendar() {
             ? new Date(`${data.date.toISOString().split('T')[0]}T${data.timeOut}:00`)
             : null,
           biometricStatus: "manual",
+          attendanceStatus: data.status || "present",
         }));
       
       if (bulkData.length === 0) {
@@ -364,49 +407,90 @@ export default function BulkCalendar() {
                     const dayData = attendanceData.get(dateKey);
                     const isToday = day.toDateString() === today.toDateString();
                     const isPast = day < new Date(today.getFullYear(), today.getMonth(), today.getDate());
+                    const isWeekendDay = isWeekend(day);
+                    const canEdit = !isWeekendDay || isSuperAdmin;
+
+                    // Get status badge variant and text
+                    const getStatusBadge = () => {
+                      if (!dayData?.status) return null;
+                      const status = dayData.status;
+                      if (status === "present") return { variant: "default" as const, text: "P" };
+                      if (status === "absent") return { variant: "destructive" as const, text: "A" };
+                      if (status === "half_day") return { variant: "secondary" as const, text: "HD" };
+                      if (status === "paid_leave") return { variant: "outline" as const, text: "PL" };
+                      return null;
+                    };
+
+                    const statusBadge = getStatusBadge();
 
                     return (
                       <Card
                         key={dateKey}
-                        className={`p-3 space-y-2 ${isToday ? "border-primary" : ""}`}
+                        className={`p-3 space-y-2 ${
+                          isToday ? "border-primary" : ""
+                        } ${
+                          isWeekendDay ? "bg-muted/50 border-muted" : ""
+                        }`}
                         data-testid={`day-${dateKey}`}
                       >
                         <div className="flex items-center justify-between mb-2">
-                          <span className="text-sm font-semibold text-foreground">
+                          <span className={`text-sm font-semibold ${isWeekendDay ? "text-muted-foreground" : "text-foreground"}`}>
                             {day.getDate()}
                           </span>
-                          {dayData?.isPresent !== null && (
+                          {statusBadge && (
                             <Badge
-                              variant={dayData?.isPresent ? "default" : "secondary"}
+                              variant={statusBadge.variant}
                               className="text-xs"
                             >
-                              {dayData?.isPresent ? "P" : "A"}
+                              {statusBadge.text}
                             </Badge>
                           )}
                         </div>
 
-                        <div className="flex gap-1">
+                        <div className="grid grid-cols-2 gap-1">
                           <Button
                             size="sm"
-                            variant={dayData?.isPresent === true ? "default" : "outline"}
-                            className="flex-1 text-xs h-7"
-                            onClick={() => handlePresent(day)}
+                            variant={dayData?.status === "present" ? "default" : "outline"}
+                            className="text-xs h-7 bg-green-600 hover:bg-green-700 text-white border-green-600"
+                            onClick={() => handleStatusChange(day, "present")}
+                            disabled={!canEdit}
                             data-testid={`button-present-${dateKey}`}
                           >
                             Present
                           </Button>
                           <Button
                             size="sm"
-                            variant={dayData?.isPresent === false ? "destructive" : "outline"}
-                            className="flex-1 text-xs h-7"
-                            onClick={() => handleAbsent(day)}
+                            variant={dayData?.status === "absent" ? "destructive" : "outline"}
+                            className="text-xs h-7"
+                            onClick={() => handleStatusChange(day, "absent")}
+                            disabled={!canEdit}
                             data-testid={`button-absent-${dateKey}`}
                           >
                             Absent
                           </Button>
+                          <Button
+                            size="sm"
+                            variant={dayData?.status === "paid_leave" ? "secondary" : "outline"}
+                            className="text-xs h-7 bg-gray-500 hover:bg-gray-600 text-white border-gray-500"
+                            onClick={() => handleStatusChange(day, "paid_leave")}
+                            disabled={!canEdit}
+                            data-testid={`button-pl-${dateKey}`}
+                          >
+                            PL
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant={dayData?.status === "half_day" ? "secondary" : "outline"}
+                            className="text-xs h-7 bg-yellow-500 hover:bg-yellow-600 text-white border-yellow-500"
+                            onClick={() => handleStatusChange(day, "half_day")}
+                            disabled={!canEdit}
+                            data-testid={`button-hd-${dateKey}`}
+                          >
+                            HD
+                          </Button>
                         </div>
 
-                        {dayData?.isPresent && (
+                        {(dayData?.status === "present" || dayData?.status === "half_day") && (
                           <div className="space-y-1">
                             <Input
                               type="time"
@@ -414,6 +498,7 @@ export default function BulkCalendar() {
                               onChange={(e) => handleTimeChange(day, 'timeIn', e.target.value)}
                               className="h-7 text-xs"
                               placeholder="Time In"
+                              disabled={!canEdit}
                               data-testid={`input-timein-${dateKey}`}
                             />
                             <Input
@@ -422,6 +507,7 @@ export default function BulkCalendar() {
                               onChange={(e) => handleTimeChange(day, 'timeOut', e.target.value)}
                               className="h-7 text-xs"
                               placeholder="Time Out"
+                              disabled={!canEdit}
                               data-testid={`input-timeout-${dateKey}`}
                             />
                           </div>

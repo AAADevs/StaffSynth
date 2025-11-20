@@ -20,6 +20,8 @@ export const shifts = pgTable("shifts", {
   endTime: time("end_time").notNull(), // e.g., "17:00:00"
   daysOfWeek: text("days_of_week").array().notNull(), // ["monday", "tuesday", "wednesday", ...]
   description: text("description"),
+  clockInLateMargin: integer("clock_in_late_margin").default(0), // Minutes allowed for late clock-in
+  clockOutEarlyMargin: integer("clock_out_early_margin").default(0), // Minutes allowed for early clock-out
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -59,6 +61,7 @@ export const attendanceRecords = pgTable("attendance_records", {
   clockIn: timestamp("clock_in").notNull(),
   clockOut: timestamp("clock_out"),
   biometricStatus: text("biometric_status").notNull().default("success"), // success, failed, manual
+  attendanceStatus: text("attendance_status").default("present"), // present, absent, half_day, paid_leave
   deviceId: varchar("device_id", { length: 50 }),
   notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -372,6 +375,7 @@ export const insertAttendanceRecordSchema = createInsertSchema(attendanceRecords
 }).extend({
   clockIn: z.union([z.date(), z.string().transform((val) => new Date(val))]),
   clockOut: z.union([z.date(), z.string().transform((val) => new Date(val)), z.null()]).optional(),
+  attendanceStatus: z.enum(["present", "absent", "half_day", "paid_leave"]).optional().default("present"),
 });
 
 export const insertSyncLogSchema = createInsertSchema(syncLogs).omit({

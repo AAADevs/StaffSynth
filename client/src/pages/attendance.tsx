@@ -1,11 +1,13 @@
 import { useState, useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { Calendar, Download, Filter, Clock, User } from "lucide-react";
+import { Calendar, Download, Filter, Clock, User, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Link } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { useToast } from "@/hooks/use-toast";
+import { apiRequest } from "@/lib/queryClient";
 import {
   Table,
   TableBody,
@@ -27,6 +29,8 @@ import type { AttendanceWithEmployee } from "@shared/schema";
 import { ManualAttendanceForm } from "@/components/manual-attendance-form";
 
 export default function Attendance() {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
   const [location, setLocation] = useLocation();
   const [filterStatus, setFilterStatus] = useState<string>("all");
   const [filterPeriod, setFilterPeriod] = useState<string>("today");
@@ -60,6 +64,43 @@ export default function Attendance() {
   const { data: attendance, isLoading } = useQuery<AttendanceWithEmployee[]>({
     queryKey: ["/api/attendance"],
     refetchInterval: 15000, // Refetch every 15 seconds for real-time updates
+  });
+
+  // Fetch active biometric device
+  const { data: devices = [] } = useQuery<any[]>({
+    queryKey: ["/api/biometric-devices"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/biometric-devices");
+      if (!res.ok) {
+        if (res.status === 403) return [];
+        throw new Error("Failed to fetch devices");
+      }
+      return await res.json();
+    },
+  });
+
+  const activeDevice = devices.find(d => d.isActive) || devices[0];
+
+  // Sync attendance mutation
+  const syncAttendanceMutation = useMutation({
+    mutationFn: async (deviceId: number) => {
+      return await apiRequest("POST", `/api/biometric-devices/${deviceId}/sync-attendance`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] });
+      toast({
+        title: "Sync Complete",
+        description: "Attendance data synced from biometric device",
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Sync Failed",
+        description: error.message || "Failed to sync with biometric device",
+        variant: "destructive",
+      });
+    },
   });
 
   const filteredAttendance = attendance?.filter((record) => {
@@ -150,6 +191,16 @@ export default function Attendance() {
           <div className="flex items-center justify-between gap-4 flex-wrap">
             <div className="flex items-center gap-3">
               <CardTitle className="text-lg font-semibold">Attendance Log</CardTitle>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => activeDevice && syncAttendanceMutation.mutate(activeDevice.id)}
+                disabled={syncAttendanceMutation.isPending || !activeDevice}
+                data-testid="button-sync-attendance"
+              >
+                <RefreshCw className={`w-4 h-4 mr-2 ${syncAttendanceMutation.isPending ? 'animate-spin' : ''}`} />
+                {syncAttendanceMutation.isPending ? "Syncing..." : "Sync from Device"}
+              </Button>
               {filterEmployeeId && (
                 <Button
                   variant="ghost"
@@ -261,15 +312,19 @@ export default function Attendance() {
                             </p>
                           </div>
                         ) : (
+                          <span className="text-sm text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        {record.clockOut ? (
+                          <span className="text-sm font-mono text-foreground">
+                            {calculateDuration(record.clockIn, record.clockOut)}
+                          </span>
+                        ) : (
                           <Badge variant="secondary" className="text-xs">
                             Active
                           </Badge>
                         )}
-                      </TableCell>
-                      <TableCell>
-                        <span className="text-sm font-mono text-foreground">
-                          {calculateDuration(record.clockIn, record.clockOut)}
-                        </span>
                       </TableCell>
                       <TableCell>
                         <Badge

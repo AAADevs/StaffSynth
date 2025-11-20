@@ -162,10 +162,12 @@ export class ZKTecoService {
       await device.disconnect();
       
       // Map the device logs to our format
+      // Include name if available for better matching
       const records = logs.data.map((log: any) => ({
-        biometricUserId: String(log.deviceUserId || log.userId),
+        biometricUserId: String(log.deviceUserId || log.userId || log.uid || ''),
         timestamp: new Date(log.recordTime),
         verifyMode: log.verifyMode || 1, // 1 = fingerprint, 15 = face, etc.
+        name: log.name || log.userName || '', // Include name if available
       }));
 
       console.log(`Fetched ${records.length} attendance records from device`);

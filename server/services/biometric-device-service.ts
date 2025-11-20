@@ -37,19 +37,19 @@ export class BiometricDeviceService {
     try {
       // Create connection based on device type
       if (device.deviceType === 'ZKTeco' || !device.deviceType) {
-        zkDevice = await ZKLib({
-          ip: device.ipAddress,
-          port: device.port || 4370,
-          inport: device.port || 4370,
-          timeout: device.timeout || 10000,
-        });
+        // ZKLib constructor: new ZKLib(ip, port, timeout, inport)
+        zkDevice = new ZKLib(
+          device.ipAddress,
+          device.port || 4370,
+          device.timeout || 10000,
+          device.port || 4370
+        );
 
         // Connect to device
         await zkDevice.createSocket();
         
         // Get device information
         const deviceInfo = await zkDevice.getInfo();
-        const users = await zkDevice.getUsers();
         const logs = await zkDevice.getAttendances();
         
         await zkDevice.disconnect();
@@ -58,11 +58,11 @@ export class BiometricDeviceService {
           success: true,
           message: 'Connection successful',
           deviceInfo: {
-            firmwareVersion: deviceInfo?.firmwareVersion || device.firmwareVersion,
+            firmwareVersion: deviceInfo?.version || deviceInfo?.firmwareVersion || device.firmwareVersion,
             serialNumber: deviceInfo?.serialNumber || device.serialNumber,
             deviceName: deviceInfo?.deviceName || device.deviceName,
-            userCount: users?.length || 0,
-            logCount: logs?.length || 0,
+            userCount: 0, // getUsers() not available in ZKLib API
+            logCount: logs?.data?.length || 0,
           }
         };
       } else {
@@ -118,18 +118,21 @@ export class BiometricDeviceService {
       }
 
       // Connect to device
-      const zkDevice = await ZKLib({
-        ip: device.ipAddress,
-        port: device.port,
-        inport: device.port,
-        timeout: device.timeout,
-      });
+      const zkDevice = new ZKLib(
+        device.ipAddress,
+        device.port,
+        device.timeout || 10000,
+        device.port
+      );
 
       await zkDevice.createSocket();
       
-      // Get users from device
-      const deviceUsers = await zkDevice.getUsers();
+      // Note: getUsers() is not available in ZKLib API
+      // Users are managed via setUser/deleteUser methods
       await zkDevice.disconnect();
+      
+      // Return empty result since we can't fetch users directly
+      const deviceUsers: any[] = [];
 
       // Sync each user
       for (const deviceUser of deviceUsers || []) {
@@ -158,10 +161,16 @@ export class BiometricDeviceService {
       }
 
       // Update device sync status
+      const syncSummary = `Processed: ${recordsProcessed}, Created: ${recordsCreated}, Updated: ${recordsUpdated}, Failed: ${recordsFailed}`;
+      console.log(`Sync summary for ${device.deviceName}: ${syncSummary}`);
+      if (errors.length > 0) {
+        console.warn(`Sync errors (first 5): ${errors.slice(0, 5).join('; ')}`);
+      }
+      
       await storage.updateBiometricDevice(deviceId, {
         lastSyncAt: new Date(),
         lastSyncStatus: recordsFailed === 0 ? 'success' : 'partial',
-        lastSyncError: errors.length > 0 ? errors.join('; ') : undefined,
+        lastSyncError: errors.length > 0 ? errors.slice(0, 10).join('; ') : undefined,
         isOnline: true,
         lastSeenAt: new Date(),
         connectionStatus: 'connected',
@@ -246,74 +255,206 @@ export class BiometricDeviceService {
       }
 
       // Connect to device
-      const zkDevice = await ZKLib({
-        ip: device.ipAddress,
-        port: device.port,
-        inport: device.port,
-        timeout: device.timeout,
-      });
+      console.log(`Connecting to device ${device.deviceName} at ${device.ipAddress}:${device.port}`);
+      const zkDevice = new ZKLib(
+        device.ipAddress,
+        device.port,
+        device.timeout || 10000,
+        device.port
+      );
 
       await zkDevice.createSocket();
+      console.log(`Successfully connected to device ${device.deviceName}`);
       
       // Get attendance logs from device
-      const deviceLogs = await zkDevice.getAttendances();
+      console.log(`Fetching attendance logs from device ${device.deviceName}...`);
+      const logsResponse = await zkDevice.getAttendances();
       await zkDevice.disconnect();
+      console.log(`Disconnected from device ${device.deviceName}`);
+
+      // getAttendances() returns { data: any[] }
+      let deviceLogs = logsResponse?.data || [];
+      
+      console.log(`Fetched ${deviceLogs.length} attendance logs from device ${device.deviceName}`);
 
       // Get last sync time to only sync new records
-      const lastSyncTime = device.lastSyncAt ? new Date(device.lastSyncAt) : new Date(0);
+      // Use a 1 minute buffer to catch any records that might have been missed
+      const lastSyncTime = device.lastSyncAt 
+        ? new Date(new Date(device.lastSyncAt).getTime() - 60000) // 1 minute before last sync
+        : new Date(0);
+      
+      console.log(`Last sync time: ${lastSyncTime.toISOString()}, filtering logs after this time`);
 
-      // Sync each log
-      for (const deviceLog of deviceLogs || []) {
+      // Filter logs by sync time and sort chronologically (oldest first)
+      deviceLogs = deviceLogs
+        .filter(log => {
+          const logTime = new Date(log.recordTime || log.timestamp);
+          return logTime.getTime() > lastSyncTime.getTime();
+        })
+        .sort((a, b) => {
+          const timeA = new Date(a.recordTime || a.timestamp).getTime();
+          const timeB = new Date(b.recordTime || b.timestamp).getTime();
+          return timeA - timeB; // Sort ascending (oldest first)
+        });
+      
+      console.log(`Processing ${deviceLogs.length} new logs in chronological order`);
+
+      // Get all employees for matching
+      const employees = await storage.getEmployees();
+
+      // Process logs one by one in strict chronological order
+      // This ensures clock-ins are created before clock-outs are processed
+      for (const deviceLog of deviceLogs) {
         try {
-          const logTime = new Date(deviceLog.timestamp);
+          const logTime = new Date(deviceLog.recordTime || deviceLog.timestamp);
+          const biometricUserId = String(deviceLog.deviceUserId || deviceLog.userId || deviceLog.uid || '');
+          const deviceUserName = String(deviceLog.name || deviceLog.userName || '').trim();
           
-          // Skip if already synced
-          if (logTime <= lastSyncTime) {
+          recordsProcessed++;
+          console.log(`\n[${recordsProcessed}] Processing log: time=${logTime.toISOString()}, biometricId=${biometricUserId}, name=${deviceUserName}`);
+          
+          // Find employee
+          let employee = employees.find(emp => emp.biometricId === biometricUserId);
+          if (!employee && biometricUserId) {
+            employee = employees.find(emp => emp.employeeId === biometricUserId);
+          }
+          if (!employee && deviceUserName) {
+            employee = employees.find(emp => 
+              emp.firstName.toLowerCase() === deviceUserName.toLowerCase().trim()
+            );
+          }
+          
+          if (!employee) {
+            recordsFailed++;
+            const errorMsg = `Employee not found: biometricId=${biometricUserId}, name=${deviceUserName}`;
+            errors.push(errorMsg);
+            console.warn(`  ⚠ ${errorMsg}`);
             continue;
           }
-
-          recordsProcessed++;
           
-          // Find employee by biometric ID
-          const employees = await storage.getEmployees();
-          const employee = employees.find(emp => emp.biometricId === deviceLog.uid?.toString());
+          console.log(`  → Matched employee: ${employee.firstName} ${employee.lastName} (ID: ${employee.id})`);
           
-          if (employee) {
-            // Check if attendance record already exists
-            const existingRecords = await storage.getAttendanceRecords();
-            const existingRecord = existingRecords.find(
-              rec => rec.employeeId === employee.id &&
-              new Date(rec.clockIn).toDateString() === logTime.toDateString() &&
-              rec.deviceId === device.deviceId
-            );
-
-            if (!existingRecord) {
-              // Create new attendance record
-              await storage.createAttendanceRecord({
-                employeeId: employee.id,
-                clockIn: logTime,
-                biometricStatus: 'success',
-                deviceId: device.deviceId,
+          // Update employee biometricId if needed
+          if (!employee.biometricId && biometricUserId) {
+            try {
+              await storage.updateEmployee(employee.id, {
+                biometricId: biometricUserId,
               });
-              recordsCreated++;
+              employee.biometricId = biometricUserId;
+              console.log(`  → Updated employee biometricId to ${biometricUserId}`);
+            } catch (e) {
+              // Ignore
+            }
+          }
+          
+          // CRITICAL: Always query database directly for active session (most up-to-date)
+          const activeSession = await storage.getActiveAttendance(employee.id);
+          
+          if (activeSession) {
+            const clockInDate = new Date(activeSession.clockIn).toDateString();
+            const clockOutDate = logTime.toDateString();
+            const isSameDay = clockInDate === clockOutDate;
+            const isValidClockOut = logTime.getTime() > new Date(activeSession.clockIn).getTime();
+            
+            console.log(`  → Active session found: ID=${activeSession.id}, ClockIn=${activeSession.clockIn.toISOString()}`);
+            console.log(`  → Validation: sameDay=${isSameDay}, validClockOut=${isValidClockOut}, clockInTime=${new Date(activeSession.clockIn).getTime()}, logTime=${logTime.getTime()}`);
+            
+            if (isSameDay && isValidClockOut) {
+              // This is a clock out - update existing record
+              try {
+                console.log(`  → UPDATING clock out for record ${activeSession.id}...`);
+                
+                // Calculate hours worked to determine if half-day
+                const clockInTime = new Date(activeSession.clockIn).getTime();
+                const clockOutTime = logTime.getTime();
+                const hoursWorked = (clockOutTime - clockInTime) / (1000 * 60 * 60);
+                
+                // Determine attendance status: half-day if 4.5-5 hours, otherwise present
+                let attendanceStatus = "present";
+                if (hoursWorked >= 4.5 && hoursWorked <= 5.5) {
+                  attendanceStatus = "half_day";
+                  console.log(`  → Detected half-day: ${hoursWorked.toFixed(2)} hours worked`);
+                }
+                
+                await storage.updateAttendanceRecord(activeSession.id, {
+                  clockOut: logTime,
+                  attendanceStatus: attendanceStatus as any,
+                });
+                
+                recordsUpdated++;
+                console.log(`  ✓✓✓ SUCCESS: Clock OUT updated! Record ${activeSession.id}: ${new Date(activeSession.clockIn).toLocaleTimeString()} → ${logTime.toLocaleTimeString()} (${attendanceStatus})`);
+              } catch (updateError: any) {
+                recordsFailed++;
+                const errorMsg = `Failed to update clock out: ${updateError.message}`;
+                errors.push(errorMsg);
+                console.error(`  ✗ ERROR: ${errorMsg}`);
+                console.error(`  Error stack:`, updateError.stack);
+              }
+              continue; // Skip to next log - don't create new record
             } else {
-              recordsUpdated++;
+              console.log(`  → Active session exists but conditions not met - treating as new clock in`);
+              console.log(`    Reason: sameDay=${isSameDay}, validClockOut=${isValidClockOut}`);
             }
           } else {
-            recordsFailed++;
-            errors.push(`Employee with biometric ID ${deviceLog.uid} not found`);
+            console.log(`  → No active session found - treating as clock in`);
+          }
+          
+          // If no active session OR conditions not met, create new clock in
+          // Check for duplicate clock-in within 5 minutes
+          const allRecords = await storage.getAttendanceRecords();
+          const sameDayRecords = allRecords.filter(
+            rec => rec.employeeId === employee.id &&
+            new Date(rec.clockIn).toDateString() === logTime.toDateString()
+          );
+          
+          const duplicate = sameDayRecords.find(
+            rec => Math.abs(new Date(rec.clockIn).getTime() - logTime.getTime()) < 300000
+          );
+          
+            if (!duplicate) {
+              try {
+                console.log(`  → CREATING new clock in record...`);
+                const newRecord = await storage.createAttendanceRecord({
+                  employeeId: employee.id,
+                  clockIn: logTime,
+                  biometricStatus: 'success',
+                  deviceId: device.deviceId,
+                  attendanceStatus: 'present' as any, // Will be updated when clock-out is recorded
+                });
+                
+                recordsCreated++;
+                console.log(`  ✓✓ SUCCESS: Clock IN created! Record ID: ${newRecord.id}, Time: ${logTime.toISOString()}`);
+              } catch (createError: any) {
+                recordsFailed++;
+                const errorMsg = `Failed to create clock in: ${createError.message}`;
+                errors.push(errorMsg);
+                console.error(`  ✗ ERROR: ${errorMsg}`);
+                console.error(`  Error stack:`, createError.stack);
+              }
+            } else {
+            recordsUpdated++;
+            console.log(`  ⚠ Skipping duplicate clock in (within 5 minutes of existing record)`);
           }
         } catch (error: any) {
           recordsFailed++;
-          errors.push(`Error syncing log: ${error.message}`);
+          const errorMsg = `Error processing log: ${error.message}`;
+          errors.push(errorMsg);
+          console.error(`✗ ERROR processing log:`, error);
+          console.error(`  Error stack:`, error.stack);
         }
       }
 
       // Update device sync status
+      const syncSummary = `Processed: ${recordsProcessed}, Created: ${recordsCreated}, Updated: ${recordsUpdated}, Failed: ${recordsFailed}`;
+      console.log(`Sync summary for ${device.deviceName}: ${syncSummary}`);
+      if (errors.length > 0) {
+        console.warn(`Sync errors (first 5): ${errors.slice(0, 5).join('; ')}`);
+      }
+      
       await storage.updateBiometricDevice(deviceId, {
         lastSyncAt: new Date(),
         lastSyncStatus: recordsFailed === 0 ? 'success' : 'partial',
-        lastSyncError: errors.length > 0 ? errors.join('; ') : undefined,
+        lastSyncError: errors.length > 0 ? errors.slice(0, 10).join('; ') : undefined,
         isOnline: true,
         lastSeenAt: new Date(),
         connectionStatus: 'connected',

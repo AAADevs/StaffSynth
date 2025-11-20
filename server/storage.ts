@@ -18,6 +18,7 @@ interface User {
 
 interface Employee {
   id: number;
+  employeeId: string;
   firstName: string;
   lastName: string;
   email?: string | null;
@@ -782,6 +783,37 @@ export class DatabaseStorage implements IStorage {
     );
     if (!updated) throw new Error('Attendance record not found');
     return toPlainObject<AttendanceRecord>(updated);
+  }
+
+  async updateAttendanceRecord(id: number, updates: Partial<AttendanceRecord>): Promise<AttendanceRecord> {
+    // Ensure clockOut is a Date object if provided
+    const updateData: any = { ...updates, updatedAt: new Date() };
+    if (updates.clockOut) {
+      updateData.clockOut = updates.clockOut instanceof Date ? updates.clockOut : new Date(updates.clockOut);
+    }
+    
+    const updated = await AttendanceRecordModel.findOneAndUpdate(
+      { id },
+      updateData,
+      { new: true }
+    );
+    if (!updated) throw new Error(`Attendance record with id ${id} not found`);
+    
+    const result = toPlainObject<AttendanceRecord>(updated);
+    console.log(`Updated attendance record ${id}: clockOut=${result.clockOut?.toISOString() || 'null'}`);
+    return result;
+  }
+
+  async deleteAttendanceRecord(id: number): Promise<void> {
+    const result = await AttendanceRecordModel.deleteOne({ id });
+    if (result.deletedCount === 0) {
+      throw new Error(`Attendance record with id ${id} not found`);
+    }
+  }
+
+  async clearAllAttendanceRecords(): Promise<number> {
+    const result = await AttendanceRecordModel.deleteMany({});
+    return result.deletedCount || 0;
   }
 
   // Sync Logs (simplified for now)

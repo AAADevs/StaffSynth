@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import {
   Select,
   SelectContent,
@@ -9,12 +9,32 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import type { Employee } from "@shared/schema";
-import { UserPlus, UserMinus, RefreshCw } from "lucide-react";
+import { UserPlus, UserMinus, RefreshCw, CheckCircle2, XCircle, Clock } from "lucide-react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { format } from "date-fns";
+
+type EmployeeSyncStatus = {
+  id: number;
+  employeeId: string;
+  firstName: string;
+  lastName: string;
+  biometricId: string | null;
+  isSynced: boolean;
+  hasUsedDevice: boolean;
+  lastAttendanceDate: string | null;
+};
 
 export function ManualDeviceUser() {
   const { toast } = useToast();
@@ -26,6 +46,11 @@ export function ManualDeviceUser() {
     queryKey: ["/api/employees"],
   });
 
+  const { data: syncStatus = [], isLoading: syncStatusLoading, refetch: refetchSyncStatus } = useQuery<EmployeeSyncStatus[]>({
+    queryKey: ["/api/device/employee-sync-status"],
+    refetchOnWindowFocus: false,
+  });
+
   const addUserMutation = useMutation({
     mutationFn: async (employeeId: number) => {
       const employee = employees?.find((e) => e.id === employeeId);
@@ -34,9 +59,12 @@ export function ManualDeviceUser() {
       return await apiRequest("POST", "/api/device/user/add", {
         userId: employee.biometricId || employee.employeeId,
         name: `${employee.firstName} ${employee.lastName}`,
+        employeeId: employee.id,
       });
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/device/employee-sync-status"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
       toast({
         title: "Success",
         description: "User added to device successfully",
@@ -62,6 +90,8 @@ export function ManualDeviceUser() {
       });
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/device/employee-sync-status"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
       toast({
         title: "Success",
         description: "User removed from device successfully",
@@ -93,6 +123,30 @@ export function ManualDeviceUser() {
     (e) => e.id === parseInt(selectedEmployeeId)
   );
 
+  const syncedEmployees = syncStatus.filter(emp => emp.isSynced);
+  const notSyncedEmployees = syncStatus.filter(emp => !emp.isSynced);
+
+  const syncUsersFromDeviceMutation = useMutation({
+    mutationFn: async () => {
+      return await apiRequest("POST", "/api/device/sync-users-from-logs");
+    },
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/device/employee-sync-status"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
+      toast({
+        title: "Sync Complete",
+        description: result.message || `Matched ${result.matched} employees from device logs`,
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Sync Failed",
+        description: error.message || "Failed to sync users from device",
+        variant: "destructive",
+      });
+    },
+  });
+
   return (
     <Card>
       <CardHeader>
@@ -100,9 +154,109 @@ export function ManualDeviceUser() {
           <UserPlus className="h-5 w-5" />
           Manual Device User Management
         </CardTitle>
+        <CardDescription className="mt-1">
+          Manage which employees are synced to the biometric device
+        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        {/* Sync Status List */}
+        <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold">Employee Sync Status</h3>
+              <div className="flex items-center gap-3">
+                <div className="flex gap-2 text-xs text-muted-foreground">
+                  <span className="flex items-center gap-1">
+                    <CheckCircle2 className="h-3 w-3 text-green-600" />
+                    Synced ({syncedEmployees.length})
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <XCircle className="h-3 w-3 text-red-600" />
+                    Not Synced ({notSyncedEmployees.length})
+                  </span>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => syncUsersFromDeviceMutation.mutate()}
+                  disabled={syncUsersFromDeviceMutation.isPending}
+                >
+                  {syncUsersFromDeviceMutation.isPending ? (
+                    <RefreshCw className="h-3 w-3 mr-1 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3 w-3 mr-1" />
+                  )}
+                  Sync from Device
+                </Button>
+              </div>
+            </div>
+            
+            {syncStatusLoading ? (
+              <div className="text-center py-4 text-sm text-muted-foreground">
+                Loading sync status...
+              </div>
+            ) : syncStatus.length === 0 ? (
+              <div className="text-center py-4 text-sm text-muted-foreground">
+                No employees found
+              </div>
+            ) : (
+              <div className="border rounded-md max-h-96 overflow-y-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Employee</TableHead>
+                      <TableHead>Employee ID</TableHead>
+                      <TableHead>Biometric ID</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead>Last Attendance</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {syncStatus.map((emp) => (
+                      <TableRow key={emp.id}>
+                        <TableCell className="font-medium">
+                          {emp.firstName} {emp.lastName}
+                        </TableCell>
+                        <TableCell className="font-mono text-sm">
+                          {emp.employeeId}
+                        </TableCell>
+                        <TableCell className="font-mono text-sm">
+                          {emp.biometricId || (
+                            <span className="text-muted-foreground">Not set</span>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          {emp.isSynced ? (
+                            <Badge className="bg-green-600">
+                              <CheckCircle2 className="h-3 w-3 mr-1" />
+                              Synced
+                            </Badge>
+                          ) : (
+                            <Badge variant="destructive">
+                              <XCircle className="h-3 w-3 mr-1" />
+                              Not Synced
+                            </Badge>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-sm text-muted-foreground">
+                          {emp.lastAttendanceDate ? (
+                            <div className="flex items-center gap-1">
+                              <Clock className="h-3 w-3" />
+                              {format(new Date(emp.lastAttendanceDate), "MMM dd, yyyy")}
+                            </div>
+                          ) : (
+                            <span>Never</span>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+          </div>
+
         <div>
+          <h3 className="text-sm font-semibold mb-3">Add/Remove Employee from Device</h3>
           <label className="text-sm font-medium mb-2 block">
             Select Employee
           </label>

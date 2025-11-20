@@ -5,6 +5,8 @@ import { setupVite, serveStatic, log } from "./vite";
 import { connectDB } from "./db"; // Import MongoDB connection
 import net from "net";
 import { exec } from "child_process";
+import { storage } from "./storage";
+import { biometricDeviceService } from "./services/biometric-device-service";
 
 const app = express();
 
@@ -60,6 +62,71 @@ async function isPortInUse(port: number): Promise<boolean> {
     });
     server.on('error', () => resolve(true));
   });
+}
+
+// Automatic attendance sync scheduler
+async function startAttendanceSyncScheduler() {
+  log("Starting automatic attendance sync scheduler...");
+  
+  const runSync = async () => {
+    try {
+      // Get all active devices with attendance sync enabled
+      const devices = await storage.getBiometricDevices();
+      const activeDevices = devices.filter(
+        d => d.isActive && d.syncAttendanceLogs
+      );
+
+      if (activeDevices.length === 0) {
+        log("No active devices with attendance sync enabled", "warn");
+        return;
+      }
+
+      for (const device of activeDevices) {
+        try {
+          log(`Syncing attendance for device: ${device.deviceName} (${device.ipAddress})`);
+          const result = await biometricDeviceService.syncAttendanceLogs(device.id);
+          
+          if (result.success) {
+            if (result.recordsCreated > 0) {
+              log(`✓ Synced ${result.recordsCreated} new attendance records from ${device.deviceName}`);
+            }
+            if (result.recordsFailed > 0) {
+              log(`⚠ ${result.recordsFailed} records failed to sync from ${device.deviceName}`, "warn");
+              if (result.errors && result.errors.length > 0) {
+                log(`Errors: ${result.errors.slice(0, 3).join('; ')}`, "warn");
+              }
+            }
+          } else {
+            log(`⚠ Sync completed with ${result.recordsFailed} errors for ${device.deviceName}`, "warn");
+            if (result.errors && result.errors.length > 0) {
+              log(`Errors: ${result.errors.slice(0, 5).join('; ')}`, "warn");
+            }
+          }
+        } catch (error: any) {
+          log(`✗ Error syncing device ${device.deviceName}: ${error.message}`, "error");
+          console.error("Sync error details:", error);
+        }
+      }
+    } catch (error: any) {
+      log(`Error in attendance sync scheduler: ${error.message}`, "error");
+      console.error("Scheduler error:", error);
+    }
+  };
+
+  // Run sync immediately on startup
+  runSync();
+
+  // Use different intervals based on sync mode
+  // Realtime: 30 seconds, Scheduled: use device's syncInterval or default 5 minutes
+  const realtimeInterval = 30 * 1000; // 30 seconds for real-time
+  const defaultScheduledInterval = 5 * 60 * 1000; // 5 minutes for scheduled
+  
+  // Run real-time sync every 30 seconds
+  setInterval(() => {
+    runSync();
+  }, realtimeInterval);
+
+  log(`✓ Attendance sync scheduler running (every ${realtimeInterval / 1000} seconds for real-time sync)`);
 }
 
 // Helper function to kill process on port
@@ -158,6 +225,9 @@ async function killProcessOnPort(port: number): Promise<void> {
       log(`✓ Server running on http://localhost:${port}`);
       log(`✓ Server is accessible on all network interfaces`);
       log(`✓ Ready to accept connections`);
+      
+      // Start automatic attendance sync scheduler
+      startAttendanceSyncScheduler();
     });
 
     // Handle server errors gracefully

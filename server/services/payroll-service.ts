@@ -63,9 +63,23 @@ export class PayrollService {
     for (const [day, dayRecords] of Array.from(recordsByDay.entries())) {
       let dailyHours = 0;
       
-      // Sum all hours worked on this day
+      // Check attendance status for each record
       for (const record of dayRecords) {
-        dailyHours += this.calculateRecordHours(record);
+        const attendanceStatus = (record as any).attendanceStatus || "present";
+        
+        // Skip paid leave and absent days
+        if (attendanceStatus === "paid_leave" || attendanceStatus === "absent") {
+          continue; // No hours counted for paid leave or absent
+        }
+        
+        // For half-day, count 4.5 hours (or actual hours if less)
+        if (attendanceStatus === "half_day") {
+          const actualHours = this.calculateRecordHours(record);
+          dailyHours += Math.min(actualHours, 4.5); // Cap at 4.5 hours for half-day
+        } else {
+          // For present, count actual hours
+          dailyHours += this.calculateRecordHours(record);
+        }
       }
       
       totalHours += dailyHours;

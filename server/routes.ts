@@ -754,6 +754,40 @@ app.delete("/api/employees/:id", async (req, res) => {
     }
   });
 
+  // IMPORTANT: More specific routes must come before parameterized routes
+  // /api/attendance/clear-all must come before /api/attendance/:id
+  app.delete("/api/attendance/clear-all", isAuthenticated, async (req: any, res) => {
+    try {
+      const deletedCount = await storage.clearAllAttendanceRecords();
+      res.json({ 
+        success: true, 
+        message: `Successfully cleared ${deletedCount} attendance record${deletedCount !== 1 ? 's' : ''}`,
+        deletedCount 
+      });
+    } catch (error: any) {
+      console.error("Error clearing attendance records:", error);
+      res.status(500).json({ 
+        error: error.message || "Failed to clear attendance records",
+        details: process.env.NODE_ENV === 'development' ? error.stack : undefined
+      });
+    }
+  });
+
+  app.delete("/api/attendance/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (isNaN(id)) {
+        return res.status(400).json({ error: "Invalid attendance record ID" });
+      }
+      await storage.deleteAttendanceRecord(id);
+      res.json({ success: true, message: "Attendance record deleted successfully" });
+    } catch (error: any) {
+      // Return 404 if record not found, otherwise 500
+      const statusCode = error.message?.includes("not found") ? 404 : 500;
+      res.status(statusCode).json({ error: error.message });
+    }
+  });
+
   app.post("/api/attendance/bulk", async (req, res) => {
     try {
       const { records } = req.body;
@@ -810,6 +844,19 @@ app.delete("/api/employees/:id", async (req, res) => {
   // ZKTeco device routes
   app.get("/api/device/status", async (req, res) => {
     try {
+      // Get the first active device from biometric_devices table
+      const devices = await storage.getBiometricDevices();
+      const activeDevice = devices.find(d => d.isActive) || devices[0];
+      
+      if (activeDevice && activeDevice.ipAddress) {
+        // Use the configured device IP/port
+        zktecoService.updateDeviceConfig(
+          activeDevice.ipAddress,
+          activeDevice.port,
+          activeDevice.deviceModel || activeDevice.deviceType
+        );
+      }
+      
       const deviceInfo = zktecoService.getDeviceInfo();
       let deviceStatus = await storage.getDeviceStatus(deviceInfo.deviceId);
 
@@ -841,6 +888,19 @@ app.delete("/api/employees/:id", async (req, res) => {
 
   app.get("/api/device/diagnostics", async (req, res) => {
     try {
+      // Get the first active device from biometric_devices table
+      const devices = await storage.getBiometricDevices();
+      const activeDevice = devices.find(d => d.isActive) || devices[0];
+      
+      if (activeDevice && activeDevice.ipAddress) {
+        // Use the configured device IP/port
+        zktecoService.updateDeviceConfig(
+          activeDevice.ipAddress,
+          activeDevice.port,
+          activeDevice.deviceModel || activeDevice.deviceType
+        );
+      }
+      
       const diagnostics = await zktecoService.runDiagnostics();
       res.json(diagnostics);
     } catch (error: any) {
@@ -850,7 +910,7 @@ app.delete("/api/employees/:id", async (req, res) => {
 
   app.post("/api/device/user/add", async (req, res) => {
     try {
-      const { userId, name } = req.body;
+      const { userId, name, employeeId } = req.body;
 
       if (!userId || !name) {
         return res.status(400).json({ error: "userId and name are required" });
@@ -859,6 +919,19 @@ app.delete("/api/employees/:id", async (req, res) => {
       const success = await zktecoService.addUserToDevice(userId, name);
 
       if (success) {
+        // Update employee record with biometricId if employeeId is provided
+        if (employeeId) {
+          try {
+            const empId = parseInt(employeeId, 10);
+            await storage.updateEmployee(empId, {
+              biometricId: userId.toString(),
+            });
+          } catch (updateError) {
+            console.error("Error updating employee biometricId:", updateError);
+            // Don't fail the request if employee update fails
+          }
+        }
+        
         res.json({ success: true, message: "User added to device successfully" });
       } else {
         res.status(500).json({ error: "Failed to add user to device" });
@@ -888,6 +961,136 @@ app.delete("/api/employees/:id", async (req, res) => {
     }
   });
 
+  // Get employee sync status with device
+  app.get("/api/device/employee-sync-status", async (req, res) => {
+    try {
+      const employees = await storage.getEmployees();
+      const attendanceRecords = await storage.getAttendanceRecords();
+      
+      // Extract unique biometric IDs from attendance records (these have been used on device)
+      const biometricIdsInUse = new Set(
+        attendanceRecords
+          .map(record => record.deviceId ? record : null)
+          .filter(Boolean)
+          .map((record: any) => {
+            // Find employee by ID to get their biometricId
+            const emp = employees.find(e => e.id === record.employeeId);
+            return emp?.biometricId;
+          })
+          .filter(Boolean)
+      );
+
+      // Map employees with sync status
+      const employeeSyncStatus = employees.map(emp => ({
+        id: emp.id,
+        employeeId: emp.employeeId,
+        firstName: emp.firstName,
+        lastName: emp.lastName,
+        biometricId: emp.biometricId,
+        isSynced: !!emp.biometricId, // Has biometricId means they've been added to device
+        hasUsedDevice: emp.biometricId ? biometricIdsInUse.has(emp.biometricId) : false,
+        lastAttendanceDate: attendanceRecords
+          .filter(rec => rec.employeeId === emp.id)
+          .sort((a, b) => new Date(b.clockIn).getTime() - new Date(a.clockIn).getTime())[0]
+          ?.clockIn || null,
+      }));
+
+      res.json(employeeSyncStatus);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Sync users from device - extract biometric IDs from attendance logs and match with employees
+  app.post("/api/device/sync-users-from-logs", isAuthenticated, async (req: any, res) => {
+    try {
+      // Get the first active device
+      const devices = await storage.getBiometricDevices();
+      const activeDevice = devices.find(d => d.isActive) || devices[0];
+      
+      if (!activeDevice || !activeDevice.ipAddress) {
+        return res.status(400).json({ error: "No active device configured" });
+      }
+
+      // Update zktecoService with device config
+      zktecoService.updateDeviceConfig(
+        activeDevice.ipAddress,
+        activeDevice.port,
+        activeDevice.deviceModel || activeDevice.deviceType
+      );
+
+      // Fetch attendance records from device to extract unique biometric IDs and names
+      const records = await zktecoService.fetchAttendanceRecords();
+      const employees = await storage.getEmployees();
+      
+      // Create a map of biometric IDs to names from device logs
+      const deviceUserMap = new Map<string, string>();
+      records.forEach((r: any) => {
+        const bioId = r.biometricUserId;
+        const name = r.name || '';
+        if (bioId && (!deviceUserMap.has(bioId) || !deviceUserMap.get(bioId))) {
+          deviceUserMap.set(bioId, name);
+        }
+      });
+
+      // Extract unique biometric user IDs from device logs
+      const deviceBiometricIds = Array.from(deviceUserMap.keys());
+
+      let matched = 0;
+      let updated = 0;
+      const errors: string[] = [];
+
+      // Match employees by multiple methods
+      for (const biometricId of deviceBiometricIds) {
+        try {
+          const deviceUserName = deviceUserMap.get(biometricId) || '';
+          
+          // Try multiple matching strategies:
+          // 1. By biometricId
+          let employee = employees.find(emp => emp.biometricId === biometricId);
+          
+          // 2. By employeeId
+          if (!employee) {
+            employee = employees.find(emp => emp.employeeId === biometricId);
+          }
+          
+          // 3. By first name only (device has single name field)
+          if (!employee && deviceUserName) {
+            employee = employees.find(emp => 
+              emp.firstName.toLowerCase() === deviceUserName.toLowerCase().trim()
+            );
+          }
+
+          if (employee) {
+            matched++;
+            // Update employee with biometricId if not already set
+            if (!employee.biometricId || employee.biometricId !== biometricId) {
+              await storage.updateEmployee(employee.id, {
+                biometricId: biometricId,
+              });
+              updated++;
+            }
+          } else {
+            errors.push(`No employee found for biometric ID: ${biometricId}${deviceUserName ? ` (${deviceUserName})` : ''}`);
+          }
+        } catch (error: any) {
+          errors.push(`Error processing biometric ID ${biometricId}: ${error.message}`);
+        }
+      }
+
+      res.json({
+        success: true,
+        message: `Synced ${matched} employees from device logs`,
+        matched,
+        updated,
+        totalDeviceUsers: deviceBiometricIds.length,
+        errors: errors.length > 0 ? errors : undefined,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   app.post("/api/device/sync", async (req, res) => {
     try {
       const deviceInfo = zktecoService.getDeviceInfo();
@@ -899,10 +1102,37 @@ app.delete("/api/employees/:id", async (req, res) => {
       const employees = await storage.getEmployees();
 
       for (const record of records) {
-        // Find employee by biometric ID
-        const employee = employees.find((e) => e.biometricId === record.biometricUserId);
+        // Try multiple matching strategies
+        const biometricUserId = record.biometricUserId;
+        const deviceUserName = (record as any).name || '';
+        
+        // 1. Match by biometricId
+        let employee = employees.find((e) => e.biometricId === biometricUserId);
+        
+        // 2. Match by employeeId if biometricId doesn't match
+        if (!employee && biometricUserId) {
+          employee = employees.find((e) => e.employeeId === biometricUserId);
+        }
+        
+        // 3. Match by first name only (device has single name field)
+        if (!employee && deviceUserName) {
+          employee = employees.find((e) => 
+            e.firstName.toLowerCase() === deviceUserName.toLowerCase().trim()
+          );
+        }
 
         if (employee) {
+          // Update employee with biometricId if not set
+          if (!employee.biometricId && biometricUserId) {
+            try {
+              await storage.updateEmployee(employee.id, {
+                biometricId: biometricUserId,
+              });
+            } catch (e) {
+              // Ignore update errors
+            }
+          }
+          
           // Check if employee already has an active session
           const activeSession = await storage.getActiveAttendance(employee.id);
 

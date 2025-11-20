@@ -25,7 +25,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { DollarSign } from "lucide-react";
+import { DollarSign, Trash2, AlertTriangle } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 
 const formSchema = z.object({
   defaultCurrency: z.string().min(1, "Currency is required"),
@@ -55,6 +56,7 @@ export function SystemSettings() {
   const queryClient = useQueryClient();
   const [showConfirm, setShowConfirm] = useState(false);
   const [pendingData, setPendingData] = useState<FormData | null>(null);
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
 
   const { data: settings, isLoading, error } = useQuery<CompanySettings | null>({
     queryKey: ["/api/settings/company"],
@@ -141,6 +143,33 @@ export function SystemSettings() {
     }
   };
 
+  const clearAttendanceMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("DELETE", "/api/attendance/clear-all");
+      return await res.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/attendance/recent"] });
+      toast({
+        title: "Attendance Cleared",
+        description: data.message || `Successfully cleared ${data.deletedCount || 0} attendance records`,
+      });
+      setShowClearConfirm(false);
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to clear attendance records",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const handleClearAttendance = () => {
+    clearAttendanceMutation.mutate();
+  };
+
   // Always show the form, even if loading or error
   // The form will work with default values
 
@@ -190,6 +219,44 @@ export function SystemSettings() {
             </CardContent>
           </Card>
 
+          {/* Clear Attendance Data */}
+          <Card className="border-destructive/50">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-destructive">
+                <Trash2 className="w-5 h-5" />
+                Clear Attendance Data
+              </CardTitle>
+              <CardDescription>
+                Permanently delete all attendance records from the database
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <Alert variant="destructive">
+                <AlertTriangle className="h-4 w-4" />
+                <AlertDescription>
+                  <strong>Warning:</strong> This action cannot be undone. All attendance records will be permanently deleted from the database. This will not affect data on your biometric device.
+                </AlertDescription>
+              </Alert>
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={() => setShowClearConfirm(true)}
+                disabled={clearAttendanceMutation.isPending}
+              >
+                {clearAttendanceMutation.isPending ? (
+                  <>
+                    <Trash2 className="w-4 h-4 mr-2 animate-spin" />
+                    Clearing...
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-4 h-4 mr-2" />
+                    Clear All Attendance Records
+                  </>
+                )}
+              </Button>
+            </CardContent>
+          </Card>
 
           <div className="flex justify-end">
             <Button type="submit" disabled={saveMutation.isPending}>
@@ -205,6 +272,16 @@ export function SystemSettings() {
         onConfirm={handleConfirm}
         title="Save System Settings"
         description="Are you sure you want to save these system settings? This will update the default currency."
+      />
+
+      <ConfirmDialog
+        open={showClearConfirm}
+        onOpenChange={setShowClearConfirm}
+        onConfirm={handleClearAttendance}
+        title="Clear All Attendance Records"
+        description="Are you absolutely sure you want to delete ALL attendance records? This action cannot be undone. All clock-in and clock-out data will be permanently removed from the database."
+        confirmText="Yes, Clear All Data"
+        variant="destructive"
       />
     </>
   );
