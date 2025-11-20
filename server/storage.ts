@@ -910,13 +910,15 @@ export class DatabaseStorage implements IStorage {
     const activeEmployees = await EmployeeModel.find({ status: "active" });
     const totalEmployees = activeEmployees.length;
 
-    // Calculate total hours worked
+    // Calculate total hours worked (only count present records, not absent)
     let totalHours = 0;
     let totalRecords = 0;
     const employeeHours = new Map<number, number>();
 
     records.forEach(record => {
-      if (record.clockOut) {
+      const attendanceStatus = record.attendanceStatus || "present";
+      // Only count hours for present records (not absent)
+      if (record.clockOut && attendanceStatus !== "absent") {
         const clockIn = new Date(record.clockIn);
         const clockOut = new Date(record.clockOut);
         const hours = (clockOut.getTime() - clockIn.getTime()) / (1000 * 60 * 60);
@@ -931,55 +933,89 @@ export class DatabaseStorage implements IStorage {
     // Calculate average hours per employee
     const avgHoursPerEmployee = totalEmployees > 0 ? totalHours / totalEmployees : 0;
 
-    // Calculate attendance rate (employees who clocked in at least once)
-    const employeesWithAttendance = new Set(records.map(r => r.employeeId));
+    // Calculate attendance rate (employees who have records and are NOT marked as absent)
+    // Only count employees with present records (not absent)
+    const employeesWithPresentRecords = new Set(
+      records
+        .filter(r => (r.attendanceStatus || "present") !== "absent")
+        .map(r => r.employeeId)
+    );
     const attendanceRate = totalEmployees > 0 
-      ? Math.round((employeesWithAttendance.size / totalEmployees) * 100) 
+      ? Math.round((employeesWithPresentRecords.size / totalEmployees) * 100) 
       : 0;
 
     // Calculate late arrivals (assuming 9 AM as standard start time)
+    // Only count present records, not absent
     const lateArrivals = records.filter(record => {
+      const attendanceStatus = record.attendanceStatus || "present";
+      if (attendanceStatus === "absent") return false;
       const clockIn = new Date(record.clockIn);
       return clockIn.getHours() > 9 || (clockIn.getHours() === 9 && clockIn.getMinutes() > 0);
     }).length;
 
     // Generate daily attendance chart data
     const attendanceChartData: any[] = [];
-    const dailyStats = new Map<string, { present: number; absent: number }>();
+    // Map to track employee attendance per day: dateKey -> Set of employeeIds who are present
+    const dailyPresentEmployees = new Map<string, Set<number>>();
+    // Map to track explicitly absent employees per day: dateKey -> Set of employeeIds marked absent
+    const dailyAbsentEmployees = new Map<string, Set<number>>();
     
     // Initialize all days in period
     const currentDate = new Date(startDate);
     while (currentDate <= endDate) {
       const dateKey = currentDate.toISOString().split('T')[0];
-      dailyStats.set(dateKey, { present: 0, absent: 0 });
+      dailyPresentEmployees.set(dateKey, new Set());
+      dailyAbsentEmployees.set(dateKey, new Set());
       currentDate.setDate(currentDate.getDate() + 1);
     }
 
-    // Count present employees per day
+    // Process records: count present and explicitly absent employees per day
     records.forEach(record => {
       const dateKey = new Date(record.clockIn).toISOString().split('T')[0];
-      const stats = dailyStats.get(dateKey);
-      if (stats) {
-        stats.present++;
+      const attendanceStatus = record.attendanceStatus || "present"; // Default to present if not set
+      
+      if (attendanceStatus === "absent") {
+        // Explicitly marked as absent
+        const absentSet = dailyAbsentEmployees.get(dateKey);
+        if (absentSet) {
+          absentSet.add(record.employeeId);
+        }
+      } else {
+        // Present (includes "present", "half_day", "paid_leave", or any other status that's not "absent")
+        // This includes biometric records that were manually edited - they're still present
+        const presentSet = dailyPresentEmployees.get(dateKey);
+        if (presentSet) {
+          presentSet.add(record.employeeId);
+        }
       }
     });
 
     // Convert to chart format
-    dailyStats.forEach((stats, dateKey) => {
+    dailyPresentEmployees.forEach((presentSet, dateKey) => {
+      const absentSet = dailyAbsentEmployees.get(dateKey) || new Set();
+      const presentCount = presentSet.size;
+      
+      // Absent count = employees with no record at all + employees explicitly marked as absent
+      // Employees with records (even manually edited) are counted as present unless marked absent
+      const employeesWithRecords = new Set([...presentSet, ...absentSet]);
+      const absentCount = totalEmployees - employeesWithRecords.size + absentSet.size;
+      
       const date = new Date(dateKey);
       attendanceChartData.push({
         name: date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-        present: stats.present,
-        absent: Math.max(0, totalEmployees - stats.present)
+        present: presentCount,
+        absent: Math.max(0, absentCount)
       });
     });
 
-    // Generate trend data (monthly hours)
+    // Generate trend data (monthly hours) - only count present records
     const trendData: any[] = [];
     const monthlyHours = new Map<string, number>();
 
     records.forEach(record => {
-      if (record.clockOut) {
+      const attendanceStatus = record.attendanceStatus || "present";
+      // Only count hours for present records (not absent)
+      if (record.clockOut && attendanceStatus !== "absent") {
         const date = new Date(record.clockIn);
         const month = date.getMonth() + 1;
         const monthKey = `${date.getFullYear()}-${month < 10 ? '0' : ''}${month}`;
@@ -1065,7 +1101,8 @@ export class DatabaseStorage implements IStorage {
 
     // Calculate metrics
     let totalHours = 0;
-    let totalDays = 0;
+    let totalDays = 0; // Days with present records (not absent)
+    let absentDays = 0; // Days explicitly marked as absent
     let lateArrivals = 0;
     let onTimeArrivals = 0;
     let earlyDepartures = 0;
@@ -1078,42 +1115,60 @@ export class DatabaseStorage implements IStorage {
     const workingDaysInPeriod = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
     const expectedTotalHours = workingDaysInPeriod * expectedDailyHours;
 
+    // Track which days have records
+    const daysWithRecords = new Set<string>();
+    const daysWithAbsentRecords = new Set<string>();
+
     records.forEach(record => {
-      if (record.clockOut) {
-        const clockIn = new Date(record.clockIn);
-        const clockOut = new Date(record.clockOut);
-        const hours = (clockOut.getTime() - clockIn.getTime()) / (1000 * 60 * 60);
-        totalHours += hours;
-        totalDays++;
+      const attendanceStatus = record.attendanceStatus || "present"; // Default to present
+      const clockIn = new Date(record.clockIn);
+      const dateKey = clockIn.toISOString().split('T')[0];
+      
+      if (attendanceStatus === "absent") {
+        // Explicitly marked as absent
+        daysWithAbsentRecords.add(dateKey);
+        absentDays++;
+      } else {
+        // Present (includes biometric records that were manually edited)
+        daysWithRecords.add(dateKey);
+        
+        if (record.clockOut) {
+          const clockOut = new Date(record.clockOut);
+          const hours = (clockOut.getTime() - clockIn.getTime()) / (1000 * 60 * 60);
+          totalHours += hours;
+          totalDays++;
 
-        // Check for late arrival (after 9 AM)
-        if (clockIn.getHours() > 9 || (clockIn.getHours() === 9 && clockIn.getMinutes() > 0)) {
-          lateArrivals++;
-        } else {
-          onTimeArrivals++;
+          // Check for late arrival (after 9 AM)
+          if (clockIn.getHours() > 9 || (clockIn.getHours() === 9 && clockIn.getMinutes() > 0)) {
+            lateArrivals++;
+          } else {
+            onTimeArrivals++;
+          }
+
+          // Check for early departure (before 5 PM)
+          if (clockOut.getHours() < 17) {
+            earlyDepartures++;
+          }
+
+          // Daily hours data
+          dailyHours.push({
+            date: dateKey,
+            name: clockIn.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+            hours: Math.round(hours * 10) / 10,
+            expected: expectedDailyHours
+          });
         }
-
-        // Check for early departure (before 5 PM)
-        if (clockOut.getHours() < 17) {
-          earlyDepartures++;
-        }
-
-        // Daily hours data
-        const dateKey = clockIn.toISOString().split('T')[0];
-        dailyHours.push({
-          date: dateKey,
-          name: clockIn.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-          hours: Math.round(hours * 10) / 10,
-          expected: expectedDailyHours
-        });
       }
     });
 
     averageHoursPerDay = totalDays > 0 ? totalHours / totalDays : 0;
 
-    // Calculate attendance rate
+    // Calculate attendance rate: present days / (present days + absent days + days with no record)
+    // Days with records (even if manually edited) count as present unless marked absent
+    const daysWithPresentRecords = daysWithRecords.size;
+    const daysWithNoRecord = workingDaysInPeriod - daysWithPresentRecords - daysWithAbsentRecords.size;
     const attendanceRate = workingDaysInPeriod > 0 
-      ? Math.round((totalDays / workingDaysInPeriod) * 100) 
+      ? Math.round((daysWithPresentRecords / workingDaysInPeriod) * 100) 
       : 0;
 
     // Calculate performance score (0-100)
@@ -1125,10 +1180,12 @@ export class DatabaseStorage implements IStorage {
       : 100;
     const performanceScore = Math.round((hoursScore + punctualityScore) / 2);
 
-    // Weekly aggregation
+    // Weekly aggregation (only count present records, not absent)
     const weeklyMap = new Map<string, number>();
     records.forEach(record => {
-      if (record.clockOut) {
+      const attendanceStatus = record.attendanceStatus || "present";
+      // Only count hours for present records (not absent)
+      if (record.clockOut && attendanceStatus !== "absent") {
         const clockIn = new Date(record.clockIn);
         const weekStart = new Date(clockIn);
         weekStart.setDate(clockIn.getDate() - clockIn.getDay()); // Start of week (Sunday)
@@ -1173,6 +1230,7 @@ export class DatabaseStorage implements IStorage {
         onTimeArrivals,
         lateArrivals,
         earlyDepartures,
+        absentDays,
         totalRecords: records.length
       },
       charts: {

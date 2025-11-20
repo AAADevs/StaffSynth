@@ -339,14 +339,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(401).json({ message: "Invalid email or password" });
       }
 
-      // Check subscription status
-      const subscriptionStatus = await storage.checkSubscriptionStatus(user.id);
-      if (!subscriptionStatus.isActive) {
-        return res.status(403).json({
-          message: "Your trial has expired. Please subscribe to a paid plan to continue using StaffSynth.",
-          subscriptionExpired: true,
-          subscription: subscriptionStatus.subscription,
-        });
+      // Check subscription status (disabled in development)
+      // TODO: Re-enable subscription checks before production/MVP launch
+      if (process.env.NODE_ENV === 'production') {
+        const subscriptionStatus = await storage.checkSubscriptionStatus(user.id);
+        if (!subscriptionStatus.isActive) {
+          return res.status(403).json({
+            message: "Your trial has expired. Please subscribe to a paid plan to continue using StaffSynth.",
+            subscriptionExpired: true,
+            subscription: subscriptionStatus.subscription,
+          });
+        }
       }
 
       // Create session (compatible with existing OIDC session structure)
