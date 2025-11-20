@@ -832,7 +832,7 @@ app.delete("/api/employees/:id", async (req, res) => {
   });
 
   // Stats route
-  app.get("/api/stats", async (req, res) => {
+  app.get("/api/stats", isAuthenticated, async (req, res) => {
     try {
       const stats = await storage.getStats();
       res.json(stats);
@@ -1344,11 +1344,23 @@ app.delete("/api/employees/:id", async (req, res) => {
   });
 
   // Reports routes
-  app.get("/api/reports", async (req, res) => {
+  app.get("/api/reports", isAuthenticated, async (req, res) => {
     try {
       const period = (req.query.period as string) || "month";
-      const reportData = await storage.getReportData(period);
+      const employeeId = req.query.employeeId ? parseInt(req.query.employeeId as string, 10) : undefined;
+      const reportData = await storage.getReportData(period, employeeId);
       res.json(reportData);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get("/api/reports/employee/:employeeId", isAuthenticated, async (req, res) => {
+    try {
+      const employeeId = parseInt(req.params.employeeId, 10);
+      const period = (req.query.period as string) || "month";
+      const analytics = await storage.getEmployeeAnalytics(employeeId, period);
+      res.json(analytics);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }

@@ -121,6 +121,9 @@ export default function Users() {
     },
   });
 
+  const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
+  const hasAdminAccess = normalizedRole === "admin" || normalizedRole === "super_admin";
+
   // Fetch users
   const { data: users = [], isLoading } = useQuery<User[]>({
     queryKey: ["/api/users"],
@@ -134,7 +137,7 @@ export default function Users() {
       }
       return await res.json();
     },
-    enabled: !!currentUser && (currentUser.role === "admin" || currentUser.role === "super_admin"),
+    enabled: !!currentUser && hasAdminAccess,
   });
 
   // Fetch employees for linking
@@ -269,7 +272,7 @@ export default function Users() {
   };
 
   // Check if user has admin access
-  if (currentUser && currentUser.role !== "admin" && currentUser.role !== "super_admin") {
+  if (currentUser && !hasAdminAccess) {
     return (
       <div className="space-y-4">
         <div>

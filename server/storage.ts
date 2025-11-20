@@ -423,7 +423,8 @@ export interface IStorage {
   }>;
 
   // Reports
-  getReportData(period: string): Promise<any>;
+  getReportData(period: string, employeeId?: number): Promise<any>;
+  getEmployeeAnalytics(employeeId: number, period: string): Promise<any>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -862,16 +863,324 @@ export class DatabaseStorage implements IStorage {
     };
   }
 
-  // Reports (simplified for now)
-  async getReportData(period: string): Promise<any> {
+  // Reports - Calculate real data from attendance records
+  async getReportData(period: string, employeeId?: number): Promise<any> {
+    const now = new Date();
+    let startDate: Date;
+    let endDate: Date = new Date(now);
+
+    // Calculate date range based on period
+    switch (period) {
+      case "week":
+        startDate = new Date(now);
+        startDate.setDate(now.getDate() - 7);
+        break;
+      case "month":
+        startDate = new Date(now);
+        startDate.setMonth(now.getMonth() - 1);
+        break;
+      case "quarter":
+        startDate = new Date(now);
+        startDate.setMonth(now.getMonth() - 3);
+        break;
+      case "year":
+        startDate = new Date(now);
+        startDate.setFullYear(now.getFullYear() - 1);
+        break;
+      default:
+        startDate = new Date(now);
+        startDate.setMonth(now.getMonth() - 1);
+    }
+
+    startDate.setHours(0, 0, 0, 0);
+    endDate.setHours(23, 59, 59, 999);
+
+    // Build query - filter by employee if specified
+    const query: any = {
+      clockIn: { $gte: startDate, $lte: endDate }
+    };
+    if (employeeId) {
+      query.employeeId = employeeId;
+    }
+
+    // Get all attendance records in the period
+    const records = await AttendanceRecordModel.find(query);
+
+    // Get active employees
+    const activeEmployees = await EmployeeModel.find({ status: "active" });
+    const totalEmployees = activeEmployees.length;
+
+    // Calculate total hours worked
+    let totalHours = 0;
+    let totalRecords = 0;
+    const employeeHours = new Map<number, number>();
+
+    records.forEach(record => {
+      if (record.clockOut) {
+        const clockIn = new Date(record.clockIn);
+        const clockOut = new Date(record.clockOut);
+        const hours = (clockOut.getTime() - clockIn.getTime()) / (1000 * 60 * 60);
+        totalHours += hours;
+        totalRecords++;
+
+        const currentHours = employeeHours.get(record.employeeId) || 0;
+        employeeHours.set(record.employeeId, currentHours + hours);
+      }
+    });
+
+    // Calculate average hours per employee
+    const avgHoursPerEmployee = totalEmployees > 0 ? totalHours / totalEmployees : 0;
+
+    // Calculate attendance rate (employees who clocked in at least once)
+    const employeesWithAttendance = new Set(records.map(r => r.employeeId));
+    const attendanceRate = totalEmployees > 0 
+      ? Math.round((employeesWithAttendance.size / totalEmployees) * 100) 
+      : 0;
+
+    // Calculate late arrivals (assuming 9 AM as standard start time)
+    const lateArrivals = records.filter(record => {
+      const clockIn = new Date(record.clockIn);
+      return clockIn.getHours() > 9 || (clockIn.getHours() === 9 && clockIn.getMinutes() > 0);
+    }).length;
+
+    // Generate daily attendance chart data
+    const attendanceChartData: any[] = [];
+    const dailyStats = new Map<string, { present: number; absent: number }>();
+    
+    // Initialize all days in period
+    const currentDate = new Date(startDate);
+    while (currentDate <= endDate) {
+      const dateKey = currentDate.toISOString().split('T')[0];
+      dailyStats.set(dateKey, { present: 0, absent: 0 });
+      currentDate.setDate(currentDate.getDate() + 1);
+    }
+
+    // Count present employees per day
+    records.forEach(record => {
+      const dateKey = new Date(record.clockIn).toISOString().split('T')[0];
+      const stats = dailyStats.get(dateKey);
+      if (stats) {
+        stats.present++;
+      }
+    });
+
+    // Convert to chart format
+    dailyStats.forEach((stats, dateKey) => {
+      const date = new Date(dateKey);
+      attendanceChartData.push({
+        name: date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+        present: stats.present,
+        absent: Math.max(0, totalEmployees - stats.present)
+      });
+    });
+
+    // Generate trend data (monthly hours)
+    const trendData: any[] = [];
+    const monthlyHours = new Map<string, number>();
+
+    records.forEach(record => {
+      if (record.clockOut) {
+        const date = new Date(record.clockIn);
+        const month = date.getMonth() + 1;
+        const monthKey = `${date.getFullYear()}-${month < 10 ? '0' : ''}${month}`;
+        const clockIn = new Date(record.clockIn);
+        const clockOut = new Date(record.clockOut);
+        const hours = (clockOut.getTime() - clockIn.getTime()) / (1000 * 60 * 60);
+        
+        const currentHours = monthlyHours.get(monthKey) || 0;
+        monthlyHours.set(monthKey, currentHours + hours);
+      }
+    });
+
+    monthlyHours.forEach((hours, monthKey) => {
+      const [year, month] = monthKey.split('-');
+      const monthName = new Date(parseInt(year), parseInt(month) - 1).toLocaleDateString('en-US', { month: 'short' });
+      trendData.push({
+        month: monthName,
+        hours: Math.round(hours * 10) / 10
+      });
+    });
+
+    // Sort trend data by date
+    trendData.sort((a, b) => {
+      const dateA = new Date(a.month + ' 1, ' + new Date().getFullYear());
+      const dateB = new Date(b.month + ' 1, ' + new Date().getFullYear());
+      return dateA.getTime() - dateB.getTime();
+    });
+
     return {
       period,
-      totalHours: 0,
-      avgHoursPerEmployee: 0,
-      attendanceRate: 0,
-      lateArrivals: 0,
-      attendanceChartData: [],
-      trendData: []
+      totalHours: Math.round(totalHours * 10) / 10,
+      avgHoursPerEmployee: Math.round(avgHoursPerEmployee * 10) / 10,
+      attendanceRate,
+      lateArrivals,
+      attendanceChartData: attendanceChartData.slice(-14), // Last 14 days
+      trendData: trendData.slice(-6) // Last 6 months
+    };
+  }
+
+  // Employee-specific analytics
+  async getEmployeeAnalytics(employeeId: number, period: string): Promise<any> {
+    const now = new Date();
+    let startDate: Date;
+    let endDate: Date = new Date(now);
+
+    // Calculate date range based on period
+    switch (period) {
+      case "week":
+        startDate = new Date(now);
+        startDate.setDate(now.getDate() - 7);
+        break;
+      case "month":
+        startDate = new Date(now);
+        startDate.setMonth(now.getMonth() - 1);
+        break;
+      case "quarter":
+        startDate = new Date(now);
+        startDate.setMonth(now.getMonth() - 3);
+        break;
+      case "year":
+        startDate = new Date(now);
+        startDate.setFullYear(now.getFullYear() - 1);
+        break;
+      default:
+        startDate = new Date(now);
+        startDate.setMonth(now.getMonth() - 1);
+    }
+
+    startDate.setHours(0, 0, 0, 0);
+    endDate.setHours(23, 59, 59, 999);
+
+    // Get employee record
+    const employee = await EmployeeModel.findOne({ id: employeeId });
+    if (!employee) {
+      throw new Error("Employee not found");
+    }
+
+    // Get all attendance records for this employee in the period
+    const records = await AttendanceRecordModel.find({
+      employeeId,
+      clockIn: { $gte: startDate, $lte: endDate }
+    }).sort({ clockIn: -1 });
+
+    // Calculate metrics
+    let totalHours = 0;
+    let totalDays = 0;
+    let lateArrivals = 0;
+    let onTimeArrivals = 0;
+    let earlyDepartures = 0;
+    let averageHoursPerDay = 0;
+    const dailyHours: any[] = [];
+    const weeklyHours: any[] = [];
+
+    // Expected work hours per day (assuming 8 hours standard)
+    const expectedDailyHours = 8;
+    const workingDaysInPeriod = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
+    const expectedTotalHours = workingDaysInPeriod * expectedDailyHours;
+
+    records.forEach(record => {
+      if (record.clockOut) {
+        const clockIn = new Date(record.clockIn);
+        const clockOut = new Date(record.clockOut);
+        const hours = (clockOut.getTime() - clockIn.getTime()) / (1000 * 60 * 60);
+        totalHours += hours;
+        totalDays++;
+
+        // Check for late arrival (after 9 AM)
+        if (clockIn.getHours() > 9 || (clockIn.getHours() === 9 && clockIn.getMinutes() > 0)) {
+          lateArrivals++;
+        } else {
+          onTimeArrivals++;
+        }
+
+        // Check for early departure (before 5 PM)
+        if (clockOut.getHours() < 17) {
+          earlyDepartures++;
+        }
+
+        // Daily hours data
+        const dateKey = clockIn.toISOString().split('T')[0];
+        dailyHours.push({
+          date: dateKey,
+          name: clockIn.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+          hours: Math.round(hours * 10) / 10,
+          expected: expectedDailyHours
+        });
+      }
+    });
+
+    averageHoursPerDay = totalDays > 0 ? totalHours / totalDays : 0;
+
+    // Calculate attendance rate
+    const attendanceRate = workingDaysInPeriod > 0 
+      ? Math.round((totalDays / workingDaysInPeriod) * 100) 
+      : 0;
+
+    // Calculate performance score (0-100)
+    const hoursScore = expectedTotalHours > 0 
+      ? Math.min(100, Math.round((totalHours / expectedTotalHours) * 100))
+      : 0;
+    const punctualityScore = (totalDays > 0)
+      ? Math.round((onTimeArrivals / totalDays) * 100)
+      : 100;
+    const performanceScore = Math.round((hoursScore + punctualityScore) / 2);
+
+    // Weekly aggregation
+    const weeklyMap = new Map<string, number>();
+    records.forEach(record => {
+      if (record.clockOut) {
+        const clockIn = new Date(record.clockIn);
+        const weekStart = new Date(clockIn);
+        weekStart.setDate(clockIn.getDate() - clockIn.getDay()); // Start of week (Sunday)
+        const weekKey = weekStart.toISOString().split('T')[0];
+        
+        const clockOut = new Date(record.clockOut);
+        const hours = (clockOut.getTime() - clockIn.getTime()) / (1000 * 60 * 60);
+        
+        const currentHours = weeklyMap.get(weekKey) || 0;
+        weeklyMap.set(weekKey, currentHours + hours);
+      }
+    });
+
+    weeklyMap.forEach((hours, weekKey) => {
+      const weekStart = new Date(weekKey);
+      weeklyHours.push({
+        week: `Week of ${weekStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`,
+        hours: Math.round(hours * 10) / 10,
+        expected: expectedDailyHours * 5 // 5 working days per week
+      });
+    });
+
+    return {
+      employee: {
+        id: employee.id,
+        firstName: employee.firstName,
+        lastName: employee.lastName,
+        position: employee.position,
+        departmentId: employee.departmentId
+      },
+      period,
+      summary: {
+        totalHours: Math.round(totalHours * 10) / 10,
+        totalDays,
+        averageHoursPerDay: Math.round(averageHoursPerDay * 10) / 10,
+        attendanceRate,
+        performanceScore,
+        hoursScore,
+        punctualityScore
+      },
+      attendance: {
+        onTimeArrivals,
+        lateArrivals,
+        earlyDepartures,
+        totalRecords: records.length
+      },
+      charts: {
+        dailyHours: dailyHours.slice(-30), // Last 30 days
+        weeklyHours: weeklyHours.slice(-12) // Last 12 weeks
+      },
+      expectedHours: expectedTotalHours,
+      workingDaysInPeriod
     };
   }
 
