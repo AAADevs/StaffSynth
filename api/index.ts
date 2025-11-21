@@ -6,6 +6,15 @@ import { registerRoutes } from "../server/routes";
 import { serveStatic } from "../server/vite";
 import { connectDB } from "../server/db";
 
+// Handle unhandled promise rejections (important for Vercel)
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('Unhandled Rejection at:', promise, 'reason:', reason);
+});
+
+process.on('uncaughtException', (error) => {
+  console.error('Uncaught Exception:', error);
+});
+
 // Check required environment variables
 if (!process.env.DATABASE_URL) {
   console.error("ERROR: DATABASE_URL environment variable is not set!");
@@ -62,10 +71,20 @@ async function initializeApp() {
     try {
       console.log("Starting app initialization...");
       
-      // Connect to MongoDB
+      // Connect to MongoDB with timeout
       console.log("Connecting to MongoDB...");
-      await connectDB();
-      console.log("MongoDB connected successfully");
+      try {
+        await Promise.race([
+          connectDB(),
+          new Promise((_, reject) => 
+            setTimeout(() => reject(new Error("MongoDB connection timeout")), 10000)
+          )
+        ]);
+        console.log("MongoDB connected successfully");
+      } catch (dbError: any) {
+        console.error("MongoDB connection failed:", dbError.message);
+        // Continue initialization even if DB fails - routes will handle errors
+      }
 
       // Register routes (returns Server but we don't need it for Vercel)
       console.log("Registering routes...");
@@ -112,8 +131,13 @@ export default async function handler(req: Request, res: Response) {
   }
 
   try {
-    // Initialize app on first request
-    await initializeApp();
+    // Initialize app on first request with timeout
+    await Promise.race([
+      initializeApp(),
+      new Promise((_, reject) => 
+        setTimeout(() => reject(new Error("Initialization timeout")), 15000)
+      )
+    ]);
   } catch (initError: any) {
     console.error("Initialization error:", initError);
     if (!res.headersSent) {
@@ -128,8 +152,22 @@ export default async function handler(req: Request, res: Response) {
 
   // Handle the request with Express and wait for it to complete
   return new Promise<void>((resolve) => {
+    // Set a timeout to prevent hanging (Vercel has 10s timeout for Hobby, 60s for Pro)
+    const timeout = setTimeout(() => {
+      if (!res.headersSent) {
+        console.error("Request timeout - sending error response");
+        res.setHeader('Content-Type', 'application/json');
+        res.status(504).json({ 
+          error: "Request timeout",
+          message: "The request took too long to process"
+        });
+      }
+      cleanup();
+    }, 50000); // 50s timeout (leave buffer for Vercel's 60s limit)
+
     // Handle request completion
     const cleanup = () => {
+      clearTimeout(timeout);
       res.removeListener('finish', onFinish);
       res.removeListener('close', onClose);
       resolve();
