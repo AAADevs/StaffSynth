@@ -1752,13 +1752,16 @@ app.delete("/api/employees/:id", async (req, res) => {
         return res.sendStatus(401);
       }
 
-      objectStorageService.downloadObject(objectFile, res);
+      // Await the download to ensure the stream completes before the function returns
+      await objectStorageService.downloadObject(objectFile, res);
     } catch (error) {
       console.error("Error checking object access:", error);
       if (error instanceof ObjectNotFoundError) {
         return res.sendStatus(404);
       }
-      return res.sendStatus(500);
+      if (!res.headersSent) {
+        return res.sendStatus(500);
+      }
     }
   });
 

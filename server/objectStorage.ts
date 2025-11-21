@@ -87,35 +87,49 @@ export class ObjectStorageService {
     return null;
   }
 
-  async downloadObject(file: File, res: Response, cacheTtlSec: number = 3600) {
-    try {
-      const [metadata] = await file.getMetadata();
-      const aclPolicy = await getObjectAclPolicy(file);
-      const isPublic = aclPolicy?.visibility === "public";
-      res.set({
-        "Content-Type": metadata.contentType || "application/octet-stream",
-        "Content-Length": metadata.size,
-        "Cache-Control": `${
-          isPublic ? "public" : "private"
-        }, max-age=${cacheTtlSec}`,
-      });
+  async downloadObject(file: File, res: Response, cacheTtlSec: number = 3600): Promise<void> {
+    return new Promise((resolve, reject) => {
+      file.getMetadata()
+        .then(([metadata]) => {
+          return getObjectAclPolicy(file).then((aclPolicy) => {
+            const isPublic = aclPolicy?.visibility === "public";
+            res.set({
+              "Content-Type": metadata.contentType || "application/octet-stream",
+              "Content-Length": metadata.size,
+              "Cache-Control": `${
+                isPublic ? "public" : "private"
+              }, max-age=${cacheTtlSec}`,
+            });
 
-      const stream = file.createReadStream();
+            const stream = file.createReadStream();
 
-      stream.on("error", (err) => {
-        console.error("Stream error:", err);
-        if (!res.headersSent) {
-          res.status(500).json({ error: "Error streaming file" });
-        }
-      });
+            stream.on("error", (err) => {
+              console.error("Stream error:", err);
+              if (!res.headersSent) {
+                res.status(500).json({ error: "Error streaming file" });
+              }
+              reject(err);
+            });
 
-      stream.pipe(res);
-    } catch (error) {
-      console.error("Error downloading file:", error);
-      if (!res.headersSent) {
-        res.status(500).json({ error: "Error downloading file" });
-      }
-    }
+            stream.on("end", () => {
+              resolve();
+            });
+
+            stream.on("finish", () => {
+              resolve();
+            });
+
+            stream.pipe(res);
+          });
+        })
+        .catch((error) => {
+          console.error("Error downloading file:", error);
+          if (!res.headersSent) {
+            res.status(500).json({ error: "Error downloading file" });
+          }
+          reject(error);
+        });
+    });
   }
 
   async getObjectEntityUploadURL(): Promise<string> {

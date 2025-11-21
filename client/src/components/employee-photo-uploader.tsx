@@ -184,12 +184,43 @@ export function EmployeePhotoUploader({
 
   const computeCropRegion = () => {
     if (!cropSession) return null;
-    const scale = cropSession.baseScale * zoom;
+    const scale = imageScale;
+    
+    // The viewport shows a square of CROP_VIEWPORT_SIZE pixels
+    // In the original image space, this is CROP_VIEWPORT_SIZE / scale
+    const cropSizeInOriginal = CROP_VIEWPORT_SIZE / scale;
+    
+    // Find the center of the viewport in viewport coordinates
+    const viewportCenterX = CROP_VIEWPORT_SIZE / 2;
+    const viewportCenterY = CROP_VIEWPORT_SIZE / 2;
+    
+    // Find where the viewport center is in the scaled image coordinate space
+    // The image's top-left is at imageOrigin, so the viewport center relative to image is:
+    const imageCenterX = viewportCenterX - imageOrigin.x;
+    const imageCenterY = viewportCenterY - imageOrigin.y;
+    
+    // Convert to original image coordinate space
+    const originalCenterX = imageCenterX / scale;
+    const originalCenterY = imageCenterY / scale;
+    
+    // Calculate crop region centered at this point
+    let cropX = originalCenterX - cropSizeInOriginal / 2;
+    let cropY = originalCenterY - cropSizeInOriginal / 2;
+    
+    // Clamp to image bounds
+    cropX = Math.max(0, Math.min(cropX, cropSession.dimensions.width - cropSizeInOriginal));
+    cropY = Math.max(0, Math.min(cropY, cropSession.dimensions.height - cropSizeInOriginal));
+    
+    // Ensure we have a valid square crop region
+    const availableWidth = cropSession.dimensions.width - cropX;
+    const availableHeight = cropSession.dimensions.height - cropY;
+    const finalCropSize = Math.min(cropSizeInOriginal, availableWidth, availableHeight);
+    
     return {
-      cropX: (-imageOrigin.x) / scale,
-      cropY: (-imageOrigin.y) / scale,
-      cropWidth: CROP_VIEWPORT_SIZE / scale,
-      cropHeight: CROP_VIEWPORT_SIZE / scale,
+      cropX,
+      cropY,
+      cropWidth: finalCropSize,
+      cropHeight: finalCropSize,
     };
   };
 
@@ -197,6 +228,11 @@ export function EmployeePhotoUploader({
     if (!cropSession) return;
     const cropRegion = computeCropRegion();
     if (!cropRegion) return;
+
+    console.log("Crop region:", cropRegion);
+    console.log("Image dimensions:", cropSession.dimensions);
+    console.log("Image scale:", imageScale);
+    console.log("Image origin:", imageOrigin);
 
     try {
       const croppedImage = await cropImageToSquare({
@@ -210,7 +246,7 @@ export function EmployeePhotoUploader({
       onChange(croppedImage);
       setIsCropping(false);
     } catch (error) {
-      console.error(error);
+      console.error("Crop error:", error);
       setError("Failed to crop image. Please try again.");
     }
   };
