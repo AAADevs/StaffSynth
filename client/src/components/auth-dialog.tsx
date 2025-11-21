@@ -115,13 +115,36 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin" }: AuthD
         });
 
         if (!response.ok) {
-          const error = await response.json();
+          let errorMessage = "Invalid email or password";
+          let subscriptionExpired = false;
+          
+          try {
+            const contentType = response.headers.get("content-type");
+            if (contentType && contentType.includes("application/json")) {
+              const error = await response.json();
+              errorMessage = error.message || error.error || errorMessage;
+              subscriptionExpired = error.subscriptionExpired || false;
+            } else {
+              const text = await response.text();
+              // Try to extract meaningful error from HTML or plain text
+              if (text.includes("<!DOCTYPE") || text.includes("<html")) {
+                errorMessage = "Server error occurred. Please try again later.";
+              } else if (text) {
+                errorMessage = text.length > 100 ? text.substring(0, 100) + "..." : text;
+              } else {
+                errorMessage = `${response.status} ${response.statusText}`;
+              }
+            }
+          } catch (parseError) {
+            console.error("Error parsing response:", parseError);
+            errorMessage = `Server error (${response.status}). Please try again.`;
+          }
           
           // Check if subscription has expired
-          if (error.subscriptionExpired) {
+          if (subscriptionExpired) {
             toast({
               title: "Trial Expired",
-              description: error.message || "Your trial has expired. Please subscribe to continue.",
+              description: errorMessage || "Your trial has expired. Please subscribe to continue.",
               variant: "destructive",
               duration: 8000,
             });
@@ -129,7 +152,7 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin" }: AuthD
             return;
           }
           
-          throw new Error(error.message || "Invalid email or password");
+          throw new Error(errorMessage);
         }
 
         toast({

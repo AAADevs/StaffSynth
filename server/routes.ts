@@ -516,6 +516,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Email/Password Sign In
   app.post("/api/auth/signin", async (req: any, res) => {
     try {
+      // Ensure JSON response
+      res.setHeader('Content-Type', 'application/json');
+      
       const { email, password } = req.body;
 
       if (!email || !password) {
@@ -531,13 +534,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Check subscription status (disabled in development)
       // TODO: Re-enable subscription checks before production/MVP launch
       if (process.env.NODE_ENV === 'production') {
-        const subscriptionStatus = await storage.checkSubscriptionStatus(user.id);
-        if (!subscriptionStatus.isActive) {
-          return res.status(403).json({
-            message: "Your trial has expired. Please subscribe to a paid plan to continue using StaffSynth.",
-            subscriptionExpired: true,
-            subscription: subscriptionStatus.subscription,
-          });
+        try {
+          const subscriptionStatus = await storage.checkSubscriptionStatus(user.id);
+          if (!subscriptionStatus.isActive) {
+            return res.status(403).json({
+              message: "Your trial has expired. Please subscribe to a paid plan to continue using StaffSynth.",
+              subscriptionExpired: true,
+              subscription: subscriptionStatus.subscription,
+            });
+          }
+        } catch (subError: any) {
+          console.error("Subscription check error:", subError);
+          // Continue with login even if subscription check fails
         }
       }
 
@@ -553,15 +561,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
       req.login(userSession, (err: any) => {
         if (err) {
           console.error("Login error:", err);
-          return res.status(500).json({ message: "Failed to create session" });
+          if (!res.headersSent) {
+            return res.status(500).json({ message: "Failed to create session" });
+          }
+          return;
         }
         // Remove password from response
-        const { password, ...userWithoutPassword } = user;
-        res.json({ message: "Signed in successfully", user: userWithoutPassword });
+        const { password: _, ...userWithoutPassword } = user;
+        if (!res.headersSent) {
+          res.json({ message: "Signed in successfully", user: userWithoutPassword });
+        }
       });
     } catch (error: any) {
       console.error("Error during signin:", error);
-      res.status(500).json({ message: error.message || "Failed to sign in" });
+      if (!res.headersSent) {
+        res.status(500).json({ 
+          message: error.message || "Failed to sign in",
+          error: "Internal server error"
+        });
+      }
     }
   });
 

@@ -106,6 +106,11 @@ async function initializeApp() {
 
 // Vercel serverless function handler
 export default async function handler(req: Request, res: Response) {
+  // Ensure JSON responses for API routes
+  if (req.path?.startsWith('/api')) {
+    res.setHeader('Content-Type', 'application/json');
+  }
+
   try {
     // Initialize app on first request
     await initializeApp();
@@ -146,7 +151,12 @@ export default async function handler(req: Request, res: Response) {
       if (err) {
         console.error("Express middleware error:", err);
         if (!res.headersSent) {
-          res.status(500).json({ error: "Internal server error", message: err.message });
+          // Ensure JSON response for errors
+          res.setHeader('Content-Type', 'application/json');
+          res.status(500).json({ 
+            error: "Internal server error", 
+            message: err.message || "An unexpected error occurred"
+          });
         }
         cleanup();
       }
