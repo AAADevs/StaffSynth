@@ -1,8 +1,10 @@
 import passport from "passport";
 import session from "express-session";
+import MongoStore from "connect-mongo";
 import type { Express, RequestHandler } from "express";
 import { Strategy as LocalStrategy } from "passport-local";
 import { storage } from "./storage";
+import { mongoose } from "./db";
 
 // Simple local user session management
 function updateUserSession(user: any) {
@@ -29,13 +31,25 @@ async function upsertUser(userData: any) {
 export function getSession() {
   const sessionTtl = 7 * 24 * 60 * 60 * 1000; // 1 week
   
+  // Use MongoDB for session storage (required for serverless/Vercel)
+  // Use connection string directly for better compatibility
+  const mongoStore = MongoStore.create({
+    mongoUrl: process.env.DATABASE_URL,
+    collectionName: 'sessions',
+    ttl: sessionTtl / 1000, // TTL in seconds
+    touchAfter: 24 * 3600, // Lazy session update (1 day)
+    autoRemove: 'native', // Use MongoDB's native TTL index
+  });
+  
   return session({
     secret: process.env.SESSION_SECRET!,
     resave: false,
     saveUninitialized: false,
+    store: mongoStore,
     cookie: {
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production', // Only secure in production
+      secure: process.env.NODE_ENV === 'production', // Only secure in production (HTTPS)
+      sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax', // Required for cross-site cookies in production
       maxAge: sessionTtl,
     },
   });
