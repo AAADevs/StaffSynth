@@ -189,6 +189,41 @@ const SubscriptionSchema = new mongoose.Schema({
   updatedAt: { type: Date, default: Date.now }
 });
 
+const RoleSchema = new mongoose.Schema({
+  id: { type: Number, required: true, unique: true },
+  name: { type: String, required: true, unique: true },
+  description: { type: String },
+  isSystem: { type: Boolean, default: false },
+  createdAt: { type: Date, default: Date.now },
+  updatedAt: { type: Date, default: Date.now }
+});
+
+const PermissionSchema = new mongoose.Schema({
+  id: { type: Number, required: true, unique: true },
+  resource: { type: String, required: true },
+  action: { type: String, required: true },
+  description: { type: String },
+  createdAt: { type: Date, default: Date.now }
+});
+
+const RolePermissionSchema = new mongoose.Schema({
+  id: { type: Number, required: true, unique: true },
+  roleId: { type: Number, required: true },
+  permissionId: { type: Number, required: true },
+  createdAt: { type: Date, default: Date.now }
+});
+// Create compound index for unique role-permission pairs
+RolePermissionSchema.index({ roleId: 1, permissionId: 1 }, { unique: true });
+
+const UserRoleSchema = new mongoose.Schema({
+  id: { type: Number, required: true, unique: true },
+  userId: { type: String, required: true },
+  roleId: { type: Number, required: true },
+  createdAt: { type: Date, default: Date.now }
+});
+// Create compound index for unique user-role pairs
+UserRoleSchema.index({ userId: 1, roleId: 1 }, { unique: true });
+
 const CompanySettingsSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true, default: 1 },
   companyName: { type: String, required: true },
@@ -222,6 +257,10 @@ const ShiftModel = mongoose.model('Shift', ShiftSchema);
 const AttendanceRecordModel = mongoose.model('AttendanceRecord', AttendanceRecordSchema);
 const SubscriptionModel = mongoose.model('Subscription', SubscriptionSchema);
 const CompanySettingsModel = mongoose.model('CompanySettings', CompanySettingsSchema);
+const RoleModel = mongoose.model('Role', RoleSchema);
+const PermissionModel = mongoose.model('Permission', PermissionSchema);
+const RolePermissionModel = mongoose.model('RolePermission', RolePermissionSchema);
+const UserRoleModel = mongoose.model('UserRole', UserRoleSchema);
 
 // Biometric Device Schema
 const BiometricDeviceSchema = new mongoose.Schema({
@@ -1705,6 +1744,151 @@ export class DatabaseStorage implements IStorage {
       isActive: subscription.status === "active" && expiryDate >= now,
       subscription,
     };
+  }
+
+  // Roles and Permissions Management
+  async getRoles(): Promise<any[]> {
+    const roles = await RoleModel.find().sort({ name: 1 });
+    return roles.map((role) => toPlainObject(role));
+  }
+
+  async getRole(id: number): Promise<any | undefined> {
+    const role = await RoleModel.findOne({ id });
+    if (!role) return undefined;
+    return toPlainObject(role);
+  }
+
+  async createRole(role: { name: string; description?: string; isSystem?: boolean }): Promise<any> {
+    const id = await this.getNextId(RoleModel);
+    const newRole = new RoleModel({
+      id,
+      name: role.name,
+      description: role.description || "",
+      isSystem: role.isSystem || false,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    const saved = await newRole.save();
+    return toPlainObject(saved);
+  }
+
+  async updateRole(id: number, role: { name?: string; description?: string }): Promise<any> {
+    const updateData: any = { updatedAt: new Date() };
+    if (role.name !== undefined) updateData.name = role.name;
+    if (role.description !== undefined) updateData.description = role.description;
+
+    const updated = await RoleModel.findOneAndUpdate({ id }, { $set: updateData }, { new: true });
+    if (!updated) throw new Error("Role not found");
+    return toPlainObject(updated);
+  }
+
+  async deleteRole(id: number): Promise<void> {
+    const role = await RoleModel.findOne({ id });
+    if (!role) throw new Error("Role not found");
+    if (role.isSystem) throw new Error("Cannot delete system role");
+    
+    // Delete role permissions and user roles first
+    await RolePermissionModel.deleteMany({ roleId: id });
+    await UserRoleModel.deleteMany({ roleId: id });
+    await RoleModel.deleteOne({ id });
+  }
+
+  async getPermissions(): Promise<any[]> {
+    const permissions = await PermissionModel.find().sort({ resource: 1, action: 1 });
+    return permissions.map((perm) => toPlainObject(perm));
+  }
+
+  async getPermission(id: number): Promise<any | undefined> {
+    const permission = await PermissionModel.findOne({ id });
+    if (!permission) return undefined;
+    return toPlainObject(permission);
+  }
+
+  async createPermission(permission: { resource: string; action: string; description?: string }): Promise<any> {
+    // Check if permission already exists
+    const existing = await PermissionModel.findOne({
+      resource: permission.resource,
+      action: permission.action,
+    });
+    if (existing) return toPlainObject(existing);
+
+    const id = await this.getNextId(PermissionModel);
+    const newPermission = new PermissionModel({
+      id,
+      resource: permission.resource,
+      action: permission.action,
+      description: permission.description || `${permission.action} ${permission.resource}`,
+      createdAt: new Date(),
+    });
+    const saved = await newPermission.save();
+    return toPlainObject(saved);
+  }
+
+  async getRolePermissions(roleId: number): Promise<any[]> {
+    const rolePermissions = await RolePermissionModel.find({ roleId });
+    const permissionIds = rolePermissions.map((rp) => rp.permissionId);
+    if (permissionIds.length === 0) return [];
+    const permissions = await PermissionModel.find({ id: { $in: permissionIds } });
+    return permissions.map((perm) => toPlainObject(perm));
+  }
+
+  async setRolePermissions(roleId: number, permissionIds: number[]): Promise<void> {
+    // Delete existing role permissions
+    await RolePermissionModel.deleteMany({ roleId });
+
+    // Add new role permissions
+    for (const permissionId of permissionIds) {
+      const id = await this.getNextId(RolePermissionModel);
+      const rolePermission = new RolePermissionModel({
+        id,
+        roleId,
+        permissionId,
+        createdAt: new Date(),
+      });
+      await rolePermission.save();
+    }
+  }
+
+  async getUserRoles(userId: string): Promise<any[]> {
+    const userRoles = await UserRoleModel.find({ userId });
+    return userRoles.map((ur) => toPlainObject(ur));
+  }
+
+  async setUserRoles(userId: string, roleIds: number[]): Promise<void> {
+    // Delete existing user roles
+    await UserRoleModel.deleteMany({ userId });
+
+    // Add new user roles
+    for (const roleId of roleIds) {
+      const id = await this.getNextId(UserRoleModel);
+      const userRole = new UserRoleModel({
+        id,
+        userId,
+        roleId,
+        createdAt: new Date(),
+      });
+      await userRole.save();
+    }
+  }
+
+  async getPermissionsByRoleIds(roleIds: number[]): Promise<any[]> {
+    const rolePermissions = await RolePermissionModel.find({ roleId: { $in: roleIds } });
+    const permissionIds = [...new Set(rolePermissions.map((rp) => rp.permissionId))];
+    const permissions = await PermissionModel.find({ id: { $in: permissionIds } });
+    return permissions.map((perm) => toPlainObject(perm));
+  }
+
+  // Initialize default permissions (run once on startup)
+  async initializePermissions(): Promise<void> {
+    const { ALL_PERMISSIONS } = await import("./permissions");
+    
+    for (const perm of ALL_PERMISSIONS) {
+      await this.createPermission({
+        resource: perm.resource,
+        action: perm.action,
+        description: perm.description,
+      });
+    }
   }
 }
 

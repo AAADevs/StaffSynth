@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -57,6 +57,9 @@ import {
   Key,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { RoleManagement } from "@/components/role-management";
+import { UserRoleAssignment } from "@/components/user-role-assignment";
 
 // Role definitions with permissions
 const ROLES = [
@@ -83,7 +86,9 @@ const ROLES = [
 // Form schema
 const userFormSchema = z.object({
   email: z.string().email("Invalid email address"),
-  password: z.string().min(6, "Password must be at least 6 characters").optional().or(z.literal("")),
+  password: z.string().refine((val) => val === "" || val.length >= 6, {
+    message: "Password must be at least 6 characters",
+  }),
   firstName: z.string().min(1, "First name is required"),
   lastName: z.string().min(1, "Last name is required"),
   role: z.enum(["super_admin", "admin", "user"]).default("user"),
@@ -161,6 +166,21 @@ export default function Users() {
       employeeId: undefined,
     },
   });
+
+  // Reset form when dialog opens for adding a new user
+  useEffect(() => {
+    if (isDialogOpen && !editingUser) {
+      form.reset({
+        email: "",
+        password: "",
+        firstName: "",
+        lastName: "",
+        role: "user",
+        employeeId: undefined,
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDialogOpen, editingUser?.id]);
 
   // Create/Update user
   const saveMutation = useMutation({
@@ -259,7 +279,25 @@ export default function Users() {
   };
 
   const onSubmit = (data: UserFormData) => {
-    saveMutation.mutate(data);
+    try {
+      // Validate password for new users
+      if (!editingUser && (!data.password || data.password.length < 6)) {
+        toast({
+          title: "Validation Error",
+          description: "Password is required and must be at least 6 characters",
+          variant: "destructive",
+        });
+        return;
+      }
+      saveMutation.mutate(data);
+    } catch (error: any) {
+      console.error("Form submission error:", error);
+      toast({
+        title: "Error",
+        description: error.message || "Failed to submit form",
+        variant: "destructive",
+      });
+    }
   };
 
   const getRoleBadge = (role: string) => {
@@ -271,16 +309,49 @@ export default function Users() {
     );
   };
 
+  if (isLoading) {
+    return <div>Loading users...</div>;
+  }
+
+  const isSuperAdmin = currentUser?.role === "super_admin";
+
   // Check if user has admin access
-  if (currentUser && !hasAdminAccess) {
-    return (
-      <div className="space-y-4">
+  const showAdminContent = currentUser && hasAdminAccess;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-start justify-between">
         <div>
-          <h1 className="text-2xl font-semibold">Users</h1>
+          <h1 className="text-2xl font-semibold">Users & Roles</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Manage system users and their roles
+            Manage system users, roles, and permissions
           </p>
         </div>
+        {currentUser && (
+          <Card className="w-auto">
+            <CardContent className="py-3 px-4">
+              <div className="flex items-center gap-3">
+                <div className="text-right">
+                  <p className="text-xs text-muted-foreground">Current User</p>
+                  <p className="text-sm font-medium">{currentUser.firstName} {currentUser.lastName}</p>
+                </div>
+                <div className="h-8 w-px bg-border" />
+                <div>
+                  <p className="text-xs text-muted-foreground">User ID</p>
+                  <p className="text-sm font-mono text-xs">{currentUser.id}</p>
+                </div>
+                <div className="h-8 w-px bg-border" />
+                <div>
+                  <p className="text-xs text-muted-foreground mb-1">Role</p>
+                  <div>{getRoleBadge(currentUser.role)}</div>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+      </div>
+
+      {!showAdminContent ? (
         <Card>
           <CardContent className="py-8">
             <div className="text-center text-muted-foreground">
@@ -290,33 +361,44 @@ export default function Users() {
             </div>
           </CardContent>
         </Card>
-      </div>
-    );
-  }
+      ) : (
 
-  if (isLoading) {
-    return <div>Loading users...</div>;
-  }
+      <Tabs defaultValue="users" className="space-y-6">
+        <TabsList>
+          <TabsTrigger value="users">Users</TabsTrigger>
+          {isSuperAdmin && <TabsTrigger value="roles">Roles & Permissions</TabsTrigger>}
+        </TabsList>
 
-  return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold">Users</h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Manage system users and their roles
-          </p>
-        </div>
-        <Button onClick={() => setIsDialogOpen(true)}>
-          <Plus className="w-4 h-4 mr-2" />
-          Add User
-        </Button>
-      </div>
+        <TabsContent value="users" className="space-y-6">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-lg font-semibold">System Users</h2>
+              <p className="text-sm text-muted-foreground">
+                Manage user accounts and their access
+              </p>
+            </div>
+            <Button 
+              onClick={() => {
+                setEditingUser(null);
+                form.reset({
+                  email: "",
+                  password: "",
+                  firstName: "",
+                  lastName: "",
+                  role: "user",
+                  employeeId: undefined,
+                });
+                setIsDialogOpen(true);
+              }}
+            >
+              <Plus className="w-4 h-4 mr-2" />
+              Add User
+            </Button>
+          </div>
 
       {/* Users Table */}
       <Card>
         <CardHeader>
-          <CardTitle>System Users</CardTitle>
           <CardDescription>
             {users.length} user(s) in the system
           </CardDescription>
@@ -395,35 +477,57 @@ export default function Users() {
         </CardContent>
       </Card>
 
-      {/* Role Information */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Role Permissions</CardTitle>
-          <CardDescription>
-            Understanding user roles and their access levels
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-4">
-            {ROLES.map((role) => (
-              <div key={role.value} className="flex items-start gap-4 p-4 border rounded-lg">
-                <div className="flex-shrink-0">
-                  <UserCog className="w-5 h-5 text-muted-foreground" />
-                </div>
-                <div className="flex-1">
-                  <div className="flex items-center gap-2 mb-1">
-                    <Badge variant={role.color as any}>{role.label}</Badge>
+          {/* Role Information */}
+          <Card>
+            <CardHeader>
+              <CardTitle>Legacy Role Information</CardTitle>
+              <CardDescription>
+                Understanding legacy user roles and their access levels. For custom roles, see the Roles & Permissions tab.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-4">
+                {ROLES.map((role) => (
+                  <div key={role.value} className="flex items-start gap-4 p-4 border rounded-lg">
+                    <div className="flex-shrink-0">
+                      <UserCog className="w-5 h-5 text-muted-foreground" />
+                    </div>
+                    <div className="flex-1">
+                      <div className="flex items-center gap-2 mb-1">
+                        <Badge variant={role.color as any}>{role.label}</Badge>
+                      </div>
+                      <p className="text-sm text-muted-foreground">{role.description}</p>
+                    </div>
                   </div>
-                  <p className="text-sm text-muted-foreground">{role.description}</p>
-                </div>
+                ))}
               </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {isSuperAdmin && (
+          <TabsContent value="roles" className="space-y-6">
+            <RoleManagement />
+          </TabsContent>
+        )}
+      </Tabs>
+      )}
 
       {/* Add/Edit User Dialog */}
-      <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
+      <Dialog open={isDialogOpen} onOpenChange={(open) => {
+        setIsDialogOpen(open);
+        if (!open) {
+          setEditingUser(null);
+          form.reset({
+            email: "",
+            password: "",
+            firstName: "",
+            lastName: "",
+            role: "user",
+            employeeId: undefined,
+          });
+        }
+      }}>
         <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>
@@ -508,10 +612,10 @@ export default function Users() {
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel>Role *</FormLabel>
-                      <Select onValueChange={field.onChange} value={field.value}>
+                      <Select onValueChange={field.onChange} value={field.value || "user"}>
                         <FormControl>
                           <SelectTrigger>
-                            <SelectValue />
+                            <SelectValue placeholder="Select a role" />
                           </SelectTrigger>
                         </FormControl>
                         <SelectContent>
@@ -549,7 +653,7 @@ export default function Users() {
                         </FormControl>
                         <SelectContent>
                           <SelectItem value="">None</SelectItem>
-                          {employees.map((emp) => (
+                          {(employees || []).map((emp) => (
                             <SelectItem key={emp.id} value={emp.id.toString()}>
                               {emp.firstName} {emp.lastName} ({emp.employeeId})
                             </SelectItem>
@@ -564,6 +668,12 @@ export default function Users() {
                   )}
                 />
               </div>
+
+              {editingUser && isSuperAdmin && (
+                <div className="border-t pt-4">
+                  <UserRoleAssignment userId={editingUser.id} />
+                </div>
+              )}
 
               <div className="flex justify-end gap-2">
                 <Button

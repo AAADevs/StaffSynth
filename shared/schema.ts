@@ -194,11 +194,56 @@ export const users = pgTable("users", {
   lastName: varchar("last_name"),
   profileImageUrl: varchar("profile_image_url"),
   password: varchar("password"), // Optional: for local password management
-  role: text("role").notNull().default("user"), // 'super_admin', 'admin', 'user'
+  role: text("role").notNull().default("user"), // 'super_admin', 'admin', 'user' (legacy, kept for backward compatibility)
   employeeId: integer("employee_id").references(() => employees.id), // Link to employee record if user is an employee
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
+
+// Roles table - Custom roles for RBAC
+export const roles = pgTable("roles", {
+  id: serial("id").primaryKey(),
+  name: varchar("name", { length: 100 }).notNull().unique(),
+  description: text("description"),
+  isSystem: boolean("is_system").default(false).notNull(), // System roles cannot be deleted
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// Permissions table - Page/module permissions
+export const permissions = pgTable("permissions", {
+  id: serial("id").primaryKey(),
+  resource: varchar("resource", { length: 100 }).notNull(), // e.g., "employees", "departments", "dashboard"
+  action: varchar("action", { length: 50 }).notNull(), // "view", "create", "edit", "delete"
+  description: text("description"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// Role Permissions - Many-to-many relationship
+export const rolePermissions = pgTable("role_permissions", {
+  id: serial("id").primaryKey(),
+  roleId: integer("role_id").references(() => roles.id, { onDelete: "cascade" }).notNull(),
+  permissionId: integer("permission_id").references(() => permissions.id, { onDelete: "cascade" }).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("IDX_role_permissions_role").on(table.roleId),
+  index("IDX_role_permissions_permission").on(table.permissionId),
+  // Unique constraint to prevent duplicate role-permission pairs
+  sql`UNIQUE(${table.roleId}, ${table.permissionId})`,
+]);
+
+// User Roles - Many-to-many relationship (users can have multiple roles)
+export const userRoles = pgTable("user_roles", {
+  id: serial("id").primaryKey(),
+  userId: varchar("user_id", { length: 255 }).references(() => users.id, { onDelete: "cascade" }).notNull(),
+  roleId: integer("role_id").references(() => roles.id, { onDelete: "cascade" }).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("IDX_user_roles_user").on(table.userId),
+  index("IDX_user_roles_role").on(table.roleId),
+  // Unique constraint to prevent duplicate user-role pairs
+  sql`UNIQUE(${table.userId}, ${table.roleId})`,
+]);
 
 // Subscriptions table - track user subscription plans and trial periods
 export const subscriptions = pgTable("subscriptions", {
@@ -462,6 +507,64 @@ export const insertDeviceSyncLogSchema = createInsertSchema(deviceSyncLogs).omit
   id: true,
   startedAt: true,
 });
+
+// Role and Permission schemas
+export const insertRoleSchema = createInsertSchema(roles).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertPermissionSchema = createInsertSchema(permissions).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertRolePermissionSchema = createInsertSchema(rolePermissions).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertUserRoleSchema = createInsertSchema(userRoles).omit({
+  id: true,
+  createdAt: true,
+});
+
+// Relations
+export const rolesRelations = relations(roles, ({ many }) => ({
+  rolePermissions: many(rolePermissions),
+  userRoles: many(userRoles),
+}));
+
+export const permissionsRelations = relations(permissions, ({ many }) => ({
+  rolePermissions: many(rolePermissions),
+}));
+
+export const rolePermissionsRelations = relations(rolePermissions, ({ one }) => ({
+  role: one(roles, {
+    fields: [rolePermissions.roleId],
+    references: [roles.id],
+  }),
+  permission: one(permissions, {
+    fields: [rolePermissions.permissionId],
+    references: [permissions.id],
+  }),
+}));
+
+export const userRolesRelations = relations(userRoles, ({ one }) => ({
+  user: one(users, {
+    fields: [userRoles.userId],
+    references: [users.id],
+  }),
+  role: one(roles, {
+    fields: [userRoles.roleId],
+    references: [roles.id],
+  }),
+}));
+
+export const usersRelationsExtended = relations(users, ({ many }) => ({
+  userRoles: many(userRoles),
+}));
 
 // Types
 export type Department = typeof departments.$inferSelect;

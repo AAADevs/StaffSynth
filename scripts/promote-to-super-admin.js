@@ -1,8 +1,10 @@
 // Script to promote a user to Super Admin
 // Usage: node scripts/promote-to-super-admin.js [user-email]
 
-const mongoose = require('mongoose');
-require('dotenv').config();
+import mongoose from 'mongoose';
+import dotenv from 'dotenv';
+
+dotenv.config();
 
 const UserSchema = new mongoose.Schema({
   id: { type: String, required: true, unique: true },
@@ -22,7 +24,11 @@ const UserModel = mongoose.model('User', UserSchema);
 async function promoteToSuperAdmin() {
   try {
     // Connect to MongoDB
-    const mongoUri = process.env.MONGODB_URI || 'mongodb://localhost:27017/staffsynth';
+    const mongoUri = process.env.DATABASE_URL;
+    if (!mongoUri) {
+      console.error('ERROR: DATABASE_URL environment variable is not set!');
+      process.exit(1);
+    }
     await mongoose.connect(mongoUri);
     console.log('Connected to MongoDB');
 

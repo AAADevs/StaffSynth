@@ -207,6 +207,195 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Roles Management Routes (Super Admin only)
+  app.get("/api/roles", isAuthenticated, async (req: any, res) => {
+    try {
+      const currentUser = await storage.getUser(req.user.claims.sub);
+      if (!currentUser || currentUser.role !== "super_admin") {
+        return res.status(403).json({ error: "Forbidden: Super Admin access required" });
+      }
+      
+      const roles = await storage.getRoles();
+      res.json(roles);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/roles", isAuthenticated, async (req: any, res) => {
+    try {
+      const currentUser = await storage.getUser(req.user.claims.sub);
+      if (!currentUser || currentUser.role !== "super_admin") {
+        return res.status(403).json({ error: "Forbidden: Super Admin access required" });
+      }
+      
+      const { name, description } = req.body;
+      if (!name) {
+        return res.status(400).json({ error: "Role name is required" });
+      }
+      
+      const role = await storage.createRole({ name, description });
+      res.json(role);
+    } catch (error: any) {
+      console.error("Error creating role:", error);
+      res.status(400).json({ error: error.message || "Failed to create role" });
+    }
+  });
+
+  app.patch("/api/roles/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const currentUser = await storage.getUser(req.user.claims.sub);
+      if (!currentUser || currentUser.role !== "super_admin") {
+        return res.status(403).json({ error: "Forbidden: Super Admin access required" });
+      }
+      
+      const id = parseInt(req.params.id, 10);
+      const { name, description } = req.body;
+      
+      const role = await storage.updateRole(id, { name, description });
+      res.json(role);
+    } catch (error: any) {
+      console.error("Error updating role:", error);
+      res.status(400).json({ error: error.message || "Failed to update role" });
+    }
+  });
+
+  app.delete("/api/roles/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const currentUser = await storage.getUser(req.user.claims.sub);
+      if (!currentUser || currentUser.role !== "super_admin") {
+        return res.status(403).json({ error: "Forbidden: Super Admin access required" });
+      }
+      
+      const id = parseInt(req.params.id, 10);
+      await storage.deleteRole(id);
+      res.json({ success: true });
+    } catch (error: any) {
+      console.error("Error deleting role:", error);
+      res.status(400).json({ error: error.message || "Failed to delete role" });
+    }
+  });
+
+  // Permissions Management Routes
+  app.get("/api/permissions", isAuthenticated, async (req: any, res) => {
+    try {
+      const currentUser = await storage.getUser(req.user.claims.sub);
+      if (!currentUser || currentUser.role !== "super_admin") {
+        return res.status(403).json({ error: "Forbidden: Super Admin access required" });
+      }
+      
+      const permissions = await storage.getPermissions();
+      res.json(permissions);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Role Permissions Routes
+  app.get("/api/roles/:id/permissions", isAuthenticated, async (req: any, res) => {
+    try {
+      const currentUser = await storage.getUser(req.user.claims.sub);
+      if (!currentUser || currentUser.role !== "super_admin") {
+        return res.status(403).json({ error: "Forbidden: Super Admin access required" });
+      }
+      
+      const roleId = parseInt(req.params.id, 10);
+      const permissions = await storage.getRolePermissions(roleId);
+      res.json(permissions);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.put("/api/roles/:id/permissions", isAuthenticated, async (req: any, res) => {
+    try {
+      const currentUser = await storage.getUser(req.user.claims.sub);
+      if (!currentUser || currentUser.role !== "super_admin") {
+        return res.status(403).json({ error: "Forbidden: Super Admin access required" });
+      }
+      
+      const roleId = parseInt(req.params.id, 10);
+      const { permissionIds } = req.body;
+      
+      if (!Array.isArray(permissionIds)) {
+        return res.status(400).json({ error: "permissionIds must be an array" });
+      }
+      
+      await storage.setRolePermissions(roleId, permissionIds);
+      res.json({ success: true });
+    } catch (error: any) {
+      console.error("Error setting role permissions:", error);
+      res.status(400).json({ error: error.message || "Failed to set role permissions" });
+    }
+  });
+
+  // User Roles Routes
+  app.get("/api/users/:id/roles", isAuthenticated, async (req: any, res) => {
+    try {
+      const currentUser = await storage.getUser(req.user.claims.sub);
+      if (!currentUser || (currentUser.role !== "admin" && currentUser.role !== "super_admin")) {
+        return res.status(403).json({ error: "Forbidden: Admin access required" });
+      }
+      
+      const userId = req.params.id;
+      const userRoles = await storage.getUserRoles(userId);
+      res.json(userRoles);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.put("/api/users/:id/roles", isAuthenticated, async (req: any, res) => {
+    try {
+      const currentUser = await storage.getUser(req.user.claims.sub);
+      if (!currentUser || (currentUser.role !== "admin" && currentUser.role !== "super_admin")) {
+        return res.status(403).json({ error: "Forbidden: Admin access required" });
+      }
+      
+      const userId = req.params.id;
+      const { roleIds } = req.body;
+      
+      if (!Array.isArray(roleIds)) {
+        return res.status(400).json({ error: "roleIds must be an array" });
+      }
+      
+      await storage.setUserRoles(userId, roleIds);
+      res.json({ success: true });
+    } catch (error: any) {
+      console.error("Error setting user roles:", error);
+      res.status(400).json({ error: error.message || "Failed to set user roles" });
+    }
+  });
+
+  // Initialize permissions (run once)
+  app.post("/api/permissions/initialize", isAuthenticated, async (req: any, res) => {
+    try {
+      const currentUser = await storage.getUser(req.user.claims.sub);
+      if (!currentUser || currentUser.role !== "super_admin") {
+        return res.status(403).json({ error: "Forbidden: Super Admin access required" });
+      }
+      
+      await storage.initializePermissions();
+      res.json({ success: true, message: "Permissions initialized successfully" });
+    } catch (error: any) {
+      console.error("Error initializing permissions:", error);
+      res.status(500).json({ error: error.message || "Failed to initialize permissions" });
+    }
+  });
+
+  // Get user permissions
+  app.get("/api/user/permissions", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { getUserPermissions } = await import("./permissions");
+      const permissions = await getUserPermissions(userId, storage);
+      res.json(permissions);
+    } catch (error: any) {
+      console.error("Error fetching user permissions:", error);
+      res.status(500).json({ error: error.message || "Failed to fetch permissions" });
+    }
+  });
+
   app.post("/api/auth/change-password", isAuthenticated, async (req: any, res) => {
     try {
       const { currentPassword, newPassword } = req.body;
