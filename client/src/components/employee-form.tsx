@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -24,6 +24,7 @@ import { queryClient, apiRequest } from "@/lib/queryClient";
 import { insertEmployeeSchema, type Employee, type Department, type Shift } from "@shared/schema";
 import { z } from "zod";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { EmployeePhotoUploader } from "@/components/employee-photo-uploader";
 
 const formSchema = insertEmployeeSchema.extend({
   departmentId: z.coerce.number().optional(),
@@ -36,6 +37,7 @@ const formSchema = insertEmployeeSchema.extend({
   overtimeRate: z.coerce.number().min(1).default(1.5),
   monthlyTaxDeduction: z.coerce.number().min(0).optional(),
   currency: z.string().default("PKR"),
+  photoUrl: z.string().optional().default(""),
 });
 
 type EmployeeFormProps = {
@@ -80,6 +82,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
       overtimeRate: typeof employee?.overtimeRate === "number" ? employee.overtimeRate : 1.5,
       monthlyTaxDeduction: typeof employee?.monthlyTaxDeduction === "number" ? employee.monthlyTaxDeduction : undefined,
       currency: employee?.currency || "PKR",
+      photoUrl: employee?.photoUrl || "",
     },
   });
 
@@ -107,6 +110,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
         overtimeRate: typeof employee.overtimeRate === "number" ? employee.overtimeRate : 1.5,
         monthlyTaxDeduction: typeof employee.monthlyTaxDeduction === "number" ? employee.monthlyTaxDeduction : undefined,
         currency: employee.currency || "PKR",
+        photoUrl: employee.photoUrl || "",
       });
     }
   }, [employee, form]);
@@ -163,6 +167,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
       currency: data.currency || "PKR",
       salaryType: data.salaryType || "monthly",
       monthlyTaxDeduction: data.monthlyTaxDeduction || undefined,
+      photoUrl: data.photoUrl || "",
     };
     
     console.log("Form submitted with cleaned data:", JSON.stringify(cleanedData, null, 2));
@@ -170,6 +175,15 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
     setPendingData(cleanedData);
     setShowConfirm(true);
   };
+
+  const watchedFirstName = form.watch("firstName");
+  const watchedLastName = form.watch("lastName");
+  const initials = useMemo(() => {
+    const first = watchedFirstName?.[0] ?? "";
+    const last = watchedLastName?.[0] ?? "";
+    const combined = `${first}${last}`.trim();
+    return combined || "EE";
+  }, [watchedFirstName, watchedLastName]);
 
   const handleConfirm = () => {
     if (pendingData) {
@@ -180,6 +194,20 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
   return (
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
+        <FormField
+          control={form.control}
+          name="photoUrl"
+          render={({ field }) => (
+            <FormItem>
+              <EmployeePhotoUploader
+                value={field.value}
+                fallbackLabel={initials}
+                onChange={(val) => field.onChange(val)}
+              />
+            </FormItem>
+          )}
+        />
+
         <div className="grid grid-cols-2 gap-4">
           <FormField
             control={form.control}

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   Table,
   TableBody,
@@ -175,12 +176,15 @@ export default function Employees() {
                     <TableRow key={employee.id} data-testid={`row-employee-${employee.id}`}>
                       <TableCell>
                         <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center">
-                            <span className="text-sm font-semibold text-primary">
-                              {employee.firstName[0]}
-                              {employee.lastName[0]}
-                            </span>
-                          </div>
+                          <Avatar className="h-10 w-10">
+                            {employee.photoUrl ? (
+                              <AvatarImage src={employee.photoUrl} alt={`${employee.firstName} ${employee.lastName}`} />
+                            ) : (
+                              <AvatarFallback className="text-xs font-semibold uppercase">
+                                {`${employee.firstName?.[0] ?? ""}${employee.lastName?.[0] ?? ""}` || "EE"}
+                              </AvatarFallback>
+                            )}
+                          </Avatar>
                           <div>
                             <button
                               onClick={() => setViewingEmployee(employee)}
