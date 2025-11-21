@@ -25,11 +25,12 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { DollarSign, Trash2, AlertTriangle } from "lucide-react";
+import { DollarSign, Trash2, AlertTriangle, BarChart3 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 
 const formSchema = z.object({
   defaultCurrency: z.string().min(1, "Currency is required"),
+  dashboardComparisonPeriod: z.enum(["today", "yesterday", "past_week", "past_month"]).default("yesterday"),
 });
 
 type FormData = z.infer<typeof formSchema>;
@@ -83,6 +84,7 @@ export function SystemSettings() {
     resolver: zodResolver(formSchema),
     defaultValues: {
       defaultCurrency: "PKR",
+      dashboardComparisonPeriod: "yesterday",
     },
   });
 
@@ -91,11 +93,13 @@ export function SystemSettings() {
     if (settings) {
       form.reset({
         defaultCurrency: settings.defaultCurrency || "PKR",
+        dashboardComparisonPeriod: settings.dashboardComparisonPeriod || "yesterday",
       });
     } else if (settings === null && !isLoading) {
       // Settings don't exist yet, reset to defaults
       form.reset({
         defaultCurrency: "PKR",
+        dashboardComparisonPeriod: "yesterday",
       });
     }
   }, [settings, isLoading, form]);
@@ -116,6 +120,7 @@ export function SystemSettings() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/settings/company"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] }); // Refresh dashboard stats
       toast({
         title: "Settings saved",
         description: "System settings have been updated successfully.",
@@ -219,6 +224,47 @@ export function SystemSettings() {
             </CardContent>
           </Card>
 
+          {/* Dashboard Comparison Period */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <BarChart3 className="w-5 h-5" />
+                Dashboard Comparison Period
+              </CardTitle>
+              <CardDescription>
+                Choose the comparison period for dashboard statistics and reports
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <FormField
+                control={form.control}
+                name="dashboardComparisonPeriod"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Comparison Period</FormLabel>
+                    <Select onValueChange={field.onChange} value={field.value}>
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select comparison period" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value="today">Today</SelectItem>
+                        <SelectItem value="yesterday">Yesterday</SelectItem>
+                        <SelectItem value="past_week">Past Week</SelectItem>
+                        <SelectItem value="past_month">Past Month</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <FormDescription>
+                      Dashboard cards will show percentage changes compared to the selected period
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </CardContent>
+          </Card>
+
           {/* Clear Attendance Data */}
           <Card className="border-destructive/50">
             <CardHeader>
@@ -271,7 +317,7 @@ export function SystemSettings() {
         onOpenChange={setShowConfirm}
         onConfirm={handleConfirm}
         title="Save System Settings"
-        description="Are you sure you want to save these system settings? This will update the default currency."
+        description="Are you sure you want to save these system settings? This will update the default currency and dashboard comparison period."
       />
 
       <ConfirmDialog

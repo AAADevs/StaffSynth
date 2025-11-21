@@ -13,6 +13,14 @@ interface StatsData {
   presentToday: number;
   absentToday: number;
   activeSessions: number;
+  comparison?: {
+    period: string;
+    label: string;
+    presentToday: number;
+    absentToday: number;
+    totalEmployees: number;
+    activeSessions: number;
+  };
 }
 
 export default function Dashboard() {
@@ -30,21 +38,36 @@ export default function Dashboard() {
     queryKey: ["/api/employees"],
   });
 
+  // Calculate trends based on comparison data
+  const calculateTrend = (current: number, previous: number, label: string) => {
+    if (previous === 0) {
+      return current > 0 ? { value: "100%", up: true } : { value: "0%", up: false };
+    }
+    const change = ((current - previous) / previous) * 100;
+    const absChange = Math.abs(change);
+    return {
+      value: `${change >= 0 ? "+" : ""}${change.toFixed(0)}%`,
+      up: change >= 0,
+    };
+  };
+
   const statsCards = [
     {
       title: "Total Employees",
       value: stats?.totalEmployees ?? 0,
       icon: Users,
-      trend: "+12%",
-      trendUp: true,
+      trend: stats?.comparison 
+        ? calculateTrend(stats.totalEmployees, stats.comparison.totalEmployees, stats.comparison.label)
+        : { value: "0%", up: true },
       testId: "stat-employees",
     },
     {
       title: "Present Today",
       value: stats?.presentToday ?? 0,
       icon: CheckCircle,
-      trend: "94%",
-      trendUp: true,
+      trend: stats?.comparison
+        ? calculateTrend(stats.presentToday, stats.comparison.presentToday, stats.comparison.label)
+        : { value: "0%", up: true },
       color: "text-green-600",
       testId: "stat-present",
     },
@@ -52,8 +75,9 @@ export default function Dashboard() {
       title: "Absent Today",
       value: stats?.absentToday ?? 0,
       icon: XCircle,
-      trend: "6%",
-      trendUp: false,
+      trend: stats?.comparison
+        ? calculateTrend(stats.absentToday, stats.comparison.absentToday, stats.comparison.label)
+        : { value: "0%", up: false },
       color: "text-red-600",
       testId: "stat-absent",
     },
@@ -61,8 +85,7 @@ export default function Dashboard() {
       title: "Active Sessions",
       value: stats?.activeSessions ?? 0,
       icon: Clock,
-      trend: "Live",
-      trendUp: true,
+      trend: { value: "Live", up: true },
       color: "text-blue-600",
       testId: "stat-active",
     },
@@ -109,15 +132,17 @@ export default function Dashboard() {
                 <>
                   <div className="text-4xl font-bold text-foreground tracking-tight">{stat.value}</div>
                   <div className="flex items-center gap-1.5 mt-3">
-                    {stat.trendUp ? (
+                    {stat.trend.up ? (
                       <ArrowUpRight className="h-4 w-4 text-green-600" />
                     ) : (
                       <ArrowDownRight className="h-4 w-4 text-red-600" />
                     )}
-                    <span className={`text-sm font-semibold ${stat.trendUp ? "text-green-600" : "text-red-600"}`}>
-                      {stat.trend}
+                    <span className={`text-sm font-semibold ${stat.trend.up ? "text-green-600" : "text-red-600"}`}>
+                      {stat.trend.value}
                     </span>
-                    <span className="text-xs text-muted-foreground">from last month</span>
+                    {stats?.comparison && stat.trend.value !== "Live" && (
+                      <span className="text-xs text-muted-foreground">from {stats.comparison.label}</span>
+                    )}
                   </div>
                 </>
               )}

@@ -204,6 +204,7 @@ const CompanySettingsSchema = new mongoose.Schema({
   logoUrl: { type: String },
   // System settings
   defaultCurrency: { type: String, default: "PKR" },
+  dashboardComparisonPeriod: { type: String, default: "yesterday" }, // today, yesterday, past_week, past_month
   zktecoDeviceType: { type: String },
   zktecoDeviceIp: { type: String },
   zktecoDevicePort: { type: Number, default: 4370 },
@@ -841,25 +842,104 @@ export class DatabaseStorage implements IStorage {
     presentToday: number;
     absentToday: number;
     activeSessions: number;
+    comparison?: {
+      period: string;
+      label: string;
+      presentToday: number;
+      absentToday: number;
+      totalEmployees: number;
+      activeSessions: number;
+    };
   }> {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
+    const tomorrow = new Date(today);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+
+    // Get comparison period from settings
+    const settings = await this.getCompanySettings();
+    const comparisonPeriod = settings?.dashboardComparisonPeriod || "yesterday";
 
     const totalEmployees = await EmployeeModel.countDocuments({ status: "active" });
     
+    // Count present employees (those with attendance records today that are NOT marked as absent)
     const presentToday = await AttendanceRecordModel.countDocuments({
-      clockIn: { $gte: today }
+      clockIn: { $gte: today, $lt: tomorrow },
+      attendanceStatus: { $ne: "absent" } // Exclude records marked as absent
+    });
+
+    // Count only employees explicitly marked as absent today
+    const absentToday = await AttendanceRecordModel.countDocuments({
+      clockIn: { $gte: today, $lt: tomorrow },
+      attendanceStatus: "absent"
     });
 
     const activeSessions = await AttendanceRecordModel.countDocuments({
       clockOut: null
     });
 
+    // Calculate comparison period dates
+    let comparisonStart: Date;
+    let comparisonEnd: Date;
+    let comparisonLabel: string;
+
+    switch (comparisonPeriod) {
+      case "today":
+        comparisonStart = new Date(today);
+        comparisonEnd = new Date(tomorrow);
+        comparisonLabel = "today";
+        break;
+      case "yesterday":
+        comparisonStart = new Date(today);
+        comparisonStart.setDate(comparisonStart.getDate() - 1);
+        comparisonEnd = new Date(today);
+        comparisonLabel = "yesterday";
+        break;
+      case "past_week":
+        comparisonStart = new Date(today);
+        comparisonStart.setDate(comparisonStart.getDate() - 7);
+        comparisonEnd = new Date(today);
+        comparisonLabel = "past week";
+        break;
+      case "past_month":
+        comparisonStart = new Date(today);
+        comparisonStart.setMonth(comparisonStart.getMonth() - 1);
+        comparisonEnd = new Date(today);
+        comparisonLabel = "past month";
+        break;
+      default:
+        comparisonStart = new Date(today);
+        comparisonStart.setDate(comparisonStart.getDate() - 1);
+        comparisonEnd = new Date(today);
+        comparisonLabel = "yesterday";
+    }
+
+    // Calculate comparison stats
+    const comparisonPresent = await AttendanceRecordModel.countDocuments({
+      clockIn: { $gte: comparisonStart, $lt: comparisonEnd },
+      attendanceStatus: { $ne: "absent" }
+    });
+
+    const comparisonAbsent = await AttendanceRecordModel.countDocuments({
+      clockIn: { $gte: comparisonStart, $lt: comparisonEnd },
+      attendanceStatus: "absent"
+    });
+
+    const comparisonTotalEmployees = await EmployeeModel.countDocuments({ status: "active" });
+
     return {
       totalEmployees,
       presentToday,
-      absentToday: totalEmployees - presentToday,
-      activeSessions
+      absentToday,
+      activeSessions,
+      comparison: {
+        period: comparisonPeriod,
+        label: comparisonLabel,
+        presentToday: comparisonPresent,
+        absentToday: comparisonAbsent,
+        totalEmployees: comparisonTotalEmployees,
+        activeSessions: 0, // Active sessions don't have historical comparison
+      }
     };
   }
 
@@ -995,10 +1075,9 @@ export class DatabaseStorage implements IStorage {
       const absentSet = dailyAbsentEmployees.get(dateKey) || new Set();
       const presentCount = presentSet.size;
       
-      // Absent count = employees with no record at all + employees explicitly marked as absent
-      // Employees with records (even manually edited) are counted as present unless marked absent
-      const employeesWithRecords = new Set([...presentSet, ...absentSet]);
-      const absentCount = totalEmployees - employeesWithRecords.size + absentSet.size;
+      // Absent count = only employees explicitly marked as absent
+      // Do not count employees with no records as absent (they might not have clocked in yet)
+      const absentCount = absentSet.size;
       
       const date = new Date(dateKey);
       attendanceChartData.push({

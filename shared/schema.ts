@@ -258,6 +258,7 @@ export const companySettings = pgTable("company_settings", {
   logoUrl: text("logo_url"),
   // System settings
   defaultCurrency: varchar("default_currency", { length: 3 }).default("PKR"), // Default currency for new employees
+  dashboardComparisonPeriod: varchar("dashboard_comparison_period", { length: 20 }).default("yesterday"), // Comparison period for dashboard: today, yesterday, past_week, past_month
   zktecoDeviceType: varchar("zkteco_device_type", { length: 50 }), // Selected ZKTeco device model
   zktecoDeviceIp: varchar("zkteco_device_ip", { length: 50 }), // Device IP address
   zktecoDevicePort: integer("zkteco_device_port"), // Device port (default 4370)
