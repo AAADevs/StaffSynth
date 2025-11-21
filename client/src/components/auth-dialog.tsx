@@ -34,7 +34,9 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin" }: AuthD
   }, [open, defaultMode]);
 
   const handleGoogleSignIn = () => {
-    window.location.href = "/api/login";
+    // Redirect to Google OAuth with mode parameter
+    const modeParam = mode === "signup" ? "signup" : "signin";
+    window.location.href = `/api/auth/google?mode=${modeParam}`;
   };
 
   const handleEmailPasswordAuth = async (e: React.FormEvent) => {

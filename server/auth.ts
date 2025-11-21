@@ -3,6 +3,7 @@ import session from "express-session";
 import MongoStore from "connect-mongo";
 import type { Express, RequestHandler } from "express";
 import { Strategy as LocalStrategy } from "passport-local";
+import { Strategy as GoogleStrategy } from "passport-google-oauth20";
 import { storage } from "./storage";
 import { mongoose } from "./db";
 
@@ -87,10 +88,117 @@ export async function setupAuth(app: Express) {
     }
   ));
 
+  // Google OAuth Strategy
+  if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
+    // Build callback URL - use environment variable or construct from VERCEL_URL
+    const callbackURL = process.env.GOOGLE_CALLBACK_URL || 
+      (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}/api/auth/google/callback` : 
+       process.env.NODE_ENV === 'production' ? 'https://staffsynth.vercel.app/api/auth/google/callback' : 
+       '/api/auth/google/callback');
+
+    passport.use(new GoogleStrategy(
+      {
+        clientID: process.env.GOOGLE_CLIENT_ID,
+        clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+        callbackURL: callbackURL,
+      },
+      async (accessToken, refreshToken, profile, done) => {
+        try {
+          // Extract user information from Google profile
+          const email = profile.emails?.[0]?.value;
+          const firstName = profile.name?.givenName || profile.displayName?.split(' ')[0] || 'User';
+          const lastName = profile.name?.familyName || profile.displayName?.split(' ').slice(1).join(' ') || '';
+          const profileImageUrl = profile.photos?.[0]?.value || null;
+          
+          if (!email) {
+            return done(new Error("No email found in Google profile"), undefined);
+          }
+
+          // Use Google ID as user ID
+          const userId = `google_${profile.id}`;
+
+          // Check if user exists
+          const existingUser = await storage.getUser(userId);
+          
+          // If user doesn't exist, create new user
+          if (!existingUser) {
+            // Check if email already exists with different auth method
+            const userByEmail = await storage.getUserByEmail(email);
+            if (userByEmail) {
+              // Link Google account to existing user
+              await storage.updateUser(userByEmail.id, {
+                profileImageUrl: profileImageUrl || userByEmail.profileImageUrl,
+              });
+              const updatedUser = await storage.getUser(userByEmail.id);
+              return done(null, updatedUser);
+            }
+
+            // Create new user with Google account
+            const newUser = await storage.upsertUser({
+              id: userId,
+              email,
+              firstName,
+              lastName,
+              profileImageUrl,
+              role: "user", // Default role for new users
+            });
+            return done(null, newUser);
+          }
+
+          // Update existing user's profile image if available
+          if (profileImageUrl && existingUser.profileImageUrl !== profileImageUrl) {
+            await storage.updateUser(userId, { profileImageUrl });
+            const updatedUser = await storage.getUser(userId);
+            return done(null, updatedUser);
+          }
+
+          return done(null, existingUser);
+        } catch (error: any) {
+          console.error("Google OAuth error:", error);
+          return done(error, undefined);
+        }
+      }
+    ));
+  } else {
+    console.warn("Google OAuth not configured: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are required");
+  }
+
   passport.serializeUser((user: Express.User, cb) => cb(null, user));
   passport.deserializeUser((user: Express.User, cb) => cb(null, user));
 
-  // Simple login endpoint - just creates a local user
+  // Google OAuth routes
+  app.get("/api/auth/google", (req, res, next) => {
+    // Store the mode (signin/signup) in session if provided
+    if (req.query.mode) {
+      (req.session as any).authMode = req.query.mode;
+    }
+    passport.authenticate("google", {
+      scope: ["profile", "email"],
+    })(req, res, next);
+  });
+
+  app.get("/api/auth/google/callback", (req, res, next) => {
+    passport.authenticate("google", (err: any, user: any) => {
+      if (err) {
+        console.error("Google OAuth callback error:", err);
+        return res.redirect(`/?error=${encodeURIComponent(err.message || "Authentication failed")}`);
+      }
+      if (!user) {
+        return res.redirect(`/?error=${encodeURIComponent("Authentication failed")}`);
+      }
+
+      req.login(user, (loginErr: any) => {
+        if (loginErr) {
+          console.error("Login error:", loginErr);
+          return res.redirect(`/?error=${encodeURIComponent("Failed to create session")}`);
+        }
+        // Successful login - redirect to dashboard
+        return res.redirect("/");
+      });
+    })(req, res, next);
+  });
+
+  // Simple login endpoint - just creates a local user (for development)
   app.get("/api/login", (req, res) => {
     const user = {
       id: 'local-user-id',
@@ -106,11 +214,6 @@ export async function setupAuth(app: Express) {
       }
       res.redirect("/");
     });
-  });
-
-  // Remove callback endpoint since we don't need OIDC callback
-  app.get("/api/callback", (req, res) => {
-    res.redirect("/");
   });
 
   app.get("/api/logout", (req, res) => {

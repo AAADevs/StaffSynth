@@ -38,8 +38,6 @@ export const connectDB = async () => {
         socketTimeoutMS: 45000, // Close sockets after 45s of inactivity
         maxPoolSize: 10, // Maintain up to 10 socket connections
         minPoolSize: 1, // Maintain at least 1 socket connection
-        bufferMaxEntries: 0, // Disable mongoose buffering
-        bufferCommands: false, // Disable mongoose buffering
       };
 
       await mongoose.connect(databaseUrl, options);
