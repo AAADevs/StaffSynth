@@ -18,6 +18,34 @@ import {
 import { biometricDeviceService } from "./services/biometric-device-service";
 import { ObjectStorageService, ObjectNotFoundError } from "./objectStorage";
 import { ObjectPermission } from "./objectAcl";
+import { getUserPermissions, formatPermission } from "./permissions";
+
+// Helper function to check if user has admin access (legacy role or custom roles)
+async function hasAdminAccess(userId: string): Promise<boolean> {
+  const user = await storage.getUser(userId);
+  if (!user) return false;
+  
+  // Check legacy role
+  const normalizedRole = user.role?.toLowerCase().replace(/[\s-]/g, "_");
+  if (normalizedRole === "admin" || normalizedRole === "super_admin") {
+    return true;
+  }
+  
+  // Check custom roles for admin permissions
+  const userRoles = await storage.getUserRoles(userId);
+  if (userRoles && userRoles.length > 0) {
+    const roleIds = userRoles.map((ur: any) => ur.roleId);
+    const permissions = await storage.getPermissionsByRoleIds(roleIds);
+    const permissionStrings = permissions.map((p: any) => formatPermission(p.resource, p.action));
+    
+    // Check if user has users:view or users:manage permission
+    if (permissionStrings.includes("users:view") || permissionStrings.includes("users:manage")) {
+      return true;
+    }
+  }
+  
+  return false;
+}
 
 export async function registerRoutes(app: Express): Promise<Server> {
   // Setup authentication
@@ -82,8 +110,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // User Management Routes (Admin only)
   app.get("/api/users", isAuthenticated, async (req: any, res) => {
     try {
-      const currentUser = await storage.getUser(req.user.claims.sub);
-      if (!currentUser || (currentUser.role !== "admin" && currentUser.role !== "super_admin")) {
+      const userId = req.user.claims.sub;
+      const hasAccess = await hasAdminAccess(userId);
+      if (!hasAccess) {
         return res.status(403).json({ error: "Forbidden: Admin access required" });
       }
       
@@ -96,8 +125,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get("/api/users/:id", isAuthenticated, async (req: any, res) => {
     try {
-      const currentUser = await storage.getUser(req.user.claims.sub);
-      if (!currentUser || (currentUser.role !== "admin" && currentUser.role !== "super_admin")) {
+      const userId = req.user.claims.sub;
+      const hasAccess = await hasAdminAccess(userId);
+      if (!hasAccess) {
         return res.status(403).json({ error: "Forbidden: Admin access required" });
       }
       
@@ -118,10 +148,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ error: "Forbidden: Admin access required" });
       }
       
-      const { email, password, firstName, lastName, role, employeeId } = req.body;
+      const { email, firstName, lastName, role, employeeId } = req.body;
       
-      if (!email || !password || !firstName || !lastName) {
-        return res.status(400).json({ error: "Email, password, first name, and last name are required" });
+      if (!email || !firstName || !lastName) {
+        return res.status(400).json({ error: "Email, first name, and last name are required" });
       }
       
       // Check if user already exists
@@ -130,12 +160,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ error: "User with this email already exists" });
       }
       
-      const user = await storage.createUserWithPassword({
+      // Only Super Admin and Admin can assign admin or super_admin roles
+      const requestedRole = role || "user";
+      if ((requestedRole === "admin" || requestedRole === "super_admin") && 
+          currentUser.role !== "admin" && currentUser.role !== "super_admin") {
+        return res.status(403).json({ error: "Forbidden: Only Super Admin and Admin can assign admin or super_admin roles" });
+      }
+      
+      // Create user without password (password field will be null/undefined)
+      const id = Date.now().toString();
+      const user = await storage.createUser({
+        id,
         email,
-        password,
         firstName,
         lastName,
-        role: role || "user",
+        role: requestedRole,
       });
       
       // Link to employee if employeeId provided
@@ -171,11 +210,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
         updateData.email = req.body.email;
       }
-      if (req.body.role !== undefined) updateData.role = req.body.role;
-      if (req.body.employeeId !== undefined) updateData.employeeId = req.body.employeeId;
-      if (req.body.password !== undefined && req.body.password !== '') {
-        updateData.password = req.body.password;
+      if (req.body.role !== undefined) {
+        // Only Super Admin and Admin can assign admin or super_admin roles
+        if ((req.body.role === "admin" || req.body.role === "super_admin") && 
+            currentUser.role !== "admin" && currentUser.role !== "super_admin") {
+          return res.status(403).json({ error: "Forbidden: Only Super Admin and Admin can assign admin or super_admin roles" });
+        }
+        updateData.role = req.body.role;
       }
+      if (req.body.employeeId !== undefined) updateData.employeeId = req.body.employeeId;
       
       const user = await storage.updateUser(id, updateData);
       res.json(user);

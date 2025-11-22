@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -76,6 +76,12 @@ const ROLES = [
     color: "default",
   },
   {
+    value: "manager",
+    label: "Manager",
+    description: "Can manage team members, view reports, and approve requests",
+    color: "default",
+  },
+  {
     value: "user",
     label: "User",
     description: "Limited access, can view own data and basic information",
@@ -86,13 +92,11 @@ const ROLES = [
 // Form schema
 const userFormSchema = z.object({
   email: z.string().email("Invalid email address"),
-  password: z.string().refine((val) => val === "" || val.length >= 6, {
-    message: "Password must be at least 6 characters",
-  }),
   firstName: z.string().min(1, "First name is required"),
   lastName: z.string().min(1, "Last name is required"),
-  role: z.enum(["super_admin", "admin", "user"]).default("user"),
+  role: z.string().default("user"), // Can be system role or "custom_role_<id>"
   employeeId: z.coerce.number().optional(),
+  customRoleIds: z.array(z.number()).optional(), // For custom roles
 });
 
 type UserFormData = z.infer<typeof userFormSchema>;
@@ -127,10 +131,14 @@ export default function Users() {
   });
 
   const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
-  const hasAdminAccess = normalizedRole === "admin" || normalizedRole === "super_admin";
+  const isSuperAdmin = normalizedRole === "super_admin";
+  const isAdmin = normalizedRole === "admin";
+  const hasLegacyAdminAccess = isSuperAdmin || isAdmin;
+  const canAssignAdminRoles = isSuperAdmin || isAdmin; // Only Super Admin and Admin can assign admin/super_admin roles
 
-  // Fetch users
-  const { data: users = [], isLoading } = useQuery<User[]>({
+  // Fetch users - let the server handle permission checking
+  // The server will check both legacy roles and custom roles
+  const { data: users = [], isLoading, error: usersError } = useQuery<User[]>({
     queryKey: ["/api/users"],
     queryFn: async () => {
       const res = await apiRequest("GET", "/api/users");
@@ -142,8 +150,15 @@ export default function Users() {
       }
       return await res.json();
     },
-    enabled: !!currentUser && hasAdminAccess,
+    enabled: !!currentUser, // Let the server handle permission check
+    retry: false, // Don't retry on 403 errors
   });
+
+  // Determine if user has admin access
+  // If they have legacy admin role, they have access immediately
+  // Otherwise, check if the users query succeeded (no error means they have access via custom roles)
+  // usersError will be undefined if query succeeded, or an Error if it failed
+  const hasAdminAccess = hasLegacyAdminAccess || (currentUser && !usersError && !isLoading);
 
   // Fetch employees for linking
   const { data: employees = [] } = useQuery<any[]>({
@@ -155,34 +170,49 @@ export default function Users() {
     },
   });
 
+  // Fetch custom roles
+  type CustomRole = {
+    id: number;
+    name: string;
+    description?: string;
+    isSystem: boolean;
+  };
+
+  const { data: customRoles = [] } = useQuery<CustomRole[]>({
+    queryKey: ["/api/roles"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/roles");
+      if (!res.ok) return [];
+      return await res.json();
+    },
+  });
+
   const form = useForm<UserFormData>({
     resolver: zodResolver(userFormSchema),
     defaultValues: {
       email: "",
-      password: "",
       firstName: "",
       lastName: "",
       role: "user",
       employeeId: undefined,
+      customRoleIds: undefined,
     },
   });
-
-  // Debug: Log dialog state changes
-  useEffect(() => {
-    console.log("Dialog state changed - isDialogOpen:", isDialogOpen, "editingUser:", editingUser);
-  }, [isDialogOpen, editingUser]);
 
   // Reset form when dialog opens for adding a new user
   useEffect(() => {
     if (isDialogOpen && !editingUser) {
-      form.reset({
-        email: "",
-        password: "",
-        firstName: "",
-        lastName: "",
-        role: "user",
-        employeeId: undefined,
-      });
+      try {
+        form.reset({
+          email: "",
+          firstName: "",
+          lastName: "",
+          role: "user",
+          employeeId: undefined,
+        });
+      } catch (error) {
+        console.error("Error resetting form:", error);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDialogOpen, editingUser?.id]);
@@ -193,13 +223,26 @@ export default function Users() {
       const url = editingUser ? `/api/users/${editingUser.id}` : "/api/users";
       const method = editingUser ? "PATCH" : "POST";
       
-      // Remove password if empty for updates
-      const cleanedData: any = { ...data };
-      if (editingUser && (!cleanedData.password || cleanedData.password === '')) {
-        delete cleanedData.password;
+      // Check if a custom role is selected (format: "custom_role_<id>")
+      const isCustomRole = data.role?.startsWith("custom_role_");
+      const customRoleId = isCustomRole ? parseInt(data.role.replace("custom_role_", "")) : null;
+      
+      // Client-side validation: Only Super Admin and Admin can assign admin/super_admin roles
+      const requestedRole = isCustomRole ? "user" : data.role;
+      if ((requestedRole === "admin" || requestedRole === "super_admin") && !canAssignAdminRoles) {
+        throw new Error("You don't have permission to assign admin or super_admin roles");
       }
       
-      const res = await apiRequest(method, url, cleanedData);
+      // Prepare user data (use "user" as default role if custom role is selected)
+      const userData: any = {
+        email: data.email,
+        firstName: data.firstName,
+        lastName: data.lastName,
+        role: requestedRole,
+        employeeId: data.employeeId,
+      };
+      
+      const res = await apiRequest(method, url, userData);
       if (!res.ok) {
         const errorText = await res.text();
         let errorMessage = "Failed to save user";
@@ -211,7 +254,30 @@ export default function Users() {
         }
         throw new Error(errorMessage);
       }
-      return await res.json();
+      const savedUser = await res.json();
+      
+      // Handle custom role assignment
+      if (savedUser.id) {
+        if (isCustomRole && customRoleId) {
+          // Assign custom role
+          const roleRes = await apiRequest("PUT", `/api/users/${savedUser.id}/roles`, {
+            roleIds: [customRoleId],
+          });
+          if (!roleRes.ok) {
+            console.error("Failed to assign custom role, but user was saved");
+          }
+        } else {
+          // Clear custom roles if system role is selected
+          const roleRes = await apiRequest("PUT", `/api/users/${savedUser.id}/roles`, {
+            roleIds: [],
+          });
+          if (!roleRes.ok) {
+            console.error("Failed to clear custom roles, but user was saved");
+          }
+        }
+      }
+      
+      return savedUser;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/users"] });
@@ -266,14 +332,29 @@ export default function Users() {
     },
   });
 
-  const handleEdit = (user: User) => {
+  const handleEdit = async (user: User) => {
     setEditingUser(user);
+    
+    // Fetch user's custom roles
+    let selectedRole = user.role as string;
+    try {
+      const rolesRes = await apiRequest("GET", `/api/users/${user.id}/roles`);
+      if (rolesRes.ok) {
+        const userRoles = await rolesRes.json();
+        if (userRoles && userRoles.length > 0) {
+          // If user has custom roles, use the first one
+          selectedRole = `custom_role_${userRoles[0].roleId}`;
+        }
+      }
+    } catch (error) {
+      console.error("Error fetching user roles:", error);
+    }
+    
     form.reset({
       email: user.email,
-      password: "", // Don't populate password
       firstName: user.firstName,
       lastName: user.lastName,
-      role: user.role as "super_admin" | "admin" | "user",
+      role: selectedRole,
       employeeId: user.employeeId || undefined,
     });
     setIsDialogOpen(true);
@@ -283,32 +364,15 @@ export default function Users() {
     setDeletingUserId(id);
   };
 
-  const handleAddUser = () => {
-    console.log("handleAddUser called");
+  const handleAddUser = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
     setEditingUser(null);
-    form.reset({
-      email: "",
-      password: "",
-      firstName: "",
-      lastName: "",
-      role: "user",
-      employeeId: undefined,
-    });
     setIsDialogOpen(true);
-    console.log("Dialog should be open, isDialogOpen:", true);
-  };
+  }, []);
 
   const onSubmit = (data: UserFormData) => {
     try {
-      // Validate password for new users
-      if (!editingUser && (!data.password || data.password.length < 6)) {
-        toast({
-          title: "Validation Error",
-          description: "Password is required and must be at least 6 characters",
-          variant: "destructive",
-        });
-        return;
-      }
       saveMutation.mutate(data);
     } catch (error: any) {
       console.error("Form submission error:", error);
@@ -332,8 +396,6 @@ export default function Users() {
   if (isLoading) {
     return <div>Loading users...</div>;
   }
-
-  const isSuperAdmin = currentUser?.role === "super_admin";
 
   // Check if user has admin access
   const showAdminContent = currentUser && hasAdminAccess;
@@ -399,7 +461,7 @@ export default function Users() {
             </div>
             <Button 
               type="button"
-              onClick={handleAddUser}
+              onClick={(e) => handleAddUser(e)}
             >
               <Plus className="w-4 h-4 mr-2" />
               Add User
@@ -524,21 +586,27 @@ export default function Users() {
       )}
 
       {/* Add/Edit User Dialog */}
-      <Dialog open={isDialogOpen} onOpenChange={(open) => {
-        setIsDialogOpen(open);
-        if (!open) {
-          setEditingUser(null);
-          form.reset({
-            email: "",
-            password: "",
-            firstName: "",
-            lastName: "",
-            role: "user",
-            employeeId: undefined,
-          });
-        }
-      }}>
-        <DialogContent className="max-w-2xl">
+      <Dialog 
+        open={isDialogOpen} 
+        onOpenChange={(open) => {
+          setIsDialogOpen(open);
+          if (!open) {
+            setEditingUser(null);
+            try {
+              form.reset({
+                email: "",
+                firstName: "",
+                lastName: "",
+                role: "user",
+                employeeId: undefined,
+              });
+            } catch (error) {
+              console.error("Error resetting form on dialog close:", error);
+            }
+          }
+        }}
+      >
+        <DialogContent className="max-w-2xl" onOpenAutoFocus={(e) => e.preventDefault()}>
           <DialogHeader>
             <DialogTitle>
               {editingUser ? "Edit User" : "Add New User"}
@@ -594,27 +662,6 @@ export default function Users() {
                 )}
               />
 
-              <FormField
-                control={form.control}
-                name="password"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>
-                      Password {editingUser ? "(leave empty to keep current)" : "*"}
-                    </FormLabel>
-                    <FormControl>
-                      <Input type="password" placeholder="••••••••" {...field} />
-                    </FormControl>
-                    <FormDescription>
-                      {editingUser
-                        ? "Leave empty to keep the current password"
-                        : "Minimum 6 characters"}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
               <div className="grid grid-cols-2 gap-4">
                 <FormField
                   control={form.control}
@@ -629,16 +676,46 @@ export default function Users() {
                           </SelectTrigger>
                         </FormControl>
                         <SelectContent>
-                          {ROLES.map((role) => (
-                            <SelectItem key={role.value} value={role.value}>
-                              <div>
-                                <div className="font-medium">{role.label}</div>
-                                <div className="text-xs text-muted-foreground">
-                                  {role.description}
+                          {/* System Roles */}
+                          {ROLES.map((role) => {
+                            // Only show super_admin and admin roles if user has admin access
+                            if ((role.value === "super_admin" || role.value === "admin") && !canAssignAdminRoles) {
+                              return null;
+                            }
+                            return (
+                              <SelectItem key={role.value} value={role.value}>
+                                <div className="text-left">
+                                  <div className="font-medium">{role.label}</div>
+                                  <div className="text-xs text-muted-foreground">
+                                    {role.description}
+                                  </div>
                                 </div>
+                              </SelectItem>
+                            );
+                          })}
+                          {/* Custom Roles */}
+                          {customRoles.length > 0 && (
+                            <>
+                              <div className="px-2 py-1.5 text-xs font-semibold text-muted-foreground">
+                                Custom Roles
                               </div>
-                            </SelectItem>
-                          ))}
+                              {customRoles.map((customRole) => (
+                                <SelectItem
+                                  key={`custom_role_${customRole.id}`}
+                                  value={`custom_role_${customRole.id}`}
+                                >
+                                  <div className="text-left">
+                                    <div className="font-medium">{customRole.name}</div>
+                                    {customRole.description && (
+                                      <div className="text-xs text-muted-foreground">
+                                        {customRole.description}
+                                      </div>
+                                    )}
+                                  </div>
+                                </SelectItem>
+                              ))}
+                            </>
+                          )}
                         </SelectContent>
                       </Select>
                       <FormMessage />
@@ -653,8 +730,14 @@ export default function Users() {
                     <FormItem>
                       <FormLabel>Link to Employee (Optional)</FormLabel>
                       <Select
-                        onValueChange={(value) => field.onChange(value ? parseInt(value) : undefined)}
-                        value={field.value?.toString() || ""}
+                        onValueChange={(value) => {
+                          if (value === "none") {
+                            field.onChange(undefined);
+                          } else {
+                            field.onChange(value ? parseInt(value) : undefined);
+                          }
+                        }}
+                        value={field.value?.toString() || "none"}
                       >
                         <FormControl>
                           <SelectTrigger>
@@ -662,7 +745,7 @@ export default function Users() {
                           </SelectTrigger>
                         </FormControl>
                         <SelectContent>
-                          <SelectItem value="">None</SelectItem>
+                          <SelectItem value="none">None</SelectItem>
                           {(employees || []).map((emp) => (
                             <SelectItem key={emp.id} value={emp.id.toString()}>
                               {emp.firstName} {emp.lastName} ({emp.employeeId})

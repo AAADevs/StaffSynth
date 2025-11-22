@@ -416,6 +416,7 @@ export interface IStorage {
   upsertUser(user: UpsertUser): Promise<User>;
   updateUser(id: string, user: Partial<UpsertUser>): Promise<User>;
   deleteUser(id: string): Promise<void>;
+  createUser(data: { id: string; email: string; firstName: string; lastName: string; role?: string }): Promise<User>;
   createUserWithPassword(data: { email: string; password: string; firstName: string; lastName: string; role?: string }): Promise<User>;
   authenticateUser(email: string, password: string): Promise<User | null>;
   changeUserPassword(userId: string, currentPassword: string, newPassword: string): Promise<boolean>;
@@ -1432,6 +1433,22 @@ export class DatabaseStorage implements IStorage {
   async deleteUser(id: string): Promise<void> {
     const result = await UserModel.findOneAndDelete({ id });
     if (!result) throw new Error('User not found');
+  }
+
+  async createUser(data: { id: string; email: string; firstName: string; lastName: string; role?: string }): Promise<User> {
+    const user = new UserModel({
+      id: data.id,
+      email: data.email,
+      password: undefined, // No password required
+      firstName: data.firstName,
+      lastName: data.lastName,
+      role: data.role || "user",
+      createdAt: new Date(),
+      updatedAt: new Date()
+    });
+    
+    const savedUser = await user.save();
+    return toPlainObject<User>(savedUser);
   }
 
   async createUserWithPassword(data: { email: string; password: string; firstName: string; lastName: string; role?: string }): Promise<User> {
