@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Clock, Users, Calendar, TrendingUp, Shield, Zap, ArrowRight } from "lucide-react";
@@ -11,6 +11,20 @@ import logoImage from "@assets/Staffsynth logo_1761938842076.png";
 export default function Landing() {
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
   const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
+  const [invitationToken, setInvitationToken] = useState<string | null>(null);
+
+  // Check for invitation token in URL
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const inviteToken = params.get("invite");
+    if (inviteToken) {
+      setInvitationToken(inviteToken);
+      setAuthMode("signup");
+      setAuthDialogOpen(true);
+      // Clean up URL
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, []);
 
   const handleGetStarted = () => {
     setAuthMode("signin");
@@ -198,11 +212,12 @@ export default function Landing() {
         </div>
       </footer>
 
-      <AuthDialog
-        open={authDialogOpen}
-        onOpenChange={setAuthDialogOpen}
-        defaultMode={authMode}
-      />
+          <AuthDialog 
+            open={authDialogOpen} 
+            onOpenChange={setAuthDialogOpen}
+            defaultMode={authMode}
+            invitationToken={invitationToken}
+          />
     </div>
   );
 }

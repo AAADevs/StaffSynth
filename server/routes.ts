@@ -19,6 +19,7 @@ import { biometricDeviceService } from "./services/biometric-device-service";
 import { ObjectStorageService, ObjectNotFoundError } from "./objectStorage";
 import { ObjectPermission } from "./objectAcl";
 import { getUserPermissions, formatPermission } from "./permissions";
+import { emailService, EmailService } from "./services/email-service";
 
 // Helper function to check if user has admin access (legacy role or custom roles)
 async function hasAdminAccess(userId: string): Promise<boolean> {
@@ -143,6 +144,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post("/api/users", isAuthenticated, async (req: any, res) => {
     try {
+      console.log("=== POST /api/users called ===");
+      console.log("Request body:", JSON.stringify(req.body, null, 2));
+      
       const currentUser = await storage.getUser(req.user.claims.sub);
       if (!currentUser || (currentUser.role !== "admin" && currentUser.role !== "super_admin")) {
         return res.status(403).json({ error: "Forbidden: Admin access required" });
@@ -150,9 +154,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       const { email, firstName, lastName, role, employeeId } = req.body;
       
-      if (!email || !firstName || !lastName) {
-        return res.status(400).json({ error: "Email, first name, and last name are required" });
+      // IMPORTANT: Password is NOT required - users are created via invitation links
+      // Validate only email, firstName, and lastName
+      if (!email || typeof email !== 'string' || email.trim() === '') {
+        console.log("Validation failed: Email missing or invalid");
+        return res.status(400).json({ error: "Email is required" });
       }
+      if (!firstName || typeof firstName !== 'string' || firstName.trim() === '') {
+        console.log("Validation failed: First name missing or invalid");
+        return res.status(400).json({ error: "First name is required" });
+      }
+      if (!lastName || typeof lastName !== 'string' || lastName.trim() === '') {
+        console.log("Validation failed: Last name missing or invalid");
+        return res.status(400).json({ error: "Last name is required" });
+      }
+      
+      console.log("Validation passed - proceeding with user creation");
       
       // Check if user already exists
       const existingUser = await storage.getUserByEmail(email);
@@ -167,6 +184,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ error: "Forbidden: Only Super Admin and Admin can assign admin or super_admin roles" });
       }
       
+      // Generate invitation token
+      const invitationToken = EmailService.generateInvitationToken();
+      const invitationExpires = new Date();
+      invitationExpires.setDate(invitationExpires.getDate() + 7); // Expires in 7 days
+      
       // Create user without password (password field will be null/undefined)
       const id = Date.now().toString();
       const user = await storage.createUser({
@@ -175,6 +197,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         firstName,
         lastName,
         role: requestedRole,
+        invitationToken,
+        invitationExpires,
       });
       
       // Link to employee if employeeId provided
@@ -182,7 +206,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
         await storage.updateUser(user.id, { employeeId });
       }
       
-      res.json(user);
+      // Send invitation email
+      try {
+        const inviterName = `${currentUser.firstName} ${currentUser.lastName}`;
+        await emailService.sendInvitationEmail(
+          email,
+          firstName,
+          lastName,
+          invitationToken,
+          inviterName
+        );
+      } catch (emailError: any) {
+        console.error("Error sending invitation email:", emailError);
+        // Don't fail user creation if email fails, but log it
+      }
+      
+      res.json({
+        ...user,
+        invitationSent: true,
+        invitationUrl: `${process.env.BASE_URL || process.env.APP_URL || "http://localhost:3000"}/accept-invitation?token=${invitationToken}`,
+      });
     } catch (error: any) {
       console.error("Error creating user:", error);
       res.status(400).json({ error: error.message || "Failed to create user" });
@@ -495,7 +538,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Email/Password Sign Up
   app.post("/api/auth/signup", async (req: any, res) => {
     try {
-      const { email, password, firstName, lastName } = req.body;
+      const { email, password, firstName, lastName, invitationToken } = req.body;
 
       if (!email || !password || !firstName || !lastName) {
         return res.status(400).json({ message: "All fields are required" });
@@ -505,6 +548,83 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Password must be at least 8 characters long" });
       }
 
+      // Handle invitation-based signup
+      if (invitationToken) {
+        // Validate invitation token
+        const invitedUser = await storage.getUserByInvitationToken(invitationToken);
+        if (!invitedUser) {
+          return res.status(400).json({ message: "Invalid invitation token" });
+        }
+
+        if (invitedUser.invitationAccepted) {
+          return res.status(400).json({ message: "This invitation has already been accepted" });
+        }
+
+        if (invitedUser.invitationExpires && new Date(invitedUser.invitationExpires) < new Date()) {
+          return res.status(400).json({ message: "This invitation has expired" });
+        }
+
+        // Verify email matches invitation
+        if (invitedUser.email.toLowerCase() !== email.toLowerCase()) {
+          return res.status(400).json({ message: "Email does not match the invitation" });
+        }
+
+        // Accept invitation and set password
+        const user = await storage.acceptInvitation(invitationToken, password);
+
+        // Create employee record for the user
+        try {
+          // Generate unique employee ID
+          const employees = await storage.getEmployees();
+          const existingIds = employees.map(emp => parseInt(emp.employeeId.replace(/\D/g, '')) || 0);
+          const nextId = existingIds.length > 0 ? Math.max(...existingIds) + 1 : 1;
+          const employeeId = `EMP${String(nextId).padStart(4, '0')}`;
+
+          // Get company settings for default currency
+          const companySettings = await storage.getCompanySettings();
+          const defaultCurrency = companySettings?.defaultCurrency || "PKR";
+
+          // Create employee
+          const employee = await storage.createEmployee({
+            employeeId,
+            firstName: user.firstName,
+            lastName: user.lastName,
+            email: user.email,
+            status: "active",
+            currency: defaultCurrency,
+          });
+
+          // Link user to employee
+          await storage.updateUser(user.id, { employeeId: employee.id });
+        } catch (employeeError: any) {
+          console.error("Error creating employee for invited user:", employeeError);
+          // Don't fail signup if employee creation fails, but log it
+        }
+
+        // Create session for the new user
+        const userSession = {
+          id: user.id,
+          email: user.email,
+          firstName: user.firstName,
+          lastName: user.lastName,
+          expires_at: Date.now() + 7 * 24 * 60 * 60 * 1000, // 7 days from now
+        };
+
+        req.login(userSession, (err: any) => {
+          if (err) {
+            console.error("Login error:", err);
+            return res.status(500).json({ message: "Failed to create session" });
+          }
+          const { password: _, ...userWithoutPassword } = user;
+          res.json({ 
+            message: "Account created successfully. Welcome to the team!",
+            user: userWithoutPassword 
+          });
+        });
+        return;
+      }
+
+      // Regular signup (no invitation)
       // Check if user already exists
       const existingUser = await storage.getUserByEmail(email);
       if (existingUser) {
@@ -2012,6 +2132,128 @@ app.delete("/api/employees/:id", async (req, res) => {
       if (!res.headersSent) {
         return res.sendStatus(500);
       }
+    }
+  });
+
+  // Invitation acceptance endpoint (public, no auth required)
+  app.get("/api/invitations/:token", async (req: any, res) => {
+    try {
+      const { token } = req.params;
+      const user = await storage.getUserByInvitationToken(token);
+      
+      if (!user) {
+        return res.status(404).json({ error: "Invalid invitation token" });
+      }
+      
+      if (user.invitationAccepted) {
+        return res.status(400).json({ error: "Invitation has already been accepted" });
+      }
+      
+      if (user.invitationExpires && new Date(user.invitationExpires) < new Date()) {
+        return res.status(400).json({ error: "Invitation has expired" });
+      }
+      
+      // Return user info (without sensitive data) for the acceptance form
+      res.json({
+        email: user.email,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        expiresAt: user.invitationExpires,
+      });
+    } catch (error: any) {
+      console.error("Error fetching invitation:", error);
+      res.status(500).json({ error: error.message || "Failed to fetch invitation" });
+    }
+  });
+
+  app.post("/api/invitations/:token/accept", async (req: any, res) => {
+    try {
+      const { token } = req.params;
+      const { password } = req.body;
+      
+      if (!password || password.length < 8) {
+        return res.status(400).json({ error: "Password is required and must be at least 8 characters" });
+      }
+      
+      const user = await storage.acceptInvitation(token, password);
+      
+      // Create session for the new user
+      const userSession = {
+        id: user.id,
+        email: user.email,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        expires_at: Date.now() + 7 * 24 * 60 * 60 * 1000, // 7 days from now
+      };
+      
+      req.login(userSession, (err: any) => {
+        if (err) {
+          console.error("Login error:", err);
+          return res.status(500).json({ error: "Failed to create session" });
+        }
+        
+        // Remove password from response
+        const { password: _, ...userWithoutPassword } = user;
+        res.json({ 
+          message: "Invitation accepted successfully",
+          user: userWithoutPassword 
+        });
+      });
+    } catch (error: any) {
+      console.error("Error accepting invitation:", error);
+      res.status(400).json({ error: error.message || "Failed to accept invitation" });
+    }
+  });
+
+  // Test email endpoint (for testing Mailtrap connection)
+  app.post("/api/test-email", async (req: any, res) => {
+    try {
+      const { email } = req.body;
+      const testEmail = email || "test@example.com";
+      
+      console.log("Sending test email to:", testEmail);
+      
+      await emailService.sendEmail({
+        to: testEmail,
+        subject: "Test Email from StaffSynth",
+        html: `
+          <!DOCTYPE html>
+          <html>
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1.0">
+              <title>Test Email</title>
+            </head>
+            <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+              <div style="background: linear-gradient(135deg, #1e3a5f 0%, #3b82f6 100%); padding: 30px; text-align: center; border-radius: 8px 8px 0 0;">
+                <h1 style="color: white; margin: 0;">StaffSynth</h1>
+              </div>
+              <div style="background: #ffffff; padding: 30px; border: 1px solid #e5e7eb; border-top: none; border-radius: 0 0 8px 8px;">
+                <h2 style="color: #1e3a5f; margin-top: 0;">Test Email</h2>
+                <p>This is a test email to verify that your Mailtrap configuration is working correctly.</p>
+                <p>If you received this email in your Mailtrap inbox, your email service is properly configured! ✅</p>
+                <p style="color: #6b7280; font-size: 12px; margin-top: 30px;">
+                  Sent at: ${new Date().toLocaleString()}
+                </p>
+              </div>
+            </body>
+          </html>
+        `,
+        text: `Test Email from StaffSynth\n\nThis is a test email to verify that your Mailtrap configuration is working correctly.\n\nIf you received this email in your Mailtrap inbox, your email service is properly configured!\n\nSent at: ${new Date().toLocaleString()}`,
+      });
+      
+      res.json({ 
+        success: true, 
+        message: "Test email sent successfully! Check your Mailtrap inbox.",
+        email: testEmail
+      });
+    } catch (error: any) {
+      console.error("Error sending test email:", error);
+      res.status(500).json({ 
+        success: false,
+        error: error.message || "Failed to send test email",
+        message: "Check your SMTP configuration in .env file"
+      });
     }
   });
 

@@ -12,9 +12,10 @@ interface AuthDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   defaultMode?: "signin" | "signup";
+  invitationToken?: string | null;
 }
 
-export function AuthDialog({ open, onOpenChange, defaultMode = "signin" }: AuthDialogProps) {
+export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitationToken }: AuthDialogProps) {
   const [mode, setMode] = useState<"signin" | "signup" | "forgot">(defaultMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -22,16 +23,54 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin" }: AuthD
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [isLoadingInvitation, setIsLoadingInvitation] = useState(false);
   const { toast } = useToast();
+
+  // Fetch invitation details when token is provided
+  useEffect(() => {
+    if (invitationToken && open && mode === "signup") {
+      setIsLoadingInvitation(true);
+      fetch(`/api/invitations/${invitationToken}`)
+        .then(async (res) => {
+          if (res.ok) {
+            const data = await res.json();
+            setEmail(data.email || "");
+            setFirstName(data.firstName || "");
+            setLastName(data.lastName || "");
+          } else {
+            const error = await res.json();
+            toast({
+              title: "Invalid Invitation",
+              description: error.error || "This invitation link is invalid or has expired.",
+              variant: "destructive",
+            });
+            onOpenChange(false);
+          }
+        })
+        .catch((error) => {
+          console.error("Error fetching invitation:", error);
+          toast({
+            title: "Error",
+            description: "Failed to load invitation details.",
+            variant: "destructive",
+          });
+        })
+        .finally(() => {
+          setIsLoadingInvitation(false);
+        });
+    }
+  }, [invitationToken, open, mode, toast, onOpenChange]);
 
   // Sync mode with defaultMode prop when dialog opens
   useEffect(() => {
     if (open) {
       setMode(defaultMode);
-      // Reset form when dialog opens
-      resetForm();
+      // Reset form when dialog opens (unless we have an invitation token)
+      if (!invitationToken) {
+        resetForm();
+      }
     }
-  }, [open, defaultMode]);
+  }, [open, defaultMode, invitationToken]);
 
   const handleGoogleSignIn = () => {
     // Redirect to Google OAuth with mode parameter
@@ -76,11 +115,17 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin" }: AuthD
           return;
         }
 
-        // Call signup API
+        // Call signup API (include invitationToken if present)
         const response = await fetch("/api/auth/signup", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email, password, firstName, lastName }),
+          body: JSON.stringify({ 
+            email, 
+            password, 
+            firstName, 
+            lastName,
+            invitationToken: invitationToken || undefined,
+          }),
         });
 
         if (!response.ok) {
@@ -88,9 +133,12 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin" }: AuthD
           throw new Error(error.message || "Failed to create account");
         }
 
+        const responseData = await response.json();
         toast({
-          title: "Account created!",
-          description: "Signing you in...",
+          title: invitationToken ? "Welcome to the team!" : "Account created!",
+          description: invitationToken 
+            ? "Your account has been created and linked to your employee profile. Signing you in..."
+            : "Signing you in...",
         });
 
         // Auto sign-in after signup
@@ -240,9 +288,17 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin" }: AuthD
           </DialogTitle>
           <DialogDescription className="text-center" data-testid="text-dialog-description">
             {mode === "signin" && "Sign in to access your StaffSynth account"}
-            {mode === "signup" && "Create your account to start your 3-day trial"}
+            {mode === "signup" && invitationToken 
+              ? "You've been invited! Create your account to join the team."
+              : "Create your account to start your 3-day trial"}
             {mode === "forgot" && "Enter your email to receive reset instructions"}
           </DialogDescription>
+          {invitationToken && mode === "signup" && (
+            <div className="bg-primary/10 border border-primary/20 rounded-md p-3 text-sm text-center">
+              <p className="text-primary font-medium">You're joining via invitation</p>
+              <p className="text-muted-foreground text-xs mt-1">Your account will be automatically linked to your employee profile</p>
+            </div>
+          )}
         </DialogHeader>
 
         <form onSubmit={handleEmailPasswordAuth} className="space-y-4 mt-4">
@@ -261,6 +317,8 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin" }: AuthD
                     onChange={(e) => setFirstName(e.target.value)}
                     placeholder="John"
                     className="pl-10"
+                    disabled={!!invitationToken || isLoadingInvitation}
+                    readOnly={!!invitationToken}
                     data-testid="input-firstname"
                   />
                 </div>
@@ -278,6 +336,8 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin" }: AuthD
                     onChange={(e) => setLastName(e.target.value)}
                     placeholder="Doe"
                     className="pl-10"
+                    disabled={!!invitationToken || isLoadingInvitation}
+                    readOnly={!!invitationToken}
                     data-testid="input-lastname"
                   />
                 </div>
@@ -298,6 +358,8 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin" }: AuthD
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
                 className="pl-10"
+                disabled={!!invitationToken || isLoadingInvitation}
+                readOnly={!!invitationToken}
                 data-testid="input-email"
               />
             </div>
@@ -359,15 +421,15 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin" }: AuthD
           <Button
             type="submit"
             className="w-full"
-            disabled={isLoading}
+            disabled={isLoading || isLoadingInvitation}
             data-testid="button-submit"
           >
-            {isLoading ? (
+            {isLoading || isLoadingInvitation ? (
               "Please wait..."
             ) : (
               <>
                 {mode === "signin" && "Sign In"}
-                {mode === "signup" && "Create Account"}
+                {mode === "signup" && (invitationToken ? "Join Team" : "Create Account")}
                 {mode === "forgot" && "Send Reset Link"}
                 <ArrowRight className="w-4 h-4 ml-2" />
               </>

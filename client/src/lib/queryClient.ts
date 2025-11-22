@@ -32,12 +32,22 @@ export async function apiRequest(
   url: string,
   data?: unknown | undefined,
 ): Promise<Response> {
+  console.log(`[apiRequest] ${method} ${url}`, data ? JSON.stringify(data, null, 2) : "no data");
+  
   const res = await fetch(url, {
     method,
     headers: data ? { "Content-Type": "application/json" } : {},
     body: data ? JSON.stringify(data) : undefined,
     credentials: "include",
   });
+
+  console.log(`[apiRequest] Response status: ${res.status} ${res.statusText}`);
+  
+  // Log error response before throwing
+  if (!res.ok) {
+    const errorText = await res.clone().text();
+    console.error(`[apiRequest] Error response body:`, errorText);
+  }
 
   await throwIfResNotOk(res);
   return res;

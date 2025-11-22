@@ -21,15 +21,18 @@ import Reports from "@/pages/reports";
 import Integrations from "@/pages/integrations";
 import Settings from "@/pages/settings";
 import Users from "@/pages/users";
+import AcceptInvitation from "@/pages/accept-invitation";
 import NotFound from "@/pages/not-found";
 
 function Router() {
   const { isAuthenticated, isLoading } = useAuth();
 
   // Show landing page while loading or when not authenticated
+  // But allow access to invitation acceptance page
   if (isLoading || !isAuthenticated) {
     return (
       <Switch>
+        <Route path="/accept-invitation" component={AcceptInvitation} />
         <Route path="/" component={Landing} />
         <Route component={Landing} />
       </Switch>

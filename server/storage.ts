@@ -12,6 +12,9 @@ interface User {
   profileImageUrl?: string | null;
   role: string;
   employeeId?: number | null;
+  invitationToken?: string | null;
+  invitationExpires?: Date | null;
+  invitationAccepted?: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -110,6 +113,10 @@ const UserSchema = new mongoose.Schema({
   profileImageUrl: { type: String },
   role: { type: String, default: "user" },
   employeeId: { type: Number },
+  // Invitation fields
+  invitationToken: { type: String, unique: true, sparse: true },
+  invitationExpires: { type: Date },
+  invitationAccepted: { type: Boolean, default: false },
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now }
 });
@@ -1435,7 +1442,7 @@ export class DatabaseStorage implements IStorage {
     if (!result) throw new Error('User not found');
   }
 
-  async createUser(data: { id: string; email: string; firstName: string; lastName: string; role?: string }): Promise<User> {
+  async createUser(data: { id: string; email: string; firstName: string; lastName: string; role?: string; invitationToken?: string; invitationExpires?: Date }): Promise<User> {
     const user = new UserModel({
       id: data.id,
       email: data.email,
@@ -1443,9 +1450,43 @@ export class DatabaseStorage implements IStorage {
       firstName: data.firstName,
       lastName: data.lastName,
       role: data.role || "user",
+      invitationToken: data.invitationToken,
+      invitationExpires: data.invitationExpires,
+      invitationAccepted: false,
       createdAt: new Date(),
       updatedAt: new Date()
     });
+    
+    const savedUser = await user.save();
+    return toPlainObject<User>(savedUser);
+  }
+
+  async getUserByInvitationToken(token: string): Promise<User | null> {
+    const user = await UserModel.findOne({ invitationToken: token });
+    if (!user) return null;
+    return toPlainObject<User>(user);
+  }
+
+  async acceptInvitation(token: string, password: string): Promise<User> {
+    const user = await UserModel.findOne({ invitationToken: token });
+    if (!user) {
+      throw new Error("Invalid invitation token");
+    }
+    
+    if (user.invitationAccepted) {
+      throw new Error("Invitation has already been accepted");
+    }
+    
+    if (user.invitationExpires && user.invitationExpires < new Date()) {
+      throw new Error("Invitation has expired");
+    }
+    
+    const hashedPassword = await bcrypt.hash(password, 12);
+    user.password = hashedPassword;
+    user.invitationAccepted = true;
+    user.invitationToken = undefined;
+    user.invitationExpires = undefined;
+    user.updatedAt = new Date();
     
     const savedUser = await user.save();
     return toPlainObject<User>(savedUser);

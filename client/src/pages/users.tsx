@@ -242,18 +242,12 @@ export default function Users() {
         employeeId: data.employeeId,
       };
       
+      // Debug: Log the data being sent
+      console.log("Sending user data:", JSON.stringify(userData, null, 2));
+      console.log("Request URL:", url, "Method:", method);
+      
       const res = await apiRequest(method, url, userData);
-      if (!res.ok) {
-        const errorText = await res.text();
-        let errorMessage = "Failed to save user";
-        try {
-          const errorJson = JSON.parse(errorText);
-          errorMessage = errorJson.error || errorMessage;
-        } catch {
-          errorMessage = errorText || errorMessage;
-        }
-        throw new Error(errorMessage);
-      }
+      // If we get here, the request was successful
       const savedUser = await res.json();
       
       // Handle custom role assignment
@@ -279,11 +273,13 @@ export default function Users() {
       
       return savedUser;
     },
-    onSuccess: () => {
+    onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/users"] });
       toast({
         title: "Success",
-        description: editingUser ? "User updated successfully" : "User created successfully",
+        description: editingUser 
+          ? "User updated successfully" 
+          : `User created successfully. ${data.invitationSent ? "Invitation email has been sent." : ""}`,
       });
       setIsDialogOpen(false);
       setEditingUser(null);
@@ -510,9 +506,14 @@ export default function Users() {
                     <TableCell>{getRoleBadge(user.role)}</TableCell>
                     <TableCell>
                       {user.employeeId ? (
-                        <span className="text-sm text-muted-foreground">
-                          #{user.employeeId}
-                        </span>
+                        (() => {
+                          const linkedEmployee = employees?.find(emp => emp.id === user.employeeId);
+                          return (
+                            <span className="text-sm font-mono text-foreground">
+                              {linkedEmployee?.employeeId || `#${user.employeeId}`}
+                            </span>
+                          );
+                        })()
                       ) : (
                         <span className="text-sm text-muted-foreground">—</span>
                       )}
