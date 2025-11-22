@@ -167,6 +167,11 @@ export default function Users() {
     },
   });
 
+  // Debug: Log dialog state changes
+  useEffect(() => {
+    console.log("Dialog state changed - isDialogOpen:", isDialogOpen, "editingUser:", editingUser);
+  }, [isDialogOpen, editingUser]);
+
   // Reset form when dialog opens for adding a new user
   useEffect(() => {
     if (isDialogOpen && !editingUser) {
@@ -278,6 +283,21 @@ export default function Users() {
     setDeletingUserId(id);
   };
 
+  const handleAddUser = () => {
+    console.log("handleAddUser called");
+    setEditingUser(null);
+    form.reset({
+      email: "",
+      password: "",
+      firstName: "",
+      lastName: "",
+      role: "user",
+      employeeId: undefined,
+    });
+    setIsDialogOpen(true);
+    console.log("Dialog should be open, isDialogOpen:", true);
+  };
+
   const onSubmit = (data: UserFormData) => {
     try {
       // Validate password for new users
@@ -378,18 +398,8 @@ export default function Users() {
               </p>
             </div>
             <Button 
-              onClick={() => {
-                setEditingUser(null);
-                form.reset({
-                  email: "",
-                  password: "",
-                  firstName: "",
-                  lastName: "",
-                  role: "user",
-                  employeeId: undefined,
-                });
-                setIsDialogOpen(true);
-              }}
+              type="button"
+              onClick={handleAddUser}
             >
               <Plus className="w-4 h-4 mr-2" />
               Add User
