@@ -53,11 +53,8 @@ SESSION_SECRET=your-generated-random-string-here
 
 #### Database
 ```env
-# Local MongoDB
-MONGODB_URI=mongodb://localhost:27017/staffsynth
-
-# OR Remote MongoDB (MongoDB Atlas)
-MONGODB_URI=mongodb+srv://username:password@cluster.mongodb.net/staffsynth
+# MongoDB Atlas (Cloud) - Recommended for production
+MONGODB_URI=mongodb+srv://adnandawoodkhan_db_user:3D2zJz2QCTYhkYEd@cluster0.du8w5uq.mongodb.net/staffsynth?retryWrites=true&w=majority
 ```
 
 #### Application URLs
@@ -69,18 +66,11 @@ APP_URL=https://yourdomain.com
 
 #### Email Configuration
 ```env
-# For Mailtrap (testing)
-SMTP_HOST=smtp.mailtrap.io
-SMTP_PORT=2525
-SMTP_USER=your_mailtrap_username
-SMTP_PASSWORD=your_mailtrap_password
-SMTP_FROM=noreply@staffsynth.com
-
-# OR For Production (Gmail, SendGrid, etc.)
-SMTP_HOST=smtp.gmail.com
-SMTP_PORT=587
-SMTP_USER=your-email@gmail.com
-SMTP_PASSWORD=your-app-password
+# Hostinger SMTP (Production)
+SMTP_HOST=smtp.hostinger.com
+SMTP_PORT=465
+SMTP_USER=info@staffsynth.com
+SMTP_PASSWORD=Sailontheboat?4345@
 SMTP_FROM=noreply@staffsynth.com
 ```
 
@@ -312,7 +302,7 @@ npm run build
 ### MongoDB connection issues
 ```bash
 # Test MongoDB connection
-mongosh "mongodb://localhost:27017/staffsynth"
+mongosh "mongodb+srv://adnandawoodkhan_db_user:3D2zJz2QCTYhkYEd@cluster0.du8w5uq.mongodb.net/staffsynth?retryWrites=true&w=majority"
 
 # Check MongoDB status
 sudo systemctl status mongod

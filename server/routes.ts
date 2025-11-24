@@ -2205,7 +2205,7 @@ app.delete("/api/employees/:id", async (req, res) => {
     }
   });
 
-  // Test email endpoint (for testing Mailtrap connection)
+  // Test email endpoint (for testing email service connection)
   app.post("/api/test-email", async (req: any, res) => {
     try {
       const { email } = req.body;
@@ -2230,8 +2230,8 @@ app.delete("/api/employees/:id", async (req, res) => {
               </div>
               <div style="background: #ffffff; padding: 30px; border: 1px solid #e5e7eb; border-top: none; border-radius: 0 0 8px 8px;">
                 <h2 style="color: #1e3a5f; margin-top: 0;">Test Email</h2>
-                <p>This is a test email to verify that your Mailtrap configuration is working correctly.</p>
-                <p>If you received this email in your Mailtrap inbox, your email service is properly configured! ✅</p>
+                <p>This is a test email to verify that your email service configuration is working correctly.</p>
+                <p>If you received this email, your email service is properly configured! ✅</p>
                 <p style="color: #6b7280; font-size: 12px; margin-top: 30px;">
                   Sent at: ${new Date().toLocaleString()}
                 </p>
@@ -2239,12 +2239,12 @@ app.delete("/api/employees/:id", async (req, res) => {
             </body>
           </html>
         `,
-        text: `Test Email from StaffSynth\n\nThis is a test email to verify that your Mailtrap configuration is working correctly.\n\nIf you received this email in your Mailtrap inbox, your email service is properly configured!\n\nSent at: ${new Date().toLocaleString()}`,
+        text: `Test Email from StaffSynth\n\nThis is a test email to verify that your email service configuration is working correctly.\n\nIf you received this email, your email service is properly configured!\n\nSent at: ${new Date().toLocaleString()}`,
       });
       
       res.json({ 
         success: true, 
-        message: "Test email sent successfully! Check your Mailtrap inbox.",
+        message: "Test email sent successfully! Check your inbox.",
         email: testEmail
       });
     } catch (error: any) {

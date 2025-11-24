@@ -29,13 +29,14 @@ PORT=3000
 SESSION_SECRET=CHANGE_ME_TO_RANDOM_STRING
 
 # Database
-MONGODB_URI=mongodb://localhost:27017/staffsynth
+# MongoDB Atlas (Cloud) - Recommended for production
+MONGODB_URI=mongodb+srv://adnandawoodkhan_db_user:3D2zJz2QCTYhkYEd@cluster0.du8w5uq.mongodb.net/staffsynth?retryWrites=true&w=majority
 
-# Email Configuration
-SMTP_HOST=smtp.mailtrap.io
-SMTP_PORT=2525
-SMTP_USER=YOUR_MAILTRAP_USERNAME
-SMTP_PASSWORD=YOUR_MAILTRAP_PASSWORD
+# Email Configuration (Hostinger SMTP)
+SMTP_HOST=smtp.hostinger.com
+SMTP_PORT=465
+SMTP_USER=info@staffsynth.com
+SMTP_PASSWORD=Sailontheboat?4345@
 SMTP_FROM=noreply@staffsynth.com
 
 # Application URL - UPDATE WITH YOUR DOMAIN
