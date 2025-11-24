@@ -36,19 +36,19 @@ echo ""
 
 # 3. Create PM2 ecosystem file
 echo "3. Creating PM2 ecosystem configuration..."
-cat > ecosystem.config.js << 'PM2EOF'
-export default {
+cat > ecosystem.config.cjs << 'PM2EOF'
+module.exports = {
   apps: [{
     name: 'staffsynth',
-    script: './dist/index.js',
+    script: '/var/www/staffsynth/dist/index.js',
     instances: 1,
     exec_mode: 'fork',
     env: {
       NODE_ENV: 'production',
       PORT: 3000
     },
-    error_file: './logs/pm2-error.log',
-    out_file: './logs/pm2-out.log',
+    error_file: '/var/www/staffsynth/logs/pm2-error.log',
+    out_file: '/var/www/staffsynth/logs/pm2-out.log',
     log_date_format: 'YYYY-MM-DD HH:mm:ss Z',
     merge_logs: true,
     autorestart: true,
@@ -58,7 +58,7 @@ export default {
   }]
 };
 PM2EOF
-echo "   ✓ Created ecosystem.config.js"
+echo "   ✓ Created ecosystem.config.cjs"
 echo ""
 
 # 4. Create logs directory
@@ -78,7 +78,7 @@ fi
 
 # Start application with PM2
 echo "   Starting application with PM2..."
-pm2 start ecosystem.config.js
+pm2 start ecosystem.config.cjs
 pm2 save
 echo "   ✓ Application started with PM2"
 echo "   ✓ PM2 configuration saved"
