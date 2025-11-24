@@ -67,7 +67,7 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
       setMode(defaultMode);
       // Reset form when dialog opens (unless we have an invitation token)
       if (!invitationToken) {
-        resetForm();
+      resetForm();
       }
     }
   }, [open, defaultMode, invitationToken]);

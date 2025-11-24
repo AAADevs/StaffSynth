@@ -212,12 +212,12 @@ export default function Landing() {
         </div>
       </footer>
 
-          <AuthDialog 
-            open={authDialogOpen} 
-            onOpenChange={setAuthDialogOpen}
-            defaultMode={authMode}
+      <AuthDialog
+        open={authDialogOpen}
+        onOpenChange={setAuthDialogOpen}
+        defaultMode={authMode}
             invitationToken={invitationToken}
-          />
+      />
     </div>
   );
 }
