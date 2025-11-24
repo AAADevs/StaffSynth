@@ -24,9 +24,9 @@ const UserModel = mongoose.model('User', UserSchema);
 async function promoteToSuperAdmin() {
   try {
     // Connect to MongoDB
-    const mongoUri = process.env.DATABASE_URL;
+    const mongoUri = process.env.MONGODB_URI || process.env.DATABASE_URL;
     if (!mongoUri) {
-      console.error('ERROR: DATABASE_URL environment variable is not set!');
+      console.error('ERROR: MONGODB_URI environment variable is not set!');
       process.exit(1);
     }
     await mongoose.connect(mongoUri);

@@ -16,8 +16,8 @@ process.on('uncaughtException', (error) => {
 });
 
 // Check required environment variables
-if (!process.env.DATABASE_URL) {
-  console.error("ERROR: DATABASE_URL environment variable is not set!");
+if (!process.env.MONGODB_URI && !process.env.DATABASE_URL) {
+  console.error("ERROR: MONGODB_URI environment variable is not set!");
 }
 
 const app = express();

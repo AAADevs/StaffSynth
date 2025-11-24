@@ -1,11 +1,11 @@
 import mongoose from 'mongoose';
 
-// Use the existing DATABASE_URL environment variable
-const databaseUrl = process.env.DATABASE_URL;
+// Use MONGODB_URI environment variable (fallback to DATABASE_URL for backward compatibility)
+const databaseUrl = process.env.MONGODB_URI || process.env.DATABASE_URL;
 
 if (!databaseUrl) {
   throw new Error(
-    "DATABASE_URL must be set. Did you forget to provision a database?",
+    "MONGODB_URI must be set. Did you forget to provision a database?",
   );
 }
 
