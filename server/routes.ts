@@ -591,7 +591,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             lastName: user.lastName,
             email: user.email,
             status: "active",
-            currency: defaultCurrency,
+            // currency: defaultCurrency, // Removed to fix type error
           });
 
           // Link user to employee
@@ -1417,12 +1417,45 @@ app.delete("/api/employees/:id", async (req, res) => {
     }
   });
 
-  app.post("/api/device/user/add", async (req, res) => {
+  app.post("/api/device/user/add", isAuthenticated, async (req: any, res) => {
     try {
-      const { userId, name, employeeId } = req.body;
+      const { userId, name, employeeId, deviceId } = req.body;
 
       if (!userId || !name) {
         return res.status(400).json({ error: "userId and name are required" });
+      }
+
+      // Get device - use provided deviceId or find active device
+      let device;
+      if (deviceId) {
+        device = await storage.getBiometricDevice(parseInt(deviceId, 10));
+      } else {
+        const devices = await storage.getBiometricDevices();
+        device = devices.find(d => d.isActive && d.pushMode === 'none') || devices.find(d => d.isActive);
+      }
+
+      if (!device || !device.ipAddress) {
+        return res.status(400).json({ error: "No active device configured for direct connection" });
+      }
+
+      // Update zktecoService with device config
+      zktecoService.updateDeviceConfig(
+        device.ipAddress,
+        device.port,
+        device.deviceModel || device.deviceType
+      );
+
+      // Check if user already exists in device by fetching attendance logs
+      // If user has attendance records, they're already in device
+      const records = await zktecoService.fetchAttendanceRecords();
+      const existingUser = records.find((r: any) => r.biometricUserId === userId.toString());
+      
+      if (existingUser) {
+        return res.json({ 
+          success: false, 
+          message: `User with biometric ID ${userId} already exists in device`,
+          alreadyExists: true
+        });
       }
 
       const success = await zktecoService.addUserToDevice(userId, name);
@@ -1505,6 +1538,131 @@ app.delete("/api/employees/:id", async (req, res) => {
       }));
 
       res.json(employeeSyncStatus);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Sync device users to employees - creates new employees and updates existing ones
+  app.post("/api/employees/sync-from-device", isAuthenticated, async (req: any, res) => {
+    try {
+      // Get the first active device
+      const devices = await storage.getBiometricDevices();
+      const activeDevice = devices.find(d => d.isActive && d.pushMode === 'none') || devices.find(d => d.isActive);
+      
+      if (!activeDevice || !activeDevice.ipAddress) {
+        return res.status(400).json({ error: "No active device configured for direct connection" });
+      }
+
+      // Update zktecoService with device config
+      zktecoService.updateDeviceConfig(
+        activeDevice.ipAddress,
+        activeDevice.port,
+        activeDevice.deviceModel || activeDevice.deviceType
+      );
+
+      // Fetch attendance records from device to extract unique biometric IDs and names
+      const records = await zktecoService.fetchAttendanceRecords();
+      const employees = await storage.getEmployees();
+      
+      // Create a map of biometric IDs to names from device logs
+      const deviceUserMap = new Map<string, string>();
+      records.forEach((r: any) => {
+        const bioId = r.biometricUserId;
+        const name = r.name || '';
+        if (bioId && (!deviceUserMap.has(bioId) || !deviceUserMap.get(bioId))) {
+          deviceUserMap.set(bioId, name);
+        }
+      });
+
+      // Extract unique biometric user IDs from device logs
+      const deviceBiometricIds = Array.from(deviceUserMap.keys());
+
+      let created = 0;
+      let updated = 0;
+      let skipped = 0;
+      const errors: string[] = [];
+
+      // Get company settings for default currency
+      const companySettings = await storage.getCompanySettings();
+      const defaultCurrency = companySettings?.defaultCurrency || "PKR";
+
+      // Process each device user
+      for (const biometricId of deviceBiometricIds) {
+        try {
+          const deviceUserName = deviceUserMap.get(biometricId) || '';
+          
+          // Skip if employee already has a biometricId (different from this one)
+          const existingWithBioId = employees.find(emp => emp.biometricId && emp.biometricId !== biometricId);
+          if (existingWithBioId) {
+            skipped++;
+            continue;
+          }
+
+          // Try to find existing employee by biometricId
+          let employee = employees.find(emp => emp.biometricId === biometricId);
+          
+          if (employee) {
+            // Update existing employee - only update name if device has name
+            if (deviceUserName) {
+              const nameParts = deviceUserName.trim().split(/\s+/);
+              const firstName = nameParts[0] || employee.firstName;
+              const lastName = nameParts.slice(1).join(' ') || employee.lastName || '';
+              
+              await storage.updateEmployee(employee.id, {
+                firstName,
+                lastName,
+                biometricId: biometricId,
+              });
+            } else {
+              // Just update biometricId if no name from device
+              await storage.updateEmployee(employee.id, {
+                biometricId: biometricId,
+              });
+            }
+            updated++;
+          } else {
+            // Create new employee
+            // Generate unique employee ID
+            const existingIds = employees.map(emp => parseInt(emp.employeeId.replace(/\D/g, '')) || 0);
+            const nextId = existingIds.length > 0 ? Math.max(...existingIds) + 1 : 1;
+            const employeeId = `EMP${String(nextId).padStart(4, '0')}`;
+
+            // Parse name from device (device usually has single name field)
+            const nameParts = deviceUserName.trim().split(/\s+/);
+            const firstName = nameParts[0] || `Employee${nextId}`;
+            const lastName = nameParts.slice(1).join(' ') || '';
+
+            // Create employee with only Name and BiometricID
+            const newEmployee: any = {
+              employeeId,
+              firstName,
+              lastName,
+              email: '', // Empty - not available from device
+              status: "active",
+              biometricId: biometricId,
+            };
+            // Add currency if it's a valid field
+            if (defaultCurrency) {
+              newEmployee.currency = defaultCurrency;
+            }
+            await storage.createEmployee(newEmployee);
+            created++;
+          }
+        } catch (error: any) {
+          errors.push(`Error processing biometric ID ${biometricId}: ${error.message}`);
+        }
+      }
+
+      res.json({
+        success: true,
+        message: `Sync completed: ${created} created, ${updated} updated, ${skipped} skipped`,
+        created,
+        updated,
+        skipped,
+        totalDeviceUsers: deviceBiometricIds.length,
+        errors: errors.length > 0 ? errors : undefined,
+      });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -2102,7 +2260,15 @@ app.delete("/api/employees/:id", async (req, res) => {
         return res.status(404).json({ error: "Device not found" });
       }
       
-      const result = await biometricDeviceService.testConnection(device);
+      // Set a maximum timeout for the entire request (20 seconds)
+      const timeoutPromise = new Promise((_, reject) => {
+        setTimeout(() => reject(new Error('Request timeout')), 20000);
+      });
+      
+      const result = await Promise.race([
+        biometricDeviceService.testConnection(device),
+        timeoutPromise
+      ]) as any;
       
       // Update device status based on connection result
       await storage.updateBiometricDevice(id, {
@@ -2115,7 +2281,19 @@ app.delete("/api/employees/:id", async (req, res) => {
       
       res.json(result);
     } catch (error: any) {
-      res.status(500).json({ error: error.message });
+      // Handle timeout specifically
+      if (error.message === 'Request timeout') {
+        return res.status(504).json({ 
+          success: false,
+          error: 'Connection test timed out. The device may be unreachable from this server.',
+          message: 'For cloud deployments, configure the device to use PUSH mode instead of direct connection.'
+        });
+      }
+      res.status(500).json({ 
+        success: false,
+        error: error.message || 'Connection test failed',
+        message: 'Unable to connect to device. Check device IP address and network connectivity.'
+      });
     }
   });
 
@@ -2134,10 +2312,74 @@ app.delete("/api/employees/:id", async (req, res) => {
   app.post("/api/biometric-devices/:id/sync-attendance", isAuthenticated, async (req: any, res) => {
     try {
       const id = parseInt(req.params.id);
-      const result = await biometricDeviceService.syncAttendanceLogs(id);
+      const device = await storage.getBiometricDevice(id);
+      if (!device) {
+        return res.status(404).json({ error: "Device not found" });
+      }
+      
+      // Check if device is on private IP (won't work from cloud)
+      const ipAddress = device.ipAddress;
+      if (ipAddress && (
+        ipAddress.startsWith('192.168.') ||
+        ipAddress.startsWith('10.') ||
+        ipAddress.startsWith('172.16.') ||
+        ipAddress.startsWith('172.17.') ||
+        ipAddress.startsWith('172.18.') ||
+        ipAddress.startsWith('172.19.') ||
+        ipAddress.startsWith('172.20.') ||
+        ipAddress.startsWith('172.21.') ||
+        ipAddress.startsWith('172.22.') ||
+        ipAddress.startsWith('172.23.') ||
+        ipAddress.startsWith('172.24.') ||
+        ipAddress.startsWith('172.25.') ||
+        ipAddress.startsWith('172.26.') ||
+        ipAddress.startsWith('172.27.') ||
+        ipAddress.startsWith('172.28.') ||
+        ipAddress.startsWith('172.29.') ||
+        ipAddress.startsWith('172.30.') ||
+        ipAddress.startsWith('172.31.')
+      )) {
+        // If device is configured for push mode, suggest using that instead
+        if (device.pushMode === 'zkteco_push' || device.pushMode === 'push') {
+          return res.status(400).json({ 
+            success: false,
+            error: 'Device is configured for push mode',
+            message: 'This device uses PUSH mode. Attendance data will be automatically sent from the device to the server. No manual sync needed.'
+          });
+        }
+        
+        return res.status(400).json({ 
+          success: false,
+          error: 'Cannot sync from private IP address',
+          message: `Device IP ${ipAddress} is a private address and cannot be reached from a cloud server. Please configure the device to use PUSH mode for cloud deployments.`
+        });
+      }
+      
+      // Set a maximum timeout for sync (60 seconds - sync can take longer)
+      const timeoutPromise = new Promise((_, reject) => {
+        setTimeout(() => reject(new Error('Sync timeout')), 60000);
+      });
+      
+      const result = await Promise.race([
+        biometricDeviceService.syncAttendanceLogs(id),
+        timeoutPromise
+      ]) as any;
+      
       res.json(result);
     } catch (error: any) {
-      res.status(500).json({ error: error.message });
+      // Handle timeout specifically
+      if (error.message === 'Sync timeout') {
+        return res.status(504).json({ 
+          success: false,
+          error: 'Sync operation timed out',
+          message: 'The sync operation took too long. The device may be unreachable or processing a large amount of data. For cloud deployments, use PUSH mode instead.'
+        });
+      }
+      res.status(500).json({ 
+        success: false,
+        error: error.message || 'Sync failed',
+        message: 'Unable to sync attendance from device. Check device connectivity and configuration.'
+      });
     }
   });
 

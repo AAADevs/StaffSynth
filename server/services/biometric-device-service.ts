@@ -35,18 +35,72 @@ export class BiometricDeviceService {
     let zkDevice: any = null;
     
     try {
+      // Check if device IP is a private IP address (common issue with cloud deployments)
+      const ipAddress = device.ipAddress;
+      if (ipAddress) {
+        const isPrivateIP = 
+          ipAddress.startsWith('192.168.') ||
+          ipAddress.startsWith('10.') ||
+          ipAddress.startsWith('172.16.') ||
+          ipAddress.startsWith('172.17.') ||
+          ipAddress.startsWith('172.18.') ||
+          ipAddress.startsWith('172.19.') ||
+          ipAddress.startsWith('172.20.') ||
+          ipAddress.startsWith('172.21.') ||
+          ipAddress.startsWith('172.22.') ||
+          ipAddress.startsWith('172.23.') ||
+          ipAddress.startsWith('172.24.') ||
+          ipAddress.startsWith('172.25.') ||
+          ipAddress.startsWith('172.26.') ||
+          ipAddress.startsWith('172.27.') ||
+          ipAddress.startsWith('172.28.') ||
+          ipAddress.startsWith('172.29.') ||
+          ipAddress.startsWith('172.30.') ||
+          ipAddress.startsWith('172.31.');
+        
+        if (isPrivateIP) {
+          // Check if device is configured for push mode (cloud-friendly)
+          if (device.pushMode === 'zkteco_push' || device.pushMode === 'push') {
+            return {
+              success: true,
+              message: 'Device is configured for push mode. Direct connection test skipped (device will push data to server).',
+              deviceInfo: {
+                deviceName: device.deviceName,
+                firmwareVersion: device.firmwareVersion,
+                serialNumber: device.serialNumber,
+              }
+            };
+          }
+          
+          // Warn about private IP on cloud server
+          return {
+            success: false,
+            message: 'Cannot connect to private IP address from cloud server. Private IPs (192.168.x.x, 10.x.x.x) are only accessible on the same local network.',
+            error: `Device IP ${ipAddress} is a private address. For cloud deployments, please configure the device to use PUSH mode instead of direct connection.`,
+          };
+        }
+      }
+
       // Create connection based on device type
       if (device.deviceType === 'ZKTeco' || !device.deviceType) {
+        // Set a reasonable timeout (15 seconds max)
+        const timeout = Math.min(device.timeout || 10000, 15000);
+        
         // ZKLib constructor: new ZKLib(ip, port, timeout, inport)
         zkDevice = new ZKLib(
           device.ipAddress,
           device.port || 4370,
-          device.timeout || 10000,
+          timeout,
           device.port || 4370
         );
 
-        // Connect to device
-        await zkDevice.createSocket();
+        // Connect to device with timeout protection
+        await Promise.race([
+          zkDevice.createSocket(),
+          new Promise((_, reject) => 
+            setTimeout(() => reject(new Error('Connection timeout after 15 seconds')), 15000)
+          )
+        ]);
         
         // Get device information
         const deviceInfo = await zkDevice.getInfo();
@@ -80,10 +134,19 @@ export class BiometricDeviceService {
         }
       }
       
+      const errorMessage = error.message || 'Unknown error';
+      let userFriendlyMessage = 'Connection failed';
+      
+      if (errorMessage.includes('timeout') || errorMessage.includes('ETIMEDOUT')) {
+        userFriendlyMessage = 'Connection timeout. The device may be unreachable from this server, or the device is offline. For cloud deployments, consider using PUSH mode instead.';
+      } else if (errorMessage.includes('ECONNREFUSED') || errorMessage.includes('ENETUNREACH')) {
+        userFriendlyMessage = 'Cannot reach device. Check if the device IP address is correct and the device is powered on. For cloud servers, private IPs (192.168.x.x) are not accessible - use PUSH mode instead.';
+      }
+      
       return {
         success: false,
-        message: 'Connection failed',
-        error: error.message || 'Unknown error',
+        message: userFriendlyMessage,
+        error: errorMessage,
       };
     }
   }

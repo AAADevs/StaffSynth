@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { Plus, Search, Edit, Trash2, Mail, Phone, DollarSign } from "lucide-react";
+import { Plus, Search, Edit, Trash2, Mail, Phone, DollarSign, Download, Fingerprint } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -23,6 +23,13 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -47,11 +54,26 @@ export default function Employees() {
   const [editingEmployee, setEditingEmployee] = useState<EmployeeWithDepartment | null>(null);
   const [deletingEmployee, setDeletingEmployee] = useState<EmployeeWithDepartment | null>(null);
   const [viewingEmployee, setViewingEmployee] = useState<EmployeeWithDepartment | null>(null);
+  const [addingToDeviceEmployee, setAddingToDeviceEmployee] = useState<EmployeeWithDepartment | null>(null);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
   const { toast } = useToast();
   
   const { data: employees, isLoading } = useQuery<EmployeeWithDepartment[]>({
     queryKey: ["/api/employees"],
   });
+
+  // Fetch biometric devices
+  const { data: devices = [] } = useQuery<any[]>({
+    queryKey: ["/api/biometric-devices"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/biometric-devices");
+      if (!res.ok) return [];
+      return await res.json();
+    },
+  });
+
+  // Filter devices that support direct connection (not push mode)
+  const availableDevices = devices.filter(d => d.isActive && (d.pushMode === 'none' || !d.pushMode));
 
   // Check if we should open employee details from URL parameter
   useEffect(() => {
@@ -88,6 +110,79 @@ export default function Employees() {
     },
   });
 
+  // Sync employees from device
+  const syncFromDeviceMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/employees/sync-from-device");
+      if (!res.ok) throw new Error("Sync failed");
+      return await res.json();
+    },
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
+      toast({
+        title: "Sync Completed",
+        description: result.message || `Created: ${result.created}, Updated: ${result.updated}, Skipped: ${result.skipped}`,
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Sync Failed",
+        description: error.message || "Failed to sync employees from device",
+        variant: "destructive",
+      });
+    },
+  });
+
+  // Add employee to device
+  const addToDeviceMutation = useMutation({
+    mutationFn: async ({ employeeId, deviceId }: { employeeId: number; deviceId: number }) => {
+      const employee = employees?.find(e => e.id === employeeId);
+      if (!employee) throw new Error("Employee not found");
+
+      // Use employeeId as biometric ID if no biometricId exists
+      const biometricId = employee.biometricId || employee.employeeId.replace(/\D/g, '');
+      const name = `${employee.firstName} ${employee.lastName}`.trim();
+
+      const res = await apiRequest("POST", "/api/device/user/add", {
+        userId: biometricId,
+        name,
+        employeeId: employee.id,
+        deviceId,
+      });
+      
+      if (!res.ok) {
+        const errorData = await res.json();
+        throw new Error(errorData.error || errorData.message || "Failed to add employee to device");
+      }
+      
+      return await res.json();
+    },
+    onSuccess: (result, variables) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
+      if (result.alreadyExists) {
+        toast({
+          title: "Already in Device",
+          description: result.message,
+          variant: "default",
+        });
+      } else {
+        toast({
+          title: "Success",
+          description: "Employee added to device successfully",
+        });
+      }
+      setAddingToDeviceEmployee(null);
+      setSelectedDeviceId("");
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to add employee to device",
+        variant: "destructive",
+      });
+    },
+  });
+
   const filteredEmployees = employees?.filter((emp) => {
     const searchLower = searchTerm.toLowerCase();
     return (
@@ -114,23 +209,34 @@ export default function Employees() {
             Manage your workforce and employee information
           </p>
         </div>
-        <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
-          <DialogTrigger asChild>
-            <Button data-testid="button-add-employee">
-              <Plus className="w-4 h-4 mr-2" />
-              Add Employee
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>Add New Employee</DialogTitle>
-              <DialogDescription>
-                Create a new employee record in the system
-              </DialogDescription>
-            </DialogHeader>
-            <EmployeeForm onSuccess={() => setIsCreateOpen(false)} />
-          </DialogContent>
-        </Dialog>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={() => syncFromDeviceMutation.mutate()}
+            disabled={syncFromDeviceMutation.isPending || availableDevices.length === 0}
+            data-testid="button-sync-from-device"
+          >
+            <Download className="w-4 h-4 mr-2" />
+            {syncFromDeviceMutation.isPending ? "Syncing..." : "Sync from Device"}
+          </Button>
+          <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
+            <DialogTrigger asChild>
+              <Button data-testid="button-add-employee">
+                <Plus className="w-4 h-4 mr-2" />
+                Add Employee
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+              <DialogHeader>
+                <DialogTitle>Add New Employee</DialogTitle>
+                <DialogDescription>
+                  Create a new employee record in the system
+                </DialogDescription>
+              </DialogHeader>
+              <EmployeeForm onSuccess={() => setIsCreateOpen(false)} />
+            </DialogContent>
+          </Dialog>
+        </div>
       </div>
 
       <Card>
@@ -293,6 +399,75 @@ export default function Employees() {
           )}
         </CardContent>
       </Card>
+
+      {/* Add Employee to Device Dialog */}
+      {addingToDeviceEmployee && (
+        <Dialog open={!!addingToDeviceEmployee} onOpenChange={(open) => !open && setAddingToDeviceEmployee(null)}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Add Employee to Device</DialogTitle>
+              <DialogDescription>
+                Select a device to add {addingToDeviceEmployee.firstName} {addingToDeviceEmployee.lastName} to
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-4 py-4">
+              {availableDevices.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  No active devices available for direct connection. Please configure a device first.
+                </p>
+              ) : (
+                <>
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium">Select Device *</label>
+                    <Select value={selectedDeviceId} onValueChange={setSelectedDeviceId}>
+                      <SelectTrigger>
+                        <SelectValue placeholder="Choose a device" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {availableDevices.map((device) => (
+                          <SelectItem key={device.id} value={device.id.toString()}>
+                            {device.deviceName} ({device.ipAddress}:{device.port})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        setAddingToDeviceEmployee(null);
+                        setSelectedDeviceId("");
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      onClick={() => {
+                        if (!selectedDeviceId) {
+                          toast({
+                            title: "Error",
+                            description: "Please select a device",
+                            variant: "destructive",
+                          });
+                          return;
+                        }
+                        addToDeviceMutation.mutate({
+                          employeeId: addingToDeviceEmployee.id,
+                          deviceId: parseInt(selectedDeviceId, 10),
+                        });
+                      }}
+                      disabled={addToDeviceMutation.isPending || !selectedDeviceId}
+                    >
+                      {addToDeviceMutation.isPending ? "Adding..." : "Add to Device"}
+                    </Button>
+                  </div>
+                </>
+              )}
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {editingEmployee && (
         <Dialog open={!!editingEmployee} onOpenChange={() => setEditingEmployee(null)}>

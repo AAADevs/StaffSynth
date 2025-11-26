@@ -13,7 +13,8 @@ import {
   RefreshCw,
   Network,
   Clock,
-  Info
+  Info,
+  Hash
 } from "lucide-react";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 
@@ -100,7 +101,7 @@ export function DeviceDiagnostics() {
         {diagnostics && (
           <>
             {/* Status Overview */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="flex items-center gap-3 p-4 border border-border rounded-md">
                 <div className={`p-2 rounded-full ${diagnostics.configured ? 'bg-green-500/10' : 'bg-red-500/10'}`}>
                   {diagnostics.configured ? (
@@ -142,6 +143,20 @@ export function DeviceDiagnostics() {
                     <p className="text-sm font-medium">Response Time</p>
                     <p className="text-xs text-muted-foreground">
                       {diagnostics.connectivity.responseTime}ms
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {diagnostics.deviceInfo?.serialNumber && (
+                <div className="flex items-center gap-3 p-4 border border-border rounded-md">
+                  <div className="p-2 rounded-full bg-purple-500/10">
+                    <Hash className="h-5 w-5 text-purple-600 dark:text-purple-400" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-medium">Device Serial#</p>
+                    <p className="text-xs text-muted-foreground">
+                      {diagnostics.deviceInfo.serialNumber}
                     </p>
                   </div>
                 </div>

@@ -63,6 +63,7 @@ import {
   Fingerprint,
   Network,
   Settings,
+  Activity,
 } from "lucide-react";
 
 // Device models supported
@@ -83,53 +84,31 @@ const CONNECTION_TYPES = [
 ];
 
 const SYNC_MODES = [
-  { value: "realtime", label: "Real-time" },
-  { value: "scheduled", label: "Scheduled" },
   { value: "manual", label: "Manual" },
+  { value: "scheduled", label: "Scheduled" },
 ];
 
-const CONFLICT_RESOLUTIONS = [
-  { value: "server_wins", label: "Server Wins" },
-  { value: "device_wins", label: "Device Wins" },
-  { value: "merge", label: "Merge" },
+const PUSH_MODES = [
+  { value: "none", label: "Direct Connection (LAN)" },
+  { value: "zkteco_push", label: "Push Mode (Cloud)" },
 ];
 
-// Form schema
+// Simplified form schema - only essential fields
 const deviceFormSchema = z.object({
   deviceName: z.string().min(1, "Device name is required"),
   deviceModel: z.string().min(1, "Device model is required"),
   deviceType: z.string().default("ZKTeco"),
   connectionType: z.string().default("Ethernet"),
+  pushMode: z.string().default("none"),
   ipAddress: z.string().optional().refine((val) => {
-    if (!val || val === '') return true; // Allow empty if DHCP is enabled
+    if (!val || val === '') return true; // Allow empty for push mode
     return z.string().ip({ version: "v4" }).safeParse(val).success;
   }, { message: "Invalid IP address" }),
-  gatewayIp: z.string().optional().refine((val) => {
-    if (!val || val === '') return true;
-    return z.string().ip({ version: "v4" }).safeParse(val).success;
-  }, { message: "Invalid gateway IP address" }),
-  dhcpEnabled: z.boolean().default(false),
-  port: z.coerce.number().min(1).max(65535),
-  protocol: z.string().default("TCP/IP"),
-  timeout: z.coerce.number().min(1000).max(60000).default(10000),
-  retryCount: z.coerce.number().min(0).max(10).default(3),
-  retryDelay: z.coerce.number().min(100).max(10000).default(1000),
-  adminUsername: z.string().optional(),
-  adminPassword: z.string().optional(),
-  encryptionEnabled: z.boolean().default(false),
-  syncMode: z.string().default("scheduled"),
-  syncInterval: z.coerce.number().min(60).max(86400).default(300),
-  syncFingerprints: z.boolean().default(true),
-  syncFaceTemplates: z.boolean().default(false),
-  syncCardTemplates: z.boolean().default(false),
-  syncAttendanceLogs: z.boolean().default(true),
-  conflictResolution: z.string().default("server_wins"),
+  port: z.coerce.number().min(1).max(65535).default(4370),
+  syncMode: z.string().default("manual"),
+  syncInterval: z.coerce.number().min(60).max(86400).default(300).optional(),
   isActive: z.boolean().default(true),
   location: z.string().optional(),
-  departmentId: z.coerce.number().optional(),
-  timezone: z.string().default("UTC"),
-  accessControlEnabled: z.boolean().default(false),
-  notes: z.string().optional(),
 });
 
 type DeviceFormData = z.infer<typeof deviceFormSchema>;
@@ -158,6 +137,7 @@ export function BiometricDeviceManager() {
   const [editingDevice, setEditingDevice] = useState<BiometricDevice | null>(null);
   const [testingDeviceId, setTestingDeviceId] = useState<number | null>(null);
   const [syncingDeviceId, setSyncingDeviceId] = useState<number | null>(null);
+  const [diagnosingDeviceId, setDiagnosingDeviceId] = useState<number | null>(null);
 
   // Fetch devices
   const { data: devices = [], isLoading } = useQuery<BiometricDevice[]>({
@@ -176,25 +156,13 @@ export function BiometricDeviceManager() {
       deviceModel: "",
       deviceType: "ZKTeco",
       connectionType: "Ethernet",
+      pushMode: "none",
       ipAddress: "",
-      gatewayIp: "",
-      dhcpEnabled: false,
       port: 4370,
-      protocol: "TCP/IP",
-      timeout: 10000,
-      retryCount: 3,
-      retryDelay: 1000,
-      syncMode: "scheduled",
+      syncMode: "manual",
       syncInterval: 300,
-      syncFingerprints: true,
-      syncFaceTemplates: false,
-      syncCardTemplates: false,
-      syncAttendanceLogs: true,
-      conflictResolution: "server_wins",
       isActive: true,
-      timezone: "UTC",
-      encryptionEnabled: false,
-      accessControlEnabled: false,
+      location: "",
     },
   });
 
@@ -206,20 +174,25 @@ export function BiometricDeviceManager() {
         : "/api/biometric-devices";
       const method = editingDevice ? "PATCH" : "POST";
       
-      // Clean up data - remove empty strings, handle DHCP
+      // Clean up data - remove empty strings, handle push mode
       const cleanedData: any = { ...data };
-      if (cleanedData.dhcpEnabled) {
+      
+      // For push mode, IP address is not required
+      if (cleanedData.pushMode === "zkteco_push") {
         cleanedData.ipAddress = cleanedData.ipAddress || undefined;
-        cleanedData.gatewayIp = cleanedData.gatewayIp || undefined;
+      } else {
+        // For direct connection, IP is required
+        if (!cleanedData.ipAddress || cleanedData.ipAddress === '') {
+          cleanedData.ipAddress = undefined;
+        }
       }
-      if (!cleanedData.ipAddress || cleanedData.ipAddress === '') {
-        cleanedData.ipAddress = undefined;
+      
+      // Remove optional empty fields
+      if (!cleanedData.location || cleanedData.location === '') {
+        cleanedData.location = undefined;
       }
-      if (!cleanedData.gatewayIp || cleanedData.gatewayIp === '') {
-        cleanedData.gatewayIp = undefined;
-      }
-      if (!cleanedData.adminPassword || cleanedData.adminPassword === '') {
-        cleanedData.adminPassword = undefined;
+      if (!cleanedData.syncInterval || cleanedData.syncMode === 'manual') {
+        cleanedData.syncInterval = undefined;
       }
       
       const res = await apiRequest(method, url, cleanedData);
@@ -312,6 +285,34 @@ export function BiometricDeviceManager() {
     },
   });
 
+  // Run diagnostics
+  const diagnosticsMutation = useMutation({
+    mutationFn: async (id: number) => {
+      setDiagnosingDeviceId(id);
+      const res = await apiRequest("GET", `/api/device/diagnostics`);
+      if (!res.ok) throw new Error("Diagnostics failed");
+      return await res.json();
+    },
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] });
+      toast({
+        title: "Diagnostics Complete",
+        description: result.message || "Device diagnostics completed successfully",
+        variant: "default",
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Diagnostics Failed",
+        description: error.message || "Failed to run diagnostics",
+        variant: "destructive",
+      });
+    },
+    onSettled: () => {
+      setDiagnosingDeviceId(null);
+    },
+  });
+
   // Sync attendance
   const syncAttendanceMutation = useMutation({
     mutationFn: async (id: number) => {
@@ -325,7 +326,7 @@ export function BiometricDeviceManager() {
       queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
       toast({
         title: result.success ? "Sync Successful" : "Sync Completed with Errors",
-        description: `Processed ${result.recordsProcessed} records. Created: ${result.recordsCreated}, Updated: ${result.recordsUpdated}, Failed: ${result.recordsFailed}`,
+        description: result.message || `Processed ${result.recordsProcessed || 0} records`,
         variant: result.success ? "default" : "destructive",
       });
     },
@@ -348,32 +349,19 @@ export function BiometricDeviceManager() {
       deviceModel: device.deviceModel,
       deviceType: device.deviceType || "ZKTeco",
       connectionType: device.connectionType || "Ethernet",
+      pushMode: device.pushMode || "none",
       ipAddress: device.ipAddress || "",
-      gatewayIp: device.gatewayIp || "",
-      dhcpEnabled: device.dhcpEnabled || false,
-      port: device.port,
-      protocol: device.protocol || "TCP/IP",
-      timeout: device.timeout || 10000,
-      retryCount: device.retryCount || 3,
-      retryDelay: device.retryDelay || 1000,
-      adminUsername: device.adminUsername || "",
-      adminPassword: "", // Don't populate password
-      encryptionEnabled: device.encryptionEnabled || false,
-      syncMode: device.syncMode || "scheduled",
+      port: device.port || 4370,
+      syncMode: device.syncMode || "manual",
       syncInterval: device.syncInterval || 300,
-      syncFingerprints: device.syncFingerprints ?? true,
-      syncFaceTemplates: device.syncFaceTemplates ?? false,
-      syncCardTemplates: device.syncCardTemplates ?? false,
-      syncAttendanceLogs: device.syncAttendanceLogs ?? true,
-      conflictResolution: device.conflictResolution || "server_wins",
       isActive: device.isActive ?? true,
       location: device.location || "",
-      departmentId: device.departmentId,
-      timezone: device.timezone || "UTC",
-      accessControlEnabled: device.accessControlEnabled || false,
-      notes: device.notes || "",
     });
     setIsDialogOpen(true);
+  };
+
+  const handleRunDiagnostics = (id: number) => {
+    diagnosticsMutation.mutate(id);
   };
 
   const handleDelete = (id: number) => {
@@ -472,23 +460,27 @@ export function BiometricDeviceManager() {
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-2">
+                        {/* 1. Run Diagnostic */}
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => handleTestConnection(device.id)}
-                          disabled={testingDeviceId === device.id}
+                          onClick={() => handleRunDiagnostics(device.id)}
+                          disabled={diagnosingDeviceId === device.id}
+                          title="Run Diagnostics"
                         >
-                          {testingDeviceId === device.id ? (
+                          {diagnosingDeviceId === device.id ? (
                             <RefreshCw className="w-4 h-4 animate-spin" />
                           ) : (
-                            <Wifi className="w-4 h-4" />
+                            <Activity className="w-4 h-4" />
                           )}
                         </Button>
+                        {/* 2. Sync Now */}
                         <Button
                           size="sm"
                           variant="outline"
                           onClick={() => handleSyncAttendance(device.id)}
                           disabled={syncingDeviceId === device.id}
+                          title="Sync Attendance Now"
                         >
                           {syncingDeviceId === device.id ? (
                             <RefreshCw className="w-4 h-4 animate-spin" />
@@ -496,10 +488,26 @@ export function BiometricDeviceManager() {
                             <Download className="w-4 h-4" />
                           )}
                         </Button>
+                        {/* 3. Test Connection (Wifi Icon) */}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleTestConnection(device.id)}
+                          disabled={testingDeviceId === device.id}
+                          title="Test Connection"
+                        >
+                          {testingDeviceId === device.id ? (
+                            <RefreshCw className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Wifi className="w-4 h-4" />
+                          )}
+                        </Button>
+                        {/* Edit and Delete */}
                         <Button
                           size="sm"
                           variant="outline"
                           onClick={() => handleEdit(device)}
+                          title="Edit Device"
                         >
                           <Edit className="w-4 h-4" />
                         </Button>
@@ -507,6 +515,7 @@ export function BiometricDeviceManager() {
                           size="sm"
                           variant="outline"
                           onClick={() => handleDelete(device.id)}
+                          title="Delete Device"
                         >
                           <Trash2 className="w-4 h-4" />
                         </Button>
@@ -656,248 +665,147 @@ function DeviceFormDialog({
               </CardContent>
             </Card>
 
-            {/* Connectivity */}
+            {/* Connection Mode */}
             <Card>
               <CardHeader>
-                <CardTitle className="text-lg">Connectivity Settings</CardTitle>
+                <CardTitle className="text-lg">Connection Mode</CardTitle>
+                <CardDescription>
+                  Choose how the device connects to the server
+                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="grid grid-cols-2 gap-4">
-                  <FormField
-                    control={form.control}
-                    name="connectionType"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Connection Type *</FormLabel>
-                        <Select onValueChange={field.onChange} value={field.value}>
-                          <FormControl>
-                            <SelectTrigger>
-                              <SelectValue />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent>
-                            {CONNECTION_TYPES.map((type) => (
-                              <SelectItem key={type.value} value={type.value}>
-                                {type.label}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="dhcpEnabled"
-                    render={({ field }) => (
-                      <FormItem className="flex flex-row items-start space-x-3 space-y-0 pt-8">
-                        <FormControl>
-                          <Checkbox
-                            checked={field.value}
-                            onCheckedChange={field.onChange}
-                          />
-                        </FormControl>
-                        <div className="space-y-1 leading-none">
-                          <FormLabel>Enable DHCP</FormLabel>
-                          <FormDescription>
-                            Automatically obtain IP address from network
-                          </FormDescription>
-                        </div>
-                      </FormItem>
-                    )}
-                  />
-                </div>
-                <div className="grid grid-cols-3 gap-4">
-                  <FormField
-                    control={form.control}
-                    name="ipAddress"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>IP Address {!form.watch("dhcpEnabled") && "*"}</FormLabel>
-                        <FormControl>
-                          <Input 
-                            placeholder="192.168.1.201" 
-                            {...field} 
-                            disabled={form.watch("dhcpEnabled")}
-                          />
-                        </FormControl>
-                        <FormDescription>
-                          {form.watch("dhcpEnabled") ? "IP will be obtained via DHCP" : "Static IP address"}
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="gatewayIp"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Gateway IP</FormLabel>
-                        <FormControl>
-                          <Input 
-                            placeholder="192.168.1.1" 
-                            {...field}
-                            disabled={form.watch("dhcpEnabled")}
-                          />
-                        </FormControl>
-                        <FormDescription>
-                          Network gateway address
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="port"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Port *</FormLabel>
-                        <FormControl>
-                          <Input type="number" {...field} />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </div>
-                <div className="grid grid-cols-1 gap-4">
-                  <FormField
-                    control={form.control}
-                    name="protocol"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Protocol</FormLabel>
-                        <Select onValueChange={field.onChange} value={field.value}>
-                          <FormControl>
-                            <SelectTrigger>
-                              <SelectValue />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent>
-                            {PROTOCOLS.map((protocol) => (
-                              <SelectItem key={protocol} value={protocol}>
-                                {protocol}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </div>
-                <div className="grid grid-cols-3 gap-4">
-                  <FormField
-                    control={form.control}
-                    name="timeout"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Timeout (ms)</FormLabel>
-                        <FormControl>
-                          <Input type="number" {...field} />
-                        </FormControl>
-                        <FormDescription>Connection timeout in milliseconds</FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="retryCount"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Retry Count</FormLabel>
-                        <FormControl>
-                          <Input type="number" {...field} />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="retryDelay"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Retry Delay (ms)</FormLabel>
-                        <FormControl>
-                          <Input type="number" {...field} />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Authentication */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-lg">Authentication & Security</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="grid grid-cols-2 gap-4">
-                  <FormField
-                    control={form.control}
-                    name="adminUsername"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Admin Username</FormLabel>
-                        <FormControl>
-                          <Input placeholder="admin" {...field} />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="adminPassword"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Admin Password</FormLabel>
-                        <FormControl>
-                          <Input type="password" placeholder="Leave empty to keep current" {...field} />
-                        </FormControl>
-                        <FormDescription>
-                          {editingDevice ? "Leave empty to keep current password" : "Device admin password"}
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </div>
                 <FormField
                   control={form.control}
-                  name="encryptionEnabled"
+                  name="pushMode"
                   render={({ field }) => (
-                    <FormItem className="flex flex-row items-start space-x-3 space-y-0">
-                      <FormControl>
-                        <Checkbox
-                          checked={field.value}
-                          onCheckedChange={field.onChange}
-                        />
-                      </FormControl>
-                      <div className="space-y-1 leading-none">
-                        <FormLabel>Enable Encryption</FormLabel>
-                        <FormDescription>
-                          Enable encrypted communication with device
-                        </FormDescription>
-                      </div>
+                    <FormItem>
+                      <FormLabel>Connection Type *</FormLabel>
+                      <Select onValueChange={field.onChange} value={field.value}>
+                        <FormControl>
+                          <SelectTrigger>
+                            <SelectValue />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          {PUSH_MODES.map((mode) => (
+                            <SelectItem key={mode.value} value={mode.value}>
+                              {mode.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <FormDescription>
+                        {form.watch("pushMode") === "zkteco_push" 
+                          ? "Device will push attendance data to server (recommended for cloud deployments)"
+                          : "Server will connect directly to device (requires device to be on same network)"}
+                      </FormDescription>
+                      <FormMessage />
                     </FormItem>
                   )}
                 />
+
+                {/* Direct Connection Settings */}
+                {form.watch("pushMode") === "none" && (
+                  <div className="space-y-4 border-t pt-4">
+                    <div className="grid grid-cols-2 gap-4">
+                      <FormField
+                        control={form.control}
+                        name="connectionType"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Connection Type *</FormLabel>
+                            <Select onValueChange={field.onChange} value={field.value}>
+                              <FormControl>
+                                <SelectTrigger>
+                                  <SelectValue />
+                                </SelectTrigger>
+                              </FormControl>
+                              <SelectContent>
+                                {CONNECTION_TYPES.map((type) => (
+                                  <SelectItem key={type.value} value={type.value}>
+                                    {type.label}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      <FormField
+                        control={form.control}
+                        name="port"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Port *</FormLabel>
+                            <FormControl>
+                              <Input type="number" {...field} />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    </div>
+                    <FormField
+                      control={form.control}
+                      name="ipAddress"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>IP Address *</FormLabel>
+                          <FormControl>
+                            <Input placeholder="192.168.1.201" {...field} />
+                          </FormControl>
+                          <FormDescription>
+                            Device IP address (must be accessible from server)
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </div>
+                )}
+
+                {/* Push Mode Settings */}
+                {form.watch("pushMode") === "zkteco_push" && (
+                  <div className="space-y-4 border-t pt-4 bg-muted/50 p-4 rounded-lg">
+                    <div className="space-y-2">
+                      <FormLabel className="text-sm font-semibold">Push Configuration</FormLabel>
+                      <FormDescription>
+                        {editingDevice && editingDevice.pushDeviceId && editingDevice.pushSecret
+                          ? "Configure your device to send data to this URL:"
+                          : "After saving, you'll receive a push URL and credentials to configure your device."}
+                      </FormDescription>
+                      {editingDevice && editingDevice.pushDeviceId && editingDevice.pushSecret && (
+                        <>
+                          <div className="bg-background p-3 rounded border font-mono text-sm break-all">
+                            {typeof window !== 'undefined' && `${window.location.origin}/api/attendance/push/zkteco?deviceId=${editingDevice.pushDeviceId}&token=${editingDevice.pushSecret}`}
+                          </div>
+                          <div className="grid grid-cols-2 gap-4 mt-4">
+                            <div>
+                              <FormLabel className="text-xs text-muted-foreground">Device ID</FormLabel>
+                              <div className="bg-background p-2 rounded border font-mono text-xs break-all">
+                                {editingDevice.pushDeviceId}
+                              </div>
+                            </div>
+                            <div>
+                              <FormLabel className="text-xs text-muted-foreground">Secret Token</FormLabel>
+                              <div className="bg-background p-2 rounded border font-mono text-xs break-all">
+                                {editingDevice.pushSecret}
+                              </div>
+                            </div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
               </CardContent>
             </Card>
 
-            {/* Synchronization */}
+            {/* Sync Settings */}
             <Card>
               <CardHeader>
-                <CardTitle className="text-lg">Data Synchronization</CardTitle>
+                <CardTitle className="text-lg">Sync Settings</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
                 <div className="grid grid-cols-2 gap-4">
@@ -925,173 +833,40 @@ function DeviceFormDialog({
                       </FormItem>
                     )}
                   />
-                  <FormField
-                    control={form.control}
-                    name="syncInterval"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Sync Interval (seconds)</FormLabel>
-                        <FormControl>
-                          <Input type="number" {...field} />
-                        </FormControl>
-                        <FormDescription>For scheduled sync mode</FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <FormLabel>Sync Options</FormLabel>
-                  <FormField
-                    control={form.control}
-                    name="syncFingerprints"
-                    render={({ field }) => (
-                      <FormItem className="flex flex-row items-start space-x-3 space-y-0">
-                        <FormControl>
-                          <Checkbox
-                            checked={field.value}
-                            onCheckedChange={field.onChange}
-                          />
-                        </FormControl>
-                        <div className="space-y-1 leading-none">
-                          <FormLabel>Sync Fingerprints</FormLabel>
-                        </div>
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="syncAttendanceLogs"
-                    render={({ field }) => (
-                      <FormItem className="flex flex-row items-start space-x-3 space-y-0">
-                        <FormControl>
-                          <Checkbox
-                            checked={field.value}
-                            onCheckedChange={field.onChange}
-                          />
-                        </FormControl>
-                        <div className="space-y-1 leading-none">
-                          <FormLabel>Sync Attendance Logs</FormLabel>
-                        </div>
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="syncFaceTemplates"
-                    render={({ field }) => (
-                      <FormItem className="flex flex-row items-start space-x-3 space-y-0">
-                        <FormControl>
-                          <Checkbox
-                            checked={field.value}
-                            onCheckedChange={field.onChange}
-                          />
-                        </FormControl>
-                        <div className="space-y-1 leading-none">
-                          <FormLabel>Sync Face Templates</FormLabel>
-                        </div>
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="syncCardTemplates"
-                    render={({ field }) => (
-                      <FormItem className="flex flex-row items-start space-x-3 space-y-0">
-                        <FormControl>
-                          <Checkbox
-                            checked={field.value}
-                            onCheckedChange={field.onChange}
-                          />
-                        </FormControl>
-                        <div className="space-y-1 leading-none">
-                          <FormLabel>Sync Card Templates</FormLabel>
-                        </div>
-                      </FormItem>
-                    )}
-                  />
-                </div>
-                <FormField
-                  control={form.control}
-                  name="conflictResolution"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Conflict Resolution</FormLabel>
-                      <Select onValueChange={field.onChange} value={field.value}>
-                        <FormControl>
-                          <SelectTrigger>
-                            <SelectValue />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          {CONFLICT_RESOLUTIONS.map((resolution) => (
-                            <SelectItem key={resolution.value} value={resolution.value}>
-                              {resolution.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
+                  {form.watch("syncMode") === "scheduled" && (
+                    <FormField
+                      control={form.control}
+                      name="syncInterval"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Sync Interval (seconds)</FormLabel>
+                          <FormControl>
+                            <Input type="number" {...field} />
+                          </FormControl>
+                          <FormDescription>How often to sync (minimum 60 seconds)</FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
                   )}
-                />
-              </CardContent>
-            </Card>
-
-            {/* Additional Settings */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-lg">Additional Settings</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="grid grid-cols-2 gap-4">
-                  <FormField
-                    control={form.control}
-                    name="timezone"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Timezone</FormLabel>
-                        <FormControl>
-                          <Input placeholder="UTC" {...field} />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="isActive"
-                    render={({ field }) => (
-                      <FormItem className="flex flex-row items-start space-x-3 space-y-0 pt-8">
-                        <FormControl>
-                          <Checkbox
-                            checked={field.value}
-                            onCheckedChange={field.onChange}
-                          />
-                        </FormControl>
-                        <div className="space-y-1 leading-none">
-                          <FormLabel>Device Active</FormLabel>
-                          <FormDescription>
-                            Enable or disable this device
-                          </FormDescription>
-                        </div>
-                      </FormItem>
-                    )}
-                  />
                 </div>
                 <FormField
                   control={form.control}
-                  name="notes"
+                  name="isActive"
                   render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Notes</FormLabel>
+                    <FormItem className="flex flex-row items-start space-x-3 space-y-0">
                       <FormControl>
-                        <Textarea
-                          placeholder="Additional notes about this device..."
-                          {...field}
+                        <Checkbox
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
                         />
                       </FormControl>
-                      <FormMessage />
+                      <div className="space-y-1 leading-none">
+                        <FormLabel>Device Active</FormLabel>
+                        <FormDescription>
+                          Enable or disable this device
+                        </FormDescription>
+                      </div>
                     </FormItem>
                   )}
                 />
