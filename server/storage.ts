@@ -313,6 +313,17 @@ const BiometricDeviceSchema = new mongoose.Schema({
   lastSeenAt: { type: Date },
   connectionStatus: { type: String, default: "disconnected" },
   
+  // Cloud push / ADMS integration
+  pushMode: { type: String, enum: ["none", "zkteco_push"], default: "none" },
+  // Identifier the device will send in push URL/query (e.g. device serial or custom ID)
+  pushDeviceId: { type: String },
+  // Shared secret/token used to authenticate push requests from this device
+  pushSecret: { type: String },
+  pushLastSeenAt: { type: Date },
+  pushLastError: { type: String },
+  // Optional workspace/tenant identifier (string to keep it flexible)
+  workspaceId: { type: String },
+  
   // Device Information
   firmwareVersion: { type: String },
   serialNumber: { type: String },
@@ -447,6 +458,9 @@ export interface IStorage {
   createBiometricDevice(device: InsertBiometricDevice): Promise<BiometricDevice>;
   updateBiometricDevice(id: number, device: Partial<InsertBiometricDevice>): Promise<BiometricDevice>;
   deleteBiometricDevice(id: number): Promise<void>;
+  getBiometricDeviceByPushId(pushDeviceId: string): Promise<BiometricDevice | undefined>;
+  findEmployeeByBiometricId(biometricId: string): Promise<Employee | undefined>;
+  findEmployeeByEmployeeId(employeeId: string): Promise<Employee | undefined>;
   
   // Device Sync Logs
   getDeviceSyncLogs(deviceId?: number, limit?: number): Promise<DeviceSyncLog[]>;
@@ -1722,6 +1736,30 @@ export class DatabaseStorage implements IStorage {
   async deleteBiometricDevice(id: number): Promise<void> {
     const result = await BiometricDeviceModel.findOneAndDelete({ id });
     if (!result) throw new Error('Biometric device not found');
+  }
+
+  async getBiometricDeviceByPushId(pushDeviceId: string): Promise<BiometricDevice | undefined> {
+    if (!pushDeviceId) return undefined;
+    const device = await BiometricDeviceModel.findOne({
+      pushDeviceId,
+      isActive: true,
+    });
+    if (!device) return undefined;
+    return toPlainObject<BiometricDevice>(device);
+  }
+
+  async findEmployeeByBiometricId(biometricId: string): Promise<Employee | undefined> {
+    if (!biometricId) return undefined;
+    const employee = await EmployeeModel.findOne({ biometricId });
+    if (!employee) return undefined;
+    return toPlainObject<Employee>(employee);
+  }
+
+  async findEmployeeByEmployeeId(employeeId: string): Promise<Employee | undefined> {
+    if (!employeeId) return undefined;
+    const employee = await EmployeeModel.findOne({ employeeId });
+    if (!employee) return undefined;
+    return toPlainObject<Employee>(employee);
   }
 
   // Device Sync Logs

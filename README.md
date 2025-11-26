@@ -1,7 +1,7 @@
 # StaffSynth
 
 ## Overview
-StaffSynth is a professional HR and Accounting Data Application designed for comprehensive Time and Attendance Management. It integrates with the ZKTeco K50 Biometric Device for automatic attendance capture and Bitrix24 CRM for employee data synchronization, providing a complete solution for HR and payroll needs. The project aims to streamline attendance tracking, payroll processing, and employee management within organizations.
+StaffSynth is a professional HR and Accounting Data Application designed for comprehensive Time and Attendance Management. It integrates with biometric devices (such as ZKTeco terminals) for automatic attendance capture and Bitrix24 CRM for employee data synchronization, providing a complete solution for HR and payroll needs. The project aims to streamline attendance tracking, payroll processing, and employee management within organizations.
 
 ## User Preferences
 - Enterprise-focused design with data clarity priority
@@ -52,7 +52,7 @@ The design system follows enterprise productivity patterns, featuring:
 - **Project Structure**: Organized into `client/` (frontend), `server/` (backend), and `shared/` (schemas and types) for maintainability.
 
 ## External Dependencies
-- **ZKTeco K50 Biometric Device**: Integrated for real-time attendance data fetching via UDP protocol, including smart retry mechanisms, diagnostics, and manual user/attendance management.
+- **Biometric Devices (e.g. ZKTeco)**: Integrated for real-time attendance data fetching via UDP protocol, including smart retry mechanisms, diagnostics, and manual user/attendance management.
 - **Bitrix24 CRM**: Integrates via webhooks for employee data synchronization (automatic and manual) and tracks sync history.
 - **Crossway Consulting Auth**: Used for secure user authentication across multiple providers.
 - **PostgreSQL**: Primary database for all application data.

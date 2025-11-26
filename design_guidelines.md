@@ -147,9 +147,9 @@
 - Sync log table (scrollable, max-h-64): Timestamp, Action, Status, Records synced
 - Configuration link to settings
 
-**ZKTeco Device Monitor**:
+**Biometric Device Monitor**:
 - Device connection status (Online/Offline with pulsing indicator)
-- Device info: Model K50, IP address, firmware version
+* Device info: Model, IP address, firmware version
 - Real-time attendance feed (last 10 entries, auto-updating)
 - Manual sync trigger button
 - Device settings link
@@ -235,7 +235,7 @@
 **Empty States**:
 - No employees: Illustration of people icons + "Add your first employee" CTA
 - No attendance records: Calendar icon + "No attendance data for selected period"
-- Device disconnected: Device icon + "Connect ZKTeco K50 to begin tracking"
+- Device disconnected: Device icon + "Connect your biometric device to begin tracking"
 
 ---
 

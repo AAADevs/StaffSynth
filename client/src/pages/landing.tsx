@@ -92,7 +92,7 @@ export default function Landing() {
               </CardHeader>
               <CardContent>
                 <CardDescription className="text-base leading-relaxed">
-                  Track employee clock-ins and clock-outs with ZKTeco biometric device integration and live monitoring
+                  Track employee clock-ins and clock-outs with biometric device integration and live monitoring
                 </CardDescription>
               </CardContent>
             </Card>
@@ -160,7 +160,7 @@ export default function Landing() {
               </CardHeader>
               <CardContent>
                 <CardDescription className="text-base leading-relaxed">
-                  Seamlessly integrate with Bitrix24 CRM and ZKTeco K50 biometric devices for unified data
+                  Seamlessly integrate with Bitrix24 CRM and biometric devices for unified data
                 </CardDescription>
               </CardContent>
             </Card>

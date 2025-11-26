@@ -1204,6 +1204,142 @@ app.delete("/api/employees/:id", async (req, res) => {
     }
   });
 
+  /**
+   * ZKTeco / biometric device PUSH endpoint
+   * 
+   * This endpoint is designed for devices that support ADMS / PUSH mode.
+   * Devices send attendance logs to this public URL over HTTP/HTTPS.
+   *
+   * URL format (recommended for device configuration):
+   *   POST https://your-domain.com/api/attendance/push/zkteco?deviceId=DEVICE_KEY&token=SECRET
+   *
+   * Body format (first version - JSON):
+   *   {
+   *     "logs": [
+   *       { "UserID": "EMP001", "LogTime": "2025-11-26 09:00:00", "Type": "CheckIn" },
+   *       ...
+   *     ]
+   *   }
+   *
+   * Many firmwares can be configured to send JSON; if your model only supports
+   * form-encoded or XML, we can extend this handler later to parse that format too.
+   *
+   * IMPORTANT: This route is intentionally NOT authenticated with user sessions.
+   * Authentication is done via per-device pushSecret token.
+   */
+  app.post("/api/attendance/push/zkteco", async (req: any, res) => {
+    try {
+      const deviceId = (req.query.deviceId as string) || (req.query.device_id as string);
+      const token = (req.query.token as string) || (req.query.secret as string);
+
+      if (!deviceId || !token) {
+        return res.status(400).json({ error: "Missing deviceId or token in query string" });
+      }
+
+      const device = await storage.getBiometricDeviceByPushId(deviceId);
+      if (!device || device.pushMode !== "zkteco_push") {
+        return res.status(404).json({ error: "Device not found or not configured for push mode" });
+      }
+
+      if (!device.pushSecret || token !== device.pushSecret) {
+        return res.status(401).json({ error: "Invalid token" });
+      }
+
+      // Accept either an array directly, or an object with .logs array
+      const body = req.body;
+      const logs = Array.isArray(body) ? body : Array.isArray(body?.logs) ? body.logs : [];
+
+      if (!Array.isArray(logs) || logs.length === 0) {
+        return res.status(400).json({ error: "No logs provided" });
+      }
+
+      let created = 0;
+      let processed = 0;
+      const errors: string[] = [];
+
+      for (const raw of logs) {
+        processed++;
+        try {
+          const biometricUserIdRaw =
+            raw.UserID ??
+            raw.userId ??
+            raw.user_id ??
+            raw.pin ??
+            raw.biometricUserId ??
+            raw.biometric_id;
+
+          const biometricUserId = biometricUserIdRaw != null ? String(biometricUserIdRaw) : "";
+          const logTimeRaw = raw.LogTime ?? raw.logTime ?? raw.timestamp ?? raw.time;
+
+          if (!biometricUserId || !logTimeRaw) {
+            errors.push(`Log ${processed}: missing UserID or LogTime`);
+            continue;
+          }
+
+          const logTime = new Date(logTimeRaw);
+          if (isNaN(logTime.getTime())) {
+            errors.push(`Log ${processed}: invalid LogTime '${logTimeRaw}'`);
+            continue;
+          }
+
+          // Look up employee by biometricId or employeeId
+          let employee = await storage.findEmployeeByBiometricId(biometricUserId);
+          if (!employee) {
+            employee = await storage.findEmployeeByEmployeeId(biometricUserId);
+          }
+
+          if (!employee) {
+            errors.push(
+              `Log ${processed}: no employee found for biometric/employee id '${biometricUserId}'`
+            );
+            continue;
+          }
+
+          await storage.createAttendanceRecord({
+            employeeId: employee.id,
+            clockIn: logTime,
+            clockOut: null,
+            biometricStatus: "success",
+            deviceId: device.deviceId,
+            notes: null,
+          });
+
+          created++;
+        } catch (e: any) {
+          const msg = e?.message || String(e);
+          errors.push(`Log ${processed}: ${msg}`);
+        }
+      }
+
+      // Update device heartbeat / last seen
+      try {
+        await storage.updateBiometricDevice(device.id, {
+          pushLastSeenAt: new Date(),
+          pushLastError: errors.length > 0 ? errors.slice(0, 10).join("; ") : undefined,
+          isOnline: true,
+          connectionStatus: "push_online",
+        });
+      } catch (updateError) {
+        // Don't fail the request if status update fails
+        console.error("Failed to update push device status:", updateError);
+      }
+
+      return res.json({
+        success: true,
+        received: logs.length,
+        processed,
+        created,
+        errors: errors.length > 0 ? errors : undefined,
+      });
+    } catch (error: any) {
+      console.error("Error handling ZKTeco push payload:", error);
+      return res.status(500).json({
+        error: "Failed to process pushed attendance logs",
+        details: process.env.NODE_ENV === "development" ? error.message : undefined,
+      });
+    }
+  });
+
   // Stats route
   app.get("/api/stats", isAuthenticated, async (req, res) => {
     try {

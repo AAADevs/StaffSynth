@@ -83,7 +83,7 @@ export const biometricDevices = pgTable("biometric_devices", {
   // Device Identification
   deviceName: text("device_name").notNull(), // User-friendly label
   deviceId: varchar("device_id", { length: 100 }).notNull().unique(), // Unique device identifier
-  deviceModel: varchar("device_model", { length: 50 }).notNull(), // e.g., K50, K30, ZK4500
+  deviceModel: varchar("device_model", { length: 50 }).notNull(), // e.g., X628, F7, ZK4500
   deviceType: varchar("device_type", { length: 50 }).default("ZKTeco"), // ZKTeco, Suprema, etc.
   
   // Connectivity

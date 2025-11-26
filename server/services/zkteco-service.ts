@@ -1,5 +1,5 @@
-// ZKTeco K50 Device Integration Service
-// This service connects to the ZKTeco K50 biometric device via UDP protocol
+// ZKTeco Biometric Device Integration Service
+// This service connects to a ZKTeco biometric device via UDP protocol
 
 import ZKLib from 'zklib-js';
 import type { InsertAttendanceRecord } from "@shared/schema";
@@ -26,9 +26,20 @@ export class ZKTecoService {
 
   constructor() {
     // These will be updated from settings
-    this.deviceIp = process.env.ZKTECO_DEVICE_IP || "192.168.1.201";
-    this.devicePort = parseInt(process.env.ZKTECO_DEVICE_PORT || "4370");
-    this.deviceType = process.env.ZKTECO_DEVICE_TYPE || "K50";
+    // Prefer generic BIOMETRIC_* env vars, fall back to legacy ZKTECO_* names
+    this.deviceIp =
+      process.env.BIOMETRIC_DEVICE_IP ||
+      process.env.ZKTECO_DEVICE_IP ||
+      "192.168.1.201";
+    this.devicePort = parseInt(
+      process.env.BIOMETRIC_DEVICE_PORT ||
+        process.env.ZKTECO_DEVICE_PORT ||
+        "4370"
+    );
+    this.deviceType =
+      process.env.BIOMETRIC_DEVICE_TYPE ||
+      process.env.ZKTECO_DEVICE_TYPE ||
+      "GENERIC";
     this.deviceId = `${this.deviceType}_MAIN`;
   }
 
@@ -302,7 +313,7 @@ export class ZKTecoService {
       deviceId: this.deviceId,
       ipAddress: this.deviceIp,
       port: this.devicePort,
-      deviceName: "ZKTeco K50",
+      deviceName: "Biometric Device",
     };
   }
 
@@ -339,9 +350,9 @@ export class ZKTecoService {
     // Check configuration
     if (!this.deviceIp || this.deviceIp === "192.168.1.201") {
       diagnostics.configured = false;
-      diagnostics.recommendations.push(
-        "ZKTECO_DEVICE_IP environment variable not set or using default value. Please configure the actual device IP address."
-      );
+        diagnostics.recommendations.push(
+          "Biometric device IP environment variable not set or using default value. Please configure BIOMETRIC_DEVICE_IP (or legacy ZKTECO_DEVICE_IP) with the actual device IP address."
+        );
     }
 
     // Test connectivity
