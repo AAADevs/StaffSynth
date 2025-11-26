@@ -83,6 +83,45 @@ async function startAttendanceSyncScheduler() {
 
       for (const device of activeDevices) {
         try {
+          // Skip devices configured for push mode - they push data to server, no need to pull
+          if (device.pushMode === 'zkteco_push' || device.pushMode === 'push') {
+            continue; // Skip push mode devices - they send data automatically
+          }
+
+          // Check if device IP is reachable from cloud (not a private IP)
+          const ipAddress = device.ipAddress;
+          if (ipAddress && (
+            ipAddress.startsWith('192.168.') ||
+            ipAddress.startsWith('10.') ||
+            ipAddress.startsWith('172.16.') ||
+            ipAddress.startsWith('172.17.') ||
+            ipAddress.startsWith('172.18.') ||
+            ipAddress.startsWith('172.19.') ||
+            ipAddress.startsWith('172.20.') ||
+            ipAddress.startsWith('172.21.') ||
+            ipAddress.startsWith('172.22.') ||
+            ipAddress.startsWith('172.23.') ||
+            ipAddress.startsWith('172.24.') ||
+            ipAddress.startsWith('172.25.') ||
+            ipAddress.startsWith('172.26.') ||
+            ipAddress.startsWith('172.27.') ||
+            ipAddress.startsWith('172.28.') ||
+            ipAddress.startsWith('172.29.') ||
+            ipAddress.startsWith('172.30.') ||
+            ipAddress.startsWith('172.31.')
+          )) {
+            // Private IP detected - skip automatic sync, suggest push mode
+            // Only log warning once per hour to avoid spam
+            const lastWarningKey = `private_ip_warning_${device.id}`;
+            const lastWarning = (global as any)[lastWarningKey];
+            const now = Date.now();
+            if (!lastWarning || (now - lastWarning) > 3600000) { // 1 hour
+              log(`⚠ Device ${device.deviceName} (${ipAddress}) is on a private network and cannot be reached from cloud server. Configure PUSH mode instead.`, "warn");
+              (global as any)[lastWarningKey] = now;
+            }
+            continue; // Skip private IP devices
+          }
+
           log(`Syncing attendance for device: ${device.deviceName} (${device.ipAddress})`);
           const result = await biometricDeviceService.syncAttendanceLogs(device.id);
           
@@ -103,8 +142,21 @@ async function startAttendanceSyncScheduler() {
             }
           }
         } catch (error: any) {
-          log(`✗ Error syncing device ${device.deviceName}: ${error.message}`, "error");
-          console.error("Sync error details:", error);
+          // Check if it's a timeout/connection error - don't spam logs
+          const errorMsg = error?.message?.toLowerCase() || '';
+          if (errorMsg.includes('timeout') || errorMsg.includes('econnrefused') || errorMsg.includes('enetunreach')) {
+            // Connection errors - log once per hour
+            const lastErrorKey = `connection_error_${device.id}`;
+            const lastError = (global as any)[lastErrorKey];
+            const now = Date.now();
+            if (!lastError || (now - lastError) > 3600000) { // 1 hour
+              log(`⚠ Cannot connect to device ${device.deviceName} (${device.ipAddress}). Configure PUSH mode for cloud deployments.`, "warn");
+              (global as any)[lastErrorKey] = now;
+            }
+          } else {
+            log(`✗ Error syncing device ${device.deviceName}: ${error.message}`, "error");
+            console.error("Sync error details:", error);
+          }
         }
       }
     } catch (error: any) {
