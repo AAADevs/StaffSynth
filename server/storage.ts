@@ -1696,10 +1696,14 @@ export class DatabaseStorage implements IStorage {
       
       // Add optional fields only if they have values
       if (device.ipAddress) deviceData.ipAddress = device.ipAddress;
+      if (device.domainName) deviceData.domainName = device.domainName;
       if (device.gatewayIp) deviceData.gatewayIp = device.gatewayIp;
       if (device.adminUsername) deviceData.adminUsername = device.adminUsername;
       if (encryptedPassword) deviceData.adminPassword = encryptedPassword;
+      if (device.passcode) deviceData.passcode = device.passcode;
+      if (device.passcodeEnabled !== undefined) deviceData.passcodeEnabled = device.passcodeEnabled;
       if (device.location) deviceData.location = device.location;
+      if (device.branch) deviceData.branch = device.branch;
       if (device.departmentId) deviceData.departmentId = device.departmentId;
       if (device.notes) deviceData.notes = device.notes;
       

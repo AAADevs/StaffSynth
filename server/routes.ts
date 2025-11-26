@@ -2146,9 +2146,22 @@ app.delete("/api/employees/:id", async (req, res) => {
   app.get("/api/biometric-devices", isAuthenticated, async (req: any, res) => {
     try {
       const devices = await storage.getBiometricDevices();
-      res.json(devices);
+      // Ensure all devices have the new optional fields with defaults
+      // This handles existing devices that don't have the new fields
+      const devicesWithDefaults = devices.map((device: any) => {
+        return {
+          ...device,
+          domainName: device.domainName || undefined,
+          branch: device.branch || undefined,
+          passcode: device.passcode || undefined,
+          passcodeEnabled: device.passcodeEnabled !== undefined ? device.passcodeEnabled : false,
+        };
+      });
+      res.json(devicesWithDefaults);
     } catch (error: any) {
-      res.status(500).json({ error: error.message });
+      console.error("Error fetching biometric devices:", error);
+      console.error("Error stack:", error.stack);
+      res.status(500).json({ error: error.message || "Failed to fetch devices" });
     }
   });
 
