@@ -369,13 +369,27 @@ export class BiometricDeviceService {
           const activeSession = await storage.getActiveAttendance(employee.id);
           
           if (activeSession) {
+            const clockInTime = new Date(activeSession.clockIn).getTime();
+            const logTimeMs = logTime.getTime();
+            const timeDiff = logTimeMs - clockInTime;
             const clockInDate = new Date(activeSession.clockIn).toDateString();
             const clockOutDate = logTime.toDateString();
             const isSameDay = clockInDate === clockOutDate;
-            const isValidClockOut = logTime.getTime() > new Date(activeSession.clockIn).getTime();
+            
+            // Allow clock out if:
+            // 1. Same day AND log time is after clock in (even if just 1 second)
+            // 2. OR if log time is within 1 minute of clock in (treat as duplicate scan, skip)
+            const isValidClockOut = isSameDay && timeDiff > 0;
+            const isDuplicateScan = Math.abs(timeDiff) < 60000; // Within 1 minute = duplicate scan
             
             console.log(`  → Active session found: ID=${activeSession.id}, ClockIn=${activeSession.clockIn.toISOString()}`);
-            console.log(`  → Validation: sameDay=${isSameDay}, validClockOut=${isValidClockOut}, clockInTime=${new Date(activeSession.clockIn).getTime()}, logTime=${logTime.getTime()}`);
+            console.log(`  → Validation: sameDay=${isSameDay}, validClockOut=${isValidClockOut}, timeDiff=${timeDiff}ms, isDuplicateScan=${isDuplicateScan}`);
+            
+            if (isDuplicateScan && !isValidClockOut) {
+              // This is a duplicate scan within 1 minute of clock in - skip it
+              console.log(`  → Skipping duplicate scan (within 1 minute of clock in)`);
+              continue;
+            }
             
             if (isSameDay && isValidClockOut) {
               // This is a clock out - update existing record
@@ -383,9 +397,7 @@ export class BiometricDeviceService {
                 console.log(`  → UPDATING clock out for record ${activeSession.id}...`);
                 
                 // Calculate hours worked to determine if half-day
-                const clockInTime = new Date(activeSession.clockIn).getTime();
-                const clockOutTime = logTime.getTime();
-                const hoursWorked = (clockOutTime - clockInTime) / (1000 * 60 * 60);
+                const hoursWorked = timeDiff / (1000 * 60 * 60);
                 
                 // Determine attendance status: half-day if 4.5-5 hours, otherwise present
                 let attendanceStatus = "present";
@@ -411,7 +423,7 @@ export class BiometricDeviceService {
               continue; // Skip to next log - don't create new record
             } else {
               console.log(`  → Active session exists but conditions not met - treating as new clock in`);
-              console.log(`    Reason: sameDay=${isSameDay}, validClockOut=${isValidClockOut}`);
+              console.log(`    Reason: sameDay=${isSameDay}, validClockOut=${isValidClockOut}, timeDiff=${timeDiff}ms`);
             }
           } else {
             console.log(`  → No active session found - treating as clock in`);
