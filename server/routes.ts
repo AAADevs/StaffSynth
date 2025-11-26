@@ -1237,8 +1237,8 @@ app.delete("/api/employees/:id", async (req, res) => {
       }
 
       const device = await storage.getBiometricDeviceByPushId(deviceId);
-      if (!device || device.pushMode !== "zkteco_push") {
-        return res.status(404).json({ error: "Device not found or not configured for push mode" });
+      if (!device) {
+        return res.status(404).json({ error: "Device not found" });
       }
 
       if (!device.pushSecret || token !== device.pushSecret) {
@@ -1431,11 +1431,11 @@ app.delete("/api/employees/:id", async (req, res) => {
         device = await storage.getBiometricDevice(parseInt(deviceId, 10));
       } else {
         const devices = await storage.getBiometricDevices();
-        device = devices.find(d => d.isActive && d.pushMode === 'none') || devices.find(d => d.isActive);
+        device = devices.find(d => d.isActive);
       }
 
       if (!device || !device.ipAddress) {
-        return res.status(400).json({ error: "No active device configured for direct connection" });
+        return res.status(400).json({ error: "No active device configured" });
       }
 
       // Update zktecoService with device config
@@ -1548,10 +1548,10 @@ app.delete("/api/employees/:id", async (req, res) => {
     try {
       // Get the first active device
       const devices = await storage.getBiometricDevices();
-      const activeDevice = devices.find(d => d.isActive && d.pushMode === 'none') || devices.find(d => d.isActive);
+      const activeDevice = devices.find(d => d.isActive);
       
       if (!activeDevice || !activeDevice.ipAddress) {
-        return res.status(400).json({ error: "No active device configured for direct connection" });
+        return res.status(400).json({ error: "No active device configured" });
       }
 
       // Update zktecoService with device config
@@ -2339,20 +2339,6 @@ app.delete("/api/employees/:id", async (req, res) => {
         ipAddress.startsWith('172.30.') ||
         ipAddress.startsWith('172.31.')
       )) {
-        // If device is configured for push mode, suggest using that instead
-        if (device.pushMode === 'zkteco_push' || device.pushMode === 'push') {
-          return res.status(400).json({ 
-            success: false,
-            error: 'Device is configured for push mode',
-            message: 'This device uses PUSH mode. Attendance data will be automatically sent from the device to the server. No manual sync needed.'
-          });
-        }
-        
-        return res.status(400).json({ 
-          success: false,
-          error: 'Cannot sync from private IP address',
-          message: `Device IP ${ipAddress} is a private address and cannot be reached from a cloud server. Please configure the device to use PUSH mode for cloud deployments.`
-        });
       }
       
       // Set a maximum timeout for sync (60 seconds - sync can take longer)

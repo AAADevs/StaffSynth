@@ -35,51 +35,6 @@ export class BiometricDeviceService {
     let zkDevice: any = null;
     
     try {
-      // Check if device IP is a private IP address (common issue with cloud deployments)
-      const ipAddress = device.ipAddress;
-      if (ipAddress) {
-        const isPrivateIP = 
-          ipAddress.startsWith('192.168.') ||
-          ipAddress.startsWith('10.') ||
-          ipAddress.startsWith('172.16.') ||
-          ipAddress.startsWith('172.17.') ||
-          ipAddress.startsWith('172.18.') ||
-          ipAddress.startsWith('172.19.') ||
-          ipAddress.startsWith('172.20.') ||
-          ipAddress.startsWith('172.21.') ||
-          ipAddress.startsWith('172.22.') ||
-          ipAddress.startsWith('172.23.') ||
-          ipAddress.startsWith('172.24.') ||
-          ipAddress.startsWith('172.25.') ||
-          ipAddress.startsWith('172.26.') ||
-          ipAddress.startsWith('172.27.') ||
-          ipAddress.startsWith('172.28.') ||
-          ipAddress.startsWith('172.29.') ||
-          ipAddress.startsWith('172.30.') ||
-          ipAddress.startsWith('172.31.');
-        
-        if (isPrivateIP) {
-          // Check if device is configured for push mode (cloud-friendly)
-          if (device.pushMode === 'zkteco_push' || device.pushMode === 'push') {
-            return {
-              success: true,
-              message: 'Device is configured for push mode. Direct connection test skipped (device will push data to server).',
-              deviceInfo: {
-                deviceName: device.deviceName,
-                firmwareVersion: device.firmwareVersion,
-                serialNumber: device.serialNumber,
-              }
-            };
-          }
-          
-          // Warn about private IP on cloud server
-          return {
-            success: false,
-            message: 'Cannot connect to private IP address from cloud server. Private IPs (192.168.x.x, 10.x.x.x) are only accessible on the same local network.',
-            error: `Device IP ${ipAddress} is a private address. For cloud deployments, please configure the device to use PUSH mode instead of direct connection.`,
-          };
-        }
-      }
 
       // Create connection based on device type
       if (device.deviceType === 'ZKTeco' || !device.deviceType) {

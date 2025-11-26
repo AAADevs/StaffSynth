@@ -1699,26 +1699,6 @@ export class DatabaseStorage implements IStorage {
       if (device.departmentId) deviceData.departmentId = device.departmentId;
       if (device.notes) deviceData.notes = device.notes;
       
-      // Handle push mode - generate credentials if push mode is enabled
-      if (device.pushMode === "zkteco_push" || device.pushMode === "push") {
-        deviceData.pushMode = "zkteco_push";
-        // Generate unique push device ID (use device name + timestamp)
-        if (!device.pushDeviceId) {
-          deviceData.pushDeviceId = `DEV_${device.deviceName.replace(/[^a-zA-Z0-9]/g, '_').toUpperCase()}_${Date.now()}`;
-        } else {
-          deviceData.pushDeviceId = device.pushDeviceId;
-        }
-        // Generate secure random token for push authentication
-        if (!device.pushSecret) {
-          const crypto = require('crypto');
-          deviceData.pushSecret = crypto.randomBytes(32).toString('hex');
-        } else {
-          deviceData.pushSecret = device.pushSecret;
-        }
-      } else {
-        deviceData.pushMode = device.pushMode || "none";
-      }
-      
       const newDevice = new BiometricDeviceModel(deviceData);
       const saved = await newDevice.save();
       return toPlainObject<BiometricDevice>(saved);
@@ -1736,33 +1716,9 @@ export class DatabaseStorage implements IStorage {
       updateData.adminPassword = await bcrypt.hash(device.adminPassword, 10);
     }
     
-    // Handle push mode - generate credentials if push mode is being enabled
-    if (device.pushMode === "zkteco_push" || device.pushMode === "push") {
-      updateData.pushMode = "zkteco_push";
-      // Generate push device ID if not provided and not already set
-      const existingDevice = await BiometricDeviceModel.findOne({ id });
-      if (!device.pushDeviceId && (!existingDevice || !existingDevice.pushDeviceId)) {
-        const deviceName = device.deviceName || existingDevice?.deviceName || 'DEVICE';
-        updateData.pushDeviceId = `DEV_${deviceName.replace(/[^a-zA-Z0-9]/g, '_').toUpperCase()}_${Date.now()}`;
-      } else if (device.pushDeviceId) {
-        updateData.pushDeviceId = device.pushDeviceId;
-      }
-      // Generate push secret if not provided and not already set
-      if (!device.pushSecret && (!existingDevice || !existingDevice.pushSecret)) {
-        const crypto = require('crypto');
-        updateData.pushSecret = crypto.randomBytes(32).toString('hex');
-      } else if (device.pushSecret) {
-        updateData.pushSecret = device.pushSecret;
-      }
-    } else if (device.pushMode === "none" || device.pushMode === undefined) {
-      // If disabling push mode, we can optionally clear credentials (or keep them for re-enabling)
-      // For now, we'll keep them but set pushMode to none
-      updateData.pushMode = "none";
-    }
-    
     // Copy all other fields
     Object.keys(device).forEach(key => {
-      if (key !== 'adminPassword' && key !== 'pushMode' && key !== 'pushDeviceId' && key !== 'pushSecret' && device[key as keyof typeof device] !== undefined) {
+      if (key !== 'adminPassword' && device[key as keyof typeof device] !== undefined) {
         updateData[key] = device[key as keyof typeof device];
       }
     });
