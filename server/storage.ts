@@ -281,6 +281,7 @@ const BiometricDeviceSchema = new mongoose.Schema({
   // Connectivity
   connectionType: { type: String, default: "Ethernet" },
   ipAddress: { type: String },
+  domainName: { type: String }, // Domain name for device connection
   gatewayIp: { type: String },
   dhcpEnabled: { type: Boolean, default: false },
   port: { type: Number, required: true, default: 4370 },
@@ -292,6 +293,8 @@ const BiometricDeviceSchema = new mongoose.Schema({
   // Authentication & Security
   adminUsername: { type: String },
   adminPassword: { type: String }, // Will be encrypted
+  passcode: { type: String }, // Device passcode
+  passcodeEnabled: { type: Boolean, default: false }, // Enable/disable passcode authentication
   authenticationKey: { type: String },
   encryptionEnabled: { type: Boolean, default: false },
   
@@ -328,6 +331,7 @@ const BiometricDeviceSchema = new mongoose.Schema({
   firmwareVersion: { type: String },
   serialNumber: { type: String },
   location: { type: String },
+  branch: { type: String }, // Branch/office name (text field)
   branchId: { type: Number },
   departmentId: { type: Number },
   

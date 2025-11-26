@@ -89,6 +89,7 @@ export const biometricDevices = pgTable("biometric_devices", {
   // Connectivity
   connectionType: varchar("connection_type", { length: 20 }).default("Ethernet"), // Ethernet, USB, Serial
   ipAddress: varchar("ip_address", { length: 50 }),
+  domainName: varchar("domain_name", { length: 255 }), // Domain name for device connection
   gatewayIp: varchar("gateway_ip", { length: 50 }),
   dhcpEnabled: boolean("dhcp_enabled").default(false),
   port: integer("port").notNull().default(4370),
@@ -100,6 +101,8 @@ export const biometricDevices = pgTable("biometric_devices", {
   // Authentication & Security
   adminUsername: varchar("admin_username", { length: 50 }),
   adminPassword: varchar("admin_password", { length: 255 }), // Encrypted
+  passcode: varchar("passcode", { length: 255 }), // Device passcode
+  passcodeEnabled: boolean("passcode_enabled").default(false), // Enable/disable passcode authentication
   authenticationKey: text("authentication_key"), // For secure handshake
   encryptionEnabled: boolean("encryption_enabled").default(false),
   
@@ -125,7 +128,8 @@ export const biometricDevices = pgTable("biometric_devices", {
   firmwareVersion: text("firmware_version"),
   serialNumber: varchar("serial_number", { length: 100 }),
   location: text("location"), // Physical location
-  branchId: integer("branch_id"), // Link to branch/office
+  branch: text("branch"), // Branch/office name (text field)
+  branchId: integer("branch_id"), // Link to branch/office (legacy, kept for compatibility)
   departmentId: integer("department_id").references(() => departments.id), // Link to department
   
   // Device Capabilities
@@ -500,6 +504,12 @@ export const insertBiometricDeviceSchema = createInsertSchema(biometricDevices).
   syncInterval: z.number().int().min(60).max(86400).default(300), // 1 minute to 24 hours
   // Password encryption will be handled in backend
   adminPassword: z.string().optional(),
+  // Passcode fields
+  passcode: z.string().optional(),
+  passcodeEnabled: z.boolean().default(false),
+  // Additional fields
+  domainName: z.string().optional(),
+  branch: z.string().optional(),
 });
 
 // Device sync log insert schema

@@ -95,9 +95,11 @@ const CONFLICT_RESOLUTIONS = [
   { value: "merge", label: "Merge" },
 ];
 
-// Form schema - restored original fields
+// Form schema - updated with new fields
 const deviceFormSchema = z.object({
   deviceName: z.string().min(1, "Device name is required"),
+  branch: z.string().optional(), // Branch field (not mandatory)
+  departmentId: z.coerce.number().optional(), // Department field (not mandatory)
   deviceModel: z.string().min(1, "Device model is required"),
   deviceType: z.string().default("ZKTeco"),
   connectionType: z.string().default("Ethernet"),
@@ -105,6 +107,7 @@ const deviceFormSchema = z.object({
     if (!val || val === '') return true; // Allow empty if DHCP is enabled
     return z.string().ip({ version: "v4" }).safeParse(val).success;
   }, { message: "Invalid IP address" }),
+  domainName: z.string().optional(), // Domain name field
   gatewayIp: z.string().optional().refine((val) => {
     if (!val || val === '') return true;
     return z.string().ip({ version: "v4" }).safeParse(val).success;
@@ -117,6 +120,8 @@ const deviceFormSchema = z.object({
   retryDelay: z.coerce.number().min(100).max(10000).default(1000),
   adminUsername: z.string().optional(),
   adminPassword: z.string().optional(),
+  passcode: z.string().optional(), // Passcode field
+  passcodeEnabled: z.boolean().default(false), // Enable/disable passcode
   encryptionEnabled: z.boolean().default(false),
   syncMode: z.string().default("scheduled"),
   syncInterval: z.coerce.number().min(60).max(86400).default(300),
@@ -127,7 +132,6 @@ const deviceFormSchema = z.object({
   conflictResolution: z.string().default("server_wins"),
   isActive: z.boolean().default(true),
   location: z.string().optional(),
-  departmentId: z.coerce.number().optional(),
   timezone: z.string().default("UTC"),
   accessControlEnabled: z.boolean().default(false),
   notes: z.string().optional(),
@@ -175,10 +179,13 @@ export function BiometricDeviceManager() {
     resolver: zodResolver(deviceFormSchema),
     defaultValues: {
       deviceName: "",
+      branch: "",
+      departmentId: undefined,
       deviceModel: "",
       deviceType: "ZKTeco",
       connectionType: "Ethernet",
       ipAddress: "",
+      domainName: "",
       gatewayIp: "",
       dhcpEnabled: false,
       port: 4370,
@@ -197,6 +204,8 @@ export function BiometricDeviceManager() {
       timezone: "UTC",
       encryptionEnabled: false,
       accessControlEnabled: false,
+      passcode: "",
+      passcodeEnabled: false,
     },
   });
 
@@ -208,18 +217,36 @@ export function BiometricDeviceManager() {
         : "/api/biometric-devices";
       const method = editingDevice ? "PATCH" : "POST";
       
-      // Clean up data - remove empty strings, handle DHCP
+      // Clean up data - remove empty strings
       const cleanedData: any = { ...data };
-      if (cleanedData.dhcpEnabled) {
-        cleanedData.ipAddress = cleanedData.ipAddress || undefined;
-        cleanedData.gatewayIp = cleanedData.gatewayIp || undefined;
-      }
+      
+      // Handle optional fields
       if (!cleanedData.ipAddress || cleanedData.ipAddress === '') {
         cleanedData.ipAddress = undefined;
       }
-      if (!cleanedData.gatewayIp || cleanedData.gatewayIp === '') {
-        cleanedData.gatewayIp = undefined;
+      if (!cleanedData.domainName || cleanedData.domainName === '') {
+        cleanedData.domainName = undefined;
       }
+      if (!cleanedData.branch || cleanedData.branch === '') {
+        cleanedData.branch = undefined;
+      }
+      if (!cleanedData.departmentId) {
+        cleanedData.departmentId = undefined;
+      }
+      
+      // Handle passcode - only send if enabled and provided
+      if (!cleanedData.passcodeEnabled) {
+        cleanedData.passcode = undefined;
+      } else if (!cleanedData.passcode || cleanedData.passcode === '') {
+        // If enabled but empty, only clear on edit (to keep existing), otherwise undefined
+        if (editingDevice) {
+          cleanedData.passcode = undefined; // Don't update if empty on edit
+        } else {
+          cleanedData.passcode = undefined; // Required if enabled on create
+        }
+      }
+      
+      // Keep adminPassword for backward compatibility (hidden but may be used)
       if (!cleanedData.adminPassword || cleanedData.adminPassword === '') {
         cleanedData.adminPassword = undefined;
       }
@@ -375,10 +402,13 @@ export function BiometricDeviceManager() {
     setEditingDevice(device);
     form.reset({
       deviceName: device.deviceName,
+      branch: device.branch || "",
+      departmentId: device.departmentId,
       deviceModel: device.deviceModel,
       deviceType: device.deviceType || "ZKTeco",
       connectionType: device.connectionType || "Ethernet",
       ipAddress: device.ipAddress || "",
+      domainName: device.domainName || "",
       gatewayIp: device.gatewayIp || "",
       dhcpEnabled: device.dhcpEnabled || false,
       port: device.port,
@@ -388,6 +418,8 @@ export function BiometricDeviceManager() {
       retryDelay: device.retryDelay || 1000,
       adminUsername: device.adminUsername || "",
       adminPassword: "", // Don't populate password
+      passcode: "", // Don't populate passcode
+      passcodeEnabled: device.passcodeEnabled || false,
       encryptionEnabled: device.encryptionEnabled || false,
       syncMode: device.syncMode || "scheduled",
       syncInterval: device.syncInterval || 300,
@@ -398,7 +430,6 @@ export function BiometricDeviceManager() {
       conflictResolution: device.conflictResolution || "server_wins",
       isActive: device.isActive ?? true,
       location: device.location || "",
-      departmentId: device.departmentId,
       timezone: device.timezone || "UTC",
       accessControlEnabled: device.accessControlEnabled || false,
       notes: device.notes || "",
@@ -610,6 +641,15 @@ function DeviceFormDialog({
   editingDevice: BiometricDevice | null;
   onCancel: () => void;
 }) {
+  // Fetch departments for dropdown
+  const { data: departments } = useQuery<any[]>({
+    queryKey: ["/api/departments"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/departments");
+      if (!res.ok) return [];
+      return await res.json();
+    },
+  });
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -640,6 +680,57 @@ function DeviceFormDialog({
                         <FormControl>
                           <Input placeholder="Main Entrance Device" {...field} />
                         </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name="branch"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Branch</FormLabel>
+                        <FormControl>
+                          <Input placeholder="Branch name (optional)" {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <FormField
+                    control={form.control}
+                    name="departmentId"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Department</FormLabel>
+                        <Select
+                          onValueChange={(value) => {
+                            if (value === "none") {
+                              field.onChange(undefined);
+                            } else {
+                              field.onChange(value ? parseInt(value) : undefined);
+                            }
+                          }}
+                          value={field.value ? field.value.toString() : "none"}
+                        >
+                          <FormControl>
+                            <SelectTrigger>
+                              <SelectValue placeholder="Select department (optional)" />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            <SelectItem value="none">None</SelectItem>
+                            {departments && departments.length > 0 ? (
+                              departments.map((dept) => (
+                                <SelectItem key={dept.id} value={dept.id.toString()}>
+                                  {dept.name}
+                                </SelectItem>
+                              ))
+                            ) : null}
+                          </SelectContent>
+                        </Select>
                         <FormMessage />
                       </FormItem>
                     )}
@@ -744,68 +835,6 @@ function DeviceFormDialog({
                   />
                   <FormField
                     control={form.control}
-                    name="dhcpEnabled"
-                    render={({ field }) => (
-                      <FormItem className="flex flex-row items-start space-x-3 space-y-0 pt-8">
-                        <FormControl>
-                          <Checkbox
-                            checked={field.value}
-                            onCheckedChange={field.onChange}
-                          />
-                        </FormControl>
-                        <div className="space-y-1 leading-none">
-                          <FormLabel>Enable DHCP</FormLabel>
-                          <FormDescription>
-                            Automatically obtain IP address from network
-                          </FormDescription>
-                        </div>
-                      </FormItem>
-                    )}
-                  />
-                </div>
-                <div className="grid grid-cols-3 gap-4">
-                  <FormField
-                    control={form.control}
-                    name="ipAddress"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>IP Address {!form.watch("dhcpEnabled") && "*"}</FormLabel>
-                        <FormControl>
-                          <Input 
-                            placeholder="192.168.1.201" 
-                            {...field} 
-                            disabled={form.watch("dhcpEnabled")}
-                          />
-                        </FormControl>
-                        <FormDescription>
-                          {form.watch("dhcpEnabled") ? "IP will be obtained via DHCP" : "Static IP address"}
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="gatewayIp"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Gateway IP</FormLabel>
-                        <FormControl>
-                          <Input 
-                            placeholder="192.168.1.1" 
-                            {...field}
-                            disabled={form.watch("dhcpEnabled")}
-                          />
-                        </FormControl>
-                        <FormDescription>
-                          Network gateway address
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
                     name="port"
                     render={({ field }) => (
                       <FormItem>
@@ -818,69 +847,37 @@ function DeviceFormDialog({
                     )}
                   />
                 </div>
-                <div className="grid grid-cols-1 gap-4">
+                <div className="grid grid-cols-2 gap-4">
                   <FormField
                     control={form.control}
-                    name="protocol"
+                    name="ipAddress"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Protocol</FormLabel>
-                        <Select onValueChange={field.onChange} value={field.value}>
-                          <FormControl>
-                            <SelectTrigger>
-                              <SelectValue />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent>
-                            {PROTOCOLS.map((protocol) => (
-                              <SelectItem key={protocol} value={protocol}>
-                                {protocol}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </div>
-                <div className="grid grid-cols-3 gap-4">
-                  <FormField
-                    control={form.control}
-                    name="timeout"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Timeout (ms)</FormLabel>
+                        <FormLabel>IP Address</FormLabel>
                         <FormControl>
-                          <Input type="number" {...field} />
+                          <Input 
+                            placeholder="192.168.1.201" 
+                            {...field} 
+                          />
                         </FormControl>
-                        <FormDescription>Connection timeout in milliseconds</FormDescription>
+                        <FormDescription>Static IP address</FormDescription>
                         <FormMessage />
                       </FormItem>
                     )}
                   />
                   <FormField
                     control={form.control}
-                    name="retryCount"
+                    name="domainName"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Retry Count</FormLabel>
+                        <FormLabel>Domain Name</FormLabel>
                         <FormControl>
-                          <Input type="number" {...field} />
+                          <Input 
+                            placeholder="device.example.com" 
+                            {...field} 
+                          />
                         </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="retryDelay"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Retry Delay (ms)</FormLabel>
-                        <FormControl>
-                          <Input type="number" {...field} />
-                        </FormControl>
+                        <FormDescription>Domain name for device connection</FormDescription>
                         <FormMessage />
                       </FormItem>
                     )}
@@ -895,37 +892,48 @@ function DeviceFormDialog({
                 <CardTitle className="text-lg">Authentication & Security</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="grid grid-cols-2 gap-4">
+                <FormField
+                  control={form.control}
+                  name="passcodeEnabled"
+                  render={({ field }) => (
+                    <FormItem className="flex flex-row items-start space-x-3 space-y-0">
+                      <FormControl>
+                        <Checkbox
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                        />
+                      </FormControl>
+                      <div className="space-y-1 leading-none">
+                        <FormLabel>Enable Passcode</FormLabel>
+                        <FormDescription>
+                          Enable passcode authentication for device
+                        </FormDescription>
+                      </div>
+                    </FormItem>
+                  )}
+                />
+                {form.watch("passcodeEnabled") && (
                   <FormField
                     control={form.control}
-                    name="adminUsername"
+                    name="passcode"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Admin Username</FormLabel>
+                        <FormLabel>Passcode</FormLabel>
                         <FormControl>
-                          <Input placeholder="admin" {...field} />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="adminPassword"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Admin Password</FormLabel>
-                        <FormControl>
-                          <Input type="password" placeholder="Leave empty to keep current" {...field} />
+                          <Input 
+                            type="password" 
+                            placeholder={editingDevice ? "Leave empty to keep current" : "Enter passcode"} 
+                            {...field} 
+                          />
                         </FormControl>
                         <FormDescription>
-                          {editingDevice ? "Leave empty to keep current password" : "Device admin password"}
+                          {editingDevice ? "Leave empty to keep current passcode" : "Device passcode for authentication"}
                         </FormDescription>
                         <FormMessage />
                       </FormItem>
                     )}
                   />
-                </div>
+                )}
                 <FormField
                   control={form.control}
                   name="encryptionEnabled"
@@ -1066,30 +1074,6 @@ function DeviceFormDialog({
                     )}
                   />
                 </div>
-                <FormField
-                  control={form.control}
-                  name="conflictResolution"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Conflict Resolution</FormLabel>
-                      <Select onValueChange={field.onChange} value={field.value}>
-                        <FormControl>
-                          <SelectTrigger>
-                            <SelectValue />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          {CONFLICT_RESOLUTIONS.map((resolution) => (
-                            <SelectItem key={resolution.value} value={resolution.value}>
-                              {resolution.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
               </CardContent>
             </Card>
 
