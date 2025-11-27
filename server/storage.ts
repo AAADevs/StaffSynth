@@ -11,6 +11,7 @@ interface User {
   password?: string | null;
   profileImageUrl?: string | null;
   role: string;
+  companyId?: string | null; // Multi-tenant: company association
   employeeId?: number | null;
   invitationToken?: string | null;
   invitationExpires?: Date | null;
@@ -106,20 +107,26 @@ type InsertDeviceSyncLog = any;
 // MongoDB Schemas
 const UserSchema = new mongoose.Schema({
   id: { type: String, required: true, unique: true },
-  email: { type: String, required: true, unique: true },
+  email: { type: String, required: true },
   firstName: { type: String, required: true },
   lastName: { type: String, required: true },
   password: { type: String },
   profileImageUrl: { type: String },
   role: { type: String, default: "user" },
+  companyId: { type: String }, // Multi-tenant: company association
   employeeId: { type: Number },
-  // Invitation fields
+  // Invitation fields (legacy - now using separate Invitation model)
   invitationToken: { type: String, unique: true, sparse: true },
   invitationExpires: { type: Date },
   invitationAccepted: { type: Boolean, default: false },
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now }
 });
+
+// Compound index for unique email per company
+UserSchema.index({ email: 1, companyId: 1 }, { unique: true, sparse: true });
+// Index for company lookups
+UserSchema.index({ companyId: 1 });
 
 const EmployeeSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true },
@@ -198,20 +205,32 @@ const SubscriptionSchema = new mongoose.Schema({
 
 const RoleSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true },
-  name: { type: String, required: true, unique: true },
+  name: { type: String, required: true },
   description: { type: String },
+  companyId: { type: String }, // Multi-tenant: company association (null for system roles)
   isSystem: { type: Boolean, default: false },
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now }
 });
+
+// Compound index for unique role name per company
+RoleSchema.index({ name: 1, companyId: 1 }, { unique: true, sparse: true });
+// Index for company lookups
+RoleSchema.index({ companyId: 1 });
 
 const PermissionSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true },
   resource: { type: String, required: true },
   action: { type: String, required: true },
   description: { type: String },
+  companyId: { type: String }, // Multi-tenant: company association (null for system permissions)
   createdAt: { type: Date, default: Date.now }
 });
+
+// Compound index for unique permission per company
+PermissionSchema.index({ resource: 1, action: 1, companyId: 1 }, { unique: true, sparse: true });
+// Index for company lookups
+PermissionSchema.index({ companyId: 1 });
 
 const RolePermissionSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true },
@@ -1510,9 +1529,17 @@ export class DatabaseStorage implements IStorage {
     return toPlainObject<User>(savedUser);
   }
 
-  async createUserWithPassword(data: { email: string; password: string; firstName: string; lastName: string; role?: string }): Promise<User> {
+  async createUserWithPassword(data: { 
+    email: string; 
+    password: string; 
+    firstName: string; 
+    lastName: string; 
+    role?: string;
+    companyId?: string;
+    roleId?: number;
+  }): Promise<User> {
     const hashedPassword = await bcrypt.hash(data.password, 12);
-    const id = Date.now().toString();
+    const id = crypto.randomUUID();
     
     const user = new UserModel({
       id,
@@ -1521,12 +1548,18 @@ export class DatabaseStorage implements IStorage {
       firstName: data.firstName,
       lastName: data.lastName,
       role: data.role || "user",
+      companyId: data.companyId,
       createdAt: new Date(),
       updatedAt: new Date()
     });
     
     const savedUser = await user.save();
     return toPlainObject<User>(savedUser);
+  }
+
+  async getUsersByCompanyId(companyId: string): Promise<User[]> {
+    const users = await UserModel.find({ companyId });
+    return users.map(toPlainObject<User>);
   }
 
   async authenticateUser(email: string, password: string): Promise<User | null> {

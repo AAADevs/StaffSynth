@@ -4,9 +4,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import { Mail, Lock, User, ArrowRight, Sparkles } from "lucide-react";
+import { Mail, Lock, User, ArrowRight, Sparkles, Building2 } from "lucide-react";
 import { SiGoogle } from "react-icons/si";
 import { useToast } from "@/hooks/use-toast";
+import { PasswordInput } from "@/components/ui/password-input";
 
 interface AuthDialogProps {
   open: boolean;
@@ -22,6 +23,7 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
   const [confirmPassword, setConfirmPassword] = useState("");
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
+  const [companyName, setCompanyName] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingInvitation, setIsLoadingInvitation] = useState(false);
   const { toast } = useToast();
@@ -88,7 +90,18 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
         if (!firstName || !lastName || !email || !password || !confirmPassword) {
           toast({
             title: "Missing fields",
-            description: "Please fill in all fields",
+            description: "Please fill in all required fields",
+            variant: "destructive",
+          });
+          setIsLoading(false);
+          return;
+        }
+
+        // Company name is required for new signups (not invitations)
+        if (!invitationToken && !companyName) {
+          toast({
+            title: "Company name required",
+            description: "Please enter your company name to create your workspace",
             variant: "destructive",
           });
           setIsLoading(false);
@@ -115,7 +128,7 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
           return;
         }
 
-        // Call signup API (include invitationToken if present)
+        // Call signup API (include companyName for new signups, invitationToken for invitations)
         const response = await fetch("/api/auth/signup", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -124,6 +137,7 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
             password, 
             firstName, 
             lastName,
+            companyName: invitationToken ? undefined : companyName, // Only include companyName for new signups
             invitationToken: invitationToken || undefined,
           }),
         });
@@ -135,10 +149,12 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
 
         const responseData = await response.json();
         toast({
-          title: invitationToken ? "Welcome to the team!" : "Account created!",
+          title: invitationToken ? "Welcome to the team!" : "Company created!",
           description: invitationToken 
             ? "Your account has been created and linked to your employee profile. Signing you in..."
-            : "Signing you in...",
+            : responseData.company 
+              ? `Welcome! Your company "${responseData.company.name}" has been created. You're the admin. Signing you in...`
+              : "Your account and company workspace have been created. Signing you in...",
         });
 
         // Auto sign-in after signup
@@ -265,6 +281,7 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
     setConfirmPassword("");
     setFirstName("");
     setLastName("");
+    setCompanyName("");
   };
 
   const switchMode = (newMode: "signin" | "signup" | "forgot") => {
@@ -287,10 +304,10 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
             {mode === "forgot" && "Reset Password"}
           </DialogTitle>
           <DialogDescription className="text-center" data-testid="text-dialog-description">
-            {mode === "signin" && "Sign in to access your StaffSynth account"}
+            {mode === "signin" && "Sign in to access your StaffSynth workspace"}
             {mode === "signup" && invitationToken 
               ? "You've been invited! Create your account to join the team."
-              : "Create your account to start your 3-day trial"}
+              : "Create your company workspace and start your 3-day free trial. You'll be the admin."}
             {mode === "forgot" && "Enter your email to receive reset instructions"}
           </DialogDescription>
           {invitationToken && mode === "signup" && (
@@ -299,50 +316,86 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
               <p className="text-muted-foreground text-xs mt-1">Your account will be automatically linked to your employee profile</p>
             </div>
           )}
+          {!invitationToken && mode === "signup" && (
+            <div className="bg-blue-50 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-800 rounded-md p-3 text-sm">
+              <p className="text-blue-900 dark:text-blue-100 font-medium flex items-center gap-2">
+                <Building2 className="w-4 h-4" />
+                Creating Your Workspace
+              </p>
+              <p className="text-blue-700 dark:text-blue-300 text-xs mt-1">
+                You'll become the admin of your company workspace with full access to all features.
+              </p>
+            </div>
+          )}
         </DialogHeader>
 
         <form onSubmit={handleEmailPasswordAuth} className="space-y-4 mt-4">
           {mode === "signup" && (
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-2">
-                <Label htmlFor="firstName" className="text-sm font-medium">
-                  First Name
-                </Label>
-                <div className="relative">
-                  <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                  <Input
-                    id="firstName"
-                    type="text"
-                    value={firstName}
-                    onChange={(e) => setFirstName(e.target.value)}
-                    placeholder="John"
-                    className="pl-10"
-                    disabled={!!invitationToken || isLoadingInvitation}
-                    readOnly={!!invitationToken}
-                    data-testid="input-firstname"
-                  />
+            <>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <Label htmlFor="firstName" className="text-sm font-medium">
+                    First Name
+                  </Label>
+                  <div className="relative">
+                    <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                    <Input
+                      id="firstName"
+                      type="text"
+                      value={firstName}
+                      onChange={(e) => setFirstName(e.target.value)}
+                      placeholder="John"
+                      className="pl-10"
+                      disabled={!!invitationToken || isLoadingInvitation}
+                      readOnly={!!invitationToken}
+                      data-testid="input-firstname"
+                    />
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="lastName" className="text-sm font-medium">
+                    Last Name
+                  </Label>
+                  <div className="relative">
+                    <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                    <Input
+                      id="lastName"
+                      type="text"
+                      value={lastName}
+                      onChange={(e) => setLastName(e.target.value)}
+                      placeholder="Doe"
+                      className="pl-10"
+                      disabled={!!invitationToken || isLoadingInvitation}
+                      readOnly={!!invitationToken}
+                      data-testid="input-lastname"
+                    />
+                  </div>
                 </div>
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="lastName" className="text-sm font-medium">
-                  Last Name
-                </Label>
-                <div className="relative">
-                  <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                  <Input
-                    id="lastName"
-                    type="text"
-                    value={lastName}
-                    onChange={(e) => setLastName(e.target.value)}
-                    placeholder="Doe"
-                    className="pl-10"
-                    disabled={!!invitationToken || isLoadingInvitation}
-                    readOnly={!!invitationToken}
-                    data-testid="input-lastname"
-                  />
+              {!invitationToken && (
+                <div className="space-y-2">
+                  <Label htmlFor="companyName" className="text-sm font-medium">
+                    Company Name <span className="text-destructive">*</span>
+                  </Label>
+                  <div className="relative">
+                    <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                    <Input
+                      id="companyName"
+                      type="text"
+                      value={companyName}
+                      onChange={(e) => setCompanyName(e.target.value)}
+                      placeholder="Acme Corporation"
+                      className="pl-10"
+                      disabled={isLoading}
+                      data-testid="input-company-name"
+                    />
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    This will be your workspace name. You'll be the admin.
+                  </p>
                 </div>
-              </div>
-            </div>
+              )}
+            </>
           )}
 
           <div className="space-y-2">
@@ -371,10 +424,9 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
                 Password
               </Label>
               <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                <Input
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground z-10 pointer-events-none" />
+                <PasswordInput
                   id="password"
-                  type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
@@ -391,10 +443,9 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
                 Confirm Password
               </Label>
               <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                <Input
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground z-10 pointer-events-none" />
+                <PasswordInput
                   id="confirmPassword"
-                  type="password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="••••••••"

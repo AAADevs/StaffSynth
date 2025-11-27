@@ -29,6 +29,13 @@ async function upsertUser(userData: any) {
   });
 }
 
+// Extend session to include companyId
+declare module "express-session" {
+  interface SessionData {
+    companyId?: string;
+  }
+}
+
 export function getSession() {
   const sessionTtl = 7 * 24 * 60 * 60 * 1000; // 1 week
   

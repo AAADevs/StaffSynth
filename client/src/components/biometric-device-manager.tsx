@@ -920,8 +920,7 @@ function DeviceFormDialog({
                       <FormItem>
                         <FormLabel>Passcode</FormLabel>
                         <FormControl>
-                          <Input 
-                            type="password" 
+                          <PasswordInput 
                             placeholder={editingDevice ? "Leave empty to keep current" : "Enter passcode"} 
                             {...field} 
                           />

@@ -56,6 +56,9 @@ export default function Landing() {
             <p className="text-lg text-muted-foreground max-w-3xl mx-auto leading-relaxed" data-testid="text-hero-description">
               Modern time and attendance management with biometric integration, shift scheduling, and automated payroll calculation. Built for organizations that value efficiency and accuracy.
             </p>
+            <p className="text-sm text-muted-foreground max-w-2xl mx-auto">
+              Create your company workspace in seconds. Start with a 3-day free trial - no credit card required.
+            </p>
           </div>
 
           <div className="flex flex-col sm:flex-row gap-4 justify-center items-center pt-4">
@@ -65,16 +68,17 @@ export default function Landing() {
               className="shadow-lg hover:shadow-xl transition-shadow"
               data-testid="button-get-started"
             >
-              Get Started
+              Sign In
               <ArrowRight className="w-5 h-5 ml-2" />
             </Button>
             <Button
               size="lg"
               variant="outline"
               onClick={handleTrial}
+              className="shadow-md hover:shadow-lg transition-shadow"
               data-testid="button-trial"
             >
-              3 Days Trial
+              Sign Up
             </Button>
           </div>
 

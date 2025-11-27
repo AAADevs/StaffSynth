@@ -1,67 +1,19 @@
-import { useQuery, useMutation } from "@tanstack/react-query";
-import { Shield, Monitor, Trash2, AlertCircle, Lock, Key, CheckCircle2, XCircle } from "lucide-react";
+import { useMutation } from "@tanstack/react-query";
+import { Shield, Lock, Key, CheckCircle2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
-import { queryClient } from "@/lib/queryClient";
-import { ConfirmDialog } from "./confirm-dialog";
 import { useState } from "react";
-import { formatDistanceToNow } from "date-fns";
-
-interface SessionData {
-  sid: string;
-  expire: Date;
-  lastActive: Date;
-}
 
 export function SecuritySettings() {
   const { toast } = useToast();
-  const [sessionToDelete, setSessionToDelete] = useState<string | null>(null);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordStrength, setPasswordStrength] = useState(0);
-
-  const { data: sessions = [], isLoading } = useQuery<SessionData[]>({
-    queryKey: ["/api/sessions"],
-  });
-
-  const deleteMutation = useMutation({
-    mutationFn: async (sessionId: string) => {
-      const response = await fetch(`/api/sessions/${sessionId}`, {
-        method: "DELETE",
-      });
-      if (!response.ok) throw new Error("Failed to terminate session");
-      return response.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/sessions"] });
-      toast({
-        title: "Success",
-        description: "Session terminated successfully",
-      });
-      setSessionToDelete(null);
-    },
-    onError: (error: Error) => {
-      toast({
-        title: "Error",
-        description: error.message,
-        variant: "destructive",
-      });
-    },
-  });
-
-  const handleDeleteSession = (sessionId: string) => {
-    setSessionToDelete(sessionId);
-  };
-
-  const handleConfirmDelete = () => {
-    if (sessionToDelete) {
-      deleteMutation.mutate(sessionToDelete);
-    }
-  };
 
   const passwordResetMutation = useMutation({
     mutationFn: async (data: { currentPassword: string; newPassword: string }) => {
@@ -177,10 +129,9 @@ export function SecuritySettings() {
                 Current Password
               </Label>
               <div className="relative">
-                <Key className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 sm:w-4 sm:h-4 text-muted-foreground" />
-                <Input
+                <Key className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 sm:w-4 sm:h-4 text-muted-foreground z-10 pointer-events-none" />
+                <PasswordInput
                   id="current-password"
-                  type="password"
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
                   placeholder="Enter current password"
@@ -195,10 +146,9 @@ export function SecuritySettings() {
                 New Password
               </Label>
               <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 sm:w-4 sm:h-4 text-muted-foreground" />
-                <Input
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 sm:w-4 sm:h-4 text-muted-foreground z-10 pointer-events-none" />
+                <PasswordInput
                   id="new-password"
-                  type="password"
                   value={newPassword}
                   onChange={(e) => handleNewPasswordChange(e.target.value)}
                   placeholder="Enter new password"
@@ -233,10 +183,9 @@ export function SecuritySettings() {
                 Confirm New Password
               </Label>
               <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 sm:w-4 sm:h-4 text-muted-foreground" />
-                <Input
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 sm:w-4 sm:h-4 text-muted-foreground z-10 pointer-events-none" />
+                <PasswordInput
                   id="confirm-password"
-                  type="password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Confirm new password"
@@ -297,87 +246,6 @@ export function SecuritySettings() {
           </form>
         </CardContent>
       </Card>
-
-      <Card className="shadow-md">
-        <CardHeader className="border-b p-4 sm:p-6">
-          <CardTitle className="flex items-center gap-2 text-lg sm:text-xl font-bold">
-            <Monitor className="w-4 h-4 sm:w-5 sm:h-5 text-primary flex-shrink-0" />
-            Active Sessions
-          </CardTitle>
-          <CardDescription className="text-xs sm:text-sm">
-            Manage your active sessions and devices
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="p-4 sm:p-6 space-y-4 sm:space-y-6">
-          <div>
-            <h3 className="text-xs sm:text-sm font-medium mb-3">Active Sessions</h3>
-            {isLoading ? (
-              <p className="text-sm text-muted-foreground">Loading sessions...</p>
-            ) : sessions.length === 0 ? (
-              <div className="flex items-center gap-2 p-4 border rounded-md bg-muted/50">
-                <AlertCircle className="w-4 h-4 text-muted-foreground" />
-                <p className="text-sm text-muted-foreground">No active sessions found</p>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {sessions.map((session) => (
-                  <div
-                    key={session.sid}
-                    className="flex items-start sm:items-center justify-between gap-3 p-3 sm:p-4 border rounded-md hover-elevate"
-                    data-testid={`session-${session.sid}`}
-                  >
-                    <div className="flex items-start sm:items-center gap-2 sm:gap-3 min-w-0 flex-1">
-                      <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">
-                        <Monitor className="w-4 h-4 sm:w-5 sm:h-5 text-primary" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs sm:text-sm font-medium truncate" data-testid={`session-id-${session.sid}`}>
-                          Session {session.sid.substring(0, 8)}...
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          Last active {formatDistanceToNow(new Date(session.lastActive), { addSuffix: true })}
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          Expires {formatDistanceToNow(new Date(session.expire), { addSuffix: true })}
-                        </p>
-                      </div>
-                    </div>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => handleDeleteSession(session.sid)}
-                      disabled={deleteMutation.isPending}
-                      className="flex-shrink-0"
-                      data-testid={`button-delete-session-${session.sid}`}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="pt-4 border-t">
-            <h3 className="text-xs sm:text-sm font-medium mb-2">Security Information</h3>
-            <div className="space-y-2 text-xs sm:text-sm text-muted-foreground">
-              <p>• Authentication is managed through Crossway Consulting Auth</p>
-              <p>• Sessions expire automatically after 24 hours of inactivity</p>
-              <p>• You can terminate sessions from other devices using the controls above</p>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      <ConfirmDialog
-        open={!!sessionToDelete}
-        onOpenChange={(open) => !open && setSessionToDelete(null)}
-        onConfirm={handleConfirmDelete}
-        title="Terminate Session"
-        description="Are you sure you want to terminate this session? You will be logged out from that device."
-        confirmText="Terminate"
-        variant="destructive"
-      />
     </>
   );
 }

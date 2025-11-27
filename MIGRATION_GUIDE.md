@@ -1,239 +1,265 @@
-# Complete Refactoring Migration Guide
+# Multi-Tenant Migration Guide
 
-## What Has Been Created
+This guide explains how to migrate your existing database to the new multi-tenant structure.
 
-### ✅ Core Infrastructure
+## Automatic vs Manual Changes
 
-1. **Directory Structure**
-   - `src/core/` - Core application infrastructure
-   - `src/modules/` - Feature modules
-   - `src/config/` - Configuration files
+### ✅ Automatic (MongoDB/Mongoose handles these)
 
-2. **Core Files Created**
-   - `src/core/constants/index.ts` - Application constants
-   - `src/core/errors/index.ts` - Custom error classes
-   - `src/core/middleware/auth.middleware.ts` - Authentication middleware
-   - `src/core/middleware/error.middleware.ts` - Error handling middleware
-   - `src/core/utils/workspace.util.ts` - Workspace/tenant utilities
+1. **New Collections**: Created automatically when first used
+   - `companies`
+   - `subscriptionplans`
+   - `subscriptions`
+   - `invitations`
 
-3. **Permission System**
-   - `src/modules/permissions/permissions.map.ts` - Complete permission definitions
-   - Bitrix24-style resource:action format
-   - Permission groups for easier management
+2. **New Fields**: Added automatically to existing documents when updated
+   - `companyId` in users (will be `null` until migrated)
+   - `companyId` in roles (will be `null` for system roles)
+   - `companyId` in permissions (will be `null` for system permissions)
 
-4. **Role System**
-   - `src/modules/roles/defaultRoles.ts` - Default roles (Super Admin, Company Admin, HR Manager, Team Lead, Employee)
-   - Legacy role mapping for backward compatibility
+3. **Indexes**: Created automatically when models are first used
+   - Compound indexes for email+companyId, role+companyId, etc.
 
-5. **Module Templates**
-   - `src/modules/users/types.ts` - Example types
-   - `src/modules/users/model.ts` - Example model
+### ⚠️ Manual Steps Required
 
-6. **Documentation**
-   - `README_ARCHITECTURE.md` - Complete architecture documentation
-   - `ARCHITECTURE_MIGRATION.md` - Migration roadmap
+1. **Initialize Subscription Plans** - Must run once
+2. **Migrate Existing Users** - Create companies for existing users
+3. **Update Existing Data** - Add `companyId` to existing records
 
-## Next Steps for Complete Migration
+## Migration Steps
 
-### Phase 1: Server-Side Module Migration
+### Step 1: Initialize Subscription Plans
 
-#### 1. Auth Module
-**Files to migrate:**
-- `server/auth.ts` → `src/modules/auth/service.ts`
-- Create `src/modules/auth/controller.ts`
-- Create `src/modules/auth/routes.ts`
-- Create `src/modules/auth/types.ts`
+Run this command to create the default subscription plans:
 
-**Steps:**
 ```bash
-# Create auth module files
-mkdir -p src/modules/auth
-# Move and refactor auth.ts logic into service.ts
-# Create controller for request handling
-# Create routes file
-# Update imports in app.ts
+npm run init:subscription-plans
 ```
 
-#### 2. Users Module
-**Files to migrate:**
-- Extract user-related routes from `server/routes.ts` → `src/modules/users/routes.ts`
-- Create `src/modules/users/service.ts` (extract from storage)
-- Create `src/modules/users/controller.ts`
-- Types already created in `src/modules/users/types.ts`
-
-#### 3. Employees Module
-**Files to migrate:**
-- Extract employee routes → `src/modules/employees/routes.ts`
-- Create service, controller, types, model
-
-#### 4. Continue for all modules...
-- roles, permissions, attendance, departments, settings, hr, crm
-
-### Phase 2: Update Server Entry Points
-
-1. **Create `src/app.ts`**
-   - Express app setup
-   - Middleware registration
-   - Route registration
-
-2. **Create `src/server.ts`**
-   - Server startup
-   - Database connection
-   - Error handling
-
-3. **Update `server/index.ts`**
-   - Import from new structure
-   - Or replace with `src/server.ts`
-
-### Phase 3: Frontend Reorganization
-
-#### 1. Organize Components by Module
-```
-client/src/
-├── modules/
-│   ├── auth/
-│   │   └── components/
-│   ├── users/
-│   │   └── components/
-│   ├── employees/
-│   │   └── components/
-│   └── ...
+Or via API (after server starts):
+```bash
+curl -X POST http://localhost:3000/api/subscription-plans/initialize
 ```
 
-#### 2. Update Navigation Structure
-Create Bitrix24-style navigation:
-- CRM Section
-- HR Section
-- Settings Section
-- Profile Section
+This creates:
+- Free Trial (1 admin + 1 user, 3 days)
+- Tier 1 (1 admin + 10 users, $29.99/month)
+- Tier 2 (1 admin + 25 users, $79.99/month)
+- Tier 3 (1 admin + 50 users, $149.99/month)
+- Enterprise (Unlimited users, $299.99/month)
 
-#### 3. Apply Color Theme
-Update `client/src/index.css` with:
-- Navy Blue (#1e3a5f) as primary
-- Bright Blue (#3b82f6) as accent
-- White and grey for backgrounds
+### Step 2: Migrate Existing Users
 
-### Phase 4: Workspace Isolation
+Run the migration script to:
+- Create a company for each existing user
+- Set user as company owner
+- Create a subscription with Free Trial plan
+- Link user to company
 
-1. Add `workspaceId` to all relevant models
-2. Update all queries to filter by workspace
-3. Add workspace middleware to routes
-4. Update frontend to include workspace context
+```bash
+npm run migrate:multi-tenant
+```
 
-### Phase 5: Import Path Updates
+**What it does:**
+1. Finds all users without `companyId`
+2. For each user:
+   - Creates a company (named after the user)
+   - Updates user with `companyId`
+   - Creates a subscription with Free Trial plan (3 days)
+3. Reports migration results
 
-1. Update all imports to use new paths
-2. Configure TypeScript path aliases in `tsconfig.json`:
-```json
-{
-  "compilerOptions": {
-    "paths": {
-      "@core/*": ["src/core/*"],
-      "@modules/*": ["src/modules/*"],
-      "@shared/*": ["shared/*"]
-    }
+**Example output:**
+```
+Starting multi-tenant migration...
+1. Initializing default subscription plans...
+   ✓ Default subscription plans initialized
+   ✓ Using default plan: Free Trial
+
+2. Finding users without companies...
+   Found 5 users to migrate
+
+3. Creating companies and subscriptions for users...
+   ✓ Migrated user: john@example.com → Company: John Doe's Company
+   ✓ Migrated user: jane@example.com → Company: Jane Smith's Company
+   ...
+
+✓ Migration complete!
+   Migrated: 5 users
+   Errors: 0 users
+
+4. Verifying migration...
+   ✓ All users have been migrated
+```
+
+### Step 3: Verify Migration
+
+Check that all users have companies:
+
+```javascript
+// In MongoDB shell or via API
+db.users.find({ companyId: { $exists: false } }).count()
+// Should return 0
+```
+
+Check companies were created:
+
+```javascript
+db.companies.find().count()
+// Should match number of migrated users
+```
+
+Check subscriptions were created:
+
+```javascript
+db.subscriptions.find().count()
+// Should match number of migrated users
+```
+
+## Manual Migration (Alternative)
+
+If you prefer to migrate manually or need custom logic:
+
+### 1. Initialize Plans
+
+```typescript
+import { subscriptionPlanService } from "./server/modules/subscription-plans/service";
+await subscriptionPlanService.initializeDefaultPlans();
+```
+
+### 2. Create Company for Each User
+
+```typescript
+import { companyService } from "./server/modules/companies/service";
+import { subscriptionService } from "./server/modules/subscriptions/service";
+import { subscriptionPlanService } from "./server/modules/subscription-plans/service";
+
+const user = await UserModel.findOne({ email: "user@example.com" });
+const defaultPlan = await subscriptionPlanService.findDefault();
+
+// Create company
+const company = await companyService.create({
+  name: "User's Company",
+  ownerId: user.id,
+});
+
+// Update user
+user.companyId = company.id;
+await user.save();
+
+// Create subscription
+await subscriptionService.create({
+  companyId: company.id,
+  planId: defaultPlan.id,
+  status: 'active',
+  startDate: new Date(),
+  expiryDate: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000), // 3 days
+});
+```
+
+## Post-Migration
+
+### Update Existing Data
+
+After migration, you may need to update other collections:
+
+1. **Employees**: Add `companyId` based on user's company
+2. **Departments**: Add `companyId` based on company
+3. **Attendance Records**: Add `companyId` based on employee's company
+4. **Biometric Devices**: Add `companyId` based on company
+
+Example for employees:
+```typescript
+// Get all employees
+const employees = await EmployeeModel.find({});
+
+for (const employee of employees) {
+  // Find user by employee email or link
+  const user = await UserModel.findOne({ email: employee.email });
+  if (user && user.companyId) {
+    employee.companyId = user.companyId;
+    await employee.save();
   }
 }
 ```
 
-3. Update Vite config for path resolution
+### Update Roles and Permissions
 
-## Migration Strategy
+System roles (with `companyId: null`) are shared across all companies.
+Company-specific roles should have `companyId` set.
 
-### Incremental Approach (Recommended)
+```typescript
+// Create company-specific role
+const role = await RoleModel.create({
+  id: await getNextId(RoleModel),
+  name: "Manager",
+  companyId: company.id,
+  isSystem: false,
+});
+```
 
-1. **Start with one module** (e.g., users)
-2. **Migrate completely** - routes, service, controller, types
-3. **Test thoroughly** - ensure everything works
-4. **Move to next module** - repeat process
-5. **Update imports incrementally** - fix as you go
+## Rollback (If Needed)
 
-### Big Bang Approach (Risky)
+If you need to rollback the migration:
 
-1. Migrate all modules at once
-2. Update all imports
-3. Fix all broken paths
-4. Test everything
+```javascript
+// Remove companyId from users
+db.users.updateMany({}, { $unset: { companyId: "" } });
 
-**Warning:** This approach is error-prone and can break the application.
+// Delete companies (be careful!)
+db.companies.deleteMany({});
 
-## Testing Checklist
+// Delete subscriptions
+db.subscriptions.deleteMany({});
+```
 
-After each module migration:
+**⚠️ Warning**: Only rollback if you haven't created important data in the new structure!
 
-- [ ] Module routes work
-- [ ] Service functions work
-- [ ] Controller handles requests correctly
-- [ ] Types are correct
-- [ ] Imports are updated
-- [ ] No TypeScript errors
-- [ ] No runtime errors
-- [ ] Frontend can access the module
+## Troubleshooting
 
-## Common Issues & Solutions
+### Error: "Default subscription plan not found"
+**Solution**: Run `npm run init:subscription-plans` first
 
-### Issue: Import paths not resolving
-**Solution:** Update `tsconfig.json` and `vite.config.ts` path aliases
+### Error: "Company with this slug already exists"
+**Solution**: The migration script adds random suffixes to slugs. If this still happens, the company might already exist for that user.
 
-### Issue: Circular dependencies
-**Solution:** Review module dependencies, use dependency injection
+### Users still showing without companyId
+**Solution**: 
+1. Check migration script output for errors
+2. Manually update remaining users
+3. Verify MongoDB connection is working
 
-### Issue: Missing workspace context
-**Solution:** Ensure middleware adds workspace to request
+### Index creation errors
+**Solution**: MongoDB will create indexes automatically. If you see errors, check:
+- MongoDB user has index creation permissions
+- No conflicting indexes exist
+- MongoDB version supports the index type
 
-### Issue: Permission checks failing
-**Solution:** Verify permission strings match `permissions.map.ts`
+## Production Deployment
 
-## File Mapping Reference
+For production, follow these steps:
 
-### Server Files → New Structure
+1. **Backup database** before migration
+2. **Run in maintenance mode** (disable user signups temporarily)
+3. **Initialize plans**: `npm run init:subscription-plans`
+4. **Run migration**: `npm run migrate:multi-tenant`
+5. **Verify migration** completed successfully
+6. **Update application code** (already done)
+7. **Restart application**
+8. **Test signup flow** with new company
+9. **Re-enable user signups**
 
-| Old Location | New Location |
-|-------------|--------------|
-| `server/auth.ts` | `src/modules/auth/service.ts` |
-| `server/routes.ts` (user routes) | `src/modules/users/routes.ts` |
-| `server/storage.ts` (user methods) | `src/modules/users/service.ts` |
-| `server/permissions.ts` | `src/modules/permissions/permissions.map.ts` |
-| `server/index.ts` | `src/server.ts` |
+## Testing After Migration
 
-### Client Files → New Structure
+1. **Sign in** with existing user - should work normally
+2. **Check company** - user should have a company
+3. **Check subscription** - should have Free Trial subscription
+4. **Test new signup** - should create new company
+5. **Test invitation** - admin should be able to invite users
 
-| Old Location | New Location |
-|-------------|--------------|
-| `client/src/pages/users.tsx` | `client/src/modules/users/pages/users.tsx` |
-| `client/src/components/user-*.tsx` | `client/src/modules/users/components/` |
-| `client/src/lib/permissions.ts` | `client/src/modules/permissions/` |
+## Need Help?
 
-## Completion Criteria
-
-The refactoring is complete when:
-
-- [ ] All modules follow the standard structure
-- [ ] All imports use new paths
-- [ ] TypeScript compiles without errors
-- [ ] Application runs without runtime errors
-- [ ] All features work as before
-- [ ] Workspace isolation is implemented
-- [ ] Frontend navigation is organized
-- [ ] Color theme is applied
-- [ ] Documentation is complete
-
-## Support
-
-If you encounter issues during migration:
-
-1. Check the error message
-2. Verify import paths
-3. Ensure module structure is correct
-4. Review the architecture documentation
-5. Test incrementally
-
-## Notes
-
-- **Preserve all existing logic** - only reorganize
-- **Maintain backward compatibility** where possible
-- **Test after each change** - don't wait until the end
-- **Document as you go** - update README with changes
-
-Good luck with the migration! 🚀
-
+If you encounter issues:
+1. Check migration script logs
+2. Verify MongoDB connection
+3. Check that subscription plans were initialized
+4. Review error messages for specific issues

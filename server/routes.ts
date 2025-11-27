@@ -1,5 +1,6 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
+import * as crypto from "crypto";
 import { storage } from "./storage";
 import { zktecoService } from "./services/zkteco-service";
 import { bitrix24Service } from "./services/bitrix24-service";
@@ -51,6 +52,21 @@ async function hasAdminAccess(userId: string): Promise<boolean> {
 export async function registerRoutes(app: Express): Promise<Server> {
   // Setup authentication
   await setupAuth(app);
+
+  // Add input sanitization middleware (apply to all routes)
+  const { sanitizeAll } = await import("./middleware/sanitize-input");
+  app.use(sanitizeAll);
+
+  // Register multi-tenant module routes
+  const { registerCompanyRoutes } = await import("./modules/companies/routes");
+  const { registerSubscriptionPlanRoutes } = await import("./modules/subscription-plans/routes");
+  const { registerSubscriptionRoutes } = await import("./modules/subscriptions/routes");
+  const { registerInvitationRoutes } = await import("./modules/invitations/routes");
+
+  registerCompanyRoutes(app);
+  registerSubscriptionPlanRoutes(app);
+  registerSubscriptionRoutes(app);
+  registerInvitationRoutes(app);
   
   // Load company settings and initialize ZKTeco service
   try {
@@ -190,7 +206,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       invitationExpires.setDate(invitationExpires.getDate() + 7); // Expires in 7 days
       
       // Create user without password (password field will be null/undefined)
-      const id = Date.now().toString();
+      const id = crypto.randomUUID();
       const user = await storage.createUser({
         id,
         email,
@@ -624,40 +640,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return;
       }
 
-      // Regular signup (no invitation)
-      // Check if user already exists
-      const existingUser = await storage.getUserByEmail(email);
-      if (existingUser) {
-        return res.status(409).json({ message: "An account with this email already exists" });
+      // Regular signup (no invitation) - Multi-tenant signup
+      const { companyName } = req.body;
+      
+      if (!companyName) {
+        return res.status(400).json({ message: "Company name is required" });
       }
 
-      // Create new user with password
-      const newUser = await storage.createUserWithPassword({
+      // Use signup service to create company, user, and subscription
+      const { signupService } = await import("./modules/auth/signup-service.js");
+      const result = await signupService.signup({
         email,
         password,
         firstName,
         lastName,
-      });
-
-      // Create 3-day free trial subscription
-      const trialExpiryDate = new Date();
-      trialExpiryDate.setDate(trialExpiryDate.getDate() + 3); // 3 days from now
-
-      await storage.createSubscription({
-        userId: newUser.id,
-        planType: "trial",
-        status: "active",
-        startDate: new Date(),
-        expiryDate: trialExpiryDate,
-        monthlyPrice: "0",
+        companyName,
       });
 
       // Create session for the new user (compatible with existing OIDC session structure)
       const userSession = {
-        id: newUser.id,
-        email: newUser.email,
-        firstName: newUser.firstName,
-        lastName: newUser.lastName,
+        id: result.user.id,
+        email: result.user.email,
+        firstName: result.user.firstName,
+        lastName: result.user.lastName,
+        companyId: result.user.companyId,
         expires_at: Date.now() + 7 * 24 * 60 * 60 * 1000, // 7 days from now
       };
 
@@ -667,8 +673,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
           return res.status(500).json({ message: "Failed to create session" });
         }
         // Remove password from response
-        const { password, ...userWithoutPassword } = newUser;
-        res.json({ message: "Account created successfully with 3-day free trial", user: userWithoutPassword });
+        const { password: _, ...userWithoutPassword } = result.user;
+        res.json({ 
+          message: "Account created successfully with 3-day free trial", 
+          user: userWithoutPassword,
+          company: result.company,
+        });
       });
     } catch (error: any) {
       console.error("Error during signup:", error);
@@ -718,6 +728,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         email: user.email,
         firstName: user.firstName,
         lastName: user.lastName,
+        companyId: user.companyId,
         expires_at: Date.now() + 7 * 24 * 60 * 60 * 1000, // 7 days from now
       };
 
