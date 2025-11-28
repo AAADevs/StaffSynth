@@ -33,17 +33,32 @@ cd "$PROJECT_DIR" || {
 echo "✓ In directory: $(pwd)"
 echo ""
 
-# Step 2: Pull latest changes
-echo "Step 2: Pulling latest changes from git..."
-if git pull origin "$BRANCH"; then
-    echo "✓ Git pull successful"
-else
-    echo "⚠️  Git pull failed or no changes"
+# Step 2: Handle local changes and pull latest
+echo "Step 2: Checking for local changes..."
+if [ -n "$(git status --porcelain)" ]; then
+    echo "⚠️  Local changes detected, stashing them..."
+    git stash push -m "Auto-stash before 523 fix $(date +%Y%m%d-%H%M%S)"
+    echo "✓ Local changes stashed"
 fi
 echo ""
 
-# Step 3: Make scripts executable
-echo "Step 3: Making scripts executable..."
+echo "Step 3: Pulling latest changes from git..."
+if git pull origin "$BRANCH"; then
+    echo "✓ Git pull successful"
+else
+    echo "⚠️  Git pull failed"
+    echo "   Attempting to reset and pull..."
+    git fetch origin "$BRANCH"
+    git reset --hard origin/"$BRANCH" || {
+        echo "❌ Failed to pull. Please resolve conflicts manually"
+        exit 1
+    }
+    echo "✓ Reset to latest version"
+fi
+echo ""
+
+# Step 4: Make scripts executable
+echo "Step 4: Making scripts executable..."
 chmod +x setup-cloudflare-firewall.sh 2>/dev/null || echo "⚠️  setup-cloudflare-firewall.sh not found"
 chmod +x fix-cloudflare-523.sh 2>/dev/null || echo "⚠️  fix-cloudflare-523.sh not found"
 chmod +x verify-523-fix.sh 2>/dev/null || echo "⚠️  verify-523-fix.sh not found"
@@ -51,8 +66,8 @@ chmod +x diagnose-523.sh 2>/dev/null || echo "⚠️  diagnose-523.sh not found"
 echo "✓ Scripts made executable"
 echo ""
 
-# Step 4: Get server IPv4
-echo "Step 4: Getting server IPv4 address..."
+# Step 5: Get server IPv4
+echo "Step 5: Getting server IPv4 address..."
 SERVER_IP=$(curl -4 -s ifconfig.me 2>/dev/null || curl -4 -s ipinfo.io/ip 2>/dev/null || hostname -I | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | head -1)
 if [ -z "$SERVER_IP" ]; then
     SERVER_IP=$(ip -4 addr show | grep -oP '(?<=inet\s)\d+(\.\d+){3}' | grep -v '127.0.0.1' | head -1)
@@ -65,8 +80,8 @@ else
 fi
 echo ""
 
-# Step 5: Setup firewall (requires root)
-echo "Step 5: Setting up Cloudflare firewall..."
+# Step 6: Setup firewall (requires root)
+echo "Step 6: Setting up Cloudflare firewall..."
 if [ "$EUID" -eq 0 ]; then
     if [ -f "setup-cloudflare-firewall.sh" ]; then
         bash setup-cloudflare-firewall.sh
@@ -86,8 +101,8 @@ else
 fi
 echo ""
 
-# Step 6: Verify firewall
-echo "Step 6: Verifying firewall configuration..."
+# Step 7: Verify firewall
+echo "Step 7: Verifying firewall configuration..."
 if command -v firewall-cmd >/dev/null 2>&1; then
     if sudo firewall-cmd --zone=cloudflare-node --list-all 2>/dev/null | grep -q "3000/tcp"; then
         echo "✓ Firewall zone 'cloudflare-node' exists with port 3000"
@@ -99,8 +114,8 @@ else
 fi
 echo ""
 
-# Step 7: Check app status
-echo "Step 7: Checking application status..."
+# Step 8: Check app status
+echo "Step 8: Checking application status..."
 if command -v pm2 >/dev/null 2>&1; then
     if pm2 list | grep -q "staffsynth.*online"; then
         echo "✓ Application is running in PM2"
@@ -120,8 +135,8 @@ else
 fi
 echo ""
 
-# Step 8: Check port 3000
-echo "Step 8: Checking port 3000..."
+# Step 9: Check port 3000
+echo "Step 9: Checking port 3000..."
 if netstat -tuln 2>/dev/null | grep -q ":3000 "; then
     echo "✓ Port 3000 is listening"
 else
@@ -130,8 +145,8 @@ else
 fi
 echo ""
 
-# Step 9: Test local connection
-echo "Step 9: Testing local connection..."
+# Step 10: Test local connection
+echo "Step 10: Testing local connection..."
 if curl -s -o /dev/null -w "%{http_code}" --max-time 5 http://localhost:3000 | grep -q "200\|301\|302"; then
     echo "✓ Application responds locally"
 else
@@ -139,7 +154,7 @@ else
 fi
 echo ""
 
-# Step 10: Summary and next steps
+# Step 11: Summary and next steps
 echo "=========================================="
 echo "Summary"
 echo "=========================================="
