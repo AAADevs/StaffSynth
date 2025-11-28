@@ -219,6 +219,31 @@ pm2 show staffsynth
 
 ## Troubleshooting
 
+### Issue: Cloudflare 523 Error (Origin is unreachable)
+
+**Cause:** Cloudflare cannot connect to your server. Common causes:
+- Application not running
+- Port 3000 not listening
+- Firewall blocking Cloudflare IPs
+- DNS pointing to wrong IP
+- Server crashed
+
+**Quick Fix:**
+```bash
+# Run expert fix script (auto-detects and fixes issues)
+sudo ./fix-cloudflare-523.sh
+
+# Or quick diagnostic
+./diagnose-523.sh
+```
+
+**Manual Steps:**
+1. Check if app is running: `pm2 status`
+2. Check if port is listening: `netstat -tuln | grep :3000`
+3. Test locally: `curl -H "Host: staffsynth.com" http://localhost:3000`
+4. Check firewall: `sudo firewall-cmd --zone=cloudflare-node --list-all`
+5. Verify DNS in Cloudflare points to correct server IP
+
 ### Issue: Cloudflare 522 Error
 
 **Cause:** Port 3000 not accessible from Cloudflare IPs

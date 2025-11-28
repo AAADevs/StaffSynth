@@ -52,11 +52,15 @@ npm run build && pm2 restart staffsynth
 
 ## Troubleshooting
 
+**523 Error (Origin unreachable)?** → Run: `sudo ./fix-cloudflare-523.sh`
+
 **522 Error?** → Run: `sudo ./setup-cloudflare-firewall.sh`
 
 **App not starting?** → Check: `pm2 logs staffsynth`
 
 **Build fails?** → Clean: `rm -rf dist/ node_modules/.cache && npm install && npm run build`
+
+**Quick diagnostic:** → Run: `./diagnose-523.sh`
 
 ---
 
