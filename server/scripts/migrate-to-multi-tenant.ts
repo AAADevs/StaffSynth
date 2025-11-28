@@ -10,17 +10,26 @@ async function migrateToMultiTenant() {
   console.log("Starting multi-tenant migration...");
 
   try {
-    // Safety check: Verify we're using "test" database in development
-    if (process.env.NODE_ENV === 'development' || process.env.NODE_ENV !== 'production') {
-      const db = mongoose.connection.db;
-      if (db) {
-        const dbName = db.databaseName;
+    // Safety check: Verify we're using the correct database
+    const db = mongoose.connection.db;
+    if (db) {
+      const dbName = db.databaseName;
+      if (process.env.NODE_ENV === 'development' || process.env.NODE_ENV !== 'production') {
+        // Development: Must use "test" database
         if (dbName !== 'test') {
           console.error(`\n❌ ERROR: Expected "test" database but connected to "${dbName}"`);
           console.error("   This migration should only run on the 'test' database in local development!");
           throw new Error(`Wrong database: connected to "${dbName}" instead of "test"`);
         }
         console.log(`✓ Verified: Using "test" database (${dbName})`);
+      } else if (process.env.NODE_ENV === 'production') {
+        // Production: Must use "staffsynth" database
+        if (dbName !== 'staffsynth') {
+          console.error(`\n❌ ERROR: Expected "staffsynth" database but connected to "${dbName}"`);
+          console.error("   This migration should only run on the 'staffsynth' database in production!");
+          throw new Error(`Wrong database: connected to "${dbName}" instead of "staffsynth"`);
+        }
+        console.log(`✓ Verified: Using "staffsynth" database (${dbName})`);
       }
     }
     // 1. Initialize default subscription plans

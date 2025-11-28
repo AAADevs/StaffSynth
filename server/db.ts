@@ -10,7 +10,9 @@ if (!databaseUrl) {
 }
 
 // In local/development environment, ensure we use "test" database
+// In production, ensure we use "staffsynth" database
 if (process.env.NODE_ENV === 'development' || process.env.NODE_ENV !== 'production') {
+  // Development: Use "test" database
   // Parse the connection string and ensure it uses "test" database
   try {
     const url = new URL(databaseUrl);
@@ -41,6 +43,35 @@ if (process.env.NODE_ENV === 'development' || process.env.NODE_ENV !== 'producti
           }
         }
         console.log('🔧 Using "test" database for local development');
+      }
+    }
+  }
+} else if (process.env.NODE_ENV === 'production') {
+  // Production: Use "staffsynth" database
+  try {
+    const url = new URL(databaseUrl);
+    const pathParts = url.pathname.split('/').filter(p => p);
+    if (pathParts.length === 0 || (pathParts.length > 0 && pathParts[0] !== 'staffsynth')) {
+      url.pathname = '/staffsynth';
+      databaseUrl = url.toString();
+      console.log('🔧 Using "staffsynth" database for production');
+    }
+  } catch (e) {
+    // If URL parsing fails, try string manipulation for MongoDB connection strings
+    if (databaseUrl.includes('mongodb+srv://') || databaseUrl.includes('mongodb://')) {
+      const dbMatch = databaseUrl.match(/\/([^?\/]+)(\?|$)/);
+      if (!dbMatch || dbMatch[1] !== 'staffsynth') {
+        if (dbMatch) {
+          databaseUrl = databaseUrl.replace(`/${dbMatch[1]}`, '/staffsynth');
+        } else {
+          const queryIndex = databaseUrl.indexOf('?');
+          if (queryIndex > 0) {
+            databaseUrl = databaseUrl.slice(0, queryIndex) + '/staffsynth' + databaseUrl.slice(queryIndex);
+          } else {
+            databaseUrl = databaseUrl + '/staffsynth';
+          }
+        }
+        console.log('🔧 Using "staffsynth" database for production');
       }
     }
   }
@@ -75,7 +106,7 @@ export const connectDB = async () => {
         socketTimeoutMS: 45000, // Close sockets after 45s of inactivity
         maxPoolSize: 10, // Maintain up to 10 socket connections
         minPoolSize: 1, // Maintain at least 1 socket connection
-        dbName: process.env.NODE_ENV === 'development' || process.env.NODE_ENV !== 'production' ? 'test' : undefined, // Explicitly use "test" in development
+        dbName: process.env.NODE_ENV === 'production' ? 'staffsynth' : (process.env.NODE_ENV === 'development' ? 'test' : undefined), // Explicitly use "staffsynth" in production, "test" in development
       };
 
       await mongoose.connect(databaseUrl, options);

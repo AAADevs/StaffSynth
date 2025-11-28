@@ -52,9 +52,10 @@ async function recreateCollections() {
       throw new Error("Database connection not established");
     }
 
-    // Safety check: Verify we're using "test" database in development
+    // Safety check: Verify we're using the correct database
     const dbName = db.databaseName;
     if (process.env.NODE_ENV === 'development' || process.env.NODE_ENV !== 'production') {
+      // Development: Must use "test" database
       if (dbName !== 'test') {
         console.error(`\n❌ ERROR: Expected "test" database but connected to "${dbName}"`);
         console.error("   This script should only run on the 'test' database in local development!");
@@ -62,6 +63,15 @@ async function recreateCollections() {
         throw new Error(`Wrong database: connected to "${dbName}" instead of "test"`);
       }
       console.log(`✓ Verified: Using "test" database (${dbName})`);
+    } else if (process.env.NODE_ENV === 'production') {
+      // Production: Must use "staffsynth" database
+      if (dbName !== 'staffsynth') {
+        console.error(`\n❌ ERROR: Expected "staffsynth" database but connected to "${dbName}"`);
+        console.error("   This script should only run on the 'staffsynth' database in production!");
+        console.error("   Please check your MONGODB_URI connection string.");
+        throw new Error(`Wrong database: connected to "${dbName}" instead of "staffsynth"`);
+      }
+      console.log(`✓ Verified: Using "staffsynth" database (${dbName})`);
     } else {
       console.log(`⚠️  Warning: Running in ${process.env.NODE_ENV || 'unknown'} mode on database: ${dbName}`);
     }
