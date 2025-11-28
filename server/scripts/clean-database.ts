@@ -11,6 +11,17 @@ async function cleanDatabase() {
       throw new Error("Database connection not established");
     }
 
+    // Safety check: Verify we're using "test" database in development
+    if (process.env.NODE_ENV === 'development' || process.env.NODE_ENV !== 'production') {
+      const dbName = db.databaseName;
+      if (dbName !== 'test') {
+        console.error(`\n❌ ERROR: Expected "test" database but connected to "${dbName}"`);
+        console.error("   This script should only run on the 'test' database in local development!");
+        throw new Error(`Wrong database: connected to "${dbName}" instead of "test"`);
+      }
+      console.log(`✓ Verified: Using "test" database (${dbName})`);
+    }
+
     // Get all collection names
     const collections = await db.listCollections().toArray();
     const collectionNames = collections.map(c => c.name);

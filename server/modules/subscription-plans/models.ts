@@ -31,7 +31,7 @@ export interface InsertSubscriptionPlan {
 const SubscriptionPlanSchema = new mongoose.Schema({
   id: { type: String, required: true, unique: true },
   name: { type: String, required: true },
-  slug: { type: String, required: true, unique: true },
+  slug: { type: String, required: true },
   description: String,
   userLimit: { type: Number, required: true }, // -1 for unlimited
   adminLimit: { type: Number, required: true, default: 1 },

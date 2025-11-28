@@ -26,29 +26,39 @@ export class SignupService {
     }
 
     // 2. Get default subscription plan (Free Trial)
-    const defaultPlan = await subscriptionPlanService.findDefault();
+    // If no plans exist, initialize them automatically
+    let defaultPlan = await subscriptionPlanService.findDefault();
     if (!defaultPlan) {
-      throw new Error("No default subscription plan found. Please contact support.");
+      console.log("No subscription plans found. Initializing default plans...");
+      await subscriptionPlanService.initializeDefaultPlans();
+      defaultPlan = await subscriptionPlanService.findDefault();
+      if (!defaultPlan) {
+        throw new Error("Failed to initialize subscription plans. Please contact support.");
+      }
+      console.log("Default subscription plans initialized successfully.");
     }
 
-    // 3. Create company
-    const company = await companyService.create({
-      name: data.companyName,
-      ownerId: "", // Will be set after user creation
-    });
-
-    // 4. Create admin user as owner
+    // 3. Create admin user as owner first to get the ID
+    // We need to create the user first, but we need a companyId
+    // So we'll create a temporary company, then update it with the user's ID
+    const tempCompanyId = crypto.randomUUID();
     const user = await storage.createUserWithPassword({
       email: data.email,
       password: data.password,
       firstName: data.firstName,
       lastName: data.lastName,
-      role: "owner", // Special role for company owner
-      companyId: company.id,
+      role: "super_admin", // Owner gets super_admin role for full access
+      companyId: tempCompanyId, // Temporary, will be updated after company creation
     });
 
-    // 5. Update company with owner ID
-    await companyService.update(company.id, { ownerId: user.id });
+    // 4. Create company with the user's ID as ownerId
+    const company = await companyService.create({
+      name: data.companyName,
+      ownerId: user.id, // Set ownerId here
+    });
+
+    // 5. Update the user with the actual companyId
+    await storage.updateUser(user.id, { companyId: company.id });
 
     // 6. Create subscription with Free Trial plan
     const trialExpiryDate = new Date();

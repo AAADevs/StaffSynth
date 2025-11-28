@@ -8,6 +8,8 @@ import { AppSidebar } from "@/components/app-sidebar";
 import { ThemeProvider } from "@/components/theme-provider";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useAuth } from "@/hooks/useAuth";
+import { useQuery } from "@tanstack/react-query";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 
 import Landing from "@/pages/landing";
 import Dashboard from "@/pages/dashboard";
@@ -60,10 +62,22 @@ function Router() {
 
 function AuthenticatedLayout() {
   const { user } = useAuth();
+  const { data: companySettings } = useQuery<{ logoUrl?: string; companyName?: string } | null>({
+    queryKey: ["/api/settings/company"],
+    retry: false,
+  });
   const style = {
     "--sidebar-width": "16rem",
     "--sidebar-width-icon": "3rem",
   };
+
+  const companyLogoUrl = companySettings?.logoUrl
+    ? (companySettings.logoUrl.startsWith("http") 
+        ? companySettings.logoUrl 
+        : companySettings.logoUrl.startsWith("/") 
+          ? companySettings.logoUrl 
+          : `/uploads/${companySettings.logoUrl}`)
+    : null;
 
   return (
     <SidebarProvider style={style as React.CSSProperties}>
@@ -71,37 +85,80 @@ function AuthenticatedLayout() {
         <AppSidebar />
         <div className="flex flex-col flex-1 overflow-hidden">
           <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-background">
-            <SidebarTrigger data-testid="button-sidebar-toggle" />
             <div className="flex items-center gap-4">
-              {user && (
+              <SidebarTrigger data-testid="button-sidebar-toggle" />
+              {(companyLogoUrl || companySettings?.companyName) && (
                 <div className="flex items-center gap-3">
-                  {user.profileImageUrl && (
-                    <img
-                      src={user.profileImageUrl}
-                      alt={`${user.firstName} ${user.lastName}`}
-                      className="w-8 h-8 rounded-full object-cover"
-                      data-testid="img-user-avatar"
-                    />
+                  {companyLogoUrl && (
+                    <div className="h-8 w-8 flex items-center justify-center flex-shrink-0">
+                      <img
+                        src={companyLogoUrl}
+                        alt="Company logo"
+                        className="h-full w-full object-contain"
+                        data-testid="img-company-logo-header"
+                        onError={(e) => {
+                          const target = e.target as HTMLImageElement;
+                          target.style.display = 'none';
+                        }}
+                      />
+                    </div>
                   )}
-                  <div className="hidden sm:block">
-                    <p className="text-sm font-medium" data-testid="text-user-name">
+                  {companySettings?.companyName && (
+                    <h1 className="text-lg font-semibold text-foreground hidden sm:block" data-testid="text-company-name">
+                      {companySettings.companyName}
+                    </h1>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="flex items-center gap-3">
+              {user && (
+                <>
+                  <Avatar className="h-9 w-9 flex-shrink-0">
+                    {user.profileImageUrl ? (
+                      <AvatarImage
+                        src={user.profileImageUrl.startsWith("data:") || user.profileImageUrl.startsWith("http") 
+                          ? user.profileImageUrl 
+                          : user.profileImageUrl.startsWith("/uploads/") 
+                            ? user.profileImageUrl 
+                            : user.profileImageUrl.startsWith("/") 
+                              ? user.profileImageUrl 
+                              : `/uploads/${user.profileImageUrl}`}
+                        alt={`${user.firstName} ${user.lastName}`}
+                        className="object-cover"
+                        onError={(e) => {
+                          // If image fails to load, hide it and show fallback
+                          const target = e.target as HTMLImageElement;
+                          target.style.display = 'none';
+                        }}
+                      />
+                    ) : (
+                      <AvatarFallback className="text-xs font-medium flex items-center justify-center">
+                        {user.firstName?.[0]?.toUpperCase() || ""}
+                        {user.lastName?.[0]?.toUpperCase() || ""}
+                      </AvatarFallback>
+                    )}
+                  </Avatar>
+                  <div className="hidden sm:block min-w-0">
+                    <p className="text-sm font-medium truncate" data-testid="text-user-name">
                       {user.firstName} {user.lastName}
                     </p>
-                    <p className="text-xs text-muted-foreground capitalize" data-testid="text-user-role">
-                      {user.role}
+                    <p className="text-xs text-muted-foreground capitalize truncate" data-testid="text-user-role">
+                      {user.role || "User"}
                     </p>
                   </div>
                   <button
                     onClick={() => {
                       window.location.href = "/api/logout";
                     }}
-                    className="text-sm text-muted-foreground hover:text-foreground transition-colors"
+                    className="text-sm text-muted-foreground hover:text-foreground transition-colors px-2 py-1 rounded-md hover:bg-muted/50"
                     data-testid="button-logout"
                   >
                     Logout
                   </button>
-                </div>
+                </>
               )}
+              <div className="h-6 w-px bg-border" />
               <ThemeToggle />
             </div>
           </header>

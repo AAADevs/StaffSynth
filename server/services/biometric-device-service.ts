@@ -274,15 +274,46 @@ export class BiometricDeviceService {
 
       // Connect to device
       console.log(`Connecting to device ${device.deviceName} at ${device.ipAddress}:${device.port}`);
-      const zkDevice = new ZKLib(
-        device.ipAddress,
-        device.port,
-        device.timeout || 10000,
-        device.port
-      );
+      
+      let zkDevice: any = null;
+      try {
+        zkDevice = new ZKLib(
+          device.ipAddress,
+          device.port,
+          device.timeout || 10000,
+          device.port
+        );
 
-      await zkDevice.createSocket();
-      console.log(`Successfully connected to device ${device.deviceName}`);
+        await zkDevice.createSocket();
+        console.log(`Successfully connected to device ${device.deviceName}`);
+      } catch (connectError: any) {
+        const errorMsg = connectError?.message || connectError?.toString() || String(connectError);
+        console.error(`Failed to connect to device ${device.deviceName} at ${device.ipAddress}:${device.port}`);
+        console.error(`Connection error: ${errorMsg}`);
+        
+        // Update device status to reflect connection failure
+        try {
+          await storage.updateBiometricDevice(deviceId, {
+            isOnline: false,
+            connectionStatus: 'disconnected',
+            lastSyncStatus: 'failed',
+            lastSyncError: `Connection failed: ${errorMsg}`,
+          });
+        } catch (e) {
+          // Ignore update errors
+        }
+        
+        // Return failure result instead of throwing
+        return {
+          success: false,
+          recordsProcessed: 0,
+          recordsCreated: 0,
+          recordsUpdated: 0,
+          recordsFailed: 0,
+          errors: [`Failed to connect to device: ${errorMsg}`],
+          duration: Date.now() - startTime,
+        };
+      }
       
       // Get attendance logs from device
       console.log(`Fetching attendance logs from device ${device.deviceName}...`);

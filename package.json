@@ -12,7 +12,9 @@
     "migrate:multi-tenant": "tsx server/scripts/migrate-to-multi-tenant.ts",
     "init:subscription-plans": "tsx server/scripts/initialize-subscription-plans.ts",
     "db:clean": "tsx server/scripts/clean-database.ts",
-    "db:clean-safe": "tsx server/scripts/clean-database-safe.ts"
+    "db:clean-safe": "tsx server/scripts/clean-database-safe.ts",
+    "db:recreate": "tsx server/scripts/recreate-collections.ts",
+    "clean-db": "node scripts/cleanDatabase.js"
   },
   "dependencies": {
     "@google-cloud/storage": "^7.17.2",
@@ -49,6 +51,7 @@
     "@tanstack/react-query": "^5.60.5",
     "@types/bcrypt": "^6.0.0",
     "@types/memoizee": "^0.4.12",
+    "@types/multer": "^2.0.0",
     "@types/nodemailer": "^7.0.4",
     "@types/passport-apple": "^2.0.3",
     "@types/passport-google-oauth20": "^2.0.17",
@@ -77,6 +80,7 @@
     "mongodb": "^7.0.0",
     "mongoose": "^8.20.0",
     "mongosh": "^2.5.9",
+    "multer": "^2.0.2",
     "next-themes": "^0.4.6",
     "nodemailer": "^7.0.10",
     "openid-client": "^6.8.1",

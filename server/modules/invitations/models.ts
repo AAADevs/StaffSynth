@@ -34,7 +34,7 @@ const InvitationSchema = new mongoose.Schema({
   id: { type: String, required: true, unique: true },
   companyId: { type: String, required: true },
   email: { type: String, required: true },
-  token: { type: String, required: true, unique: true },
+  token: { type: String, required: true },
   roleId: Number,
   invitedBy: { type: String, required: true },
   status: {

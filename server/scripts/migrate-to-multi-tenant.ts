@@ -10,6 +10,19 @@ async function migrateToMultiTenant() {
   console.log("Starting multi-tenant migration...");
 
   try {
+    // Safety check: Verify we're using "test" database in development
+    if (process.env.NODE_ENV === 'development' || process.env.NODE_ENV !== 'production') {
+      const db = mongoose.connection.db;
+      if (db) {
+        const dbName = db.databaseName;
+        if (dbName !== 'test') {
+          console.error(`\n❌ ERROR: Expected "test" database but connected to "${dbName}"`);
+          console.error("   This migration should only run on the 'test' database in local development!");
+          throw new Error(`Wrong database: connected to "${dbName}" instead of "test"`);
+        }
+        console.log(`✓ Verified: Using "test" database (${dbName})`);
+      }
+    }
     // 1. Initialize default subscription plans
     console.log("1. Initializing default subscription plans...");
     await subscriptionPlanService.initializeDefaultPlans();

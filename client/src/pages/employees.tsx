@@ -58,6 +58,13 @@ export default function Employees() {
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
   const { toast } = useToast();
   
+  // Check user role for permissions
+  const { data: currentUser } = useQuery<any>({
+    queryKey: ["/api/auth/user"],
+  });
+  const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
+  const isAdmin = normalizedRole === "admin" || normalizedRole === "super_admin";
+  
   const { data: employees, isLoading } = useQuery<EmployeeWithDepartment[]>({
     queryKey: ["/api/employees"],
   });
@@ -209,34 +216,36 @@ export default function Employees() {
             Manage your workforce and employee information
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            onClick={() => syncFromDeviceMutation.mutate()}
-            disabled={syncFromDeviceMutation.isPending || availableDevices.length === 0}
-            data-testid="button-sync-from-device"
-          >
-            <Download className="w-4 h-4 mr-2" />
-            {syncFromDeviceMutation.isPending ? "Syncing..." : "Sync from Device"}
-          </Button>
-          <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
-            <DialogTrigger asChild>
-              <Button data-testid="button-add-employee">
-                <Plus className="w-4 h-4 mr-2" />
-                Add Employee
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-              <DialogHeader>
-                <DialogTitle>Add New Employee</DialogTitle>
-                <DialogDescription>
-                  Create a new employee record in the system
-                </DialogDescription>
-              </DialogHeader>
-              <EmployeeForm onSuccess={() => setIsCreateOpen(false)} />
-            </DialogContent>
-          </Dialog>
-        </div>
+        {isAdmin ? (
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              onClick={() => syncFromDeviceMutation.mutate()}
+              disabled={syncFromDeviceMutation.isPending || availableDevices.length === 0}
+              data-testid="button-sync-from-device"
+            >
+              <Download className="w-4 h-4 mr-2" />
+              {syncFromDeviceMutation.isPending ? "Syncing..." : "Sync from Device"}
+            </Button>
+            <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
+              <DialogTrigger asChild>
+                <Button data-testid="button-add-employee">
+                  <Plus className="w-4 h-4 mr-2" />
+                  Add Employee
+                </Button>
+              </DialogTrigger>
+              <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+                <DialogHeader>
+                  <DialogTitle>Add New Employee</DialogTitle>
+                  <DialogDescription>
+                    Create a new employee record in the system
+                  </DialogDescription>
+                </DialogHeader>
+                <EmployeeForm onSuccess={() => setIsCreateOpen(false)} />
+              </DialogContent>
+            </Dialog>
+          </div>
+        ) : null}
       </div>
 
       <Card>
@@ -282,11 +291,19 @@ export default function Employees() {
                     <TableRow key={employee.id} data-testid={`row-employee-${employee.id}`}>
                       <TableCell>
                         <div className="flex items-center gap-3">
-                          <Avatar className="h-10 w-10">
+                          <Avatar className="h-10 w-10 flex-shrink-0">
                             {employee.photoUrl ? (
-                              <AvatarImage src={employee.photoUrl} alt={`${employee.firstName} ${employee.lastName}`} />
+                              <AvatarImage 
+                                src={employee.photoUrl.startsWith("data:") || employee.photoUrl.startsWith("http") 
+                                  ? employee.photoUrl 
+                                  : employee.photoUrl.startsWith("/") 
+                                    ? employee.photoUrl 
+                                    : `/uploads/${employee.photoUrl}`} 
+                                alt={`${employee.firstName} ${employee.lastName}`}
+                                className="object-cover"
+                              />
                             ) : (
-                              <AvatarFallback className="text-xs font-semibold uppercase">
+                              <AvatarFallback className="text-xs font-semibold uppercase flex items-center justify-center">
                                 {`${employee.firstName?.[0] ?? ""}${employee.lastName?.[0] ?? ""}` || "EE"}
                               </AvatarFallback>
                             )}
@@ -363,24 +380,26 @@ export default function Employees() {
                         </Badge>
                       </TableCell>
                       <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-2">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => setEditingEmployee(employee)}
-                            data-testid={`button-edit-${employee.id}`}
-                          >
-                            <Edit className="h-4 w-4" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => setDeletingEmployee(employee)}
-                            data-testid={`button-delete-${employee.id}`}
-                          >
-                            <Trash2 className="h-4 w-4 text-destructive" />
-                          </Button>
-                        </div>
+                        {isAdmin && (
+                          <div className="flex items-center justify-end gap-2">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => setEditingEmployee(employee)}
+                              data-testid={`button-edit-${employee.id}`}
+                            >
+                              <Edit className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => setDeletingEmployee(employee)}
+                              data-testid={`button-delete-${employee.id}`}
+                            >
+                              <Trash2 className="h-4 w-4 text-destructive" />
+                            </Button>
+                          </div>
+                        )}
                       </TableCell>
                     </TableRow>
                   ))}

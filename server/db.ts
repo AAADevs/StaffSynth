@@ -1,12 +1,49 @@
 import mongoose from 'mongoose';
 
 // Use MONGODB_URI environment variable (fallback to DATABASE_URL for backward compatibility)
-const databaseUrl = process.env.MONGODB_URI || process.env.DATABASE_URL;
+let databaseUrl = process.env.MONGODB_URI || process.env.DATABASE_URL;
 
 if (!databaseUrl) {
   throw new Error(
     "MONGODB_URI must be set. Did you forget to provision a database?",
   );
+}
+
+// In local/development environment, ensure we use "test" database
+if (process.env.NODE_ENV === 'development' || process.env.NODE_ENV !== 'production') {
+  // Parse the connection string and ensure it uses "test" database
+  try {
+    const url = new URL(databaseUrl);
+    // If no database is specified or it's not "test", change it to "test"
+    const pathParts = url.pathname.split('/').filter(p => p);
+    if (pathParts.length === 0 || (pathParts.length > 0 && pathParts[0] !== 'test')) {
+      url.pathname = '/test';
+      databaseUrl = url.toString();
+      console.log('🔧 Using "test" database for local development');
+    }
+  } catch (e) {
+    // If URL parsing fails, try string manipulation for MongoDB connection strings
+    // MongoDB connection strings format: mongodb+srv://user:pass@host/dbname?options
+    if (databaseUrl.includes('mongodb+srv://') || databaseUrl.includes('mongodb://')) {
+      // Check if database name is specified
+      const dbMatch = databaseUrl.match(/\/([^?\/]+)(\?|$)/);
+      if (!dbMatch || dbMatch[1] !== 'test') {
+        // Replace database name with "test" or add it if missing
+        if (dbMatch) {
+          databaseUrl = databaseUrl.replace(`/${dbMatch[1]}`, '/test');
+        } else {
+          // No database specified, add /test before query string
+          const queryIndex = databaseUrl.indexOf('?');
+          if (queryIndex > 0) {
+            databaseUrl = databaseUrl.slice(0, queryIndex) + '/test' + databaseUrl.slice(queryIndex);
+          } else {
+            databaseUrl = databaseUrl + '/test';
+          }
+        }
+        console.log('🔧 Using "test" database for local development');
+      }
+    }
+  }
 }
 
 // Cache connection state
@@ -38,11 +75,13 @@ export const connectDB = async () => {
         socketTimeoutMS: 45000, // Close sockets after 45s of inactivity
         maxPoolSize: 10, // Maintain up to 10 socket connections
         minPoolSize: 1, // Maintain at least 1 socket connection
+        dbName: process.env.NODE_ENV === 'development' || process.env.NODE_ENV !== 'production' ? 'test' : undefined, // Explicitly use "test" in development
       };
 
       await mongoose.connect(databaseUrl, options);
       isConnected = true;
-      console.log('MongoDB connected successfully');
+      const dbName = mongoose.connection.db?.databaseName || 'unknown';
+      console.log(`MongoDB connected successfully to database: ${dbName}`);
       
       // Handle connection events (only set once)
       if (!mongoose.connection.listeners('error').length) {

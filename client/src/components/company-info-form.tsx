@@ -13,7 +13,6 @@ import { insertCompanySettingsSchema, type CompanySettings } from "@shared/schem
 import { ConfirmDialog } from "./confirm-dialog";
 import { ObjectUploader } from "./ObjectUploader";
 import { useState } from "react";
-import type { UploadResult } from "@uppy/core";
 
 const formSchema = insertCompanySettingsSchema.extend({
   companyName: z.string().min(1, "Company name is required"),
@@ -139,20 +138,19 @@ export function CompanyInfoForm() {
   });
 
   const handleGetUploadParameters = async () => {
-    const response = await fetch("/api/objects/upload", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-    });
-    if (!response.ok) throw new Error("Failed to get upload URL");
-    const { uploadURL } = await response.json();
-    return { method: "PUT" as const, url: uploadURL };
+    // This is no longer needed with direct file upload, but kept for compatibility
+    // The ObjectUploader now uploads directly
+    return { method: "PUT" as const, url: "/api/objects/upload" };
   };
 
-  const handleUploadComplete = (result: UploadResult<Record<string, unknown>, Record<string, unknown>>) => {
+  const handleUploadComplete = (result: { successful: Array<{ uploadURL: string }> }) => {
     if (result.successful && result.successful.length > 0) {
       const uploadURL = result.successful[0].uploadURL;
       if (uploadURL) {
-        logoUploadMutation.mutate(uploadURL);
+        // The upload endpoint now directly saves the logo, so we just need to refresh
+        queryClient.invalidateQueries({ queryKey: ["/api/settings/company"] });
+        setUploadedLogoUrl(uploadURL);
+        form.setValue("logoUrl", uploadURL);
       }
     }
   };
@@ -163,6 +161,18 @@ export function CompanyInfoForm() {
   };
 
   const currentLogoUrl = uploadedLogoUrl || settings?.logoUrl || form.watch("logoUrl");
+  
+  // Construct the full URL for displaying the logo
+  // Logo path from server is already /uploads/filename, so use it directly
+  const logoDisplayUrl = currentLogoUrl 
+    ? (currentLogoUrl.startsWith("http") 
+        ? currentLogoUrl 
+        : currentLogoUrl.startsWith("/uploads/") 
+          ? currentLogoUrl 
+          : currentLogoUrl.startsWith("/")
+            ? currentLogoUrl
+            : `/uploads/${currentLogoUrl}`)
+    : null;
 
   if (isLoading) {
     return (
@@ -200,14 +210,23 @@ export function CompanyInfoForm() {
                   <CardContent className="p-4 sm:p-6 pt-4 sm:pt-6">
                     <div className="flex flex-col sm:flex-row items-start gap-4 sm:gap-6">
                       <div className="flex-shrink-0 mx-auto sm:mx-0">
-                        {currentLogoUrl ? (
+                        {logoDisplayUrl ? (
                           <div className="relative group">
                             <div className="w-24 h-24 sm:w-32 sm:h-32 rounded-xl border-2 bg-background flex items-center justify-center overflow-hidden shadow-sm">
                               <img
-                                src={currentLogoUrl}
+                                src={logoDisplayUrl}
                                 alt="Company logo"
                                 className="w-full h-full object-contain"
                                 data-testid="img-company-logo"
+                                onError={(e) => {
+                                  // Fallback if image fails to load
+                                  const target = e.target as HTMLImageElement;
+                                  target.style.display = 'none';
+                                  const parent = target.parentElement;
+                                  if (parent) {
+                                    parent.innerHTML = '<div class="w-full h-full flex items-center justify-center"><ImageIcon class="w-10 h-10 text-muted-foreground/50" /></div>';
+                                  }
+                                }}
                               />
                             </div>
                           </div>
@@ -232,13 +251,13 @@ export function CompanyInfoForm() {
                             maxFileSize={5242880}
                             onGetUploadParameters={handleGetUploadParameters}
                             onComplete={handleUploadComplete}
-                            variant={currentLogoUrl ? "outline" : "default"}
+                            variant={logoDisplayUrl ? "outline" : "default"}
                           >
                             <Upload className="w-4 h-4 mr-2" />
-                            {currentLogoUrl ? "Change Logo" : "Upload Logo"}
+                            {logoDisplayUrl ? "Change Logo" : "Upload Logo"}
                           </ObjectUploader>
                           
-                          {currentLogoUrl && (
+                          {logoDisplayUrl && (
                             <Button
                               type="button"
                               variant="ghost"

@@ -99,6 +99,7 @@ export function EmployeePhotoUploader({
         baseScale,
       });
       setZoom(1);
+      // Reset offset to (0,0) - useEffect will center it when cropSession is set
       setOffset({ x: 0, y: 0 });
       setIsCropping(true);
       setError(null);
@@ -113,18 +114,36 @@ export function EmployeePhotoUploader({
     const scale = cropSession.baseScale * zoom;
     const displayWidth = cropSession.dimensions.width * scale;
     const displayHeight = cropSession.dimensions.height * scale;
-    const maxX = Math.max(0, (displayWidth - CROP_VIEWPORT_SIZE) / 2);
-    const maxY = Math.max(0, (displayHeight - CROP_VIEWPORT_SIZE) / 2);
-
+    
+    // If image is smaller than viewport, offset should be 0 (image stays centered via imageOrigin calculation)
+    if (displayWidth <= CROP_VIEWPORT_SIZE && displayHeight <= CROP_VIEWPORT_SIZE) {
+      return { x: 0, y: 0 };
+    }
+    
+    // If image is larger, allow dragging but clamp to bounds
+    // The offset can move from -maxOffset to +maxOffset (0 means centered)
+    const maxOffsetX = (displayWidth - CROP_VIEWPORT_SIZE) / 2;
+    const maxOffsetY = (displayHeight - CROP_VIEWPORT_SIZE) / 2;
+    
+    // Clamp the offset
     return {
-      x: Math.min(maxX, Math.max(-maxX, candidate.x)),
-      y: Math.min(maxY, Math.max(-maxY, candidate.y)),
+      x: Math.min(maxOffsetX, Math.max(-maxOffsetX, candidate.x)),
+      y: Math.min(maxOffsetY, Math.max(-maxOffsetY, candidate.y)),
     };
   };
 
   useEffect(() => {
     if (!cropSession) return;
-    setOffset((current) => clampOffset(current));
+    // When crop session is first created, ensure image is centered
+    // Check if this is the initial load (offset is 0,0)
+    setOffset((current) => {
+      // If offset is exactly (0,0), it means it's the initial state - keep it centered
+      if (current.x === 0 && current.y === 0) {
+        return { x: 0, y: 0 }; // Keep centered
+      }
+      // Otherwise, clamp the current offset to keep it within bounds
+      return clampOffset(current);
+    });
   }, [zoom, cropSession]);
 
   const imageScale = useMemo(() => {
@@ -229,13 +248,8 @@ export function EmployeePhotoUploader({
     const cropRegion = computeCropRegion();
     if (!cropRegion) return;
 
-    console.log("Crop region:", cropRegion);
-    console.log("Image dimensions:", cropSession.dimensions);
-    console.log("Image scale:", imageScale);
-    console.log("Image origin:", imageOrigin);
-
     try {
-      const croppedImage = await cropImageToSquare({
+      const croppedImageDataUrl = await cropImageToSquare({
         imageSrc: cropSession.imageSrc,
         cropX: cropRegion.cropX,
         cropY: cropRegion.cropY,
@@ -243,11 +257,33 @@ export function EmployeePhotoUploader({
         cropHeight: cropRegion.cropHeight,
         exportSize: EXPORT_SIZE,
       });
-      onChange(croppedImage);
+
+      // Convert data URL to Blob and upload to server
+      const response = await fetch(croppedImageDataUrl);
+      const blob = await response.blob();
+      const file = new File([blob], "photo.jpg", { type: "image/jpeg" });
+
+      // Upload to server
+      const formData = new FormData();
+      formData.append("file", file);
+
+      const uploadResponse = await fetch("/api/photos/upload", {
+        method: "POST",
+        body: formData,
+      });
+
+      if (!uploadResponse.ok) {
+        const errorData = await uploadResponse.json().catch(() => ({ error: "Upload failed" }));
+        throw new Error(errorData.error || "Failed to upload photo");
+      }
+
+      const result = await uploadResponse.json();
+      // Use the file path from server instead of base64
+      onChange(result.filePath || result.url);
       setIsCropping(false);
     } catch (error) {
-      console.error("Crop error:", error);
-      setError("Failed to crop image. Please try again.");
+      console.error("Crop/upload error:", error);
+      setError(error instanceof Error ? error.message : "Failed to crop and upload image. Please try again.");
     }
   };
 
@@ -259,11 +295,19 @@ export function EmployeePhotoUploader({
   return (
     <div className="space-y-3">
       <div className="flex items-start gap-4 rounded-lg border bg-card/40 p-4">
-        <Avatar className="h-16 w-16 min-h-16 min-w-16">
+        <Avatar className="h-16 w-16 min-h-16 min-w-16 flex-shrink-0">
           {value ? (
-            <AvatarImage src={value} alt="Employee photo" />
+            <AvatarImage 
+              src={value.startsWith("data:") || value.startsWith("http") 
+                ? value 
+                : value.startsWith("/") 
+                  ? value 
+                  : `/uploads/${value}`} 
+              alt="Employee photo"
+              className="object-cover"
+            />
           ) : (
-            <AvatarFallback>
+            <AvatarFallback className="flex items-center justify-center">
               {fallbackLabel?.trim() || <Upload className="h-4 w-4" />}
             </AvatarFallback>
           )}
@@ -325,25 +369,26 @@ export function EmployeePhotoUploader({
 
           <div
             className={cn(
-              "mx-auto flex h-[320px] w-[320px] items-center justify-center overflow-hidden rounded-2xl border bg-muted",
+              "mx-auto relative h-[320px] w-[320px] overflow-hidden rounded-2xl border bg-muted",
               !cropSession && "animate-pulse",
             )}
           >
             {cropSession && (
               <div
-                className="relative h-[320px] w-[320px] cursor-grab active:cursor-grabbing select-none"
+                className="absolute inset-0 cursor-grab active:cursor-grabbing select-none"
                 onPointerDown={handlePointerDown}
               >
                 <img
                   src={cropSession.imageSrc}
                   alt="Photo being cropped"
                   draggable={false}
-                  className="pointer-events-none select-none"
+                  className="pointer-events-none select-none absolute"
                   width={cropSession.dimensions.width}
                   height={cropSession.dimensions.height}
                   style={{
                     transform: `translate(${imageOrigin.x}px, ${imageOrigin.y}px) scale(${imageScale})`,
                     transformOrigin: 'top left',
+                    willChange: 'transform',
                   }}
                 />
                 <div className="pointer-events-none absolute inset-0 rounded-2xl border-2 border-white/60 shadow-[inset_0_0_0_999px_rgba(0,0,0,0.3)]" />

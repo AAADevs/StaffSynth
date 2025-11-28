@@ -1,19 +1,25 @@
-import { useMutation } from "@tanstack/react-query";
-import { Shield, Lock, Key, CheckCircle2, XCircle } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Shield, Lock, Key, CheckCircle2, XCircle, User, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { EmployeePhotoUploader } from "@/components/employee-photo-uploader";
+import { useAuth } from "@/hooks/useAuth";
 
 export function SecuritySettings() {
   const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordStrength, setPasswordStrength] = useState(0);
+  const [profileImageUrl, setProfileImageUrl] = useState<string>(user?.profileImageUrl || "");
 
   const passwordResetMutation = useMutation({
     mutationFn: async (data: { currentPassword: string; newPassword: string }) => {
@@ -110,8 +116,61 @@ export function SecuritySettings() {
     return "Strong";
   };
 
+  const profileImageMutation = useMutation({
+    mutationFn: async (imageUrl: string) => {
+      const response = await fetch("/api/users/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ profileImageUrl: imageUrl }),
+      });
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.error || "Failed to update profile image");
+      }
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/auth/user"] });
+      toast({
+        title: "Success",
+        description: "Profile image updated successfully",
+      });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const handleProfileImageChange = (imageUrl: string) => {
+    setProfileImageUrl(imageUrl);
+    profileImageMutation.mutate(imageUrl);
+  };
+
   return (
     <>
+      <Card className="shadow-md mb-6">
+        <CardHeader className="border-b p-4 sm:p-6">
+          <CardTitle className="flex items-center gap-2 text-lg sm:text-xl font-bold">
+            <User className="w-4 h-4 sm:w-5 sm:h-5 text-primary flex-shrink-0" />
+            Profile Photo
+          </CardTitle>
+          <CardDescription className="text-xs sm:text-sm">
+            Update your profile photo displayed in the header and across the application
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="p-4 sm:p-6 pt-4 sm:pt-6">
+          <EmployeePhotoUploader
+            value={profileImageUrl}
+            onChange={handleProfileImageChange}
+            fallbackLabel={`${user?.firstName?.[0]?.toUpperCase() || ""}${user?.lastName?.[0]?.toUpperCase() || ""}`}
+          />
+        </CardContent>
+      </Card>
+
       <Card className="shadow-md">
         <CardHeader className="border-b p-4 sm:p-6">
           <CardTitle className="flex items-center gap-2 text-lg sm:text-xl font-bold">

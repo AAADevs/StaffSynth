@@ -200,11 +200,19 @@ export function EmployeeDetailsDialog({
             </CardHeader>
             <CardContent className="space-y-3">
               <div className="flex items-center gap-3">
-                <Avatar className="h-16 w-16">
+                <Avatar className="h-16 w-16 flex-shrink-0">
                   {employee.photoUrl ? (
-                    <AvatarImage src={employee.photoUrl} alt={`${employee.firstName} ${employee.lastName}`} />
+                    <AvatarImage 
+                      src={employee.photoUrl.startsWith("data:") || employee.photoUrl.startsWith("http") 
+                        ? employee.photoUrl 
+                        : employee.photoUrl.startsWith("/") 
+                          ? employee.photoUrl 
+                          : `/uploads/${employee.photoUrl}`} 
+                      alt={`${employee.firstName} ${employee.lastName}`}
+                      className="object-cover"
+                    />
                   ) : (
-                    <AvatarFallback className="text-sm font-semibold uppercase">
+                    <AvatarFallback className="text-sm font-semibold uppercase flex items-center justify-center">
                       {`${employee.firstName?.[0] ?? ""}${employee.lastName?.[0] ?? ""}` || "EE"}
                     </AvatarFallback>
                   )}

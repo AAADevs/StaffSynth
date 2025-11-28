@@ -1,63 +1,116 @@
-// Simple Object Uploader - Working version
-import { useState } from "react";
+import { useState, useRef } from "react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/hooks/use-toast";
 
 interface ObjectUploaderProps {
   buttonClassName?: string;
   children: ReactNode;
   variant?: "default" | "outline" | "secondary" | "ghost";
+  maxNumberOfFiles?: number;
+  maxFileSize?: number;
+  onGetUploadParameters?: () => Promise<{ method: "PUT"; url: string }>;
+  onComplete?: (result: { successful: Array<{ uploadURL: string }> }) => void;
+  acceptedFileTypes?: string[];
 }
 
 export function ObjectUploader({
   buttonClassName,
   children,
   variant = "default",
+  maxNumberOfFiles = 1,
+  maxFileSize = 5242880, // 5MB default
+  onGetUploadParameters,
+  onComplete,
+  acceptedFileTypes = ["image/jpeg", "image/png", "image/svg+xml", "image/webp"],
 }: ObjectUploaderProps) {
-  const [showModal, setShowModal] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const { toast } = useToast();
 
-  const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (file) {
-      console.log('File selected for upload:', file.name);
-      // File upload logic would go here
+    if (!file) return;
+
+    // Reset input
+    event.target.value = "";
+
+    // Validate file type
+    if (!acceptedFileTypes.includes(file.type)) {
+      toast({
+        title: "Invalid file type",
+        description: `Please select an image file (${acceptedFileTypes.map(t => t.split("/")[1]).join(", ").toUpperCase()})`,
+        variant: "destructive",
+      });
+      return;
+    }
+
+    // Validate file size
+    if (file.size > maxFileSize) {
+      toast({
+        title: "File too large",
+        description: `File size must be less than ${Math.round(maxFileSize / 1024 / 1024)}MB`,
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setIsUploading(true);
+
+    try {
+      // Upload file directly using FormData
+      const formData = new FormData();
+      formData.append("file", file);
+
+      const uploadResponse = await fetch("/api/objects/upload", {
+        method: "POST",
+        body: formData,
+      });
+
+      if (!uploadResponse.ok) {
+        const errorData = await uploadResponse.json().catch(() => ({ error: "Upload failed" }));
+        throw new Error(errorData.error || `Upload failed: ${uploadResponse.statusText}`);
+      }
+
+      const result = await uploadResponse.json();
+      
+      // Call onComplete with the object path
+      if (onComplete) {
+        onComplete({
+          successful: [{ uploadURL: result.objectPath }],
+        });
+      }
+    } catch (error: any) {
+      console.error("Upload error:", error);
+      toast({
+        title: "Upload failed",
+        description: error.message || "Failed to upload file. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsUploading(false);
     }
   };
 
   return (
-    <div>
-      <Button 
+    <>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept={acceptedFileTypes.join(",")}
+        onChange={handleFileSelect}
+        className="hidden"
+        disabled={isUploading}
+      />
+      <Button
         type="button"
-        onClick={() => setShowModal(true)} 
+        onClick={() => fileInputRef.current?.click()}
         className={buttonClassName}
         variant={variant}
+        disabled={isUploading}
       >
-        {children}
+        {isUploading ? "Uploading..." : children}
       </Button>
-
-      {showModal && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white p-6 rounded-lg max-w-md w-full">
-            <h3 className="text-lg font-semibold mb-4">Upload File</h3>
-            <p className="text-gray-600 mb-4">Select a file to upload</p>
-            <input 
-              type="file" 
-              onChange={handleFileUpload}
-              className="w-full p-2 border rounded mb-4"
-              title="Select a file to upload"
-              placeholder="Choose file"
-            />
-            <div className="flex gap-2">
-              <Button onClick={() => setShowModal(false)} variant="outline">
-                Cancel
-              </Button>
-              <Button onClick={() => setShowModal(false)}>
-                Upload
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
+    </>
   );
 }

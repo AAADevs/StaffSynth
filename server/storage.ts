@@ -69,7 +69,9 @@ interface AttendanceRecord {
   updatedAt: Date;
 }
 
-interface Subscription {
+// Legacy Subscription interface - deprecated, use modules/subscriptions/models.ts instead
+// Keeping for backward compatibility with old routes that will be migrated
+interface LegacySubscription {
   id: number;
   userId: string;
   planType: string;
@@ -86,7 +88,7 @@ type InsertEmployee = Omit<Employee, 'id' | 'createdAt' | 'updatedAt'>;
 type InsertDepartment = Omit<Department, 'id' | 'createdAt' | 'updatedAt'>;
 type InsertShift = Omit<Shift, 'id' | 'createdAt' | 'updatedAt'>;
 type InsertAttendanceRecord = Omit<AttendanceRecord, 'id' | 'createdAt' | 'updatedAt'>;
-type InsertSubscription = Omit<Subscription, 'id' | 'createdAt' | 'updatedAt'>;
+type InsertSubscription = Omit<LegacySubscription, 'id' | 'createdAt' | 'updatedAt'>;
 type UpsertUser = Partial<User> & { id: string };
 type EmployeeWithDepartment = Employee & { department: Department | null; shift: Shift | null };
 type AttendanceWithEmployee = AttendanceRecord & { employee: Employee | null };
@@ -191,7 +193,9 @@ const AttendanceRecordSchema = new mongoose.Schema({
   updatedAt: { type: Date, default: Date.now }
 });
 
-const SubscriptionSchema = new mongoose.Schema({
+// Legacy Subscription Schema - deprecated, use modules/subscriptions/models.ts instead
+// Renamed to avoid conflict with new multi-tenant subscription model
+const LegacySubscriptionSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true },
   userId: { type: String, required: true },
   planType: { type: String, required: true },
@@ -281,7 +285,8 @@ const EmployeeModel = mongoose.model('Employee', EmployeeSchema);
 const DepartmentModel = mongoose.model('Department', DepartmentSchema);
 const ShiftModel = mongoose.model('Shift', ShiftSchema);
 const AttendanceRecordModel = mongoose.model('AttendanceRecord', AttendanceRecordSchema);
-const SubscriptionModel = mongoose.model('Subscription', SubscriptionSchema);
+// Legacy subscription model - renamed to avoid conflict
+const LegacySubscriptionModel = mongoose.model('LegacySubscription', LegacySubscriptionSchema);
 const CompanySettingsModel = mongoose.model('CompanySettings', CompanySettingsSchema);
 const RoleModel = mongoose.model('Role', RoleSchema);
 const PermissionModel = mongoose.model('Permission', PermissionSchema);
@@ -494,10 +499,10 @@ export interface IStorage {
   deleteSession(sessionId: string): Promise<void>;
 
   // Subscriptions
-  getUserSubscription(userId: string): Promise<Subscription | undefined>;
-  createSubscription(subscription: InsertSubscription): Promise<Subscription>;
-  updateSubscription(id: number, subscription: Partial<InsertSubscription>): Promise<Subscription>;
-  checkSubscriptionStatus(userId: string): Promise<{ isActive: boolean; subscription: Subscription | null }>;
+  getUserSubscription(userId: string): Promise<LegacySubscription | undefined>;
+  createSubscription(subscription: InsertSubscription): Promise<LegacySubscription>;
+  updateSubscription(id: number, subscription: Partial<InsertSubscription>): Promise<LegacySubscription>;
+  checkSubscriptionStatus(userId: string): Promise<{ isActive: boolean; subscription: LegacySubscription | null }>;
 
   // Stats
   getStats(): Promise<{
@@ -1839,30 +1844,30 @@ export class DatabaseStorage implements IStorage {
     // Implementation for MongoDB
   }
 
-  // Subscriptions
-  async getUserSubscription(userId: string): Promise<Subscription | undefined> {
-    const subscription = await SubscriptionModel.findOne({ userId }).sort({ createdAt: -1 });
-    return toPlainObject<Subscription>(subscription);
+  // Subscriptions (Legacy - use modules/subscriptions/service.ts for new multi-tenant subscriptions)
+  async getUserSubscription(userId: string): Promise<LegacySubscription | undefined> {
+    const subscription = await LegacySubscriptionModel.findOne({ userId }).sort({ createdAt: -1 });
+    return toPlainObject<LegacySubscription>(subscription);
   }
 
-  async createSubscription(subscription: InsertSubscription): Promise<Subscription> {
-    const id = await this.getNextId(SubscriptionModel);
-    const newSubscription = new SubscriptionModel({ ...subscription, id });
+  async createSubscription(subscription: InsertSubscription): Promise<LegacySubscription> {
+    const id = await this.getNextId(LegacySubscriptionModel);
+    const newSubscription = new LegacySubscriptionModel({ ...subscription, id });
     const saved = await newSubscription.save();
-    return toPlainObject<Subscription>(saved);
+    return toPlainObject<LegacySubscription>(saved);
   }
 
-  async updateSubscription(id: number, subscription: Partial<InsertSubscription>): Promise<Subscription> {
-    const updated = await SubscriptionModel.findOneAndUpdate(
+  async updateSubscription(id: number, subscription: Partial<InsertSubscription>): Promise<LegacySubscription> {
+    const updated = await LegacySubscriptionModel.findOneAndUpdate(
       { id },
       { ...subscription, updatedAt: new Date() },
       { new: true }
     );
     if (!updated) throw new Error('Subscription not found');
-    return toPlainObject<Subscription>(updated);
+    return toPlainObject<LegacySubscription>(updated);
   }
 
-  async checkSubscriptionStatus(userId: string): Promise<{ isActive: boolean; subscription: Subscription | null }> {
+  async checkSubscriptionStatus(userId: string): Promise<{ isActive: boolean; subscription: LegacySubscription | null }> {
     const subscription = await this.getUserSubscription(userId);
     
     if (!subscription) {

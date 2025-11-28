@@ -21,6 +21,8 @@ import { ObjectStorageService, ObjectNotFoundError } from "./objectStorage";
 import { ObjectPermission } from "./objectAcl";
 import { getUserPermissions, formatPermission } from "./permissions";
 import { emailService, EmailService } from "./services/email-service";
+import * as path from "path";
+import * as fs from "fs";
 
 // Helper function to check if user has admin access (legacy role or custom roles)
 async function hasAdminAccess(userId: string): Promise<boolean> {
@@ -53,9 +55,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Setup authentication
   await setupAuth(app);
 
-  // Add input sanitization middleware (apply to all routes)
+  // Add input sanitization middleware (apply to all routes except file uploads)
   const { sanitizeAll } = await import("./middleware/sanitize-input");
-  app.use(sanitizeAll);
+  // Skip sanitization for file upload routes
+  app.use((req, res, next) => {
+    if (req.path.startsWith("/api/objects/upload") || req.path.startsWith("/api/photos/upload")) {
+      return next();
+    }
+    sanitizeAll(req, res, next);
+  });
 
   // Register multi-tenant module routes
   const { registerCompanyRoutes } = await import("./modules/companies/routes");
@@ -248,6 +256,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Endpoint for users to update their own profile (including profileImageUrl)
+  app.patch("/api/users/me", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const updateData: any = {};
+      
+      // Users can update their own profile fields
+      if (req.body.firstName !== undefined) updateData.firstName = req.body.firstName;
+      if (req.body.lastName !== undefined) updateData.lastName = req.body.lastName;
+      if (req.body.profileImageUrl !== undefined) updateData.profileImageUrl = req.body.profileImageUrl;
+      
+      const user = await storage.updateUser(userId, updateData);
+      res.json(user);
+    } catch (error: any) {
+      console.error("Error updating user profile:", error);
+      res.status(400).json({ error: error.message || "Failed to update profile" });
+    }
+  });
+
   app.patch("/api/users/:id", isAuthenticated, async (req: any, res) => {
     try {
       const currentUser = await storage.getUser(req.user.claims.sub);
@@ -261,6 +288,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Only allow updating specific fields
       if (req.body.firstName !== undefined) updateData.firstName = req.body.firstName;
       if (req.body.lastName !== undefined) updateData.lastName = req.body.lastName;
+      if (req.body.profileImageUrl !== undefined) updateData.profileImageUrl = req.body.profileImageUrl;
       if (req.body.email !== undefined) {
         // Check if email is already taken by another user
         const existingUser = await storage.getUserByEmail(req.body.email);
@@ -2275,6 +2303,37 @@ app.delete("/api/employees/:id", async (req, res) => {
     }
   });
 
+  // Network diagnostic endpoint
+  app.get("/api/network/diagnose", isAuthenticated, async (req: any, res) => {
+    try {
+      const { checkDeviceConnectivity, getServerNetworkInfo } = await import("./utils/network-check");
+      const networkInfo = getServerNetworkInfo();
+      
+      // Get all devices and check their connectivity
+      const devices = await storage.getBiometricDevices();
+      const deviceChecks = await Promise.all(
+        devices.map(async (device) => {
+          const check = await checkDeviceConnectivity(device.ipAddress, device.port || 4370, 5000);
+          return {
+            deviceId: device.id,
+            deviceName: device.deviceName,
+            ipAddress: device.ipAddress,
+            port: device.port || 4370,
+            ...check,
+          };
+        })
+      );
+      
+      res.json({
+        serverInfo: networkInfo,
+        devices: deviceChecks,
+        timestamp: new Date().toISOString(),
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   // Test device connection
   app.post("/api/biometric-devices/:id/test-connection", isAuthenticated, async (req: any, res) => {
     try {
@@ -2438,33 +2497,158 @@ app.delete("/api/employees/:id", async (req, res) => {
   });
 
   // Object Storage routes - for protected file uploading (company logo)
-  // Endpoint to get upload URL for protected files
-  app.post("/api/objects/upload", isAuthenticated, async (req: any, res) => {
+  // Simple local file storage solution (replaces cloud storage)
+  
+  // Import multer (CommonJS module, needs special handling in ESM)
+  const multerModule = await import("multer");
+  const multer = multerModule.default || multerModule;
+  
+  // Create uploads directory if it doesn't exist
+  const uploadsDir = path.resolve(import.meta.dirname, "..", "uploads");
+  if (!fs.existsSync(uploadsDir)) {
+    fs.mkdirSync(uploadsDir, { recursive: true });
+  }
+
+  // Configure multer for file uploads
+  const multerStorage = multer.diskStorage({
+    destination: (req, file, cb) => {
+      cb(null, uploadsDir);
+    },
+    filename: (req, file, cb) => {
+      const uniqueSuffix = `${Date.now()}-${crypto.randomUUID()}`;
+      const ext = path.extname(file.originalname);
+      cb(null, `logo-${uniqueSuffix}${ext}`);
+    },
+  });
+
+  const upload = multer({
+    storage: multerStorage,
+    limits: {
+      fileSize: 5 * 1024 * 1024, // 5MB limit
+    },
+    fileFilter: (req, file, cb) => {
+      const allowedTypes = /jpeg|jpg|png|gif|svg|webp/;
+      const extname = allowedTypes.test(path.extname(file.originalname).toLowerCase());
+      const mimetype = allowedTypes.test(file.mimetype);
+      
+      if (mimetype && extname) {
+        return cb(null, true);
+      } else {
+        cb(new Error("Only image files are allowed (jpeg, jpg, png, gif, svg, webp)"));
+      }
+    },
+  });
+
+  // Configure multer for employee/user photos (different filename prefix)
+  const photoStorage = multer.diskStorage({
+    destination: (req, file, cb) => {
+      cb(null, uploadsDir);
+    },
+    filename: (req, file, cb) => {
+      const uniqueSuffix = `${Date.now()}-${crypto.randomUUID()}`;
+      const ext = path.extname(file.originalname);
+      cb(null, `photo-${uniqueSuffix}${ext}`);
+    },
+  });
+
+  const photoUpload = multer({
+    storage: photoStorage,
+    limits: {
+      fileSize: 5 * 1024 * 1024, // 5MB limit
+    },
+    fileFilter: (req, file, cb) => {
+      const allowedTypes = /jpeg|jpg|png|gif|webp/;
+      const extname = allowedTypes.test(path.extname(file.originalname).toLowerCase());
+      const mimetype = allowedTypes.test(file.mimetype);
+      
+      if (mimetype && extname) {
+        return cb(null, true);
+      } else {
+        cb(new Error("Only image files are allowed (jpeg, jpg, png, gif, webp)"));
+      }
+    },
+  });
+
+  // Endpoint to upload employee/user photos
+  app.post("/api/photos/upload", isAuthenticated, (req: any, res: any, next: any) => {
+    photoUpload.single("file")(req, res, (err: any) => {
+      if (err) {
+        console.error("Multer error:", err);
+        return res.status(400).json({ error: err.message || "File upload failed" });
+      }
+      next();
+    });
+  }, async (req: any, res) => {
     try {
-      const objectStorageService = new ObjectStorageService();
-      const uploadURL = await objectStorageService.getObjectEntityUploadURL();
-      res.json({ uploadURL });
+      if (!req.file) {
+        return res.status(400).json({ error: "No file uploaded" });
+      }
+
+      const filePath = `/uploads/${req.file.filename}`;
+      res.status(200).json({ filePath, url: filePath });
     } catch (error: any) {
-      console.error("Error getting upload URL:", error);
+      console.error("Error uploading photo:", error);
       res.status(500).json({ error: error.message });
     }
   });
 
-  // Endpoint to update company logo after upload
+  // Endpoint to upload company logo directly
+  app.post("/api/objects/upload", isAuthenticated, (req: any, res: any, next: any) => {
+    upload.single("file")(req, res, (err: any) => {
+      if (err) {
+        console.error("Multer error:", err);
+        return res.status(400).json({ error: err.message || "File upload failed" });
+      }
+      next();
+    });
+  }, async (req: any, res) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ error: "No file uploaded" });
+      }
+
+      const filePath = `/uploads/${req.file.filename}`;
+      const objectPath = filePath;
+
+      // Update company settings with the logo path
+      const settings = await storage.getCompanySettings();
+      if (settings) {
+        await storage.upsertCompanySettings({
+          ...settings,
+          logoUrl: objectPath,
+        });
+      } else {
+        // Create new settings with just the logo
+        await storage.upsertCompanySettings({
+          companyName: "My Company",
+          logoUrl: objectPath,
+        });
+      }
+
+      res.status(200).json({ objectPath, uploadURL: objectPath });
+    } catch (error: any) {
+      console.error("Error uploading file:", error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Endpoint to update company logo after upload (for backward compatibility)
   app.put("/api/settings/company/logo", isAuthenticated, async (req: any, res) => {
     try {
       if (!req.body.logoURL) {
         return res.status(400).json({ error: "logoURL is required" });
       }
 
-      const userId = req.user.claims.sub;
-      const objectStorageService = new ObjectStorageService();
-
-      // Set ACL policy for the uploaded logo (public visibility for company logo)
-      const objectPath = await objectStorageService.trySetObjectEntityAclPolicy(req.body.logoURL, {
-        owner: userId,
-        visibility: "public", // Company logo should be public
-      });
+      // If logoURL is already a local path, use it directly
+      let objectPath = req.body.logoURL;
+      
+      // If it's a full URL from cloud storage, extract the path
+      if (objectPath.startsWith("http")) {
+        // For cloud storage URLs, we'd need to download and save locally
+        // For now, just use the path as-is
+        const urlParts = new URL(objectPath);
+        objectPath = urlParts.pathname;
+      }
 
       // Update company settings with the logo path
       const settings = await storage.getCompanySettings();
@@ -2489,34 +2673,34 @@ app.delete("/api/employees/:id", async (req, res) => {
   });
 
   // Endpoint to serve protected objects (with ACL check)
+  // For local file storage, we serve files directly from uploads directory
   app.get("/objects/:objectPath(*)", isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const objectStorageService = new ObjectStorageService();
-
-      // Use the route param (decode it) rather than req.path
       const rawPath = req.params.objectPath || "";
       const objectPath = decodeURIComponent(rawPath);
-
-      const objectFile = await objectStorageService.getObjectEntityFile(objectPath);
-
-      const canAccess = await objectStorageService.canAccessObjectEntity({
-        objectFile,
-        userId: userId,
-        requestedPermission: ObjectPermission.READ,
-      });
-
-      if (!canAccess) {
-        return res.sendStatus(401);
+      
+      // Remove leading slash if present
+      const cleanPath = objectPath.startsWith("/") ? objectPath.slice(1) : objectPath;
+      
+      // Construct full file path
+      const filePath = path.join(uploadsDir, cleanPath);
+      
+      // Security check: ensure the file is within the uploads directory
+      const resolvedPath = path.resolve(filePath);
+      const resolvedUploadsDir = path.resolve(uploadsDir);
+      if (!resolvedPath.startsWith(resolvedUploadsDir)) {
+        return res.sendStatus(403); // Forbidden - path traversal attempt
       }
-
-      // Await the download to ensure the stream completes before the function returns
-      await objectStorageService.downloadObject(objectFile, res);
-    } catch (error) {
-      console.error("Error checking object access:", error);
-      if (error instanceof ObjectNotFoundError) {
+      
+      // Check if file exists
+      if (!fs.existsSync(filePath)) {
         return res.sendStatus(404);
       }
+      
+      // Send the file
+      res.sendFile(filePath);
+    } catch (error) {
+      console.error("Error serving object:", error);
       if (!res.headersSent) {
         return res.sendStatus(500);
       }

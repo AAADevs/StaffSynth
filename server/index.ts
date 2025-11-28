@@ -175,6 +175,22 @@ async function killProcessOnPort(port: number): Promise<void> {
     await connectDB();
     log("MongoDB connected successfully");
 
+    // Initialize subscription plans if they don't exist
+    try {
+      const { subscriptionPlanService } = await import("./modules/subscription-plans/service");
+      const defaultPlan = await subscriptionPlanService.findDefault();
+      if (!defaultPlan) {
+        log("No subscription plans found. Initializing default plans...");
+        await subscriptionPlanService.initializeDefaultPlans();
+        log("✓ Default subscription plans initialized successfully");
+      } else {
+        log("✓ Subscription plans already exist");
+      }
+    } catch (error: any) {
+      log(`Warning: Failed to initialize subscription plans: ${error.message}`, "warn");
+      // Don't fail startup - plans will be initialized during signup if needed
+    }
+
     const server = await registerRoutes(app);
 
     // Error handling middleware - don't throw, just log and respond
@@ -187,6 +203,11 @@ async function killProcessOnPort(port: number): Promise<void> {
       
       res.status(status).json({ message });
     });
+
+    // Serve uploaded files
+    const path = await import("path");
+    const uploadsDir = path.resolve(import.meta.dirname, "..", "uploads");
+    app.use("/uploads", express.static(uploadsDir));
 
     // importantly only setup vite in development and after
     // setting up all the other routes so the catch-all route

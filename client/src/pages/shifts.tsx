@@ -60,6 +60,13 @@ export default function Shifts() {
   const [viewMode, setViewMode] = useState<"calendar" | "grid">("calendar");
   const [deletingShift, setDeletingShift] = useState<Shift | null>(null);
 
+  // Check user role for permissions
+  const { data: currentUser } = useQuery<any>({
+    queryKey: ["/api/auth/user"],
+  });
+  const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
+  const isAdmin = normalizedRole === "admin" || normalizedRole === "super_admin";
+
   const { data: shifts, isLoading } = useQuery<Shift[]>({
     queryKey: ["/api/shifts"],
   });
@@ -551,13 +558,15 @@ export default function Shifts() {
               </TabsTrigger>
             </TabsList>
           </Tabs>
-          <Button
-            onClick={() => setIsCreateDialogOpen(true)}
-            data-testid="button-create-shift"
-          >
-            <Plus className="w-4 h-4 mr-2" />
-            Create Shift
-          </Button>
+          {isAdmin && (
+            <Button
+              onClick={() => setIsCreateDialogOpen(true)}
+              data-testid="button-create-shift"
+            >
+              <Plus className="w-4 h-4 mr-2" />
+              Create Shift
+            </Button>
+          )}
         </div>
       </div>
 
@@ -593,24 +602,26 @@ export default function Shifts() {
                       {shift.startTime.substring(0, 5)} - {shift.endTime.substring(0, 5)}
                     </CardDescription>
                   </div>
-                  <div className="flex gap-1">
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      onClick={() => setEditingShift(shift)}
-                      data-testid={`button-edit-${shift.id}`}
-                    >
-                      <Pencil className="w-4 h-4" />
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      onClick={() => setDeletingShift(shift)}
-                      data-testid={`button-delete-${shift.id}`}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </Button>
-                  </div>
+                  {isAdmin && (
+                    <div className="flex gap-1">
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        onClick={() => setEditingShift(shift)}
+                        data-testid={`button-edit-${shift.id}`}
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        onClick={() => setDeletingShift(shift)}
+                        data-testid={`button-delete-${shift.id}`}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </Button>
+                    </div>
+                  )}
                 </div>
               </CardHeader>
               <CardContent>
