@@ -18,6 +18,7 @@
     "deploy:production": "bash deploy-production.sh",
     "verify:deployment": "bash verify-deployment.sh",
     "fix:523": "bash fix-cloudflare-523.sh",
+    "fix:523:complete": "bash fix-523-complete.sh",
     "diagnose:523": "bash diagnose-523.sh",
     "verify:523": "bash verify-523-fix.sh"
   },
