@@ -54,9 +54,17 @@ echo ""
 
 # 5. Check server IP
 echo "5. Server IP Address:"
-SERVER_IP=$(curl -s ifconfig.me 2>/dev/null || curl -s ipinfo.io/ip 2>/dev/null || hostname -I | awk '{print $1}')
-echo "   Your server IP: $SERVER_IP"
-echo "   ⚠️  Make sure Cloudflare A record points to this IP"
+# Get IPv4 address (not IPv6)
+SERVER_IP=$(curl -4 -s ifconfig.me 2>/dev/null || curl -4 -s ipinfo.io/ip 2>/dev/null || hostname -I | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | head -1)
+if [ -z "$SERVER_IP" ]; then
+    # Fallback: try to get from network interface
+    SERVER_IP=$(ip -4 addr show | grep -oP '(?<=inet\s)\d+(\.\d+){3}' | grep -v '127.0.0.1' | head -1)
+fi
+if [ -z "$SERVER_IP" ]; then
+    SERVER_IP="UNKNOWN - Check manually"
+fi
+echo "   Your server IPv4: $SERVER_IP"
+echo "   ⚠️  Make sure Cloudflare A record points to this IPv4 address"
 echo ""
 
 # 6. Check recent logs
