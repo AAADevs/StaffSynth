@@ -14,7 +14,9 @@
     "db:clean": "tsx server/scripts/clean-database.ts",
     "db:clean-safe": "tsx server/scripts/clean-database-safe.ts",
     "db:recreate": "tsx server/scripts/recreate-collections.ts",
-    "clean-db": "node scripts/cleanDatabase.js"
+    "clean-db": "node scripts/cleanDatabase.js",
+    "deploy:production": "bash deploy-production.sh",
+    "verify:deployment": "bash verify-deployment.sh"
   },
   "dependencies": {
     "@google-cloud/storage": "^7.17.2",

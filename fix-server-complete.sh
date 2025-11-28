@@ -48,7 +48,7 @@ sed -i '/^[[:space:]]*SMTP_FROM[[:space:]]*=/d' .env
 # Add correct MongoDB Atlas connection string
 echo "" >> .env
 echo "# Database - MongoDB Atlas" >> .env
-echo "MONGODB_URI=mongodb+srv://adnandawoodkhan_db_user:3D2zJz2QCTYhkYEd@cluster0.du8w5uq.mongodb.net/staffsynth?retryWrites=true&w=majority" >> .env
+echo "MONGODB_URI=mongodb+srv://adnandawoodkhan_db_user:s7ILlZlEpfmJLgSl@cluster0.du8w5uq.mongodb.net/staffsynth?retryWrites=true&w=majority" >> .env
 
 # Add correct Hostinger SMTP settings
 echo "" >> .env

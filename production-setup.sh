@@ -16,12 +16,8 @@ echo ""
 # 1. Create .env file if it doesn't exist
 echo "1. Setting up environment file..."
 if [ ! -f ".env" ]; then
-    if [ -f "config/env.example" ]; then
-        cp config/env.example .env
-        echo "   ✓ Created .env from config/env.example"
-    else
-        echo "   Creating basic .env file..."
-        cat > .env << 'EOF'
+    echo "   Creating .env file..."
+    cat > .env << 'EOF'
 NODE_ENV=production
 PORT=3000
 
@@ -30,7 +26,7 @@ SESSION_SECRET=CHANGE_ME_TO_RANDOM_STRING
 
 # Database
 # MongoDB Atlas (Cloud) - Recommended for production
-MONGODB_URI=mongodb+srv://adnandawoodkhan_db_user:3D2zJz2QCTYhkYEd@cluster0.du8w5uq.mongodb.net/staffsynth?retryWrites=true&w=majority
+MONGODB_URI=mongodb+srv://adnandawoodkhan_db_user:s7ILlZlEpfmJLgSl@cluster0.du8w5uq.mongodb.net/staffsynth?retryWrites=true&w=majority
 
 # Email Configuration (Hostinger SMTP)
 SMTP_HOST=smtp.hostinger.com

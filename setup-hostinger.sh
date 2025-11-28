@@ -94,14 +94,26 @@ else
 fi
 echo ""
 
-# Create .env file from example
+# Create .env file
 echo "7. Setting up environment file..."
-if [ -f "config/env.example" ] && [ ! -f ".env" ]; then
-    cp config/env.example .env
-    echo "   ✓ Created .env file from config/env.example"
+if [ ! -f ".env" ]; then
+    cat > .env << 'ENVEOF'
+NODE_ENV=production
+PORT=3000
+SESSION_SECRET=CHANGE_ME_TO_RANDOM_STRING
+MONGODB_URI=mongodb+srv://adnandawoodkhan_db_user:s7ILlZlEpfmJLgSl@cluster0.du8w5uq.mongodb.net/staffsynth?retryWrites=true&w=majority
+SMTP_HOST=smtp.hostinger.com
+SMTP_PORT=465
+SMTP_USER=info@staffsynth.com
+SMTP_PASSWORD=Sailontheboat?4345@
+SMTP_FROM=noreply@staffsynth.com
+BASE_URL=https://staffsynth.com
+APP_URL=https://staffsynth.com
+ENVEOF
+    echo "   ✓ Created .env file template"
     echo "   ⚠ IMPORTANT: Edit .env file with your production settings!"
 else
-    echo "   .env file already exists or env.example not found"
+    echo "   .env file already exists"
 fi
 echo ""
 

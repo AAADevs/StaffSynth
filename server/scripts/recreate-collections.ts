@@ -8,16 +8,12 @@ import { existsSync } from "fs";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-// Try loading .env from root, then config/env.example as fallback
+// Try loading .env from root
 const envPath = resolve(__dirname, "../../.env");
-const envExamplePath = resolve(__dirname, "../../config/env.example");
 
 if (existsSync(envPath)) {
   dotenv.config({ path: envPath });
   console.log("✓ Loaded .env from root");
-} else if (existsSync(envExamplePath)) {
-  dotenv.config({ path: envExamplePath });
-  console.log("✓ Loaded .env from config/env.example");
 } else {
   // Try default .env location
   dotenv.config();

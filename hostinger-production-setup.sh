@@ -21,12 +21,9 @@ if [ -f ".env" ]; then
     echo "   ✓ Existing .env backed up"
 fi
 
-# Copy example env file
-if [ -f "config/env.example" ]; then
-    cp -f config/env.example .env
-    echo "   ✓ Created .env from config/env.example"
-else
-    echo "   ⚠ config/env.example not found, creating basic .env..."
+# Create .env file
+if [ ! -f ".env" ]; then
+    echo "   Creating .env file..."
     cat > .env << 'ENVEOF'
 NODE_ENV=production
 PORT=3000
@@ -36,7 +33,7 @@ SESSION_SECRET=CHANGE_ME_TO_RANDOM_STRING
 
 # Database
 # MongoDB Atlas (Cloud) - Recommended for production
-MONGODB_URI=mongodb+srv://adnandawoodkhan_db_user:3D2zJz2QCTYhkYEd@cluster0.du8w5uq.mongodb.net/staffsynth?retryWrites=true&w=majority
+MONGODB_URI=mongodb+srv://adnandawoodkhan_db_user:s7ILlZlEpfmJLgSl@cluster0.du8w5uq.mongodb.net/staffsynth?retryWrites=true&w=majority
 
 # Integrations (optional)
 BITRIX24_WEBHOOK_URL=
@@ -104,18 +101,21 @@ echo ""
 # 5. Create PM2 ecosystem file
 echo "5. Creating PM2 ecosystem configuration..."
 cat > ecosystem.config.cjs << 'PM2EOF'
+const path = require('path');
+
 module.exports = {
   apps: [{
     name: 'staffsynth',
-    script: '/var/www/staffsynth/dist/index.js',
+    script: path.join(__dirname, 'dist', 'index.js'),
+    cwd: __dirname,
     instances: 1,
     exec_mode: 'fork',
     env: {
       NODE_ENV: 'production',
       PORT: 3000
     },
-    error_file: '/var/www/staffsynth/logs/pm2-error.log',
-    out_file: '/var/www/staffsynth/logs/pm2-out.log',
+    error_file: path.join(__dirname, 'logs', 'pm2-error.log'),
+    out_file: path.join(__dirname, 'logs', 'pm2-out.log'),
     log_date_format: 'YYYY-MM-DD HH:mm:ss Z',
     merge_logs: true,
     autorestart: true,

@@ -27,8 +27,20 @@ cd /var/www/staffsynth
 # Backup existing .env if it exists
 cp .env .env.backup 2>/dev/null || true
 
-# Copy example env file
-cp config/env.example .env
+# Create .env file (or edit existing)
+cat > .env << 'EOF'
+NODE_ENV=production
+PORT=3000
+SESSION_SECRET=your-secure-random-string-here
+MONGODB_URI=mongodb+srv://adnandawoodkhan_db_user:s7ILlZlEpfmJLgSl@cluster0.du8w5uq.mongodb.net/staffsynth?retryWrites=true&w=majority
+SMTP_HOST=smtp.hostinger.com
+SMTP_PORT=465
+SMTP_USER=info@staffsynth.com
+SMTP_PASSWORD=your-password
+SMTP_FROM=noreply@staffsynth.com
+BASE_URL=https://staffsynth.com
+APP_URL=https://staffsynth.com
+EOF
 
 # Edit the .env file
 nano .env
@@ -54,7 +66,7 @@ SESSION_SECRET=your-generated-random-string-here
 #### Database
 ```env
 # MongoDB Atlas (Cloud) - Recommended for production
-MONGODB_URI=mongodb+srv://adnandawoodkhan_db_user:3D2zJz2QCTYhkYEd@cluster0.du8w5uq.mongodb.net/staffsynth?retryWrites=true&w=majority
+MONGODB_URI=mongodb+srv://adnandawoodkhan_db_user:s7ILlZlEpfmJLgSl@cluster0.du8w5uq.mongodb.net/staffsynth?retryWrites=true&w=majority
 ```
 
 #### Application URLs

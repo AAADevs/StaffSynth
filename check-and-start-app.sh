@@ -102,7 +102,7 @@ echo ""
 echo "To start the app:"
 echo "  cd /var/www/staffsynth"
 if [ "$ACTUAL_PORT" != "3000" ]; then
-    echo "  PORT=$ACTUAL_PORT pm2 start dist/index.js --name staffsynth"
+    echo "  cd /var/www/staffsynth && PORT=$ACTUAL_PORT pm2 start dist/index.js --name staffsynth --cwd /var/www/staffsynth"
 else
     echo "  pm2 start ecosystem.config.cjs"
 fi

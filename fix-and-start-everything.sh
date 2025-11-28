@@ -26,8 +26,21 @@ if [ -f ".env" ]; then
     fi
 else
     echo "   ⚠️  .env not found, creating with PORT=$PORT"
-    if [ -f "config/env.example" ]; then
-        cp config/env.example .env
+    # Create .env file
+    cat > .env << 'ENVEOF'
+NODE_ENV=production
+PORT=3000
+SESSION_SECRET=CHANGE_ME_TO_RANDOM_STRING
+MONGODB_URI=mongodb+srv://adnandawoodkhan_db_user:s7ILlZlEpfmJLgSl@cluster0.du8w5uq.mongodb.net/staffsynth?retryWrites=true&w=majority
+SMTP_HOST=smtp.hostinger.com
+SMTP_PORT=465
+SMTP_USER=info@staffsynth.com
+SMTP_PASSWORD=Sailontheboat?4345@
+SMTP_FROM=noreply@staffsynth.com
+BASE_URL=https://staffsynth.com
+APP_URL=https://staffsynth.com
+ENVEOF
+    if [ -f ".env" ]; then
         echo "PORT=$PORT" >> .env
     fi
 fi
@@ -65,18 +78,21 @@ if [ -f "ecosystem.config.cjs" ]; then
 else
     echo "   Creating ecosystem.config.cjs..."
     cat > ecosystem.config.cjs << EOF
+const path = require('path');
+
 module.exports = {
   apps: [{
     name: 'staffsynth',
-    script: '/var/www/staffsynth/dist/index.js',
+    script: path.join(__dirname, 'dist', 'index.js'),
+    cwd: __dirname,
     instances: 1,
     exec_mode: 'fork',
     env: {
       NODE_ENV: 'production',
       PORT: $PORT
     },
-    error_file: '/var/www/staffsynth/logs/pm2-error.log',
-    out_file: '/var/www/staffsynth/logs/pm2-out.log',
+    error_file: path.join(__dirname, 'logs', 'pm2-error.log'),
+    out_file: path.join(__dirname, 'logs', 'pm2-out.log'),
     log_date_format: 'YYYY-MM-DD HH:mm:ss Z',
     merge_logs: true,
     autorestart: true,

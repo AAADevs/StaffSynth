@@ -50,15 +50,22 @@ if [ -f ".env" ]; then
     fi
 else
     echo "   ❌ .env file not found!"
-    echo "   Creating from example..."
-    if [ -f "config/env.example" ]; then
-        cp config/env.example .env
-        echo "   ✓ Created .env from example"
-        echo "   ⚠️  Please edit .env with your configuration"
-    else
-        echo "   ❌ config/env.example not found"
-        exit 1
-    fi
+    echo "   Creating .env template..."
+    cat > .env << 'ENVEOF'
+NODE_ENV=production
+PORT=3000
+SESSION_SECRET=CHANGE_ME_TO_RANDOM_STRING
+MONGODB_URI=mongodb+srv://adnandawoodkhan_db_user:s7ILlZlEpfmJLgSl@cluster0.du8w5uq.mongodb.net/staffsynth?retryWrites=true&w=majority
+SMTP_HOST=smtp.hostinger.com
+SMTP_PORT=465
+SMTP_USER=info@staffsynth.com
+SMTP_PASSWORD=Sailontheboat?4345@
+SMTP_FROM=noreply@staffsynth.com
+BASE_URL=https://staffsynth.com
+APP_URL=https://staffsynth.com
+ENVEOF
+    echo "   ✓ Created .env template"
+    echo "   ⚠️  Please edit .env with your configuration"
 fi
 echo ""
 
@@ -96,7 +103,13 @@ if [ ! -z "$PM2_CONFIG" ]; then
     pm2 start $PM2_CONFIG
 else
     echo "   Starting directly with dist/index.js"
-    pm2 start dist/index.js --name staffsynth
+    # Ensure we're in the project directory
+    ABSOLUTE_DIR=$(pwd)
+    pm2 start "$ABSOLUTE_DIR/dist/index.js" \
+        --name staffsynth \
+        --cwd "$ABSOLUTE_DIR" \
+        --error "$ABSOLUTE_DIR/logs/pm2-error.log" \
+        --output "$ABSOLUTE_DIR/logs/pm2-out.log"
 fi
 
 sleep 3

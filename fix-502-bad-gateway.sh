@@ -28,7 +28,7 @@ if command -v pm2 &> /dev/null; then
         echo "   ❌ StaffSynth app is NOT running in PM2"
         echo "   Attempting to start..."
         cd /var/www/staffsynth
-        pm2 start ecosystem.config.cjs || pm2 start dist/index.js --name staffsynth
+        cd /var/www/staffsynth && pm2 start ecosystem.config.cjs || (cd /var/www/staffsynth && pm2 start dist/index.js --name staffsynth --cwd /var/www/staffsynth)
         sleep 3
         pm2 list
     fi
@@ -165,7 +165,7 @@ echo ""
 echo "If port 3000 is still not listening, try:"
 echo "1. Check PM2 logs: pm2 logs staffsynth"
 echo "2. Check if app builds: cd /var/www/staffsynth && npm run build"
-echo "3. Manually start: cd /var/www/staffsynth && pm2 start dist/index.js --name staffsynth"
+echo "3. Manually start: cd /var/www/staffsynth && pm2 start ecosystem.config.cjs"
 echo "4. Check MongoDB connection in logs"
 echo ""
 
