@@ -75,9 +75,17 @@ echo ""
 
 # Step 4: Create firewall zone
 echo "Step 4: Creating firewall zone..."
-firewall-cmd --permanent --new-zone=cloudflare-node 2>/dev/null || echo "⚠️  Zone may already exist"
+if firewall-cmd --permanent --get-zones | grep -q "cloudflare-node"; then
+    echo "✓ Zone 'cloudflare-node' already exists"
+else
+    if firewall-cmd --permanent --new-zone=cloudflare-node; then
+        echo "✓ Zone 'cloudflare-node' created"
+    else
+        echo "❌ Failed to create zone"
+        exit 1
+    fi
+fi
 firewall-cmd --reload
-echo "✓ Zone created"
 echo ""
 
 # Step 5: Configure zone
