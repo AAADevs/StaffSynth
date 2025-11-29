@@ -41,15 +41,45 @@ echo ""
 
 # Step 3: Create or update ipset
 echo "Step 3: Creating Cloudflare IP set..."
+
+# Check if ipset command exists
+if ! command -v ipset >/dev/null 2>&1; then
+    echo "❌ ipset command not found. Installing..."
+    if command -v yum >/dev/null 2>&1; then
+        yum install -y ipset
+    elif command -v apt-get >/dev/null 2>&1; then
+        apt-get update && apt-get install -y ipset
+    else
+        echo "❌ Cannot install ipset automatically. Please install it manually."
+        exit 1
+    fi
+fi
+
+# Destroy existing ipset if it exists
 ipset destroy cloudflare 2>/dev/null || true
-ipset create cloudflare hash:net family inet
+
+# Create new ipset
+if ! ipset create cloudflare hash:net family inet; then
+    echo "❌ Failed to create ipset 'cloudflare'"
+    echo "   Trying to check if it already exists..."
+    if ipset list cloudflare >/dev/null 2>&1; then
+        echo "   ipset exists, flushing it..."
+        ipset flush cloudflare
+    else
+        exit 1
+    fi
+fi
 
 # Add IPv4 IPs
+echo "   Adding IPv4 ranges (this may take a moment)..."
 count=0
 while IFS= read -r ip; do
     if [ -n "$ip" ]; then
-        ipset add cloudflare "$ip" 2>/dev/null || true
-        ((count++))
+        if ipset add cloudflare "$ip" 2>/dev/null; then
+            ((count++))
+        else
+            echo "   ⚠️  Failed to add: $ip" >&2
+        fi
     fi
 done < ips-v4
 
