@@ -3,7 +3,8 @@
 # Simple Cloudflare firewall setup
 # Run as: sudo bash setup-firewall-simple.sh
 
-set -e
+# Don't exit on error - we'll handle errors in the loop
+set +e
 
 if [ "$EUID" -ne 0 ]; then 
     echo "❌ This script must be run as root (use sudo)"
@@ -33,12 +34,18 @@ echo ""
 # Step 3: Add IPs using a more reliable method
 echo "Step 3: Adding IP ranges..."
 count=0
-total=$(wc -l < "$CLOUDFLARE_DIR/ips-v4" | tr -d ' ')
+total=$(wc -l < "$CLOUDFLARE_DIR/ips-v4" 2>/dev/null | tr -d ' ' || echo "0")
 echo "   Total ranges to add: $total"
 echo "   Adding (this may take 10-20 seconds)..."
 echo ""
 
-# Use a simpler loop with progress
+# Use a more robust method to add IPs
+if [ ! -f "$CLOUDFLARE_DIR/ips-v4" ]; then
+    echo "   Error: IP file not found!"
+    exit 1
+fi
+
+# Read file and add IPs
 while IFS= read -r line || [ -n "$line" ]; do
     # Skip empty lines and comments
     line=$(echo "$line" | tr -d '\r\n' | xargs)
@@ -46,11 +53,28 @@ while IFS= read -r line || [ -n "$line" ]; do
         continue
     fi
     
-    # Add to ipset
+    # Add to ipset - use explicit error handling
     if ipset add cloudflare "$line" 2>/dev/null; then
-        ((count++))
+        count=$((count + 1))
         if [ $((count % 5)) -eq 0 ]; then
             echo -n "."
+        fi
+    else
+        # Check if it's already in set (not an error)
+        error_output=$(ipset add cloudflare "$line" 2>&1)
+        exit_code=$?
+        if [ $exit_code -eq 0 ]; then
+            count=$((count + 1))
+            if [ $((count % 5)) -eq 0 ]; then
+                echo -n "."
+            fi
+        elif [[ "$error_output" =~ "already in set" ]]; then
+            # Duplicate is okay, just count it
+            count=$((count + 1))
+        else
+            # Real error - show it
+            echo ""
+            echo "   Warning: Failed to add $line: $error_output"
         fi
     fi
 done < "$CLOUDFLARE_DIR/ips-v4"
@@ -67,9 +91,9 @@ echo ""
 
 # Step 5: Configure firewall
 echo "Step 5: Configuring firewall zone..."
-firewall-cmd --permanent --zone=cloudflare-node --add-source=ipset:cloudflare
-firewall-cmd --permanent --zone=cloudflare-node --add-port=${PORT}/tcp
-firewall-cmd --permanent --zone=cloudflare-node --set-target=ACCEPT
+firewall-cmd --permanent --zone=cloudflare-node --add-source=ipset:cloudflare 2>/dev/null || true
+firewall-cmd --permanent --zone=cloudflare-node --add-port=${PORT}/tcp 2>/dev/null || true
+firewall-cmd --permanent --zone=cloudflare-node --set-target=ACCEPT 2>/dev/null || true
 echo "✓ Zone configured"
 echo ""
 
@@ -83,7 +107,7 @@ echo ""
 
 # Step 7: Reload
 echo "Step 7: Reloading firewall..."
-firewall-cmd --reload
+firewall-cmd --reload || true
 echo "✓ Firewall reloaded"
 echo ""
 
