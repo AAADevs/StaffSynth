@@ -153,7 +153,22 @@ export default function Users() {
   const isManager = normalizedRole === "manager";
   const hasLegacyAdminAccess = isSuperAdmin || isAdmin || isManager;
   const canAssignAdminRoles = isSuperAdmin; // Only Super Admin can assign admin/super_admin roles
-  const canDeleteUsers = isSuperAdmin || isAdmin; // Only Super Admin and Admin can delete users
+  
+  // Check if company has super admin (if not, all users can delete their accounts)
+  const { data: canDeleteAccountData } = useQuery<{ canDelete: boolean; reason: string }>({
+    queryKey: ["/api/user/can-delete-account"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/user/can-delete-account");
+      if (!res.ok) {
+        return { canDelete: false, reason: "" };
+      }
+      return await res.json();
+    },
+    retry: false,
+  });
+  
+  // Users can delete accounts if: (1) they're admin/super admin, OR (2) company has no super admin
+  const canDeleteUsers = (isSuperAdmin || isAdmin) || (canDeleteAccountData?.canDelete === true);
 
   // Fetch users - let the server handle permission checking
   // The server will check both legacy roles and custom roles
@@ -349,26 +364,55 @@ export default function Users() {
   // Delete user
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
-      const res = await apiRequest("DELETE", `/api/users/${id}`);
-      if (!res.ok) {
-        const errorText = await res.text();
-        let errorMessage = "Failed to delete user";
-        try {
-          const errorJson = JSON.parse(errorText);
-          errorMessage = errorJson.error || errorMessage;
-        } catch {
-          errorMessage = errorText || errorMessage;
+      // If deleting own account and super admin is removed, use delete-own-account endpoint
+      const isDeletingSelf = id === currentUser?.id;
+      const shouldUseOwnAccountEndpoint = isDeletingSelf && canDeleteAccountData?.canDelete === true;
+      
+      if (shouldUseOwnAccountEndpoint) {
+        const res = await apiRequest("DELETE", "/api/user/delete-own-account");
+        if (!res.ok) {
+          const errorText = await res.text();
+          let errorMessage = "Failed to delete account";
+          try {
+            const errorJson = JSON.parse(errorText);
+            errorMessage = errorJson.error || errorMessage;
+          } catch {
+            errorMessage = errorText || errorMessage;
+          }
+          throw new Error(errorMessage);
         }
-        throw new Error(errorMessage);
+        return await res.json();
+      } else {
+        // Regular delete (admin deleting other users)
+        const res = await apiRequest("DELETE", `/api/users/${id}`);
+        if (!res.ok) {
+          const errorText = await res.text();
+          let errorMessage = "Failed to delete user";
+          try {
+            const errorJson = JSON.parse(errorText);
+            errorMessage = errorJson.error || errorMessage;
+          } catch {
+            errorMessage = errorText || errorMessage;
+          }
+          throw new Error(errorMessage);
+        }
       }
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["/api/users"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/user/can-delete-account"] });
       toast({
         title: "Success",
-        description: "User deleted successfully",
+        description: data?.message || "User deleted successfully",
       });
       setDeletingUserId(null);
+      
+      // If user deleted their own account, redirect to home
+      if (data?.message?.includes("logged out")) {
+        setTimeout(() => {
+          window.location.href = "/";
+        }, 2000);
+      }
     },
     onError: (error: any) => {
       toast({
@@ -806,7 +850,11 @@ export default function Users() {
                                 size="sm"
                                 variant="outline"
                                 onClick={() => handleDelete(user.id)}
-                                disabled={user.id === currentUser?.id}
+                                disabled={
+                                  // Disable if: (1) deleting self and super admin exists, OR (2) deleting super admin as non-super-admin
+                                  (user.id === currentUser?.id && canDeleteAccountData?.canDelete !== true) ||
+                                  (user.role?.toLowerCase().replace(/[\s-]/g, "_") === "super_admin" && !isSuperAdmin)
+                                }
                               >
                                 <Trash2 className="w-4 h-4" />
                               </Button>

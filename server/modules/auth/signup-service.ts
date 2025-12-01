@@ -58,7 +58,20 @@ export class SignupService {
     });
 
     // 5. Update the user with the actual companyId
-    await storage.updateUser(user.id, { companyId: company.id });
+    const updatedUser = await storage.updateUser(user.id, { companyId: company.id });
+
+    // 5.5. Initialize company settings with company name
+    try {
+      await storage.upsertCompanySettings({
+        companyName: data.companyName,
+        defaultCurrency: "PKR",
+        dashboardComparisonPeriod: "yesterday",
+      }, company.id);
+      console.log(`[SIGNUP] Initialized company settings for company ${company.id} with name: ${data.companyName}`);
+    } catch (settingsError: any) {
+      console.error("[SIGNUP] Error initializing company settings:", settingsError);
+      // Don't fail signup if settings initialization fails, but log it
+    }
 
     // 6. Create subscription with Free Trial plan
     const trialExpiryDate = new Date();
@@ -77,7 +90,7 @@ export class SignupService {
 
     return {
       company,
-      user,
+      user: updatedUser, // Return the updated user with correct companyId
       subscription,
     };
   }

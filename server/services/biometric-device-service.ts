@@ -194,6 +194,12 @@ export class BiometricDeviceService {
         connectionStatus: 'connected',
       });
 
+      // Get device to get companyId
+      const device = await storage.getBiometricDevice(deviceId);
+      if (!device) {
+        throw new Error("Device not found");
+      }
+
       // Create sync log
       await storage.createDeviceSyncLog({
         deviceId,
@@ -204,6 +210,7 @@ export class BiometricDeviceService {
         recordsUpdated,
         recordsFailed,
         errorMessage: errors.length > 0 ? errors.join('; ') : undefined,
+        companyId: device.companyId, // Multi-tenant: company association
         completedAt: new Date(),
         duration: Date.now() - startTime,
       });
@@ -348,8 +355,8 @@ export class BiometricDeviceService {
       
       console.log(`Processing ${deviceLogs.length} new logs in chronological order`);
 
-      // Get all employees for matching
-      const employees = await storage.getEmployees();
+      // Get all employees for matching (filtered by company)
+      const employees = await storage.getEmployees(device.companyId);
 
       // Process logs one by one in strict chronological order
       // This ensures clock-ins are created before clock-outs are processed
@@ -397,7 +404,7 @@ export class BiometricDeviceService {
           }
           
           // CRITICAL: Always query database directly for active session (most up-to-date)
-          const activeSession = await storage.getActiveAttendance(employee.id);
+          const activeSession = await storage.getActiveAttendance(employee.id, device.companyId);
           
           if (activeSession) {
             const clockInTime = new Date(activeSession.clockIn).getTime();
@@ -481,6 +488,7 @@ export class BiometricDeviceService {
                   biometricStatus: 'success',
                   deviceId: device.deviceId,
                   attendanceStatus: 'present' as any, // Will be updated when clock-out is recorded
+                  companyId: device.companyId, // Multi-tenant: company association
                 });
                 
                 recordsCreated++;
@@ -521,6 +529,11 @@ export class BiometricDeviceService {
         connectionStatus: 'connected',
       });
 
+      // Get device to get companyId (device is already fetched above, but ensure we have it)
+      if (!device) {
+        throw new Error("Device not found");
+      }
+
       // Create sync log
       await storage.createDeviceSyncLog({
         deviceId,
@@ -531,6 +544,7 @@ export class BiometricDeviceService {
         recordsUpdated,
         recordsFailed,
         errorMessage: errors.length > 0 ? errors.join('; ') : undefined,
+        companyId: device.companyId, // Multi-tenant: company association
         completedAt: new Date(),
         duration: Date.now() - startTime,
       });

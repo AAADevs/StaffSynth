@@ -25,7 +25,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { DollarSign, Trash2, AlertTriangle, BarChart3 } from "lucide-react";
+import { DollarSign, Trash2, AlertTriangle, BarChart3, UserX, Shield } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 
 type CurrentUser = {
@@ -63,6 +63,7 @@ export function SystemSettings() {
   const [showConfirm, setShowConfirm] = useState(false);
   const [pendingData, setPendingData] = useState<FormData | null>(null);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [showDeleteSuperAdminConfirm, setShowDeleteSuperAdminConfirm] = useState(false);
 
   // Fetch current user to determine role-based access
   const { data: currentUser } = useQuery<CurrentUser | null>({
@@ -193,6 +194,106 @@ export function SystemSettings() {
     clearAttendanceMutation.mutate();
   };
 
+  // Fetch all super admin accounts
+  type SuperAdmin = {
+    id: string;
+    email: string;
+    firstName: string;
+    lastName: string;
+    role: string;
+    companyId?: string;
+    companyName?: string;
+    createdAt: string;
+  };
+
+  const { data: superAdmins = [], isLoading: loadingSuperAdmins, error: superAdminsError } = useQuery<SuperAdmin[]>({
+    queryKey: ["/api/system/super-admins/current"],
+    queryFn: async () => {
+      try {
+        const res = await apiRequest("GET", "/api/system/super-admins/current");
+        if (!res.ok) {
+          if (res.status === 403) {
+            console.warn("Access denied to super admin endpoint");
+            return [];
+          }
+          if (res.status === 404) {
+            // If endpoint doesn't exist, try to construct from current user data
+            console.warn("Super admin endpoint not found, using current user data");
+            if (currentUser && isSuperAdmin) {
+              return [{
+                id: currentUser.id,
+                email: currentUser.email || "",
+                firstName: currentUser.firstName || "",
+                lastName: currentUser.lastName || "",
+                role: currentUser.role || "",
+                companyName: "Unknown Company"
+              }];
+            }
+            return [];
+          }
+          const errorData = await res.json().catch(() => ({ error: "Failed to fetch super admin account" }));
+          throw new Error(errorData.error || `Failed to fetch super admin account (${res.status})`);
+        }
+        const data = await res.json();
+        console.log("Fetched current super admin:", data);
+        return Array.isArray(data) ? data : [];
+      } catch (error: any) {
+        console.error("Error fetching super admin:", error);
+        // Fallback: if endpoint doesn't exist but user is super admin, show their account
+        if (currentUser && isSuperAdmin && error.message?.includes("404")) {
+          return [{
+            id: currentUser.id,
+            email: currentUser.email || "",
+            firstName: currentUser.firstName || "",
+            lastName: currentUser.lastName || "",
+            role: currentUser.role || "",
+            companyName: "Unknown Company"
+          }];
+        }
+        throw error;
+      }
+    },
+    enabled: isSuperAdmin && !!currentUser,
+    retry: false,
+  });
+
+  const deleteSuperAdminMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("DELETE", "/api/system/super-admins/current");
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to delete super admin account");
+      }
+      return await res.json();
+    },
+    onSuccess: (data) => {
+      toast({
+        title: "Account Deleted",
+        description: data.message || "Your super admin account and all related data have been deleted successfully.",
+      });
+      setShowDeleteSuperAdminConfirm(false);
+      // Redirect to login page after a short delay
+      setTimeout(() => {
+        window.location.href = "/";
+      }, 2000);
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to delete super admin account",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const handleDeleteSuperAdmin = () => {
+    setShowDeleteSuperAdminConfirm(true);
+  };
+
+  const confirmDeleteSuperAdmin = () => {
+    deleteSuperAdminMutation.mutate();
+  };
+
   // Always show the form, even if loading or error
   // The form will work with default values
 
@@ -283,6 +384,128 @@ export function SystemSettings() {
             </CardContent>
           </Card>
 
+          {/* Super Admin Account Management (Super Admin only) */}
+          {isSuperAdmin && (
+            <Card className="border-destructive/50">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-destructive">
+                  <Shield className="w-5 h-5" />
+                  Super Admin Account Management
+                </CardTitle>
+                <CardDescription>
+                  Manage and remove super admin accounts from the system
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <Alert variant="destructive">
+                  <AlertTriangle className="h-4 w-4" />
+                  <AlertDescription>
+                    <strong>Warning:</strong> Deleting your super admin account will permanently remove your account, your company, all users created by your invitation links, employees, attendance records, and all related data. This action cannot be undone. You will be logged out immediately after deletion.
+                  </AlertDescription>
+                </Alert>
+                
+                {loadingSuperAdmins ? (
+                  <div className="text-sm text-muted-foreground">Loading account information...</div>
+                ) : superAdminsError ? (
+                  <Alert variant="destructive">
+                    <AlertTriangle className="h-4 w-4" />
+                    <AlertDescription>
+                      Error loading account information: {superAdminsError instanceof Error ? superAdminsError.message : "Unknown error"}
+                    </AlertDescription>
+                  </Alert>
+                ) : superAdmins.length === 0 && !loadingSuperAdmins && !superAdminsError ? (
+                  // Fallback: Show current user if API fails but user is super admin
+                  currentUser && isSuperAdmin ? (
+                    <div className="space-y-4">
+                      <div className="p-4 border rounded-lg bg-card space-y-3">
+                        <div>
+                          <div className="font-medium text-lg">
+                            {currentUser.firstName} {currentUser.lastName}
+                          </div>
+                          <div className="text-sm text-muted-foreground">
+                            {currentUser.email}
+                          </div>
+                          <div className="text-sm text-muted-foreground mt-1">
+                            Company: <span className="font-medium">Your Company</span>
+                          </div>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          onClick={handleDeleteSuperAdmin}
+                          disabled={deleteSuperAdminMutation.isPending}
+                          className="w-full"
+                        >
+                          {deleteSuperAdminMutation.isPending ? (
+                            <>
+                              <UserX className="w-4 h-4 mr-2 animate-spin" />
+                              Deleting Account...
+                            </>
+                          ) : (
+                            <>
+                              <UserX className="w-4 h-4 mr-2" />
+                              Delete My Account & Company
+                            </>
+                          )}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-sm text-muted-foreground">
+                      Unable to load account information.
+                    </div>
+                  )
+                ) : superAdmins.length > 0 ? (
+                  <div className="space-y-4">
+                    {superAdmins.map((admin) => (
+                      <div
+                        key={admin.id}
+                        className="p-4 border rounded-lg bg-card space-y-3"
+                      >
+                        <div>
+                          <div className="font-medium text-lg">
+                            {admin.firstName} {admin.lastName}
+                          </div>
+                          <div className="text-sm text-muted-foreground">
+                            {admin.email}
+                          </div>
+                          {admin.companyName && (
+                            <div className="text-sm text-muted-foreground mt-1">
+                              Company: <span className="font-medium">{admin.companyName}</span>
+                            </div>
+                          )}
+                        </div>
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          onClick={handleDeleteSuperAdmin}
+                          disabled={deleteSuperAdminMutation.isPending}
+                          className="w-full"
+                        >
+                          {deleteSuperAdminMutation.isPending ? (
+                            <>
+                              <UserX className="w-4 h-4 mr-2 animate-spin" />
+                              Deleting Account...
+                            </>
+                          ) : (
+                            <>
+                              <UserX className="w-4 h-4 mr-2" />
+                              Delete My Account & Company
+                            </>
+                          )}
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-sm text-muted-foreground">
+                    Unable to load account information.
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
           {/* Clear Attendance Data (Super Admin only) */}
           {isSuperAdmin && (
             <Card className="border-destructive/50">
@@ -341,15 +564,26 @@ export function SystemSettings() {
       />
 
       {isSuperAdmin && (
-        <ConfirmDialog
-          open={showClearConfirm}
-          onOpenChange={setShowClearConfirm}
-          onConfirm={handleClearAttendance}
-          title="Clear All Attendance Records"
-          description="Are you absolutely sure you want to delete ALL attendance records? This action cannot be undone. All clock-in and clock-out data will be permanently removed from the database."
-          confirmText="Yes, Clear All Data"
-          variant="destructive"
-        />
+        <>
+          <ConfirmDialog
+            open={showClearConfirm}
+            onOpenChange={setShowClearConfirm}
+            onConfirm={handleClearAttendance}
+            title="Clear All Attendance Records"
+            description="Are you absolutely sure you want to delete ALL attendance records? This action cannot be undone. All clock-in and clock-out data will be permanently removed from the database."
+            confirmText="Yes, Clear All Data"
+            variant="destructive"
+          />
+          <ConfirmDialog
+            open={showDeleteSuperAdminConfirm}
+            onOpenChange={setShowDeleteSuperAdminConfirm}
+            onConfirm={confirmDeleteSuperAdmin}
+            title="Delete Your Super Admin Account"
+            description="Are you absolutely sure you want to delete your super admin account? This will permanently delete your account, your company, all users created by your invitation links, employees, attendance records, subscriptions, and all related data. You will be logged out immediately. This action cannot be undone."
+            confirmText="Yes, Delete My Account"
+            variant="destructive"
+          />
+        </>
       )}
     </>
   );

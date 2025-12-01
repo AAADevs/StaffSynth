@@ -166,10 +166,32 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ error: "Forbidden: Admin access required" });
       }
       
-      const users = await storage.getUsers();
+      // Get companyId from session first, then fallback to database
+      let companyId = req.user.companyId;
+      
+      if (!companyId) {
+        // Fallback: Get current user from database to get their companyId
+        const currentUser = await storage.getUser(userId);
+        if (!currentUser) {
+          return res.status(403).json({ error: "Forbidden: User not found" });
+        }
+        companyId = currentUser.companyId;
+      }
+      
+      if (!companyId) {
+        console.error(`[MULTI-TENANCY] User ${userId} has no companyId. Session:`, req.user);
+        return res.status(403).json({ error: "Forbidden: User not associated with a company" });
+      }
+      
+      console.log(`[MULTI-TENANCY] Filtering users by companyId: ${companyId} for user: ${userId}`);
+      
+      // Filter users by companyId for multi-tenancy
+      const users = await storage.getUsersByCompanyId(companyId);
+      console.log(`[MULTI-TENANCY] Found ${users.length} users for company ${companyId}`);
       const decorated = users.map((u: any) => decorateUserWithInvitation(u));
       res.json(decorated);
     } catch (error: any) {
+      console.error("[MULTI-TENANCY] Error in GET /api/users:", error);
       res.status(500).json({ error: error.message });
     }
   });
@@ -268,6 +290,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       invitationExpires.setMinutes(invitationExpires.getMinutes() + 30); // Expires in 30 minutes
       
       // Create user without password (password field will be null/undefined)
+      // IMPORTANT: Assign companyId from current user for multi-tenancy
       const id = crypto.randomUUID();
       const user = await storage.createUser({
         id,
@@ -275,6 +298,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         firstName,
         lastName,
         role: requestedRole,
+        companyId: currentUser.companyId, // Assign companyId for multi-tenancy
         invitationToken,
         invitationExpires,
       });
@@ -854,12 +878,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
           // Don't fail signup if employee creation fails, but log it
         }
 
-        // Create session for the new user
+        // Create session for the new user (include companyId for multi-tenancy)
         const userSession = {
           id: user.id,
           email: user.email,
           firstName: user.firstName,
           lastName: user.lastName,
+          companyId: user.companyId, // Include companyId in session for multi-tenancy
           expires_at: Date.now() + 7 * 24 * 60 * 60 * 1000, // 7 days from now
         };
 
@@ -894,15 +919,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
         companyName,
       });
 
+      // Ensure we have the updated user with correct companyId
+      // Fetch fresh from database to ensure we have the latest companyId
+      const freshUser = await storage.getUser(result.user.id);
+      if (!freshUser || !freshUser.companyId) {
+        console.error("[SIGNUP] User created but companyId not set properly:", result.user.id);
+        return res.status(500).json({ message: "Failed to associate user with company" });
+      }
+
       // Create session for the new user (compatible with existing OIDC session structure)
       const userSession = {
-        id: result.user.id,
-        email: result.user.email,
-        firstName: result.user.firstName,
-        lastName: result.user.lastName,
-        companyId: result.user.companyId,
+        id: freshUser.id,
+        email: freshUser.email,
+        firstName: freshUser.firstName,
+        lastName: freshUser.lastName,
+        companyId: freshUser.companyId, // Use fresh user's companyId
         expires_at: Date.now() + 7 * 24 * 60 * 60 * 1000, // 7 days from now
       };
+      
+      console.log(`[SIGNUP] Created session for user ${freshUser.id} with companyId: ${freshUser.companyId}`);
 
       req.login(userSession, (err: any) => {
         if (err) {
@@ -1081,9 +1116,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Employee routes
 
 // Get all employees
-app.get("/api/employees", async (req, res) => {
+app.get("/api/employees", isAuthenticated, async (req: any, res) => {
   try {
-    const employees = await storage.getEmployees();
+    // Get companyId from session first, then fallback to database
+    let companyId = req.user.companyId;
+    
+    if (!companyId) {
+      const userId = req.user.claims.sub;
+      const currentUser = await storage.getUser(userId);
+      companyId = currentUser?.companyId || undefined;
+    }
+    
+    const employees = await storage.getEmployees(companyId);
     res.json(employees);
   } catch (error: any) {
     res.status(500).json({ error: error.message });
@@ -1103,13 +1147,19 @@ app.get("/api/employees/:id", async (req, res) => {
 });
 
 // Create a new employee
-app.post("/api/employees", async (req, res) => {
+app.post("/api/employees", isAuthenticated, async (req: any, res) => {
   try {
+    // Get companyId from authenticated user
+    const companyId = req.user?.companyId;
+    if (!companyId) {
+      return res.status(400).json({ error: "User must be associated with a company" });
+    }
+
     // Validate incoming data with Zod
     const validatedRaw = insertEmployeeSchema.parse(req.body);
 
     // Get default currency from company settings
-    const companySettings = await storage.getCompanySettings();
+    const companySettings = await storage.getCompanySettings(companyId);
     const defaultCurrency = companySettings?.defaultCurrency || "PKR";
 
     // Build a complete InsertEmployee object with all required fields
@@ -1137,6 +1187,7 @@ app.post("/api/employees", async (req, res) => {
       currency: validatedRaw.currency ?? defaultCurrency,
       status: employeeStatus,
       bitrix24Id: validatedRaw.bitrix24Id ?? null,
+      companyId, // Add companyId from session
     } satisfies InsertEmployee;
 
     // Create employee
@@ -1163,9 +1214,20 @@ app.post("/api/employees", async (req, res) => {
 });
 
 // Update an existing employee
-app.patch("/api/employees/:id", async (req, res) => {
+app.patch("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   try {
+    const companyId = req.user?.companyId;
     const id = parseInt(req.params.id, 10);
+    
+    // Verify employee belongs to company
+    const existingEmployee = await storage.getEmployee(id, companyId);
+    if (!existingEmployee) {
+      return res.status(404).json({ error: "Employee not found" });
+    }
+    if (companyId && existingEmployee.companyId !== companyId) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    
     console.log(`Updating employee ${id} with data:`, JSON.stringify(req.body, null, 2));
 
     // Validate update data (all fields optional)
@@ -1219,9 +1281,20 @@ app.patch("/api/employees/:id", async (req, res) => {
 });
 
 // Delete employee
-app.delete("/api/employees/:id", async (req, res) => {
+app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   try {
+    const companyId = req.user?.companyId;
     const id = parseInt(req.params.id, 10);
+    
+    // Verify employee belongs to company
+    const employee = await storage.getEmployee(id, companyId);
+    if (!employee) {
+      return res.status(404).json({ error: "Employee not found" });
+    }
+    if (companyId && employee.companyId !== companyId) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    
     await storage.deleteEmployee(id);
     res.json({ success: true });
   } catch (error: any) {
@@ -1231,19 +1304,24 @@ app.delete("/api/employees/:id", async (req, res) => {
 
 
   // Department routes
-  app.get("/api/departments", async (req, res) => {
+  app.get("/api/departments", isAuthenticated, async (req: any, res) => {
     try {
-      const departments = await storage.getDepartments();
+      const companyId = req.user?.companyId;
+      const departments = await storage.getDepartments(companyId);
       res.json(departments);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
   });
 
-  app.post("/api/departments", async (req, res) => {
+  app.post("/api/departments", isAuthenticated, async (req: any, res) => {
     try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
       const validated = insertDepartmentSchema.parse(req.body);
-      const department = await storage.createDepartment(validated);
+      const department = await storage.createDepartment({ ...validated, companyId });
       res.json(department);
     } catch (error: any) {
       res.status(400).json({ error: error.message });
@@ -1272,21 +1350,27 @@ app.delete("/api/employees/:id", async (req, res) => {
   });
 
   // Shift routes
-  app.get("/api/shifts", async (req, res) => {
+  app.get("/api/shifts", isAuthenticated, async (req: any, res) => {
     try {
-      const shifts = await storage.getShifts();
+      const companyId = req.user?.companyId;
+      const shifts = await storage.getShifts(companyId);
       res.json(shifts);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
   });
 
-  app.get("/api/shifts/:id", async (req, res) => {
+  app.get("/api/shifts/:id", isAuthenticated, async (req: any, res) => {
     try {
       const id = parseInt(req.params.id, 10);
       const shift = await storage.getShift(id);
       if (!shift) {
         return res.status(404).json({ error: "Shift not found" });
+      }
+      // Verify shift belongs to user's company
+      const companyId = req.user?.companyId;
+      if (companyId && shift.companyId !== companyId) {
+        return res.status(403).json({ error: "Access denied" });
       }
       res.json(shift);
     } catch (error: any) {
@@ -1294,10 +1378,14 @@ app.delete("/api/employees/:id", async (req, res) => {
     }
   });
 
-  app.post("/api/shifts", async (req, res) => {
+  app.post("/api/shifts", isAuthenticated, async (req: any, res) => {
     try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
       const validated = insertShiftSchema.parse(req.body);
-      const shift = await storage.createShift(validated);
+      const shift = await storage.createShift({ ...validated, companyId });
       res.json(shift);
     } catch (error: any) {
       res.status(400).json({ error: error.message });
@@ -1326,11 +1414,12 @@ app.delete("/api/employees/:id", async (req, res) => {
   });
 
   // Attendance routes
-  app.get("/api/attendance", async (req, res) => {
+  app.get("/api/attendance", isAuthenticated, async (req: any, res) => {
     try {
+      const companyId = req.user?.companyId;
       const { employeeId, month, year } = req.query;
 
-      let records = await storage.getAttendanceRecords();
+      let records = await storage.getAttendanceRecords(companyId);
 
       // Filter by employee if provided
       if (employeeId) {
@@ -1355,20 +1444,32 @@ app.delete("/api/employees/:id", async (req, res) => {
     }
   });
 
-  app.get("/api/attendance/recent", async (req, res) => {
+  app.get("/api/attendance/recent", isAuthenticated, async (req: any, res) => {
     try {
+      const companyId = req.user?.companyId;
       const limit = parseInt(req.query.limit as string, 10) || 10;
-      const records = await storage.getRecentAttendance(limit);
+      const records = await storage.getRecentAttendance(limit, companyId);
       res.json(records);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
   });
 
-  app.post("/api/attendance", async (req, res) => {
+  app.post("/api/attendance", isAuthenticated, async (req: any, res) => {
     try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
+      // Get employee to verify it belongs to company and get companyId
       const validated = insertAttendanceRecordSchema.parse(req.body);
-      const record = await storage.createAttendanceRecord(validated);
+      const employee = await storage.getEmployee(validated.employeeId, companyId);
+      if (!employee) {
+        return res.status(404).json({ error: "Employee not found or does not belong to your company" });
+      }
+      
+      const record = await storage.createAttendanceRecord({ ...validated, companyId });
       res.json(record);
     } catch (error: any) {
       res.status(400).json({ error: error.message });
@@ -1379,7 +1480,11 @@ app.delete("/api/employees/:id", async (req, res) => {
   // /api/attendance/clear-all must come before /api/attendance/:id
   app.delete("/api/attendance/clear-all", isAuthenticated, async (req: any, res) => {
     try {
-      const deletedCount = await storage.clearAllAttendanceRecords();
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      const deletedCount = await storage.clearAllAttendanceRecords(companyId);
       res.json({ 
         success: true, 
         message: `Successfully cleared ${deletedCount} attendance record${deletedCount !== 1 ? 's' : ''}`,
@@ -1409,8 +1514,13 @@ app.delete("/api/employees/:id", async (req, res) => {
     }
   });
 
-  app.post("/api/attendance/bulk", async (req, res) => {
+  app.post("/api/attendance/bulk", isAuthenticated, async (req: any, res) => {
     try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
       const { records } = req.body;
 
       if (!Array.isArray(records) || records.length === 0) {
@@ -1423,7 +1533,13 @@ app.delete("/api/employees/:id", async (req, res) => {
       for (const record of records) {
         try {
           const validated = insertAttendanceRecordSchema.parse(record);
-          const created = await storage.createAttendanceRecord(validated);
+          // Verify employee belongs to company
+          const employee = await storage.getEmployee(validated.employeeId, companyId);
+          if (!employee) {
+            errors.push({ record, error: "Employee not found or does not belong to your company" });
+            continue;
+          }
+          const created = await storage.createAttendanceRecord({ ...validated, companyId });
           createdRecords.push(created);
         } catch (error: any) {
           errors.push({ record, error: error.message });
@@ -1548,6 +1664,7 @@ app.delete("/api/employees/:id", async (req, res) => {
             clockIn: logTime,
             clockOut: null,
             biometricStatus: "success",
+            companyId: employee.companyId, // Multi-tenant: company association
             deviceId: device.deviceId,
             notes: null,
           });
@@ -1589,9 +1706,18 @@ app.delete("/api/employees/:id", async (req, res) => {
   });
 
   // Stats route
-  app.get("/api/stats", isAuthenticated, async (req, res) => {
+  app.get("/api/stats", isAuthenticated, async (req: any, res) => {
     try {
-      const stats = await storage.getStats();
+      // Get companyId from session first, then fallback to database
+      let companyId = req.user.companyId;
+      
+      if (!companyId) {
+        const userId = req.user.claims.sub;
+        const currentUser = await storage.getUser(userId);
+        companyId = currentUser?.companyId || undefined;
+      }
+      
+      const stats = await storage.getStats(companyId);
       res.json(stats);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -2259,20 +2385,47 @@ app.delete("/api/employees/:id", async (req, res) => {
   });
 
   // Reports routes
-  app.get("/api/reports", isAuthenticated, async (req, res) => {
+  app.get("/api/reports", isAuthenticated, async (req: any, res) => {
     try {
+      // Get companyId from session first, then fallback to database
+      let companyId = req.user.companyId;
+      
+      if (!companyId) {
+        const userId = req.user.claims.sub;
+        const currentUser = await storage.getUser(userId);
+        companyId = currentUser?.companyId || undefined;
+      }
+      
       const period = (req.query.period as string) || "month";
       const employeeId = req.query.employeeId ? parseInt(req.query.employeeId as string, 10) : undefined;
-      const reportData = await storage.getReportData(period, employeeId);
+      const reportData = await storage.getReportData(period, companyId, employeeId);
       res.json(reportData);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
   });
 
-  app.get("/api/reports/employee/:employeeId", isAuthenticated, async (req, res) => {
+  app.get("/api/reports/employee/:employeeId", isAuthenticated, async (req: any, res) => {
     try {
+      // Get companyId from session first, then fallback to database
+      let companyId = req.user.companyId;
+      
+      if (!companyId) {
+        const userId = req.user.claims.sub;
+        const currentUser = await storage.getUser(userId);
+        companyId = currentUser?.companyId || undefined;
+      }
+      
       const employeeId = parseInt(req.params.employeeId, 10);
+      
+      // Verify employee belongs to company
+      if (companyId) {
+        const companyEmployeeIds = await storage.getCompanyEmployeeIds(companyId);
+        if (!companyEmployeeIds.includes(employeeId)) {
+          return res.status(403).json({ error: "Forbidden: Employee does not belong to your company" });
+        }
+      }
+      
       const period = (req.query.period as string) || "month";
       const analytics = await storage.getEmployeeAnalytics(employeeId, period);
       res.json(analytics);
@@ -2360,8 +2513,32 @@ app.delete("/api/employees/:id", async (req, res) => {
   // Company settings routes
   app.get("/api/settings/company", isAuthenticated, async (req: any, res) => {
     try {
-      const settings = await storage.getCompanySettings();
+      // Get companyId from session first, then fallback to database
+      let companyId = req.user.companyId;
+      
+      if (!companyId) {
+        const userId = req.user.claims.sub;
+        const currentUser = await storage.getUser(userId);
+        companyId = currentUser?.companyId || undefined;
+      }
+      
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+      
+      const settings = await storage.getCompanySettings(companyId);
       if (!settings) {
+        // If settings don't exist, try to get company name from companies table
+        const { companyService } = await import("./modules/companies/service.js");
+        const company = await companyService.findById(companyId);
+        if (company) {
+          // Return a default settings object with company name
+          return res.json({
+            companyName: company.name,
+            defaultCurrency: "PKR",
+            dashboardComparisonPeriod: "yesterday",
+          });
+        }
         return res.status(404).json({ error: "Settings not found" });
       }
       res.json(settings);
@@ -2372,8 +2549,21 @@ app.delete("/api/employees/:id", async (req, res) => {
 
   app.put("/api/settings/company", isAuthenticated, async (req: any, res) => {
     try {
+      // Get companyId from session first, then fallback to database
+      let companyId = req.user.companyId;
+      
+      if (!companyId) {
+        const userId = req.user.claims.sub;
+        const currentUser = await storage.getUser(userId);
+        companyId = currentUser?.companyId || undefined;
+      }
+      
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+      
       const validated = insertCompanySettingsSchema.parse(req.body);
-      const settings = await storage.upsertCompanySettings(validated);
+      const settings = await storage.upsertCompanySettings(validated, companyId);
       
       // Update ZKTeco service configuration if device settings are provided
       if (settings.zktecoDeviceIp || settings.zktecoDevicePort || settings.zktecoDeviceType) {
@@ -2390,10 +2580,204 @@ app.delete("/api/employees/:id", async (req, res) => {
     }
   });
 
+  // Super Admin Management Routes (System-level, only for super admins)
+  // Returns only the current logged-in super admin account
+  app.get("/api/system/super-admins/current", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const currentUser = await storage.getUser(userId);
+      
+      if (!currentUser) {
+        return res.status(403).json({ error: "Forbidden: User not found" });
+      }
+      
+      // Only super admins can access this - check various role formats
+      const role = currentUser.role || "";
+      const normalizedRole = role.toLowerCase().replace(/[\s-]/g, "_");
+      const isSuperAdmin = normalizedRole === "super_admin" || 
+                          role.toLowerCase() === "super admin" ||
+                          role.toLowerCase() === "super-admin" ||
+                          /super.*admin/i.test(role);
+      
+      if (!isSuperAdmin) {
+        console.log(`[SYSTEM] Access denied for user ${userId} with role: ${role} (normalized: ${normalizedRole})`);
+        return res.status(403).json({ error: "Forbidden: Super Admin access required" });
+      }
+      
+      // Get company name for current user
+      let companyName = "No Company";
+      if (currentUser.companyId) {
+        const { companyService } = await import("./modules/companies/service.js");
+        const company = await companyService.findById(currentUser.companyId);
+        companyName = company?.name || "Unknown Company";
+      }
+      
+      // Return only the current user's super admin account
+      // storage.getUser already returns a plain object, so we can use it directly
+      const currentSuperAdmin = {
+        ...currentUser,
+        companyName
+      };
+      
+      console.log(`[SYSTEM] Returning current super admin account for user ${userId}`);
+      res.json([currentSuperAdmin]); // Return as array for consistency with frontend
+    } catch (error: any) {
+      console.error("[SYSTEM] Error fetching current super admin:", error);
+      res.status(500).json({ error: error.message || "Failed to fetch super admin account" });
+    }
+  });
+
+  // Delete current super admin's own account and company
+  app.delete("/api/system/super-admins/current", isAuthenticated, async (req: any, res) => {
+    try {
+      const currentUserId = req.user.claims.sub;
+      const currentUser = await storage.getUser(currentUserId);
+      
+      if (!currentUser) {
+        return res.status(403).json({ error: "Forbidden: User not found" });
+      }
+      
+      // Only super admins can delete their own account
+      const role = currentUser.role || "";
+      const normalizedRole = role.toLowerCase().replace(/[\s-]/g, "_");
+      const isSuperAdmin = normalizedRole === "super_admin" || 
+                          role.toLowerCase() === "super admin" ||
+                          role.toLowerCase() === "super-admin" ||
+                          /super.*admin/i.test(role);
+      
+      if (!isSuperAdmin) {
+        return res.status(403).json({ error: "Forbidden: Super Admin access required" });
+      }
+      
+      // Get companyId from current user
+      if (!currentUser.companyId) {
+        return res.status(400).json({ error: "User is not associated with a company" });
+      }
+      
+      // Delete company and all related data
+      const result = await storage.deleteCompanyAndAllData(currentUser.companyId);
+      
+      console.log(`[SYSTEM] Super admin ${currentUserId} deleted their own account and company ${currentUser.companyId}`);
+      console.log(`[SYSTEM] Deletion summary:`, result.deletedCounts);
+      
+      // Destroy the session after successful deletion
+      req.logout((err: any) => {
+        if (err) {
+          console.error("Error logging out after account deletion:", err);
+        }
+      });
+      
+      res.json({
+        success: true,
+        message: "Your super admin account and all related data have been deleted successfully. You will be logged out.",
+        deletedCounts: result.deletedCounts
+      });
+    } catch (error: any) {
+      console.error("Error deleting super admin account:", error);
+      res.status(500).json({ error: error.message || "Failed to delete super admin account" });
+    }
+  });
+
+  // User Account Management Routes (for users whose super admin has been removed)
+  app.get("/api/user/can-delete-account", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const currentUser = await storage.getUser(userId);
+      
+      // If user has no companyId, it means the company was dissolved by super admin
+      if (!currentUser || !currentUser.companyId) {
+        return res.json({ 
+          canDelete: true, 
+          reason: "The company has been dissolved by the Super Admin. You can delete your account." 
+        });
+      }
+      
+      // Check if company has a super admin
+      const hasSuperAdmin = await storage.companyHasSuperAdmin(currentUser.companyId);
+      
+      // User can delete their account only if company has no super admin
+      const canDelete = !hasSuperAdmin;
+      
+      res.json({ 
+        canDelete,
+        reason: canDelete 
+          ? "Your company's super admin account has been removed. You can delete your account." 
+          : "Your company still has a super admin account. Only the super admin can delete accounts."
+      });
+    } catch (error: any) {
+      console.error("Error checking if user can delete account:", error);
+      res.status(500).json({ error: error.message || "Failed to check account deletion status" });
+    }
+  });
+
+  app.delete("/api/user/delete-own-account", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const currentUser = await storage.getUser(userId);
+      
+      if (!currentUser) {
+        return res.status(403).json({ error: "Forbidden: User not found" });
+      }
+      
+      // If user has no companyId, allow deletion (company was dissolved)
+      if (!currentUser.companyId) {
+        // Allow deletion - company was dissolved by super admin
+        const result = await storage.deleteUserOwnAccount(userId);
+        
+        console.log(`[SYSTEM] User ${userId} deleted their own account (company was dissolved)`);
+        console.log(`[SYSTEM] Deletion summary:`, result.deletedCounts);
+        
+        // Destroy the session after successful deletion
+        req.logout((err: any) => {
+          if (err) {
+            console.error("Error logging out after account deletion:", err);
+          }
+        });
+        
+        return res.json({
+          success: true,
+          message: "Your account has been deleted successfully. You will be logged out.",
+          deletedCounts: result.deletedCounts
+        });
+      }
+      
+      // Verify that company has no super admin (safety check)
+      const hasSuperAdmin = await storage.companyHasSuperAdmin(currentUser.companyId);
+      if (hasSuperAdmin) {
+        return res.status(403).json({ 
+          error: "Cannot delete account: Your company still has a super admin account" 
+        });
+      }
+      
+      // Delete user's own account
+      const result = await storage.deleteUserOwnAccount(userId);
+      
+      console.log(`[SYSTEM] User ${userId} deleted their own account`);
+      console.log(`[SYSTEM] Deletion summary:`, result.deletedCounts);
+      
+      // Destroy the session after successful deletion
+      req.logout((err: any) => {
+        if (err) {
+          console.error("Error logging out after account deletion:", err);
+        }
+      });
+      
+      res.json({
+        success: true,
+        message: "Your account has been deleted successfully. You will be logged out.",
+        deletedCounts: result.deletedCounts
+      });
+    } catch (error: any) {
+      console.error("Error deleting user account:", error);
+      res.status(500).json({ error: error.message || "Failed to delete account" });
+    }
+  });
+
   // Biometric Device Management Routes
   app.get("/api/biometric-devices", isAuthenticated, async (req: any, res) => {
     try {
-      const devices = await storage.getBiometricDevices();
+      const companyId = req.user?.companyId;
+      const devices = await storage.getBiometricDevices(companyId);
       // Ensure all devices have the new optional fields with defaults
       // This handles existing devices that don't have the new fields
       const devicesWithDefaults = devices.map((device: any) => {
@@ -2415,10 +2799,15 @@ app.delete("/api/employees/:id", async (req, res) => {
 
   app.get("/api/biometric-devices/:id", isAuthenticated, async (req: any, res) => {
     try {
+      const companyId = req.user?.companyId;
       const id = parseInt(req.params.id);
-      const device = await storage.getBiometricDevice(id);
+      const device = await storage.getBiometricDevice(id, companyId);
       if (!device) {
         return res.status(404).json({ error: "Device not found" });
+      }
+      // Verify device belongs to company
+      if (companyId && device.companyId !== companyId) {
+        return res.status(403).json({ error: "Access denied" });
       }
       res.json(device);
     } catch (error: any) {
@@ -2461,7 +2850,13 @@ app.delete("/api/employees/:id", async (req, res) => {
         });
       }
       
-      const device = await storage.createBiometricDevice(validated);
+      // Get companyId from authenticated user
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
+      const device = await storage.createBiometricDevice({ ...validated, companyId });
       console.log("Device created successfully:", device.id);
       res.json(device);
     } catch (error: any) {
@@ -2664,9 +3059,20 @@ app.delete("/api/employees/:id", async (req, res) => {
   // Get device sync logs
   app.get("/api/biometric-devices/:id/sync-logs", isAuthenticated, async (req: any, res) => {
     try {
+      const companyId = req.user?.companyId;
       const id = parseInt(req.params.id);
+      
+      // Verify device belongs to company
+      const device = await storage.getBiometricDevice(id, companyId);
+      if (!device) {
+        return res.status(404).json({ error: "Device not found" });
+      }
+      if (companyId && device.companyId !== companyId) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+      
       const limit = parseInt(req.query.limit as string) || 100;
-      const logs = await storage.getDeviceSyncLogs(id, limit);
+      const logs = await storage.getDeviceSyncLogs(id, limit, companyId);
       res.json(logs);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -2958,12 +3364,13 @@ app.delete("/api/employees/:id", async (req, res) => {
       
       const user = await storage.acceptInvitation(token, password);
       
-      // Create session for the new user
+      // Create session for the new user (include companyId for multi-tenancy)
       const userSession = {
         id: user.id,
         email: user.email,
         firstName: user.firstName,
         lastName: user.lastName,
+        companyId: user.companyId, // Include companyId in session for multi-tenancy
         expires_at: Date.now() + 7 * 24 * 60 * 60 * 1000, // 7 days from now
       };
       

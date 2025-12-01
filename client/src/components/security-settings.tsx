@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Shield, Lock, Key, CheckCircle2, XCircle, User, Upload } from "lucide-react";
+import { Shield, Lock, Key, CheckCircle2, XCircle, User, Upload, UserX, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -10,6 +10,9 @@ import { useState, useEffect } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { EmployeePhotoUploader } from "@/components/employee-photo-uploader";
 import { useAuth } from "@/hooks/useAuth";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import { apiRequest } from "@/lib/queryClient";
 
 export function SecuritySettings({ isBasicUser = false }: { isBasicUser?: boolean }) {
   const { toast } = useToast();
@@ -20,6 +23,7 @@ export function SecuritySettings({ isBasicUser = false }: { isBasicUser?: boolea
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordStrength, setPasswordStrength] = useState(0);
   const [profileImageUrl, setProfileImageUrl] = useState<string>(user?.profileImageUrl || "");
+  const [showDeleteAccountConfirm, setShowDeleteAccountConfirm] = useState(false);
 
   const passwordResetMutation = useMutation({
     mutationFn: async (data: { currentPassword: string; newPassword: string }) => {
@@ -307,6 +311,156 @@ export function SecuritySettings({ isBasicUser = false }: { isBasicUser?: boolea
           </form>
         </CardContent>
       </Card>
+
+      {/* Delete Account Section (only if super admin is removed) */}
+      <DeleteAccountSection />
+    </>
+  );
+}
+
+// Delete Account Section Component
+function DeleteAccountSection() {
+  const { toast } = useToast();
+  const [showDeleteAccountConfirm, setShowDeleteAccountConfirm] = useState(false);
+
+  const { data: canDeleteData, isLoading: loadingCanDelete } = useQuery<{ canDelete: boolean; reason: string }>({
+    queryKey: ["/api/user/can-delete-account"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/user/can-delete-account");
+      if (!res.ok) {
+        return { canDelete: false, reason: "Unable to check account deletion status" };
+      }
+      return await res.json();
+    },
+    retry: false,
+  });
+
+  const deleteAccountMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("DELETE", "/api/user/delete-own-account");
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to delete account");
+      }
+      return await res.json();
+    },
+    onSuccess: (data) => {
+      toast({
+        title: "Account Deleted",
+        description: data.message || "Your account has been deleted successfully.",
+      });
+      setShowDeleteAccountConfirm(false);
+      // Redirect to home page after a short delay
+      setTimeout(() => {
+        window.location.href = "/";
+      }, 2000);
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to delete account",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const handleDeleteAccount = () => {
+    deleteAccountMutation.mutate();
+  };
+
+  if (loadingCanDelete) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-destructive">
+            <UserX className="w-5 h-5" />
+            Delete My Account
+          </CardTitle>
+          <CardDescription>
+            Permanently delete your account and all associated data
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="text-sm text-muted-foreground">Checking account status...</div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  if (!canDeleteData?.canDelete) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <UserX className="w-5 h-5" />
+            Delete My Account
+          </CardTitle>
+          <CardDescription>
+            Permanently delete your account and all associated data
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="text-sm text-muted-foreground">
+            {canDeleteData?.reason || "Account deletion is not available at this time."}
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  // Show delete button if canDelete is true (either company dissolved or super admin removed)
+  const displayMessage = canDeleteData.reason || "You can delete your account.";
+
+  return (
+    <>
+      <Card className="border-destructive/50">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-destructive">
+            <UserX className="w-5 h-5" />
+            Delete My Account
+          </CardTitle>
+          <CardDescription>
+            Permanently delete your account and all associated data
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <Alert variant="destructive">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertDescription>
+              <strong>Warning:</strong> {displayMessage} Deleting your account will permanently remove your account, your employee record (if linked), attendance records, and all related data. This action cannot be undone. You will be logged out immediately after deletion.
+            </AlertDescription>
+          </Alert>
+          <Button
+            type="button"
+            variant="destructive"
+            onClick={() => setShowDeleteAccountConfirm(true)}
+            disabled={deleteAccountMutation.isPending}
+            className="w-full"
+          >
+            {deleteAccountMutation.isPending ? (
+              <>
+                <UserX className="w-4 h-4 mr-2 animate-spin" />
+                Deleting Account...
+              </>
+            ) : (
+              <>
+                <UserX className="w-4 h-4 mr-2" />
+                Delete My Account
+              </>
+            )}
+          </Button>
+        </CardContent>
+      </Card>
+
+      <ConfirmDialog
+        open={showDeleteAccountConfirm}
+        onOpenChange={setShowDeleteAccountConfirm}
+        onConfirm={handleDeleteAccount}
+        title="Delete Your Account"
+        description="Are you absolutely sure you want to delete your account? This will permanently delete your account, your employee record (if linked), attendance records, and all related data. You will be logged out immediately. This action cannot be undone."
+        confirmText="Yes, Delete My Account"
+        variant="destructive"
+      />
     </>
   );
 }

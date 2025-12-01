@@ -38,6 +38,7 @@ interface Employee {
   hireDate?: Date | null;
   salary?: number | null;
   bitrix24Id?: string | null;
+  companyId: string; // Multi-tenant: company association
   createdAt: Date;
   updatedAt: Date;
 }
@@ -46,6 +47,7 @@ interface Department {
   id: number;
   name: string;
   description?: string | null;
+  companyId: string; // Multi-tenant: company association
   createdAt: Date;
   updatedAt: Date;
 }
@@ -56,6 +58,7 @@ interface Shift {
   startTime: string;
   endTime: string;
   description?: string | null;
+  companyId: string; // Multi-tenant: company association
   createdAt: Date;
   updatedAt: Date;
 }
@@ -68,6 +71,7 @@ interface AttendanceRecord {
   biometricStatus?: string | null;
   deviceId?: string | null;
   notes?: string | null;
+  companyId: string; // Multi-tenant: company association
   createdAt: Date;
   updatedAt: Date;
 }
@@ -137,10 +141,10 @@ UserSchema.index({ companyId: 1 });
 
 const EmployeeSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true },
-  employeeId: { type: String, required: true, unique: true },
+  employeeId: { type: String, required: true },
   firstName: { type: String, required: true },
   lastName: { type: String, required: true },
-  email: { type: String, required: true, unique: true },
+  email: { type: String, required: true },
   phone: { type: String },
   position: { type: String },
   departmentId: { type: Number },
@@ -149,6 +153,7 @@ const EmployeeSchema = new mongoose.Schema({
   status: { type: String, default: "active" },
   bitrix24Id: { type: String },
   photoUrl: { type: String },
+  companyId: { type: String, required: true }, // Multi-tenant: company association
   // Payroll fields - Using Number type for proper numeric storage and calculations
   basicSalary: { type: Number, default: 0, required: false },
   medicalAllowance: { type: Number, default: 0, required: false },
@@ -168,13 +173,26 @@ const EmployeeSchema = new mongoose.Schema({
   minimize: false
 });
 
+// Compound index for unique employeeId per company
+EmployeeSchema.index({ employeeId: 1, companyId: 1 }, { unique: true });
+// Compound index for unique email per company
+EmployeeSchema.index({ email: 1, companyId: 1 }, { unique: true, sparse: true });
+// Index for company lookups
+EmployeeSchema.index({ companyId: 1 });
+
 const DepartmentSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true },
   name: { type: String, required: true },
   description: { type: String },
+  companyId: { type: String, required: true }, // Multi-tenant: company association
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now }
 });
+
+// Compound index for unique department name per company
+DepartmentSchema.index({ name: 1, companyId: 1 }, { unique: true });
+// Index for company lookups
+DepartmentSchema.index({ companyId: 1 });
 
 const ShiftSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true },
@@ -182,9 +200,15 @@ const ShiftSchema = new mongoose.Schema({
   startTime: { type: String, required: true },
   endTime: { type: String, required: true },
   description: { type: String },
+  companyId: { type: String, required: true }, // Multi-tenant: company association
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now }
 });
+
+// Compound index for unique shift name per company
+ShiftSchema.index({ name: 1, companyId: 1 }, { unique: true });
+// Index for company lookups
+ShiftSchema.index({ companyId: 1 });
 
 const AttendanceRecordSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true },
@@ -194,9 +218,15 @@ const AttendanceRecordSchema = new mongoose.Schema({
   biometricStatus: { type: String },
   deviceId: { type: String },
   notes: { type: String },
+  companyId: { type: String, required: true }, // Multi-tenant: company association
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now }
 });
+
+// Index for company lookups
+AttendanceRecordSchema.index({ companyId: 1 });
+// Index for employee lookups within company
+AttendanceRecordSchema.index({ companyId: 1, employeeId: 1 });
 
 // Legacy Subscription Schema - deprecated, use modules/subscriptions/models.ts instead
 // Renamed to avoid conflict with new multi-tenant subscription model
@@ -245,22 +275,29 @@ const RolePermissionSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true },
   roleId: { type: Number, required: true },
   permissionId: { type: Number, required: true },
+  companyId: { type: String, required: true }, // Multi-tenant: company association
   createdAt: { type: Date, default: Date.now }
 });
-// Create compound index for unique role-permission pairs
-RolePermissionSchema.index({ roleId: 1, permissionId: 1 }, { unique: true });
+// Create compound index for unique role-permission pairs per company
+RolePermissionSchema.index({ roleId: 1, permissionId: 1, companyId: 1 }, { unique: true });
+// Index for company lookups
+RolePermissionSchema.index({ companyId: 1 });
 
 const UserRoleSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true },
   userId: { type: String, required: true },
   roleId: { type: Number, required: true },
+  companyId: { type: String, required: true }, // Multi-tenant: company association
   createdAt: { type: Date, default: Date.now }
 });
-// Create compound index for unique user-role pairs
-UserRoleSchema.index({ userId: 1, roleId: 1 }, { unique: true });
+// Create compound index for unique user-role pairs per company
+UserRoleSchema.index({ userId: 1, roleId: 1, companyId: 1 }, { unique: true });
+// Index for company lookups
+UserRoleSchema.index({ companyId: 1 });
 
 const CompanySettingsSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true, default: 1 },
+  companyId: { type: String, required: true, unique: true }, // Multi-tenant: company association
   companyName: { type: String, required: true },
   address: { type: String },
   city: { type: String },
@@ -283,6 +320,9 @@ const CompanySettingsSchema = new mongoose.Schema({
   strict: true,
   minimize: false
 });
+
+// Index for company lookups
+CompanySettingsSchema.index({ companyId: 1 }, { unique: true });
 
 // Create models
 const UserModel = mongoose.model('User', UserSchema);
@@ -353,8 +393,8 @@ const BiometricDeviceSchema = new mongoose.Schema({
   pushSecret: { type: String },
   pushLastSeenAt: { type: Date },
   pushLastError: { type: String },
-  // Optional workspace/tenant identifier (string to keep it flexible)
-  workspaceId: { type: String },
+  // Multi-tenant: company association
+  companyId: { type: String, required: true },
   
   // Device Information
   firmwareVersion: { type: String },
@@ -385,6 +425,11 @@ const BiometricDeviceSchema = new mongoose.Schema({
   minimize: false
 });
 
+// Compound index for unique deviceId per company
+BiometricDeviceSchema.index({ deviceId: 1, companyId: 1 }, { unique: true });
+// Index for company lookups
+BiometricDeviceSchema.index({ companyId: 1 });
+
 // Device Sync Log Schema
 const DeviceSyncLogSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true },
@@ -396,6 +441,7 @@ const DeviceSyncLogSchema = new mongoose.Schema({
   recordsUpdated: { type: Number, default: 0 },
   recordsFailed: { type: Number, default: 0 },
   errorMessage: { type: String },
+  companyId: { type: String, required: true }, // Multi-tenant: company association
   startedAt: { type: Date, default: Date.now },
   completedAt: { type: Date },
   duration: { type: Number }
@@ -403,6 +449,11 @@ const DeviceSyncLogSchema = new mongoose.Schema({
   strict: true,
   minimize: false
 });
+
+// Index for company lookups
+DeviceSyncLogSchema.index({ companyId: 1 });
+// Index for device lookups within company
+DeviceSyncLogSchema.index({ companyId: 1, deviceId: 1 });
 
 const BiometricDeviceModel = mongoose.model('BiometricDevice', BiometricDeviceSchema);
 const DeviceSyncLogModel = mongoose.model('DeviceSyncLog', DeviceSyncLogSchema);
@@ -425,7 +476,7 @@ function toPlainObject<T>(doc: any): T {
 
 export interface IStorage {
   // Employees
-  getEmployees(): Promise<EmployeeWithDepartment[]>;
+  getEmployees(companyId?: string): Promise<EmployeeWithDepartment[]>;
   getEmployee(id: number): Promise<EmployeeWithDepartment | undefined>;
   createEmployee(employee: InsertEmployee): Promise<Employee>;
   updateEmployee(id: number, employee: Partial<InsertEmployee>): Promise<Employee>;
@@ -464,10 +515,16 @@ export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
   getUserByEmail(email: string): Promise<User | undefined>;
   getUsers(): Promise<User[]>;
+  getUsersByCompanyId(companyId: string): Promise<User[]>;
+  getCompanyEmployeeIds(companyId: string): Promise<number[]>;
+  getAllSuperAdmins(): Promise<Array<User & { companyName?: string }>>;
+  deleteCompanyAndAllData(companyId: string): Promise<{ deletedCounts: Record<string, number> }>;
+  companyHasSuperAdmin(companyId: string): Promise<boolean>;
+  deleteUserOwnAccount(userId: string): Promise<{ success: boolean; deletedCounts: Record<string, number> }>;
   upsertUser(user: UpsertUser): Promise<User>;
   updateUser(id: string, user: Partial<UpsertUser>): Promise<User>;
   deleteUser(id: string): Promise<void>;
-  createUser(data: { id: string; email: string; firstName: string; lastName: string; role?: string }): Promise<User>;
+  createUser(data: { id: string; email: string; firstName: string; lastName: string; role?: string; companyId?: string; invitationToken?: string; invitationExpires?: Date }): Promise<User>;
   createUserWithPassword(data: { email: string; password: string; firstName: string; lastName: string; role?: string }): Promise<User>;
   authenticateUser(email: string, password: string): Promise<User | null>;
   changeUserPassword(userId: string, currentPassword: string, newPassword: string): Promise<boolean>;
@@ -481,8 +538,8 @@ export interface IStorage {
   deletePayrollRecord(id: number): Promise<void>;
 
   // Company Settings
-  getCompanySettings(): Promise<CompanySettings | null>;
-  upsertCompanySettings(settings: InsertCompanySettings): Promise<CompanySettings>;
+  getCompanySettings(companyId?: string): Promise<CompanySettings | null>;
+  upsertCompanySettings(settings: InsertCompanySettings, companyId?: string): Promise<CompanySettings>;
 
   // Biometric Devices
   getBiometricDevices(): Promise<BiometricDevice[]>;
@@ -510,7 +567,7 @@ export interface IStorage {
   checkSubscriptionStatus(userId: string): Promise<{ isActive: boolean; subscription: LegacySubscription | null }>;
 
   // Stats
-  getStats(): Promise<{
+  getStats(companyId?: string): Promise<{
     totalEmployees: number;
     presentToday: number;
     absentToday: number;
@@ -518,7 +575,7 @@ export interface IStorage {
   }>;
 
   // Reports
-  getReportData(period: string, employeeId?: number): Promise<any>;
+  getReportData(period: string, companyId?: string, employeeId?: number): Promise<any>;
   getEmployeeAnalytics(employeeId: number, period: string): Promise<any>;
 }
 
@@ -530,8 +587,20 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Employees
-  async getEmployees(): Promise<EmployeeWithDepartment[]> {
-    const employees = await EmployeeModel.find().sort({ createdAt: -1 });
+  async getEmployees(companyId?: string): Promise<EmployeeWithDepartment[]> {
+    // Build employee filter for multi-tenancy
+    let employeeFilter: any = {};
+    
+    if (companyId) {
+      const companyEmployeeIds = await this.getCompanyEmployeeIds(companyId);
+      if (companyEmployeeIds.length === 0) {
+        // No employees for this company, return empty array
+        return [];
+      }
+      employeeFilter.id = { $in: companyEmployeeIds };
+    }
+    
+    const employees = await EmployeeModel.find(employeeFilter).sort({ createdAt: -1 });
     const departments = await DepartmentModel.find();
     const shifts = await ShiftModel.find();
     
@@ -548,15 +617,27 @@ export class DatabaseStorage implements IStorage {
     }));
   }
 
-  async getEmployee(id: number): Promise<EmployeeWithDepartment | undefined> {
-    const employee = await EmployeeModel.findOne({ id });
+  async getEmployee(id: number, companyId?: string): Promise<EmployeeWithDepartment | undefined> {
+    const filter: any = { id };
+    if (companyId) {
+      filter.companyId = companyId;
+    }
+    const employee = await EmployeeModel.findOne(filter);
     if (!employee) return undefined;
 
+    const departmentFilter = employee.departmentId ? { id: employee.departmentId } : null;
+    if (departmentFilter && companyId) {
+      (departmentFilter as any).companyId = companyId;
+    }
     const department = employee.departmentId ? 
-      await DepartmentModel.findOne({ id: employee.departmentId }) : null;
+      await DepartmentModel.findOne(departmentFilter || { id: employee.departmentId }) : null;
     
+    const shiftFilter = employee.shiftId ? { id: employee.shiftId } : null;
+    if (shiftFilter && companyId) {
+      (shiftFilter as any).companyId = companyId;
+    }
     const shift = employee.shiftId ? 
-      await ShiftModel.findOne({ id: employee.shiftId }) : null;
+      await ShiftModel.findOne(shiftFilter || { id: employee.shiftId }) : null;
     
     return {
       ...toPlainObject<Employee>(employee),
@@ -796,8 +877,9 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Shifts
-  async getShifts(): Promise<Shift[]> {
-    const shifts = await ShiftModel.find().sort({ name: 1 });
+  async getShifts(companyId?: string): Promise<Shift[]> {
+    const filter = companyId ? { companyId } : {};
+    const shifts = await ShiftModel.find(filter).sort({ name: 1 });
     return shifts.map(shift => toPlainObject<Shift>(shift));
   }
 
@@ -832,9 +914,12 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Attendance
-  async getAttendanceRecords(): Promise<AttendanceWithEmployee[]> {
-    const records = await AttendanceRecordModel.find().sort({ clockIn: -1 });
-    const employees = await EmployeeModel.find();
+  async getAttendanceRecords(companyId?: string): Promise<AttendanceWithEmployee[]> {
+    const filter = companyId ? { companyId } : {};
+    const records = await AttendanceRecordModel.find(filter).sort({ clockIn: -1 });
+    
+    const employeeFilter = companyId ? { companyId } : {};
+    const employees = await EmployeeModel.find(employeeFilter);
     const employeeMap = new Map();
     employees.forEach(emp => employeeMap.set(emp.id, toPlainObject<Employee>(emp)));
 
@@ -844,9 +929,12 @@ export class DatabaseStorage implements IStorage {
     }));
   }
 
-  async getRecentAttendance(limit: number): Promise<AttendanceWithEmployee[]> {
-    const records = await AttendanceRecordModel.find().sort({ clockIn: -1 }).limit(limit);
-    const employees = await EmployeeModel.find();
+  async getRecentAttendance(limit: number, companyId?: string): Promise<AttendanceWithEmployee[]> {
+    const filter = companyId ? { companyId } : {};
+    const records = await AttendanceRecordModel.find(filter).sort({ clockIn: -1 }).limit(limit);
+    
+    const employeeFilter = companyId ? { companyId } : {};
+    const employees = await EmployeeModel.find(employeeFilter);
     const employeeMap = new Map();
     employees.forEach(emp => employeeMap.set(emp.id, toPlainObject<Employee>(emp)));
 
@@ -863,11 +951,15 @@ export class DatabaseStorage implements IStorage {
     return toPlainObject<AttendanceRecord>(saved);
   }
 
-  async getActiveAttendance(employeeId: number): Promise<AttendanceRecord | undefined> {
-    const record = await AttendanceRecordModel.findOne({
+  async getActiveAttendance(employeeId: number, companyId?: string): Promise<AttendanceRecord | undefined> {
+    const filter: any = {
       employeeId,
       clockOut: null
-    }).sort({ clockIn: -1 });
+    };
+    if (companyId) {
+      filter.companyId = companyId;
+    }
+    const record = await AttendanceRecordModel.findOne(filter).sort({ clockIn: -1 });
     return toPlainObject<AttendanceRecord>(record);
   }
 
@@ -907,8 +999,9 @@ export class DatabaseStorage implements IStorage {
     }
   }
 
-  async clearAllAttendanceRecords(): Promise<number> {
-    const result = await AttendanceRecordModel.deleteMany({});
+  async clearAllAttendanceRecords(companyId?: string): Promise<number> {
+    const filter = companyId ? { companyId } : {};
+    const result = await AttendanceRecordModel.deleteMany(filter);
     return result.deletedCount || 0;
   }
 
@@ -931,7 +1024,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Stats
-  async getStats(): Promise<{
+  async getStats(companyId?: string): Promise<{
     totalEmployees: number;
     presentToday: number;
     absentToday: number;
@@ -950,25 +1043,55 @@ export class DatabaseStorage implements IStorage {
     const tomorrow = new Date(today);
     tomorrow.setDate(tomorrow.getDate() + 1);
 
-    // Get comparison period from settings
-    const settings = await this.getCompanySettings();
+    // Get comparison period from settings (legacy: no companyId filter for stats)
+    const settings = await this.getCompanySettings(companyId);
     const comparisonPeriod = settings?.dashboardComparisonPeriod || "yesterday";
 
-    const totalEmployees = await EmployeeModel.countDocuments({ status: "active" });
+    // Build employee filter for multi-tenancy
+    let employeeFilter: any = { status: "active" };
+    let attendanceEmployeeFilter: any = {};
+    
+    if (companyId) {
+      const companyEmployeeIds = await this.getCompanyEmployeeIds(companyId);
+      if (companyEmployeeIds.length === 0) {
+        // No employees for this company, return empty stats
+        return {
+          totalEmployees: 0,
+          presentToday: 0,
+          absentToday: 0,
+          activeSessions: 0,
+          comparison: {
+            period: comparisonPeriod,
+            label: "yesterday",
+            presentToday: 0,
+            absentToday: 0,
+            totalEmployees: 0,
+            activeSessions: 0,
+          }
+        };
+      }
+      employeeFilter.id = { $in: companyEmployeeIds };
+      attendanceEmployeeFilter.employeeId = { $in: companyEmployeeIds };
+    }
+
+    const totalEmployees = await EmployeeModel.countDocuments(employeeFilter);
     
     // Count present employees (those with attendance records today that are NOT marked as absent)
     const presentToday = await AttendanceRecordModel.countDocuments({
+      ...attendanceEmployeeFilter,
       clockIn: { $gte: today, $lt: tomorrow },
       attendanceStatus: { $ne: "absent" } // Exclude records marked as absent
     });
 
     // Count only employees explicitly marked as absent today
     const absentToday = await AttendanceRecordModel.countDocuments({
+      ...attendanceEmployeeFilter,
       clockIn: { $gte: today, $lt: tomorrow },
       attendanceStatus: "absent"
     });
 
     const activeSessions = await AttendanceRecordModel.countDocuments({
+      ...attendanceEmployeeFilter,
       clockOut: null
     });
 
@@ -1010,16 +1133,18 @@ export class DatabaseStorage implements IStorage {
 
     // Calculate comparison stats
     const comparisonPresent = await AttendanceRecordModel.countDocuments({
+      ...attendanceEmployeeFilter,
       clockIn: { $gte: comparisonStart, $lt: comparisonEnd },
       attendanceStatus: { $ne: "absent" }
     });
 
     const comparisonAbsent = await AttendanceRecordModel.countDocuments({
+      ...attendanceEmployeeFilter,
       clockIn: { $gte: comparisonStart, $lt: comparisonEnd },
       attendanceStatus: "absent"
     });
 
-    const comparisonTotalEmployees = await EmployeeModel.countDocuments({ status: "active" });
+    const comparisonTotalEmployees = await EmployeeModel.countDocuments(employeeFilter);
 
     return {
       totalEmployees,
@@ -1038,7 +1163,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Reports - Calculate real data from attendance records
-  async getReportData(period: string, employeeId?: number): Promise<any> {
+  async getReportData(period: string, companyId?: string, employeeId?: number): Promise<any> {
     const now = new Date();
     let startDate: Date;
     let endDate: Date = new Date(now);
@@ -1069,19 +1194,65 @@ export class DatabaseStorage implements IStorage {
     startDate.setHours(0, 0, 0, 0);
     endDate.setHours(23, 59, 59, 999);
 
-    // Build query - filter by employee if specified
+    // Build query - filter by employee if specified, and by companyId for multi-tenancy
     const query: any = {
       clockIn: { $gte: startDate, $lte: endDate }
     };
+    
+    // Filter by companyId for multi-tenancy
+    if (companyId) {
+      const companyEmployeeIds = await this.getCompanyEmployeeIds(companyId);
+      if (companyEmployeeIds.length === 0) {
+        // No employees for this company, return empty report
+        return {
+          totalHours: 0,
+          avgHoursPerEmployee: 0,
+          attendanceRate: 0,
+          lateArrivals: 0,
+          chartData: [],
+          trendData: []
+        };
+      }
+      query.employeeId = { $in: companyEmployeeIds };
+    }
+    
+    // Further filter by specific employee if specified
     if (employeeId) {
+      if (companyId) {
+        // Ensure the employeeId is in the company's employee list
+        const companyEmployeeIds = await this.getCompanyEmployeeIds(companyId);
+        if (!companyEmployeeIds.includes(employeeId)) {
+          return {
+            totalHours: 0,
+            avgHoursPerEmployee: 0,
+            attendanceRate: 0,
+            lateArrivals: 0,
+            chartData: [],
+            trendData: []
+          };
+        }
+      }
       query.employeeId = employeeId;
     }
 
     // Get all attendance records in the period
     const records = await AttendanceRecordModel.find(query);
 
-    // Get active employees
-    const activeEmployees = await EmployeeModel.find({ status: "active" });
+    // Get active employees (filtered by company if specified)
+    let employeeFilter: any = { status: "active" };
+    if (companyId) {
+      const companyEmployeeIds = await this.getCompanyEmployeeIds(companyId);
+      if (companyEmployeeIds.length > 0) {
+        employeeFilter.id = { $in: companyEmployeeIds };
+      } else {
+        employeeFilter.id = { $in: [] }; // No employees
+      }
+    }
+    if (employeeId) {
+      employeeFilter.id = employeeId;
+    }
+    
+    const activeEmployees = await EmployeeModel.find(employeeFilter);
     const totalEmployees = activeEmployees.length;
 
     // Calculate total hours worked (only count present records, not absent)
@@ -1229,7 +1400,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Employee-specific analytics
-  async getEmployeeAnalytics(employeeId: number, period: string): Promise<any> {
+  async getEmployeeAnalytics(employeeId: number, period: string, companyId?: string): Promise<any> {
     const now = new Date();
     let startDate: Date;
     let endDate: Date = new Date(now);
@@ -1260,17 +1431,25 @@ export class DatabaseStorage implements IStorage {
     startDate.setHours(0, 0, 0, 0);
     endDate.setHours(23, 59, 59, 999);
 
-    // Get employee record
-    const employee = await EmployeeModel.findOne({ id: employeeId });
+    // Get employee record - verify it belongs to company if companyId provided
+    const employeeFilter: any = { id: employeeId };
+    if (companyId) {
+      employeeFilter.companyId = companyId;
+    }
+    const employee = await EmployeeModel.findOne(employeeFilter);
     if (!employee) {
       throw new Error("Employee not found");
     }
 
-    // Get all attendance records for this employee in the period
-    const records = await AttendanceRecordModel.find({
+    // Get all attendance records for this employee in the period - filter by companyId
+    const attendanceFilter: any = {
       employeeId,
       clockIn: { $gte: startDate, $lte: endDate }
-    }).sort({ clockIn: -1 });
+    };
+    if (companyId) {
+      attendanceFilter.companyId = companyId;
+    }
+    const records = await AttendanceRecordModel.find(attendanceFilter).sort({ clockIn: -1 });
 
     // Calculate metrics
     let totalHours = 0;
@@ -1493,7 +1672,7 @@ export class DatabaseStorage implements IStorage {
     if (!result) throw new Error('User not found');
   }
 
-  async createUser(data: { id: string; email: string; firstName: string; lastName: string; role?: string; invitationToken?: string; invitationExpires?: Date }): Promise<User> {
+  async createUser(data: { id: string; email: string; firstName: string; lastName: string; role?: string; companyId?: string; invitationToken?: string; invitationExpires?: Date }): Promise<User> {
     const user = new UserModel({
       id: data.id,
       email: data.email,
@@ -1501,6 +1680,7 @@ export class DatabaseStorage implements IStorage {
       firstName: data.firstName,
       lastName: data.lastName,
       role: data.role || "user",
+      companyId: data.companyId, // Multi-tenant: assign companyId
       invitationToken: data.invitationToken,
       invitationExpires: data.invitationExpires,
       invitationAccepted: false,
@@ -1574,6 +1754,231 @@ export class DatabaseStorage implements IStorage {
   async getUsersByCompanyId(companyId: string): Promise<User[]> {
     const users = await UserModel.find({ companyId });
     return users.map(toPlainObject<User>);
+  }
+
+  // Helper method to get employee IDs for a company (via users)
+  async getCompanyEmployeeIds(companyId: string): Promise<number[]> {
+    const users = await UserModel.find({ 
+      companyId,
+      employeeId: { $ne: null, $exists: true }
+    });
+    const employeeIds = users
+      .map(u => u.employeeId)
+      .filter((id): id is number => id !== null && id !== undefined);
+    return employeeIds;
+  }
+
+  async getAllSuperAdmins(): Promise<Array<User & { companyName?: string }>> {
+    // Get all super admin users - match any variation: "super_admin", "Super Admin", "super-admin", "Super_admin", etc.
+    // Use a flexible regex that matches "super" followed by any characters (spaces, underscores, hyphens) and then "admin"
+    const superAdmins = await UserModel.find({ 
+      role: { $regex: /super.*admin/i }
+    });
+    
+    console.log(`[SYSTEM] Found ${superAdmins.length} super admin(s) in database`);
+    if (superAdmins.length > 0) {
+      console.log(`[SYSTEM] Super admin roles found:`, superAdmins.map(u => ({ id: u.id, email: u.email, role: u.role })));
+    }
+    
+    // Get company names for each super admin
+    const { CompanyModel } = await import("./modules/companies/models.js");
+    const superAdminsWithCompany = await Promise.all(
+      superAdmins.map(async (user) => {
+        const userObj = toPlainObject<User>(user);
+        if (user.companyId) {
+          const company = await CompanyModel.findOne({ id: user.companyId });
+          return {
+            ...userObj,
+            companyName: company?.name || "Unknown Company"
+          };
+        }
+        return {
+          ...userObj,
+          companyName: "No Company"
+        };
+      })
+    );
+    
+    console.log(`[SYSTEM] Returning ${superAdminsWithCompany.length} super admin(s) with company info`);
+    return superAdminsWithCompany;
+  }
+
+  async deleteCompanyAndAllData(companyId: string): Promise<{ deletedCounts: Record<string, number> }> {
+    const deletedCounts: Record<string, number> = {};
+    
+    // Import models
+    const { CompanyModel } = await import("./modules/companies/models.js");
+    const { SubscriptionModel } = await import("./modules/subscriptions/models.js");
+    const { InvitationModel } = await import("./modules/invitations/models.js");
+    
+    // 1. Get all users in the company
+    const companyUsers = await UserModel.find({ companyId });
+    const userIds = companyUsers.map(u => u.id);
+    const employeeIds = companyUsers
+      .map(u => u.employeeId)
+      .filter((id): id is number => id !== null && id !== undefined);
+    
+    // 2. Delete attendance records for company (using companyId directly)
+    const attendanceResult = await AttendanceRecordModel.deleteMany({ companyId });
+    deletedCounts.attendanceRecords = attendanceResult.deletedCount || 0;
+    
+    // 3. Delete employees (using companyId directly)
+    const employeesResult = await EmployeeModel.deleteMany({ companyId });
+    deletedCounts.employees = employeesResult.deletedCount || 0;
+    
+    // 4. Delete departments (using companyId directly)
+    const departmentsResult = await DepartmentModel.deleteMany({ companyId });
+    deletedCounts.departments = departmentsResult.deletedCount || 0;
+    
+    // 5. Delete shifts (using companyId directly)
+    const shiftsResult = await ShiftModel.deleteMany({ companyId });
+    deletedCounts.shifts = shiftsResult.deletedCount || 0;
+    
+    // 6. Delete role permissions for company (using companyId directly)
+    const rolePermissionsResult = await RolePermissionModel.deleteMany({ companyId });
+    deletedCounts.rolePermissions = rolePermissionsResult.deletedCount || 0;
+    
+    // 7. Delete company roles (using companyId directly)
+    const rolesResult = await RoleModel.deleteMany({ companyId });
+    deletedCounts.roles = rolesResult.deletedCount || 0;
+    
+    // 8. Delete user roles (using companyId directly)
+    const userRolesResult = await UserRoleModel.deleteMany({ companyId });
+    deletedCounts.userRoles = userRolesResult.deletedCount || 0;
+    
+    // 9. Delete device sync logs for company (using companyId directly)
+    const deviceSyncLogsResult = await DeviceSyncLogModel.deleteMany({ companyId });
+    deletedCounts.deviceSyncLogs = deviceSyncLogsResult.deletedCount || 0;
+    
+    // 10. Delete biometric devices for the company (using companyId directly)
+    const biometricDevicesResult = await BiometricDeviceModel.deleteMany({ companyId });
+    deletedCounts.biometricDevices = biometricDevicesResult.deletedCount || 0;
+    
+    // 11. Delete user sessions from MongoDB sessions collection
+    // Sessions are stored with user data in the sess field, we need to query and delete them
+    try {
+      const mongoose = await import("mongoose");
+      const db = mongoose.connection.db;
+      if (db) {
+        const sessionsCollection = db.collection('sessions');
+        // Find sessions that contain userId in the sess field
+        const sessionDocs = await sessionsCollection.find({}).toArray();
+        let deletedSessions = 0;
+        for (const sessionDoc of sessionDocs) {
+          try {
+            const sessData = sessionDoc.sess;
+            if (sessData && sessData.passport && sessData.passport.user) {
+              const sessionUserId = sessData.passport.user.id || sessData.passport.user.claims?.sub;
+              if (sessionUserId && userIds.includes(sessionUserId)) {
+                await sessionsCollection.deleteOne({ _id: sessionDoc._id });
+                deletedSessions++;
+              }
+            }
+          } catch (err) {
+            // Skip sessions with invalid data
+            console.warn(`[SYSTEM] Error processing session ${sessionDoc._id}:`, err);
+          }
+        }
+        deletedCounts.sessions = deletedSessions;
+      }
+    } catch (error) {
+      console.error("[SYSTEM] Error deleting sessions:", error);
+      deletedCounts.sessions = 0;
+    }
+    
+    // 12. Delete users
+    const usersResult = await UserModel.deleteMany({ companyId });
+    deletedCounts.users = usersResult.deletedCount || 0;
+    
+    // 13. Delete company invitations
+    const invitationsResult = await InvitationModel.deleteMany({ companyId });
+    deletedCounts.invitations = invitationsResult.deletedCount || 0;
+    
+    // 14. Delete subscriptions
+    const subscriptionsResult = await SubscriptionModel.deleteMany({ companyId });
+    deletedCounts.subscriptions = subscriptionsResult.deletedCount || 0;
+    
+    // 15. Delete company settings
+    const settingsResult = await CompanySettingsModel.deleteMany({ companyId });
+    deletedCounts.companySettings = settingsResult.deletedCount || 0;
+    
+    // 16. Delete company (hard delete)
+    const companyResult = await CompanyModel.deleteOne({ id: companyId });
+    deletedCounts.company = companyResult.deletedCount || 0;
+    
+    return { deletedCounts };
+  }
+
+  async companyHasSuperAdmin(companyId: string): Promise<boolean> {
+    // Check if company has any super admin users
+    const superAdmins = await UserModel.find({ 
+      companyId,
+      role: { $regex: /super.*admin/i }
+    });
+    return superAdmins.length > 0;
+  }
+
+  async deleteUserOwnAccount(userId: string): Promise<{ success: boolean; deletedCounts: Record<string, number> }> {
+    const deletedCounts: Record<string, number> = {};
+    
+    // Get the user
+    const user = await UserModel.findOne({ id: userId });
+    if (!user) {
+      throw new Error("User not found");
+    }
+    
+    // Delete user's employee record if linked
+    if (user.employeeId) {
+      const employeeResult = await EmployeeModel.deleteOne({ id: user.employeeId });
+      deletedCounts.employee = employeeResult.deletedCount || 0;
+      
+      // Delete attendance records for this employee
+      if (employeeResult.deletedCount > 0) {
+        const attendanceResult = await AttendanceRecordModel.deleteMany({ 
+          employeeId: user.employeeId 
+        });
+        deletedCounts.attendanceRecords = attendanceResult.deletedCount || 0;
+      }
+    }
+    
+    // Delete user roles (custom roles assigned to this user)
+    const userRolesResult = await UserRoleModel.deleteMany({ userId });
+    deletedCounts.userRoles = userRolesResult.deletedCount || 0;
+    
+    // Delete user sessions from MongoDB sessions collection
+    try {
+      const mongoose = await import("mongoose");
+      const db = mongoose.connection.db;
+      if (db) {
+        const sessionsCollection = db.collection('sessions');
+        const sessionDocs = await sessionsCollection.find({}).toArray();
+        let deletedSessions = 0;
+        for (const sessionDoc of sessionDocs) {
+          try {
+            const sessData = sessionDoc.sess;
+            if (sessData && sessData.passport && sessData.passport.user) {
+              const sessionUserId = sessData.passport.user.id || sessData.passport.user.claims?.sub;
+              if (sessionUserId === userId) {
+                await sessionsCollection.deleteOne({ _id: sessionDoc._id });
+                deletedSessions++;
+              }
+            }
+          } catch (err) {
+            console.warn(`[SYSTEM] Error processing session ${sessionDoc._id}:`, err);
+          }
+        }
+        deletedCounts.sessions = deletedSessions;
+      }
+    } catch (error) {
+      console.error("[SYSTEM] Error deleting sessions:", error);
+      deletedCounts.sessions = 0;
+    }
+    
+    // Delete the user account
+    const userResult = await UserModel.deleteOne({ id: userId });
+    deletedCounts.user = userResult.deletedCount || 0;
+    
+    return { success: true, deletedCounts };
   }
 
   async authenticateUser(email: string, password: string): Promise<User | null> {
@@ -1655,23 +2060,56 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Company Settings
-  async getCompanySettings(): Promise<CompanySettings | null> {
-    const settings = await CompanySettingsModel.findOne({ id: 1 });
+  async getCompanySettings(companyId?: string): Promise<CompanySettings | null> {
+    if (!companyId) {
+      // Legacy fallback: try to find settings with id: 1 (for backward compatibility)
+      const settings = await CompanySettingsModel.findOne({ id: 1 });
+      if (settings) return toPlainObject<CompanySettings>(settings);
+      return null;
+    }
+    
+    const settings = await CompanySettingsModel.findOne({ companyId });
     if (!settings) return null;
     return toPlainObject<CompanySettings>(settings);
   }
 
-  async upsertCompanySettings(settings: InsertCompanySettings): Promise<CompanySettings> {
-    const existing = await CompanySettingsModel.findOne({ id: 1 });
+  async upsertCompanySettings(settings: InsertCompanySettings, companyId?: string): Promise<CompanySettings> {
+    if (!companyId) {
+      // Legacy fallback: use id: 1 (for backward compatibility)
+      const existing = await CompanySettingsModel.findOne({ id: 1 });
+      const settingsData = {
+        ...settings,
+        id: 1,
+        updatedAt: new Date(),
+      };
+      
+      if (existing) {
+        const updated = await CompanySettingsModel.findOneAndUpdate(
+          { id: 1 },
+          settingsData,
+          { new: true }
+        );
+        return toPlainObject<CompanySettings>(updated!);
+      } else {
+        const newSettings = new CompanySettingsModel(settingsData);
+        const saved = await newSettings.save();
+        return toPlainObject<CompanySettings>(saved);
+      }
+    }
+    
+    // Multi-tenant: use companyId
+    const existing = await CompanySettingsModel.findOne({ companyId });
+    const nextId = existing ? existing.id : await this.getNextId(CompanySettingsModel);
     const settingsData = {
       ...settings,
-      id: 1,
+      companyId,
+      id: nextId,
       updatedAt: new Date(),
     };
     
     if (existing) {
       const updated = await CompanySettingsModel.findOneAndUpdate(
-        { id: 1 },
+        { companyId },
         settingsData,
         { new: true }
       );
@@ -1684,19 +2122,28 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Biometric Devices
-  async getBiometricDevices(): Promise<BiometricDevice[]> {
-    const devices = await BiometricDeviceModel.find().sort({ createdAt: -1 });
+  async getBiometricDevices(companyId?: string): Promise<BiometricDevice[]> {
+    const filter = companyId ? { companyId } : {};
+    const devices = await BiometricDeviceModel.find(filter).sort({ createdAt: -1 });
     return devices.map(device => toPlainObject<BiometricDevice>(device));
   }
 
-  async getBiometricDevice(id: number): Promise<BiometricDevice | undefined> {
-    const device = await BiometricDeviceModel.findOne({ id });
+  async getBiometricDevice(id: number, companyId?: string): Promise<BiometricDevice | undefined> {
+    const filter: any = { id };
+    if (companyId) {
+      filter.companyId = companyId;
+    }
+    const device = await BiometricDeviceModel.findOne(filter);
     if (!device) return undefined;
     return toPlainObject<BiometricDevice>(device);
   }
 
-  async getBiometricDeviceByDeviceId(deviceId: string): Promise<BiometricDevice | undefined> {
-    const device = await BiometricDeviceModel.findOne({ deviceId });
+  async getBiometricDeviceByDeviceId(deviceId: string, companyId?: string): Promise<BiometricDevice | undefined> {
+    const filter: any = { deviceId };
+    if (companyId) {
+      filter.companyId = companyId;
+    }
+    const device = await BiometricDeviceModel.findOne(filter);
     if (!device) return undefined;
     return toPlainObject<BiometricDevice>(device);
   }
@@ -1742,6 +2189,7 @@ export class DatabaseStorage implements IStorage {
         encryptionEnabled: device.encryptionEnabled || false,
         accessControlEnabled: device.accessControlEnabled || false,
         dhcpEnabled: device.dhcpEnabled || false,
+        companyId: device.companyId, // Multi-tenant: company association (required)
         createdAt: new Date(),
         updatedAt: new Date(),
       };
@@ -1823,10 +2271,13 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Device Sync Logs
-  async getDeviceSyncLogs(deviceId?: number, limit: number = 100): Promise<DeviceSyncLog[]> {
+  async getDeviceSyncLogs(deviceId?: number, limit: number = 100, companyId?: string): Promise<DeviceSyncLog[]> {
     const query: any = {};
     if (deviceId) {
       query.deviceId = deviceId;
+    }
+    if (companyId) {
+      query.companyId = companyId;
     }
     
     const logs = await DeviceSyncLogModel.find(query)
