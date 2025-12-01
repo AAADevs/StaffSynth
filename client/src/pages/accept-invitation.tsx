@@ -9,6 +9,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { CheckCircle, AlertCircle, Loader2 } from "lucide-react";
+import { PasswordInput } from "@/components/ui/password-input";
 
 export default function AcceptInvitation() {
   const [, setLocation] = useLocation();
@@ -51,17 +52,48 @@ export default function AcceptInvitation() {
     },
     onSuccess: () => {
       toast({
-        title: "Invitation accepted!",
-        description: "Your account has been activated. Redirecting...",
+        title: "Welcome to StaffSynth!",
+        description: "Your account has been created. Redirecting to your dashboard...",
       });
+      // Redirect to dashboard after successful account creation
       setTimeout(() => {
         window.location.href = "/";
-      }, 2000);
+      }, 1500);
     },
     onError: (error: any) => {
       toast({
         title: "Error",
         description: error.message || "Failed to accept invitation",
+        variant: "destructive",
+      });
+    },
+  });
+
+  // Decline invitation mutation
+  const declineMutation = useMutation({
+    mutationFn: async () => {
+      if (!token) throw new Error("No invitation token provided");
+      const res = await apiRequest("POST", `/api/invitations/${token}/decline`);
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to decline invitation");
+      }
+      return await res.json();
+    },
+    onSuccess: () => {
+      toast({
+        title: "Invitation Declined",
+        description: "You have declined this invitation. Redirecting...",
+      });
+      // Redirect to home page after declining
+      setTimeout(() => {
+        window.location.href = "/";
+      }, 1500);
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to decline invitation",
         variant: "destructive",
       });
     },
@@ -95,123 +127,202 @@ export default function AcceptInvitation() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-[#1e3a5f] to-[#3b82f6]">
-        <Card className="w-full max-w-md">
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-center gap-2">
-              <Loader2 className="w-5 h-5 animate-spin text-primary" />
-              <p className="text-sm text-muted-foreground">Loading invitation...</p>
+      <div className="min-h-screen bg-background flex flex-col">
+        <header className="w-full py-6 px-6 border-b border-border">
+          <div className="max-w-7xl mx-auto flex items-center justify-center">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-primary to-primary/80 flex items-center justify-center">
+                <span className="text-white font-bold text-sm">SS</span>
+              </div>
+              <span className="text-xl font-semibold text-foreground">StaffSynth</span>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </header>
+        <main className="flex-1 flex items-center justify-center">
+          <Card className="w-full max-w-md">
+            <CardContent className="pt-6">
+              <div className="flex items-center justify-center gap-2">
+                <Loader2 className="w-5 h-5 animate-spin text-primary" />
+                <p className="text-sm text-muted-foreground">Loading invitation...</p>
+              </div>
+            </CardContent>
+          </Card>
+        </main>
       </div>
     );
   }
 
   if (error || !invitation) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-[#1e3a5f] to-[#3b82f6]">
-        <Card className="w-full max-w-md">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-destructive">
-              <AlertCircle className="w-5 h-5" />
-              Invalid Invitation
-            </CardTitle>
-            <CardDescription>
-              {error instanceof Error ? error.message : "This invitation link is invalid or has expired."}
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Button onClick={() => setLocation("/")} className="w-full">
-              Go to Home
-            </Button>
-          </CardContent>
-        </Card>
+      <div className="min-h-screen bg-background flex flex-col">
+        <header className="w-full py-6 px-6 border-b border-border">
+          <div className="max-w-7xl mx-auto flex items-center justify-center">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-primary to-primary/80 flex items-center justify-center">
+                <span className="text-white font-bold text-sm">SS</span>
+              </div>
+              <span className="text-xl font-semibold text-foreground">StaffSynth</span>
+            </div>
+          </div>
+        </header>
+        <main className="flex-1 flex items-center justify-center p-6">
+          <Card className="w-full max-w-md">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-destructive">
+                <AlertCircle className="w-5 h-5" />
+                Invalid Invitation
+              </CardTitle>
+              <CardDescription>
+                {error instanceof Error ? error.message : "This invitation link is invalid or has expired."}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Button onClick={() => setLocation("/")} className="w-full">
+                Go to Home
+              </Button>
+            </CardContent>
+          </Card>
+        </main>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-[#1e3a5f] to-[#3b82f6] p-4">
-      <Card className="w-full max-w-md">
-        <CardHeader className="text-center">
-          <div className="mx-auto mb-4 w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center">
-            <CheckCircle className="w-8 h-8 text-primary" />
+    <div className="min-h-screen bg-background flex flex-col">
+      {/* Header with logo */}
+      <header className="w-full py-6 px-6 border-b border-border">
+        <div className="max-w-7xl mx-auto flex items-center justify-center">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-primary to-primary/80 flex items-center justify-center">
+              <span className="text-white font-bold text-sm">SS</span>
+            </div>
+            <span className="text-xl font-semibold text-foreground">StaffSynth</span>
           </div>
-          <CardTitle className="text-2xl">Accept Invitation</CardTitle>
-          <CardDescription>
-            Welcome to StaffSynth, {invitation.firstName}! Set up your password to complete your account.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="email">Email</Label>
-              <Input
-                id="email"
-                type="email"
-                value={invitation.email}
-                disabled
-                className="bg-muted"
-              />
-            </div>
+        </div>
+      </header>
 
-            <div className="space-y-2">
-              <Label htmlFor="password">Password *</Label>
-              <PasswordInput
-                id="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter your password"
-                className={errors.password ? "border-destructive" : ""}
-              />
-              {errors.password && (
-                <p className="text-sm text-destructive">{errors.password}</p>
-              )}
-              <p className="text-xs text-muted-foreground">
-                Must be at least 8 characters long
-              </p>
-            </div>
+      {/* Main content */}
+      <main className="flex-1 flex items-center justify-center p-6">
+        <div className="w-full max-w-md space-y-8">
+          {/* Welcome message */}
+          <div className="text-center space-y-2">
+            <h1 className="text-3xl font-bold text-foreground">
+              See what <span className="text-primary">StaffSynth</span> is up to
+            </h1>
+            <p className="text-muted-foreground">
+              StaffSynth is where workforce management happens for companies of all sizes.
+            </p>
+          </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="confirmPassword">Confirm Password *</Label>
-              <PasswordInput
-                id="confirmPassword"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Confirm your password"
-                className={errors.confirmPassword ? "border-destructive" : ""}
-              />
-              {errors.confirmPassword && (
-                <p className="text-sm text-destructive">{errors.confirmPassword}</p>
-              )}
-            </div>
+          {/* Join card */}
+          <Card className="border-2">
+            <CardHeader className="text-center pb-4">
+              <CardTitle className="text-xl">You've been invited!</CardTitle>
+              <CardDescription>
+                Welcome, <strong>{invitation.firstName} {invitation.lastName}</strong>! 
+                Set up your password to join your team.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div className="space-y-2">
+                  <Label htmlFor="email">Email</Label>
+                  <Input
+                    id="email"
+                    type="email"
+                    value={invitation.email}
+                    disabled
+                    className="bg-muted"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    We suggest using the email account you use for work.
+                  </p>
+                </div>
 
-            {invitation.expiresAt && (
-              <Alert>
-                <AlertDescription className="text-xs">
-                  This invitation expires on {new Date(invitation.expiresAt).toLocaleDateString()}
-                </AlertDescription>
-              </Alert>
-            )}
+                <div className="space-y-2">
+                  <Label htmlFor="password">Password *</Label>
+                  <PasswordInput
+                    id="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter your password"
+                    className={errors.password ? "border-destructive" : ""}
+                  />
+                  {errors.password && (
+                    <p className="text-sm text-destructive">{errors.password}</p>
+                  )}
+                  <p className="text-xs text-muted-foreground">
+                    Must be at least 8 characters long
+                  </p>
+                </div>
 
-            <Button
-              type="submit"
-              className="w-full"
-              disabled={acceptMutation.isPending}
-            >
-              {acceptMutation.isPending ? (
-                <>
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  Accepting...
-                </>
-              ) : (
-                "Accept Invitation & Join"
-              )}
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
+                <div className="space-y-2">
+                  <Label htmlFor="confirmPassword">Confirm Password *</Label>
+                  <PasswordInput
+                    id="confirmPassword"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Confirm your password"
+                    className={errors.confirmPassword ? "border-destructive" : ""}
+                  />
+                  {errors.confirmPassword && (
+                    <p className="text-sm text-destructive">{errors.confirmPassword}</p>
+                  )}
+                </div>
+
+                {invitation.expiresAt && (
+                  <Alert>
+                    <AlertDescription className="text-xs">
+                      This invitation expires on {new Date(invitation.expiresAt).toLocaleDateString()}
+                    </AlertDescription>
+                  </Alert>
+                )}
+
+                <div className="space-y-3">
+                  <Button
+                    type="submit"
+                    className="w-full"
+                    size="lg"
+                    disabled={acceptMutation.isPending || declineMutation.isPending}
+                  >
+                    {acceptMutation.isPending ? (
+                      <>
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                        Creating your account...
+                      </>
+                    ) : (
+                      "Create Account & Join"
+                    )}
+                  </Button>
+                  
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full"
+                    size="lg"
+                    onClick={() => declineMutation.mutate()}
+                    disabled={acceptMutation.isPending || declineMutation.isPending}
+                  >
+                    {declineMutation.isPending ? (
+                      <>
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                        Declining...
+                      </>
+                    ) : (
+                      "Decline Invitation"
+                    )}
+                  </Button>
+                </div>
+              </form>
+            </CardContent>
+          </Card>
+
+          {/* Footer info */}
+          <div className="text-center text-sm text-muted-foreground">
+            <p>By continuing, you're agreeing to StaffSynth's Terms of Service and Privacy Policy.</p>
+          </div>
+        </div>
+      </main>
     </div>
   );
 }

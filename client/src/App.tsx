@@ -1,4 +1,4 @@
-import { Switch, Route } from "wouter";
+import { Switch, Route, useLocation, useRoute } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -29,39 +29,48 @@ import NotFound from "@/pages/not-found";
 function Router() {
   const { isAuthenticated, isLoading } = useAuth();
 
-  // Show landing page while loading or when not authenticated
-  // But allow access to invitation acceptance page
-  if (isLoading || !isAuthenticated) {
-    return (
-      <Switch>
-        <Route path="/accept-invitation" component={AcceptInvitation} />
-        <Route path="/" component={Landing} />
-        <Route component={Landing} />
-      </Switch>
-    );
-  }
-
-  // Show authenticated app
+  // Always handle accept-invitation first, regardless of auth status
+  // This ensures it shows as a standalone page (no sidebar/header)
+  // wouter matches routes in order, so this must be first
   return (
     <Switch>
-      <Route path="/" component={Dashboard} />
-      <Route path="/employees" component={Employees} />
-      <Route path="/departments" component={Departments} />
-      <Route path="/attendance" component={Attendance} />
-      <Route path="/bulk-calendar" component={BulkCalendar} />
-      <Route path="/shifts" component={Shifts} />
-      <Route path="/payroll" component={Payroll} />
-      <Route path="/reports" component={Reports} />
-      <Route path="/integrations" component={Integrations} />
-      <Route path="/users" component={Users} />
-      <Route path="/settings" component={Settings} />
-      <Route component={NotFound} />
+      <Route path="/accept-invitation">
+        <AcceptInvitation />
+      </Route>
+      {isLoading || !isAuthenticated ? (
+        <>
+          <Route path="/" component={Landing} />
+          <Route component={Landing} />
+        </>
+      ) : (
+        <>
+          <Route path="/" component={Dashboard} />
+          <Route path="/employees" component={Employees} />
+          <Route path="/departments" component={Departments} />
+          <Route path="/attendance" component={Attendance} />
+          <Route path="/bulk-calendar" component={BulkCalendar} />
+          <Route path="/shifts" component={Shifts} />
+          <Route path="/payroll" component={Payroll} />
+          <Route path="/reports" component={Reports} />
+          <Route path="/integrations" component={Integrations} />
+          <Route path="/users" component={Users} />
+          <Route path="/settings" component={Settings} />
+          <Route component={NotFound} />
+        </>
+      )}
     </Switch>
   );
 }
 
 function AuthenticatedLayout() {
   const { user } = useAuth();
+  const [isInvitationRoute] = useRoute("/accept-invitation");
+  
+  // Never show layout for invitation page
+  if (isInvitationRoute) {
+    return <Router />;
+  }
+  
   const { data: companySettings } = useQuery<{ logoUrl?: string; companyName?: string } | null>({
     queryKey: ["/api/settings/company"],
     retry: false,
@@ -175,11 +184,20 @@ function AuthenticatedLayout() {
 
 function AppContent() {
   const { isAuthenticated, isLoading } = useAuth();
+  const [isInvitationRoute] = useRoute("/accept-invitation");
 
+  // Always show accept-invitation as standalone page (no layout)
+  // Router now handles this route first, so it will render without layout
+  if (isInvitationRoute) {
+    return <Router />;
+  }
+
+  // Show unauthenticated routes (landing page)
   if (isLoading || !isAuthenticated) {
     return <Router />;
   }
 
+  // Show authenticated app with layout
   return <AuthenticatedLayout />;
 }
 

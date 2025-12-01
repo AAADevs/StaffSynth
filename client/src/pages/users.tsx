@@ -101,16 +101,23 @@ const userFormSchema = z.object({
 
 type UserFormData = z.infer<typeof userFormSchema>;
 
+type InvitationStatus = "requested" | "accepted" | "declined" | null;
+
 type User = {
   id: string;
   email: string;
   firstName: string;
   lastName: string;
   role: string;
+  // Whether the user account is active (can sign in and use the system)
+  isActive?: boolean;
   employeeId?: number | null;
   profileImageUrl?: string | null;
   createdAt: string;
   updatedAt: string;
+  invitationStatus?: InvitationStatus;
+  invitationLink?: string | null;
+  invitationExpiresAt?: string | null;
 };
 
 export default function Users() {
@@ -119,6 +126,16 @@ export default function Users() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
+  const [cooldownDialog, setCooldownDialog] = useState<{
+    open: boolean;
+    remainingSeconds: number;
+    expiresAt: string | null;
+  }>({
+    open: false,
+    remainingSeconds: 0,
+    expiresAt: null,
+  });
+  const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
 
   // Fetch current user to check role
   const { data: currentUser } = useQuery<User>({
@@ -133,8 +150,10 @@ export default function Users() {
   const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
   const isSuperAdmin = normalizedRole === "super_admin";
   const isAdmin = normalizedRole === "admin";
-  const hasLegacyAdminAccess = isSuperAdmin || isAdmin;
-  const canAssignAdminRoles = isSuperAdmin || isAdmin; // Only Super Admin and Admin can assign admin/super_admin roles
+  const isManager = normalizedRole === "manager";
+  const hasLegacyAdminAccess = isSuperAdmin || isAdmin || isManager;
+  const canAssignAdminRoles = isSuperAdmin; // Only Super Admin can assign admin/super_admin roles
+  const canDeleteUsers = isSuperAdmin || isAdmin; // Only Super Admin and Admin can delete users
 
   // Fetch users - let the server handle permission checking
   // The server will check both legacy roles and custom roles
@@ -227,10 +246,15 @@ export default function Users() {
       const isCustomRole = data.role?.startsWith("custom_role_");
       const customRoleId = isCustomRole ? parseInt(data.role.replace("custom_role_", "")) : null;
       
-      // Client-side validation: Only Super Admin and Admin can assign admin/super_admin roles
+      // Client-side validation: Only Super Admin can assign admin/super_admin roles
       const requestedRole = isCustomRole ? "user" : data.role;
       if ((requestedRole === "admin" || requestedRole === "super_admin") && !canAssignAdminRoles) {
-        throw new Error("You don't have permission to assign admin or super_admin roles");
+        throw new Error("You don't have permission to assign admin or super_admin roles. Only Super Admin can assign these roles.");
+      }
+      
+      // Manager can only assign manager or user roles
+      if (isManager && requestedRole !== "manager" && requestedRole !== "user" && !isCustomRole) {
+        throw new Error("Manager can only assign Manager or User roles.");
       }
       
       // Prepare user data (use "user" as default role if custom role is selected)
@@ -247,6 +271,19 @@ export default function Users() {
       console.log("Request URL:", url, "Method:", method);
       
       const res = await apiRequest(method, url, userData);
+      if (!res.ok) {
+        // Extract error message from response
+        let errorMessage = "Failed to save user";
+        try {
+          const errorData = await res.json();
+          errorMessage = errorData.error || errorData.message || errorMessage;
+        } catch {
+          const errorText = await res.text();
+          errorMessage = errorText || errorMessage;
+        }
+        throw new Error(errorMessage);
+      }
+      
       // If we get here, the request was successful
       const savedUser = await res.json();
       
@@ -286,11 +323,26 @@ export default function Users() {
       form.reset();
     },
     onError: (error: any) => {
+      // Extract error message - handle both Error objects and string messages
+      let errorMessage = "Failed to save user";
+      if (error instanceof Error) {
+        errorMessage = error.message;
+      } else if (typeof error === "string") {
+        errorMessage = error;
+      } else if (error?.message) {
+        errorMessage = error.message;
+      }
+      
+      // Clean up error message (remove status code prefix if present)
+      errorMessage = errorMessage.replace(/^\d+:\s*/, "");
+      
       toast({
         title: "Error",
-        description: error.message || "Failed to save user",
+        description: errorMessage,
         variant: "destructive",
       });
+      
+      // Don't close dialog on error - let user fix and retry
     },
   });
 
@@ -328,7 +380,57 @@ export default function Users() {
     },
   });
 
+  // Enable / disable user
+  const toggleStatusMutation = useMutation({
+    mutationFn: async ({ id, isActive }: { id: string; isActive: boolean }) => {
+      const res = await apiRequest("PATCH", `/api/users/${id}`, { isActive });
+      if (!res.ok) {
+        const errorText = await res.text();
+        let errorMessage = "Failed to update user status";
+        try {
+          const errorJson = JSON.parse(errorText);
+          errorMessage = errorJson.error || errorMessage;
+        } catch {
+          errorMessage = errorText || errorMessage;
+        }
+        throw new Error(errorMessage);
+      }
+      return await res.json();
+    },
+    onMutate: ({ id }) => {
+      setTogglingUserId(id);
+    },
+    onSettled: () => {
+      setTogglingUserId(null);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/users"] });
+      toast({
+        title: "User status updated",
+        description: "User has been enabled/disabled successfully",
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to update user status",
+        variant: "destructive",
+      });
+    },
+  });
+
   const handleEdit = async (user: User) => {
+    // Manager cannot edit Admin or Super Admin users
+    const userRole = user.role?.toLowerCase().replace(/[\s-]/g, "_");
+    if (isManager && (userRole === "admin" || userRole === "super_admin")) {
+      toast({
+        title: "Permission Denied",
+        description: "Manager cannot edit Admin or Super Admin users",
+        variant: "destructive",
+      });
+      return;
+    }
+    
     setEditingUser(user);
     
     // Fetch user's custom roles
@@ -484,6 +586,9 @@ export default function Users() {
                   <TableHead>Email</TableHead>
                   <TableHead>Role</TableHead>
                   <TableHead>Employee ID</TableHead>
+                  <TableHead>Invitation</TableHead>
+                  <TableHead>Invitation Status</TableHead>
+                  <TableHead>Status</TableHead>
                   <TableHead>Created</TableHead>
                   <TableHead>Actions</TableHead>
                 </TableRow>
@@ -519,27 +624,195 @@ export default function Users() {
                       )}
                     </TableCell>
                     <TableCell>
+                      {(() => {
+                        const userRole = user.role?.toLowerCase().replace(/[\s-]/g, "_");
+                        const isTargetSuperAdmin = userRole === "super_admin";
+                        
+                        // Super Admin doesn't need invitation links
+                        if (isTargetSuperAdmin) {
+                          return <span className="text-xs text-muted-foreground">—</span>;
+                        }
+                        
+                        // Admin cannot generate invitation links for Super Admin
+                        const canGenerateLink = !(isAdmin && isTargetSuperAdmin);
+                        
+                        if (!canGenerateLink) {
+                          return <span className="text-xs text-muted-foreground">—</span>;
+                        }
+                        
+                        // If invitation is accepted, don't show generate link button
+                        if (user.invitationStatus === "accepted") {
+                          return <span className="text-xs text-muted-foreground">—</span>;
+                        }
+                        
+                        // Show invitation link if it exists (pending or declined state)
+                        if (user.invitationLink) {
+                          return (
+                            <div className="flex items-center gap-2 max-w-[220px]">
+                              <span className="text-xs text-muted-foreground truncate">
+                                {user.invitationLink}
+                              </span>
+                              <Button
+                                size="icon"
+                                variant="outline"
+                                className="h-7 w-7"
+                                onClick={async () => {
+                                  try {
+                                    await navigator.clipboard.writeText(user.invitationLink || "");
+                                    toast({
+                                      title: "Link copied",
+                                      description: "Invitation link copied to clipboard",
+                                    });
+                                  } catch (err) {
+                                    console.error("Failed to copy link:", err);
+                                    toast({
+                                      title: "Copy failed",
+                                      description: "Unable to copy invitation link",
+                                      variant: "destructive",
+                                    });
+                                  }
+                                }}
+                              >
+                                <Key className="w-3 h-3" />
+                              </Button>
+                            </div>
+                          );
+                        } else {
+                          // Show generate link button only for pending, declined, or no invitation status
+                          return (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={async () => {
+                                try {
+                                  const res = await apiRequest("POST", `/api/users/${user.id}/invite`);
+                                  if (!res.ok) {
+                                    const errorData = await res.json().catch(() => ({ message: "Failed to generate invitation" }));
+                                    
+                                    // Check if it's a cooldown error (429 status)
+                                    if (res.status === 429 && errorData.remainingSeconds) {
+                                      setCooldownDialog({
+                                        open: true,
+                                        remainingSeconds: errorData.remainingSeconds,
+                                        expiresAt: errorData.expiresAt,
+                                      });
+                                      return;
+                                    }
+                                    
+                                    throw new Error(errorData.message || errorData.error || "Failed to generate invitation");
+                                  }
+                                  await queryClient.invalidateQueries({ queryKey: ["/api/users"] });
+                                  toast({
+                                    title: "Invitation generated",
+                                    description: "Invitation link has been created and email sent. Link expires in 30 minutes.",
+                                  });
+                                } catch (err: any) {
+                                  console.error("Error generating invitation:", err);
+                                  toast({
+                                    title: "Error",
+                                    description: err.message || "Failed to generate invitation",
+                                    variant: "destructive",
+                                  });
+                                }
+                              }}
+                            >
+                              Generate Link
+                            </Button>
+                          );
+                        }
+                      })()}
+                    </TableCell>
+                    <TableCell>
+                      {(() => {
+                        const userRole = user.role?.toLowerCase().replace(/[\s-]/g, "_");
+                        const isTargetSuperAdmin = userRole === "super_admin";
+                        
+                        // Super Admin only shows Owner badge, no invitation status
+                        if (isTargetSuperAdmin) {
+                          return (
+                            <Badge variant="outline" className="text-xs font-semibold">
+                              Owner
+                            </Badge>
+                          );
+                        }
+                        
+                        // Regular users show invitation status
+                        if (user.invitationStatus) {
+                          return (
+                            <Badge
+                              variant={
+                                user.invitationStatus === "accepted"
+                                  ? "default"
+                                  : user.invitationStatus === "declined"
+                                  ? "destructive"
+                                  : "secondary"
+                              }
+                              className="text-xs capitalize"
+                            >
+                              {user.invitationStatus === "requested"
+                                ? "Pending"
+                                : user.invitationStatus}
+                            </Badge>
+                          );
+                        } else {
+                          return <span className="text-xs text-muted-foreground">—</span>;
+                        }
+                      })()}
+                    </TableCell>
+                    <TableCell>
+                      {user.role === "super_admin" ? (
+                        <Badge variant="outline" className="text-xs">
+                          Active
+                        </Badge>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant={user.isActive === false ? "outline" : "secondary"}
+                          disabled={togglingUserId === user.id}
+                          onClick={() =>
+                            toggleStatusMutation.mutate({
+                              id: user.id,
+                              isActive: user.isActive === false,
+                            })
+                          }
+                        >
+                          {togglingUserId === user.id
+                            ? "Updating..."
+                            : user.isActive === false
+                            ? "Enable"
+                            : "Disable"}
+                        </Button>
+                      )}
+                    </TableCell>
+                    <TableCell>
                       <span className="text-sm text-muted-foreground">
                         {new Date(user.createdAt).toLocaleDateString()}
                       </span>
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-2">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleEdit(user)}
-                        >
-                          <Edit className="w-4 h-4" />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleDelete(user.id)}
-                          disabled={user.id === currentUser?.id}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </Button>
+                        {/* Hide edit/delete for Super Admin when viewed by non-Super-Admin */}
+                        {!(user.role === "super_admin" && !isSuperAdmin) && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleEdit(user)}
+                            >
+                              <Edit className="w-4 h-4" />
+                            </Button>
+                            {canDeleteUsers && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handleDelete(user.id)}
+                                disabled={user.id === currentUser?.id}
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </Button>
+                            )}
+                          </>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -683,6 +956,10 @@ export default function Users() {
                             if ((role.value === "super_admin" || role.value === "admin") && !canAssignAdminRoles) {
                               return null;
                             }
+                            // Manager can only see manager and user roles
+                            if (isManager && (role.value === "admin" || role.value === "super_admin")) {
+                              return null;
+                            }
                             return (
                               <SelectItem key={role.value} value={role.value}>
                                 <div className="text-left">
@@ -802,7 +1079,96 @@ export default function Users() {
         title="Delete User"
         description="Are you sure you want to delete this user? This action cannot be undone."
       />
+
+      {/* Cooldown Dialog */}
+      <InvitationCooldownDialog
+        open={cooldownDialog.open}
+        onOpenChange={(open) => setCooldownDialog({ ...cooldownDialog, open })}
+        initialSeconds={cooldownDialog.remainingSeconds}
+        expiresAt={cooldownDialog.expiresAt}
+      />
     </div>
+  );
+}
+
+// Cooldown Dialog Component with Timer
+function InvitationCooldownDialog({
+  open,
+  onOpenChange,
+  initialSeconds,
+  expiresAt,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  initialSeconds: number;
+  expiresAt: string | null;
+}) {
+  const [remainingSeconds, setRemainingSeconds] = useState(initialSeconds);
+
+  useEffect(() => {
+    if (!open) return;
+
+    // Calculate remaining time from expiresAt if available, otherwise use initialSeconds
+    const calculateRemaining = () => {
+      if (expiresAt) {
+        const now = new Date().getTime();
+        const expires = new Date(expiresAt).getTime();
+        const diff = Math.max(0, Math.ceil((expires - now) / 1000));
+        return diff;
+      }
+      return initialSeconds;
+    };
+
+    // Set initial value
+    const initial = calculateRemaining();
+    setRemainingSeconds(initial);
+    
+    if (initial === 0) {
+      onOpenChange(false);
+      return;
+    }
+
+    // Update every second
+    const interval = setInterval(() => {
+      const remaining = calculateRemaining();
+      setRemainingSeconds(remaining);
+      if (remaining === 0) {
+        clearInterval(interval);
+        onOpenChange(false);
+      }
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [open, expiresAt, initialSeconds, onOpenChange]);
+
+  const minutes = Math.floor(remainingSeconds / 60);
+  const seconds = remainingSeconds % 60;
+  const formattedTime = `${minutes}:${seconds.toString().padStart(2, '0')}`;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Cannot Generate New Link</DialogTitle>
+          <DialogDescription>
+            You cannot create a new invitation link until the current one expires.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="py-6">
+          <div className="text-center space-y-4">
+            <div className="text-4xl font-mono font-bold text-primary">
+              {formattedTime}
+            </div>
+            <p className="text-sm text-muted-foreground">
+              Please wait {minutes} minute{minutes !== 1 ? 's' : ''} and {seconds} second{seconds !== 1 ? 's' : ''} before generating a new link.
+            </p>
+          </div>
+        </div>
+        <div className="flex justify-end">
+          <Button onClick={() => onOpenChange(false)}>Close</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

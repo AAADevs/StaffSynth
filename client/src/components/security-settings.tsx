@@ -11,7 +11,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { EmployeePhotoUploader } from "@/components/employee-photo-uploader";
 import { useAuth } from "@/hooks/useAuth";
 
-export function SecuritySettings() {
+export function SecuritySettings({ isBasicUser = false }: { isBasicUser?: boolean }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const { user } = useAuth();
@@ -152,24 +152,26 @@ export function SecuritySettings() {
 
   return (
     <>
-      <Card className="shadow-md mb-6">
-        <CardHeader className="border-b p-4 sm:p-6">
-          <CardTitle className="flex items-center gap-2 text-lg sm:text-xl font-bold">
-            <User className="w-4 h-4 sm:w-5 sm:h-5 text-primary flex-shrink-0" />
-            Profile Photo
-          </CardTitle>
-          <CardDescription className="text-xs sm:text-sm">
-            Update your profile photo displayed in the header and across the application
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="p-4 sm:p-6 pt-4 sm:pt-6">
-          <EmployeePhotoUploader
-            value={profileImageUrl}
-            onChange={handleProfileImageChange}
-            fallbackLabel={`${user?.firstName?.[0]?.toUpperCase() || ""}${user?.lastName?.[0]?.toUpperCase() || ""}`}
-          />
-        </CardContent>
-      </Card>
+      {!isBasicUser && (
+        <Card className="shadow-md mb-6">
+          <CardHeader className="border-b p-4 sm:p-6">
+            <CardTitle className="flex items-center gap-2 text-lg sm:text-xl font-bold">
+              <User className="w-4 h-4 sm:w-5 sm:h-5 text-primary flex-shrink-0" />
+              Profile Photo
+            </CardTitle>
+            <CardDescription className="text-xs sm:text-sm">
+              Update your profile photo displayed in the header and across the application
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="p-4 sm:p-6 pt-4 sm:pt-6">
+            <EmployeePhotoUploader
+              value={profileImageUrl}
+              onChange={handleProfileImageChange}
+              fallbackLabel={`${user?.firstName?.[0]?.toUpperCase() || ""}${user?.lastName?.[0]?.toUpperCase() || ""}`}
+            />
+          </CardContent>
+        </Card>
+      )}
 
       <Card className="shadow-md">
         <CardHeader className="border-b p-4 sm:p-6">

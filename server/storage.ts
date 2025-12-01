@@ -13,6 +13,9 @@ interface User {
   role: string;
   companyId?: string | null; // Multi-tenant: company association
   employeeId?: number | null;
+  // Whether the user account is active (can sign in and use the system)
+  // This enables enable/disable user functionality from the admin panel
+  isActive?: boolean | null;
   invitationToken?: string | null;
   invitationExpires?: Date | null;
   invitationAccepted?: boolean;
@@ -117,6 +120,8 @@ const UserSchema = new mongoose.Schema({
   role: { type: String, default: "user" },
   companyId: { type: String }, // Multi-tenant: company association
   employeeId: { type: Number },
+  // Enable / disable user account without deleting it
+  isActive: { type: Boolean, default: true },
   // Invitation fields (legacy - now using separate Invitation model)
   invitationToken: { type: String, unique: true, sparse: true },
   invitationExpires: { type: Date },
@@ -1430,7 +1435,7 @@ export class DatabaseStorage implements IStorage {
     const updateFields: any = {
       updatedAt: new Date(),
     };
-    
+
     if (userData.email !== undefined) updateFields.email = userData.email;
     if (userData.firstName !== undefined) updateFields.firstName = userData.firstName;
     if (userData.lastName !== undefined) updateFields.lastName = userData.lastName;
@@ -1440,12 +1445,16 @@ export class DatabaseStorage implements IStorage {
 
     // Check if user exists to preserve role if not provided
     const existingUser = await UserModel.findOne({ id: userData.id });
-    if (!existingUser && !updateFields.role) {
-      // New user - default to super_admin for first user
-      updateFields.role = "super_admin";
-    } else if (existingUser && !updateFields.role) {
-      // Existing user - preserve current role
-      updateFields.role = existingUser.role;
+    if (existingUser) {
+      // Existing user - preserve current role when not explicitly updated
+      if (!updateFields.role) {
+        updateFields.role = existingUser.role;
+      }
+    } else {
+      // New user - default to a regular user role unless explicitly specified
+      if (!updateFields.role) {
+        updateFields.role = "user";
+      }
     }
 
     const user = await UserModel.findOneAndUpdate(
@@ -1571,6 +1580,11 @@ export class DatabaseStorage implements IStorage {
     try {
       const user = await UserModel.findOne({ email });
       if (!user || !user.password) {
+        return null;
+      }
+
+      // Prevent disabled users from signing in
+      if (user.isActive === false) {
         return null;
       }
 

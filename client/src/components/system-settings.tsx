@@ -28,6 +28,11 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DollarSign, Trash2, AlertTriangle, BarChart3 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 
+type CurrentUser = {
+  id: string;
+  role: string;
+};
+
 const formSchema = z.object({
   defaultCurrency: z.string().min(1, "Currency is required"),
   dashboardComparisonPeriod: z.enum(["today", "yesterday", "past_week", "past_month"]).default("yesterday"),
@@ -58,6 +63,19 @@ export function SystemSettings() {
   const [showConfirm, setShowConfirm] = useState(false);
   const [pendingData, setPendingData] = useState<FormData | null>(null);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
+
+  // Fetch current user to determine role-based access
+  const { data: currentUser } = useQuery<CurrentUser | null>({
+    queryKey: ["/api/auth/user"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/auth/user");
+      if (!res.ok) return null;
+      return await res.json();
+    },
+  });
+
+  const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
+  const isSuperAdmin = normalizedRole === "super_admin";
 
   const { data: settings, isLoading, error } = useQuery<CompanySettings | null>({
     queryKey: ["/api/settings/company"],
@@ -265,44 +283,46 @@ export function SystemSettings() {
             </CardContent>
           </Card>
 
-          {/* Clear Attendance Data */}
-          <Card className="border-destructive/50">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-destructive">
-                <Trash2 className="w-5 h-5" />
-                Clear Attendance Data
-              </CardTitle>
-              <CardDescription>
-                Permanently delete all attendance records from the database
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <Alert variant="destructive">
-                <AlertTriangle className="h-4 w-4" />
-                <AlertDescription>
-                  <strong>Warning:</strong> This action cannot be undone. All attendance records will be permanently deleted from the database. This will not affect data on your biometric device.
-                </AlertDescription>
-              </Alert>
-              <Button
-                type="button"
-                variant="destructive"
-                onClick={() => setShowClearConfirm(true)}
-                disabled={clearAttendanceMutation.isPending}
-              >
-                {clearAttendanceMutation.isPending ? (
-                  <>
-                    <Trash2 className="w-4 h-4 mr-2 animate-spin" />
-                    Clearing...
-                  </>
-                ) : (
-                  <>
-                    <Trash2 className="w-4 h-4 mr-2" />
-                    Clear All Attendance Records
-                  </>
-                )}
-              </Button>
-            </CardContent>
-          </Card>
+          {/* Clear Attendance Data (Super Admin only) */}
+          {isSuperAdmin && (
+            <Card className="border-destructive/50">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-destructive">
+                  <Trash2 className="w-5 h-5" />
+                  Clear Attendance Data
+                </CardTitle>
+                <CardDescription>
+                  Permanently delete all attendance records from the database
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <Alert variant="destructive">
+                  <AlertTriangle className="h-4 w-4" />
+                  <AlertDescription>
+                    <strong>Warning:</strong> This action cannot be undone. All attendance records will be permanently deleted from the database. This will not affect data on your biometric device.
+                  </AlertDescription>
+                </Alert>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  onClick={() => setShowClearConfirm(true)}
+                  disabled={clearAttendanceMutation.isPending}
+                >
+                  {clearAttendanceMutation.isPending ? (
+                    <>
+                      <Trash2 className="w-4 h-4 mr-2 animate-spin" />
+                      Clearing...
+                    </>
+                  ) : (
+                    <>
+                      <Trash2 className="w-4 h-4 mr-2" />
+                      Clear All Attendance Records
+                    </>
+                  )}
+                </Button>
+              </CardContent>
+            </Card>
+          )}
 
           <div className="flex justify-end">
             <Button type="submit" disabled={saveMutation.isPending}>
@@ -320,15 +340,17 @@ export function SystemSettings() {
         description="Are you sure you want to save these system settings? This will update the default currency and dashboard comparison period."
       />
 
-      <ConfirmDialog
-        open={showClearConfirm}
-        onOpenChange={setShowClearConfirm}
-        onConfirm={handleClearAttendance}
-        title="Clear All Attendance Records"
-        description="Are you absolutely sure you want to delete ALL attendance records? This action cannot be undone. All clock-in and clock-out data will be permanently removed from the database."
-        confirmText="Yes, Clear All Data"
-        variant="destructive"
-      />
+      {isSuperAdmin && (
+        <ConfirmDialog
+          open={showClearConfirm}
+          onOpenChange={setShowClearConfirm}
+          onConfirm={handleClearAttendance}
+          title="Clear All Attendance Records"
+          description="Are you absolutely sure you want to delete ALL attendance records? This action cannot be undone. All clock-in and clock-out data will be permanently removed from the database."
+          confirmText="Yes, Clear All Data"
+          variant="destructive"
+        />
+      )}
     </>
   );
 }

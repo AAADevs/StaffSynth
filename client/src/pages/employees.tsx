@@ -58,12 +58,29 @@ export default function Employees() {
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
   const { toast } = useToast();
   
-  // Check user role for permissions
+  // Check user role and permissions
   const { data: currentUser } = useQuery<any>({
     queryKey: ["/api/auth/user"],
   });
+  
+  // Fetch user permissions (includes custom role permissions)
+  const { data: userPermissions = [] } = useQuery<string[]>({
+    queryKey: ["/api/user/permissions"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/user/permissions");
+      if (!res.ok) return [];
+      return await res.json();
+    },
+    enabled: !!currentUser,
+  });
+  
   const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
   const isAdmin = normalizedRole === "admin" || normalizedRole === "super_admin";
+  
+  // Check if user has employee management permissions (from custom roles or legacy admin)
+  const canCreateEmployee = isAdmin || userPermissions.includes("employees:create");
+  const canEditEmployee = isAdmin || userPermissions.includes("employees:edit");
+  const canDeleteEmployee = isAdmin || userPermissions.includes("employees:delete");
   
   const { data: employees, isLoading } = useQuery<EmployeeWithDepartment[]>({
     queryKey: ["/api/employees"],
@@ -216,17 +233,19 @@ export default function Employees() {
             Manage your workforce and employee information
           </p>
         </div>
-        {isAdmin ? (
+        {canCreateEmployee ? (
           <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              onClick={() => syncFromDeviceMutation.mutate()}
-              disabled={syncFromDeviceMutation.isPending || availableDevices.length === 0}
-              data-testid="button-sync-from-device"
-            >
-              <Download className="w-4 h-4 mr-2" />
-              {syncFromDeviceMutation.isPending ? "Syncing..." : "Sync from Device"}
-            </Button>
+            {isAdmin && (
+              <Button
+                variant="outline"
+                onClick={() => syncFromDeviceMutation.mutate()}
+                disabled={syncFromDeviceMutation.isPending || availableDevices.length === 0}
+                data-testid="button-sync-from-device"
+              >
+                <Download className="w-4 h-4 mr-2" />
+                {syncFromDeviceMutation.isPending ? "Syncing..." : "Sync from Device"}
+              </Button>
+            )}
             <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
               <DialogTrigger asChild>
                 <Button data-testid="button-add-employee">
@@ -380,24 +399,28 @@ export default function Employees() {
                         </Badge>
                       </TableCell>
                       <TableCell className="text-right">
-                        {isAdmin && (
+                        {(canEditEmployee || canDeleteEmployee) && (
                           <div className="flex items-center justify-end gap-2">
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => setEditingEmployee(employee)}
-                              data-testid={`button-edit-${employee.id}`}
-                            >
-                              <Edit className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => setDeletingEmployee(employee)}
-                              data-testid={`button-delete-${employee.id}`}
-                            >
-                              <Trash2 className="h-4 w-4 text-destructive" />
-                            </Button>
+                            {canEditEmployee && (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => setEditingEmployee(employee)}
+                                data-testid={`button-edit-${employee.id}`}
+                              >
+                                <Edit className="h-4 w-4" />
+                              </Button>
+                            )}
+                            {canDeleteEmployee && (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => setDeletingEmployee(employee)}
+                                data-testid={`button-delete-${employee.id}`}
+                              >
+                                <Trash2 className="h-4 w-4 text-destructive" />
+                              </Button>
+                            )}
                           </div>
                         )}
                       </TableCell>

@@ -10,10 +10,13 @@ export function usePermissions() {
     queryKey: ["/api/user/permissions"],
     queryFn: async () => {
       if (!user) return [];
-      // Get user permissions from server
-      // For now, we'll use the legacy role system
-      // TODO: Implement API endpoint to get user permissions from roles
-      return getUserPermissions(user);
+      // Get user permissions from server (includes custom role permissions)
+      const res = await apiRequest("GET", "/api/user/permissions");
+      if (!res.ok) {
+        // Fallback to legacy role system if API fails
+        return getUserPermissions(user);
+      }
+      return await res.json();
     },
     enabled: !!user,
   });

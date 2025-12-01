@@ -29,9 +29,9 @@ async function hasAdminAccess(userId: string): Promise<boolean> {
   const user = await storage.getUser(userId);
   if (!user) return false;
   
-  // Check legacy role
+  // Check legacy role - Admin, Super Admin, and Manager can access
   const normalizedRole = user.role?.toLowerCase().replace(/[\s-]/g, "_");
-  if (normalizedRole === "admin" || normalizedRole === "super_admin") {
+  if (normalizedRole === "admin" || normalizedRole === "super_admin" || normalizedRole === "manager") {
     return true;
   }
   
@@ -132,6 +132,31 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Helper to decorate user objects with invitation metadata for API responses
+  function decorateUserWithInvitation(user: any) {
+    const baseUrl = process.env.BASE_URL || process.env.APP_URL || "http://localhost:3000";
+    let invitationStatus: "requested" | "accepted" | "declined" | null = null;
+    let invitationLink: string | null = null;
+
+    if (user.invitationAccepted) {
+      invitationStatus = "accepted";
+    } else if (user.invitationToken) {
+      if (user.invitationExpires && new Date(user.invitationExpires) < new Date()) {
+        invitationStatus = "declined";
+      } else {
+        invitationStatus = "requested";
+        invitationLink = `${baseUrl}/accept-invitation?token=${user.invitationToken}`;
+      }
+    }
+
+    return {
+      ...user,
+      invitationStatus,
+      invitationLink,
+      invitationExpiresAt: user.invitationExpires || null,
+    };
+  }
+
   // User Management Routes (Admin only)
   app.get("/api/users", isAuthenticated, async (req: any, res) => {
     try {
@@ -142,7 +167,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       const users = await storage.getUsers();
-      res.json(users);
+      const decorated = users.map((u: any) => decorateUserWithInvitation(u));
+      res.json(decorated);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -160,7 +186,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!user) {
         return res.status(404).json({ error: "User not found" });
       }
-      res.json(user);
+      res.json(decorateUserWithInvitation(user));
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -172,8 +198,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
       console.log("Request body:", JSON.stringify(req.body, null, 2));
       
       const currentUser = await storage.getUser(req.user.claims.sub);
-      if (!currentUser || (currentUser.role !== "admin" && currentUser.role !== "super_admin")) {
-        return res.status(403).json({ error: "Forbidden: Admin access required" });
+      if (!currentUser) {
+        console.error("Current user not found for userId:", req.user.claims.sub);
+        return res.status(403).json({ error: "Forbidden: User not found" });
+      }
+      
+      const currentRole = currentUser.role?.toLowerCase().replace(/[\s-]/g, "_");
+      console.log("Current user role:", currentUser.role, "Normalized:", currentRole);
+      
+      // Allow Admin, Super Admin, and Manager to create users
+      if (currentRole !== "admin" && currentRole !== "super_admin" && currentRole !== "manager") {
+        console.error("Access denied. Current role:", currentRole);
+        return res.status(403).json({ error: "Forbidden: Admin or Manager access required. Your role: " + (currentUser.role || "unknown") });
       }
       
       const { email, firstName, lastName, role, employeeId } = req.body;
@@ -194,24 +230,42 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       console.log("Validation passed - proceeding with user creation");
-      
+
       // Check if user already exists
       const existingUser = await storage.getUserByEmail(email);
       if (existingUser) {
         return res.status(400).json({ error: "User with this email already exists" });
       }
-      
-      // Only Super Admin and Admin can assign admin or super_admin roles
+
+      // Role assignment restrictions:
+      // - Only Super Admin can assign admin or super_admin roles
+      // - Manager can only assign manager or user roles
       const requestedRole = role || "user";
-      if ((requestedRole === "admin" || requestedRole === "super_admin") && 
-          currentUser.role !== "admin" && currentUser.role !== "super_admin") {
-        return res.status(403).json({ error: "Forbidden: Only Super Admin and Admin can assign admin or super_admin roles" });
+      if ((requestedRole === "admin" || requestedRole === "super_admin") &&
+          currentRole !== "super_admin") {
+        return res.status(403).json({ error: "Forbidden: Only Super Admin can assign admin or super_admin roles" });
       }
       
-      // Generate invitation token
+      // Manager can only assign manager or user roles
+      if (currentRole === "manager" && requestedRole !== "manager" && requestedRole !== "user") {
+        return res.status(403).json({ error: "Forbidden: Manager can only assign Manager or User roles" });
+      }
+
+      // Enforce single Super Admin per account/company
+      if (requestedRole === "super_admin" && currentUser.companyId) {
+        const companyUsers = await storage.getUsersByCompanyId(currentUser.companyId);
+        const existingSuperAdmin = companyUsers.find((u: any) => u.role === "super_admin");
+        if (existingSuperAdmin) {
+          return res.status(400).json({
+            error: "Each account can have only one Super Admin. Please assign an Admin or User role instead.",
+          });
+        }
+      }
+
+      // Generate invitation token (expires in 30 minutes)
       const invitationToken = EmailService.generateInvitationToken();
       const invitationExpires = new Date();
-      invitationExpires.setDate(invitationExpires.getDate() + 7); // Expires in 7 days
+      invitationExpires.setMinutes(invitationExpires.getMinutes() + 30); // Expires in 30 minutes
       
       // Create user without password (password field will be null/undefined)
       const id = crypto.randomUUID();
@@ -246,13 +300,110 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       res.json({
-        ...user,
+        ...decorateUserWithInvitation(user),
         invitationSent: true,
         invitationUrl: `${process.env.BASE_URL || process.env.APP_URL || "http://localhost:3000"}/accept-invitation?token=${invitationToken}`,
       });
     } catch (error: any) {
       console.error("Error creating user:", error);
       res.status(400).json({ error: error.message || "Failed to create user" });
+    }
+  });
+
+  // Generate or regenerate an invitation link for an existing user
+  app.post("/api/users/:id/invite", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const hasAccess = await hasAdminAccess(userId);
+      if (!hasAccess) {
+        return res.status(403).json({ error: "Forbidden: Admin or Manager access required" });
+      }
+
+      const currentUser = await storage.getUser(userId);
+      const targetUser = await storage.getUser(req.params.id);
+      if (!targetUser) {
+        return res.status(404).json({ error: "User not found" });
+      }
+
+      // Don't allow generating invitation links for users who have already accepted
+      if (targetUser.invitationAccepted) {
+        return res.status(400).json({ error: "Invitation has already been accepted. Cannot generate a new link for this user." });
+      }
+
+      // Admin cannot generate invitation links for Super Admin
+      const targetRole = targetUser.role?.toLowerCase().replace(/[\s-]/g, "_");
+      const isTargetSuperAdmin = targetRole === "super_admin";
+      const isCurrentAdmin = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_") === "admin";
+      const isCurrentSuperAdmin = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_") === "super_admin";
+      
+      if (isCurrentAdmin && isTargetSuperAdmin && !isCurrentSuperAdmin) {
+        return res.status(403).json({ error: "Forbidden: Admin cannot generate invitation links for Super Admin" });
+      }
+
+      // Check if a link was generated within the last 30 minutes
+      const INVITATION_COOLDOWN_MINUTES = 30;
+      if (targetUser.invitationToken && targetUser.invitationExpires) {
+        const expirationDate = new Date(targetUser.invitationExpires);
+        const now = new Date();
+        const timeDiff = expirationDate.getTime() - now.getTime();
+        
+        // If the link hasn't expired yet (still valid), prevent generating a new one
+        if (timeDiff > 0) {
+          const remainingMinutes = Math.ceil(timeDiff / (1000 * 60));
+          const remainingSeconds = Math.ceil(timeDiff / 1000);
+          return res.status(429).json({ 
+            error: "Cannot generate new link yet",
+            message: `You cannot create a new link until the current one expires. Please wait ${remainingMinutes} minute${remainingMinutes !== 1 ? 's' : ''}.`,
+            remainingMinutes,
+            remainingSeconds,
+            expiresAt: targetUser.invitationExpires
+          });
+        }
+      }
+
+      // Invalidate any existing invitation token by setting expiry to past
+      // This ensures old links stop working immediately when a new one is generated
+      if (targetUser.invitationToken) {
+        await storage.updateUser(targetUser.id, {
+          invitationExpires: new Date(0), // Set to epoch (1970) to expire immediately
+        } as any);
+      }
+
+      // Generate a new invitation token and expiry (30 minutes from now)
+      const invitationToken = EmailService.generateInvitationToken();
+      const invitationExpires = new Date();
+      invitationExpires.setMinutes(invitationExpires.getMinutes() + INVITATION_COOLDOWN_MINUTES);
+
+      const updatedUser = await storage.updateUser(targetUser.id, {
+        invitationToken,
+        invitationExpires,
+        invitationAccepted: false,
+      } as any);
+
+      // Send invitation email
+      try {
+        const inviter = await storage.getUser(userId);
+        const inviterName = inviter ? `${inviter.firstName} ${inviter.lastName}` : undefined;
+        await emailService.sendInvitationEmail(
+          updatedUser.email,
+          updatedUser.firstName || "",
+          updatedUser.lastName || "",
+          invitationToken,
+          inviterName
+        );
+      } catch (emailError: any) {
+        console.error("Error sending invitation email:", emailError);
+        // Don't fail the request if email fails
+      }
+
+      res.json({
+        ...decorateUserWithInvitation(updatedUser),
+        invitationSent: true,
+        invitationUrl: `${process.env.BASE_URL || process.env.APP_URL || "http://localhost:3000"}/accept-invitation?token=${invitationToken}`,
+      });
+    } catch (error: any) {
+      console.error("Error generating invitation:", error);
+      res.status(400).json({ error: error.message || "Failed to generate invitation" });
     }
   });
 
@@ -278,11 +429,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.patch("/api/users/:id", isAuthenticated, async (req: any, res) => {
     try {
       const currentUser = await storage.getUser(req.user.claims.sub);
-      if (!currentUser || (currentUser.role !== "admin" && currentUser.role !== "super_admin")) {
-        return res.status(403).json({ error: "Forbidden: Admin access required" });
+      const currentRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
+      
+      // Allow Admin, Super Admin, and Manager to update users
+      if (!currentUser || (currentRole !== "admin" && currentRole !== "super_admin" && currentRole !== "manager")) {
+        return res.status(403).json({ error: "Forbidden: Admin or Manager access required" });
       }
       
       const { id } = req.params;
+      const targetUser = await storage.getUser(id);
+      if (!targetUser) {
+        return res.status(404).json({ error: "User not found" });
+      }
+      
+      // Manager cannot edit Admin or Super Admin users
+      if (currentRole === "manager") {
+        const targetRole = targetUser.role?.toLowerCase().replace(/[\s-]/g, "_");
+        if (targetRole === "admin" || targetRole === "super_admin") {
+          return res.status(403).json({ error: "Forbidden: Manager cannot edit Admin or Super Admin users" });
+        }
+      }
+      
       const updateData: any = {};
       
       // Only allow updating specific fields
@@ -298,14 +465,50 @@ export async function registerRoutes(app: Express): Promise<Server> {
         updateData.email = req.body.email;
       }
       if (req.body.role !== undefined) {
-        // Only Super Admin and Admin can assign admin or super_admin roles
-        if ((req.body.role === "admin" || req.body.role === "super_admin") && 
-            currentUser.role !== "admin" && currentUser.role !== "super_admin") {
-          return res.status(403).json({ error: "Forbidden: Only Super Admin and Admin can assign admin or super_admin roles" });
+        const requestedRole = req.body.role;
+        // Only Super Admin can assign admin or super_admin roles
+        if ((requestedRole === "admin" || requestedRole === "super_admin") &&
+            currentRole !== "super_admin") {
+          return res.status(403).json({ error: "Forbidden: Only Super Admin can assign admin or super_admin roles" });
         }
-        updateData.role = req.body.role;
+        
+        // Manager can only assign manager or user roles
+        if (currentRole === "manager" && requestedRole !== "manager" && requestedRole !== "user") {
+          return res.status(403).json({ error: "Forbidden: Manager can only assign Manager or User roles" });
+        }
+
+        // Enforce single Super Admin per account/company on update
+        if (requestedRole === "super_admin" && currentUser.companyId) {
+          const companyUsers = await storage.getUsersByCompanyId(currentUser.companyId);
+          const existingSuperAdmin = companyUsers.find((u: any) => u.role === "super_admin" && u.id !== id);
+          if (existingSuperAdmin) {
+            return res.status(400).json({
+              error: "Each account can have only one Super Admin. Please assign an Admin or User role instead.",
+            });
+          }
+        }
+
+        updateData.role = requestedRole;
       }
       if (req.body.employeeId !== undefined) updateData.employeeId = req.body.employeeId;
+      if (req.body.isActive !== undefined) {
+        // Only Super Admin and Admin can enable/disable users
+        // But Admin cannot disable the Super Admin (account owner)
+        if (typeof req.body.isActive !== "boolean") {
+          return res.status(400).json({ error: "Invalid isActive value" });
+        }
+
+        const targetUser = await storage.getUser(id);
+        if (!targetUser) {
+          return res.status(404).json({ error: "User not found" });
+        }
+
+        if (targetUser.role === "super_admin" && currentUser.role === "admin" && req.body.isActive === false) {
+          return res.status(403).json({ error: "Admin cannot disable the account owner (Super Admin)" });
+        }
+
+        updateData.isActive = req.body.isActive;
+      }
       
       const user = await storage.updateUser(id, updateData);
       res.json(user);
@@ -327,6 +530,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Prevent deleting yourself
       if (id === currentUser.id) {
         return res.status(400).json({ error: "Cannot delete your own account" });
+      }
+
+      // Prevent deleting the Super Admin (account owner)
+      const targetUser = await storage.getUser(id);
+      if (targetUser && targetUser.role === "super_admin") {
+        return res.status(400).json({ error: "Cannot delete the account owner (Super Admin)" });
       }
       
       await storage.deleteUser(id);
@@ -2774,6 +2983,36 @@ app.delete("/api/employees/:id", async (req, res) => {
     } catch (error: any) {
       console.error("Error accepting invitation:", error);
       res.status(400).json({ error: error.message || "Failed to accept invitation" });
+    }
+  });
+
+  // Optional: allow users to decline an invitation (marks status as declined)
+  app.post("/api/invitations/:token/decline", async (req: any, res) => {
+    try {
+      const { token } = req.params;
+      const user = await storage.getUserByInvitationToken(token);
+      if (!user) {
+        return res.status(404).json({ error: "Invalid invitation token" });
+      }
+
+      if (user.invitationAccepted) {
+        return res.status(400).json({ error: "Invitation has already been accepted" });
+      }
+
+      // Mark invitation as declined by clearing token and expiry
+      const updated = await storage.updateUser(user.id, {
+        invitationToken: undefined,
+        invitationExpires: undefined,
+        invitationAccepted: false,
+      } as any);
+
+      res.json({
+        message: "Invitation declined successfully",
+        user: decorateUserWithInvitation(updated),
+      });
+    } catch (error: any) {
+      console.error("Error declining invitation:", error);
+      res.status(400).json({ error: error.message || "Failed to decline invitation" });
     }
   });
 
