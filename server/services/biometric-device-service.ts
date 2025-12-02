@@ -194,13 +194,7 @@ export class BiometricDeviceService {
         connectionStatus: 'connected',
       });
 
-      // Get device to get companyId
-      const device = await storage.getBiometricDevice(deviceId);
-      if (!device) {
-        throw new Error("Device not found");
-      }
-
-      // Create sync log
+      // Create sync log (device is already fetched above)
       await storage.createDeviceSyncLog({
         deviceId,
         syncType: 'users',
