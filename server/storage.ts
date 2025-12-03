@@ -2150,6 +2150,11 @@ export class DatabaseStorage implements IStorage {
 
   async createBiometricDevice(device: InsertBiometricDevice): Promise<BiometricDevice> {
     try {
+      // Validate companyId is present (required for multi-tenancy)
+      if (!device.companyId) {
+        throw new Error("companyId is required. Device must be associated with a company.");
+      }
+      
       const id = await this.getNextId(BiometricDeviceModel);
       
       // Generate deviceId if not provided
@@ -2217,6 +2222,11 @@ export class DatabaseStorage implements IStorage {
   }
 
   async updateBiometricDevice(id: number, device: Partial<InsertBiometricDevice>): Promise<BiometricDevice> {
+    // Ensure companyId is never removed or set to null/undefined
+    if (device.companyId === null || device.companyId === undefined) {
+      throw new Error("companyId cannot be removed. Device must remain associated with a company.");
+    }
+    
     const updateData: any = { updatedAt: new Date() };
     
     // Handle password encryption if password is being updated

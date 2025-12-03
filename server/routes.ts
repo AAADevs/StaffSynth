@@ -2876,6 +2876,15 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       // Clean up the request body - handle optional fields
       const body = { ...req.body };
       
+      // Get companyId from authenticated user
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
+      // Ensure companyId is set (for devices that might be missing it)
+      body.companyId = companyId;
+      
       // If DHCP is enabled, IP address is optional
       if (body.dhcpEnabled && (!body.ipAddress || body.ipAddress === '')) {
         body.ipAddress = undefined;
@@ -2899,7 +2908,22 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
 
   app.delete("/api/biometric-devices/:id", isAuthenticated, async (req: any, res) => {
     try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
       const id = parseInt(req.params.id);
+      
+      // Verify device belongs to company before deleting
+      const device = await storage.getBiometricDevice(id, companyId);
+      if (!device) {
+        return res.status(404).json({ error: "Device not found" });
+      }
+      if (device.companyId !== companyId) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+      
       await storage.deleteBiometricDevice(id);
       res.json({ success: true });
     } catch (error: any) {
@@ -2941,10 +2965,18 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   // Test device connection
   app.post("/api/biometric-devices/:id/test-connection", isAuthenticated, async (req: any, res) => {
     try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
       const id = parseInt(req.params.id);
-      const device = await storage.getBiometricDevice(id);
+      const device = await storage.getBiometricDevice(id, companyId);
       if (!device) {
         return res.status(404).json({ error: "Device not found" });
+      }
+      if (device.companyId !== companyId) {
+        return res.status(403).json({ error: "Access denied" });
       }
       
       // Set a maximum timeout for the entire request (20 seconds)
@@ -2987,7 +3019,22 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   // Sync users from device
   app.post("/api/biometric-devices/:id/sync-users", isAuthenticated, async (req: any, res) => {
     try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
       const id = parseInt(req.params.id);
+      
+      // Verify device belongs to company
+      const device = await storage.getBiometricDevice(id, companyId);
+      if (!device) {
+        return res.status(404).json({ error: "Device not found" });
+      }
+      if (device.companyId !== companyId) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+      
       const result = await biometricDeviceService.syncUsers(id);
       res.json(result);
     } catch (error: any) {
@@ -2998,10 +3045,18 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   // Sync attendance logs from device
   app.post("/api/biometric-devices/:id/sync-attendance", isAuthenticated, async (req: any, res) => {
     try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
       const id = parseInt(req.params.id);
-      const device = await storage.getBiometricDevice(id);
+      const device = await storage.getBiometricDevice(id, companyId);
       if (!device) {
         return res.status(404).json({ error: "Device not found" });
+      }
+      if (device.companyId !== companyId) {
+        return res.status(403).json({ error: "Access denied" });
       }
       
       // Check if device is on private IP (won't work from cloud)
@@ -3082,7 +3137,22 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   // Check device status
   app.get("/api/biometric-devices/:id/status", isAuthenticated, async (req: any, res) => {
     try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
       const id = parseInt(req.params.id);
+      
+      // Verify device belongs to company
+      const device = await storage.getBiometricDevice(id, companyId);
+      if (!device) {
+        return res.status(404).json({ error: "Device not found" });
+      }
+      if (device.companyId !== companyId) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+      
       const status = await biometricDeviceService.checkDeviceStatus(id);
       res.json(status);
     } catch (error: any) {
