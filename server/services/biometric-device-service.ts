@@ -274,7 +274,9 @@ export class BiometricDeviceService {
         };
       }
 
-      const companyId = device.companyId; // Use throughout the function
+      // Use device.companyId, but we'll verify it exists when creating records
+      // If device doesn't have companyId, we'll use employee's companyId as fallback
+      let companyId = device.companyId;
 
       if (!device.syncAttendanceLogs) {
         return {
@@ -365,7 +367,8 @@ export class BiometricDeviceService {
       console.log(`Processing ${deviceLogs.length} new logs in chronological order`);
 
       // Get all employees for matching (filtered by company)
-      const employees = await storage.getEmployees(companyId);
+      // Note: We'll validate companyId per employee in the loop as fallback
+      const employees = await storage.getEmployees(companyId || undefined);
 
       // Process logs one by one in strict chronological order
       // This ensures clock-ins are created before clock-outs are processed
@@ -399,6 +402,16 @@ export class BiometricDeviceService {
           
           console.log(`  → Matched employee: ${employee.firstName} ${employee.lastName} (ID: ${employee.id})`);
           
+          // Ensure we have a valid companyId - use employee's companyId as fallback
+          const recordCompanyId = companyId || employee.companyId;
+          if (!recordCompanyId) {
+            recordsFailed++;
+            const errorMsg = `Missing companyId for device ${device.deviceId} and employee ${employee.id}`;
+            errors.push(errorMsg);
+            console.error(`  ✗ ERROR: ${errorMsg}`);
+            continue;
+          }
+          
           // Update employee biometricId if needed
           if (!employee.biometricId && biometricUserId) {
             try {
@@ -413,7 +426,7 @@ export class BiometricDeviceService {
           }
           
           // CRITICAL: Always query database directly for active session (most up-to-date)
-          const activeSession = await storage.getActiveAttendance(employee.id, companyId);
+          const activeSession = await storage.getActiveAttendance(employee.id, recordCompanyId);
           
           if (activeSession) {
             const clockInTime = new Date(activeSession.clockIn).getTime();
@@ -478,7 +491,7 @@ export class BiometricDeviceService {
           
           // If no active session OR conditions not met, create new clock in
           // Check for duplicate clock-in within 5 minutes
-          const allRecords = await storage.getAttendanceRecords(companyId);
+          const allRecords = await storage.getAttendanceRecords(recordCompanyId);
           const sameDayRecords = allRecords.filter(
             rec => rec.employeeId === employee.id &&
             new Date(rec.clockIn).toDateString() === logTime.toDateString()
@@ -490,14 +503,14 @@ export class BiometricDeviceService {
           
             if (!duplicate) {
               try {
-                console.log(`  → CREATING new clock in record...`);
+                console.log(`  → CREATING new clock in record... (companyId: ${recordCompanyId})`);
                 const newRecord = await storage.createAttendanceRecord({
                   employeeId: employee.id,
                   clockIn: logTime,
                   biometricStatus: 'success',
                   deviceId: device.deviceId,
                   attendanceStatus: 'present' as any, // Will be updated when clock-out is recorded
-                  companyId: companyId, // Multi-tenant: company association
+                  companyId: recordCompanyId, // Multi-tenant: company association
                 });
                 
                 recordsCreated++;
