@@ -3,6 +3,7 @@
 
 import ZKLib from 'zklib-js';
 import { storage } from '../storage';
+import type { AttendanceRecord, InsertAttendanceRecord } from '@shared/schema';
 
 export interface DeviceConnectionResult {
   success: boolean;
@@ -123,6 +124,21 @@ export class BiometricDeviceService {
         throw new Error('Device not found');
       }
 
+      // Ensure device has companyId (required for multi-tenancy)
+      if (!device.companyId || typeof device.companyId !== 'string' || device.companyId.trim() === '') {
+        return {
+          success: false,
+          recordsProcessed: 0,
+          recordsCreated: 0,
+          recordsUpdated: 0,
+          recordsFailed: 0,
+          errors: ['Device is missing companyId. Please update the device with a valid company association.'],
+          duration: Date.now() - startTime,
+        };
+      }
+
+      const companyId = device.companyId;
+
       if (!device.syncFingerprints) {
         return {
           success: true,
@@ -157,8 +173,8 @@ export class BiometricDeviceService {
         try {
           recordsProcessed++;
           
-          // Find employee by biometric ID
-          const employees = await storage.getEmployees();
+          // Find employee by biometric ID (filtered by company)
+          const employees = await storage.getEmployees(companyId);
           const employee = employees.find(emp => emp.biometricId === deviceUser.uid?.toString());
           
           if (employee) {
@@ -262,7 +278,8 @@ export class BiometricDeviceService {
       }
 
       // Ensure device has companyId (required for multi-tenancy)
-      if (!device.companyId) {
+      // Check for null, undefined, or empty string
+      if (!device.companyId || typeof device.companyId !== 'string' || device.companyId.trim() === '') {
         return {
           success: false,
           recordsProcessed: 0,
@@ -274,9 +291,8 @@ export class BiometricDeviceService {
         };
       }
 
-      // Use device.companyId, but we'll verify it exists when creating records
-      // If device doesn't have companyId, we'll use employee's companyId as fallback
-      let companyId = device.companyId;
+      // Use device.companyId - it's been validated above
+      const companyId = device.companyId;
 
       if (!device.syncAttendanceLogs) {
         return {
@@ -304,6 +320,18 @@ export class BiometricDeviceService {
 
         await zkDevice.createSocket();
         console.log(`Successfully connected to device ${device.deviceName}`);
+        
+        // Update device status immediately after successful connection
+        try {
+          await storage.updateBiometricDevice(deviceId, {
+            isOnline: true,
+            lastSeenAt: new Date(),
+            connectionStatus: 'connected',
+          });
+        } catch (e) {
+          // Ignore update errors, continue with sync
+          console.warn(`Failed to update device status after connection: ${e}`);
+        }
       } catch (connectError: any) {
         const errorMsg = connectError?.message || connectError?.toString() || String(connectError);
         console.error(`Failed to connect to device ${device.deviceName} at ${device.ipAddress}:${device.port}`);
@@ -354,11 +382,11 @@ export class BiometricDeviceService {
 
       // Filter logs by sync time and sort chronologically (oldest first)
       deviceLogs = deviceLogs
-        .filter(log => {
+        .filter((log: any) => {
           const logTime = new Date(log.recordTime || log.timestamp);
           return logTime.getTime() > lastSyncTime.getTime();
         })
-        .sort((a, b) => {
+        .sort((a: any, b: any) => {
           const timeA = new Date(a.recordTime || a.timestamp).getTime();
           const timeB = new Date(b.recordTime || b.timestamp).getTime();
           return timeA - timeB; // Sort ascending (oldest first)
@@ -367,8 +395,15 @@ export class BiometricDeviceService {
       console.log(`Processing ${deviceLogs.length} new logs in chronological order`);
 
       // Get all employees for matching (filtered by company)
-      // Note: We'll validate companyId per employee in the loop as fallback
-      const employees = await storage.getEmployees(companyId || undefined);
+      // Always use the device's companyId (already validated above)
+      const employees = await storage.getEmployees(companyId);
+      
+      // Log employee biometric IDs for debugging
+      const employeesWithBiometricId = employees.filter(emp => emp.biometricId);
+      console.log(`Found ${employees.length} employees for company ${companyId}, ${employeesWithBiometricId.length} have biometricId set`);
+      if (employeesWithBiometricId.length > 0) {
+        console.log(`Employee biometricIds: ${employeesWithBiometricId.map(e => `${e.firstName} ${e.lastName}=${e.biometricId}`).join(', ')}`);
+      }
 
       // Process logs one by one in strict chronological order
       // This ensures clock-ins are created before clock-outs are processed
@@ -381,20 +416,45 @@ export class BiometricDeviceService {
           recordsProcessed++;
           console.log(`\n[${recordsProcessed}] Processing log: time=${logTime.toISOString()}, biometricId=${biometricUserId}, name=${deviceUserName}`);
           
-          // Find employee
-          let employee = employees.find(emp => emp.biometricId === biometricUserId);
+          // Find employee using multiple matching strategies
+          let employee = null;
+          
+          // Strategy 1: Match by exact biometricId
+          if (biometricUserId) {
+            employee = employees.find(emp => emp.biometricId === biometricUserId);
+          }
+          
+          // Strategy 2: Match by employeeId (exact match)
           if (!employee && biometricUserId) {
             employee = employees.find(emp => emp.employeeId === biometricUserId);
           }
+          
+          // Strategy 3: Match by extracting numeric part from employeeId (e.g., "EMP0001" -> "1")
+          if (!employee && biometricUserId) {
+            const numericBiometricId = biometricUserId.replace(/\D/g, ''); // Extract only digits
+            if (numericBiometricId) {
+              employee = employees.find(emp => {
+                const empNumericId = emp.employeeId.replace(/\D/g, ''); // Extract digits from employeeId
+                return empNumericId === numericBiometricId;
+              });
+            }
+          }
+          
+          // Strategy 4: Match by name (if device provides name)
           if (!employee && deviceUserName) {
-            employee = employees.find(emp => 
-              emp.firstName.toLowerCase() === deviceUserName.toLowerCase().trim()
-            );
+            const nameParts = deviceUserName.trim().split(/\s+/);
+            if (nameParts.length > 0) {
+              const firstName = nameParts[0].toLowerCase();
+              employee = employees.find(emp => 
+                emp.firstName.toLowerCase() === firstName ||
+                `${emp.firstName} ${emp.lastName}`.toLowerCase().trim() === deviceUserName.toLowerCase().trim()
+              );
+            }
           }
           
           if (!employee) {
             recordsFailed++;
-            const errorMsg = `Employee not found: biometricId=${biometricUserId}, name=${deviceUserName}`;
+            const errorMsg = `Employee not found: biometricId=${biometricUserId}, name=${deviceUserName || '(empty)'}. Tip: Ensure employees have matching biometricId set, or sync users from device first.`;
             errors.push(errorMsg);
             console.warn(`  ⚠ ${errorMsg}`);
             continue;
@@ -402,15 +462,17 @@ export class BiometricDeviceService {
           
           console.log(`  → Matched employee: ${employee.firstName} ${employee.lastName} (ID: ${employee.id})`);
           
-          // Ensure we have a valid companyId - use employee's companyId as fallback
-          const recordCompanyId = companyId || employee.companyId;
-          if (!recordCompanyId) {
+          // Validate employee belongs to the same company as the device
+          if (!employee.companyId || employee.companyId !== companyId) {
             recordsFailed++;
-            const errorMsg = `Missing companyId for device ${device.deviceId} and employee ${employee.id}`;
+            const errorMsg = `Employee ${employee.id} (${employee.firstName} ${employee.lastName}) belongs to a different company. Device companyId: ${companyId}, Employee companyId: ${employee.companyId || 'missing'}`;
             errors.push(errorMsg);
             console.error(`  ✗ ERROR: ${errorMsg}`);
             continue;
           }
+          
+          // Use the validated companyId (device's companyId, which matches employee's companyId)
+          const recordCompanyId = companyId;
           
           // Update employee biometricId if needed
           if (!employee.biometricId && biometricUserId) {
@@ -426,7 +488,8 @@ export class BiometricDeviceService {
           }
           
           // CRITICAL: Always query database directly for active session (most up-to-date)
-          const activeSession = await storage.getActiveAttendance(employee.id, recordCompanyId);
+          // Use companyId to ensure we only get sessions for this company
+          const activeSession = await storage.getActiveAttendance(employee.id, companyId);
           
           if (activeSession) {
             const clockInTime = new Date(activeSession.clockIn).getTime();
@@ -468,8 +531,8 @@ export class BiometricDeviceService {
                 
                 await storage.updateAttendanceRecord(activeSession.id, {
                   clockOut: logTime,
-                  attendanceStatus: attendanceStatus as any,
-                });
+                  attendanceStatus: attendanceStatus,
+                } as any);
                 
                 recordsUpdated++;
                 console.log(`  ✓✓✓ SUCCESS: Clock OUT updated! Record ${activeSession.id}: ${new Date(activeSession.clockIn).toLocaleTimeString()} → ${logTime.toLocaleTimeString()} (${attendanceStatus})`);
@@ -491,7 +554,8 @@ export class BiometricDeviceService {
           
           // If no active session OR conditions not met, create new clock in
           // Check for duplicate clock-in within 5 minutes
-          const allRecords = await storage.getAttendanceRecords(recordCompanyId);
+          // Use companyId to ensure we only check records for this company
+          const allRecords = await storage.getAttendanceRecords(companyId);
           const sameDayRecords = allRecords.filter(
             rec => rec.employeeId === employee.id &&
             new Date(rec.clockIn).toDateString() === logTime.toDateString()
@@ -503,15 +567,20 @@ export class BiometricDeviceService {
           
             if (!duplicate) {
               try {
-                console.log(`  → CREATING new clock in record... (companyId: ${recordCompanyId})`);
+                // Final validation: ensure companyId is valid before creating record
+                if (!companyId || typeof companyId !== 'string' || companyId.trim() === '') {
+                  throw new Error(`Invalid companyId: ${companyId}`);
+                }
+                
+                console.log(`  → CREATING new clock in record... (companyId: ${companyId})`);
                 const newRecord = await storage.createAttendanceRecord({
                   employeeId: employee.id,
                   clockIn: logTime,
                   biometricStatus: 'success',
                   deviceId: device.deviceId,
-                  attendanceStatus: 'present' as any, // Will be updated when clock-out is recorded
-                  companyId: recordCompanyId, // Multi-tenant: company association
-                });
+                  attendanceStatus: 'present', // Will be updated when clock-out is recorded
+                  companyId: companyId, // Multi-tenant: company association (validated above)
+                } as any);
                 
                 recordsCreated++;
                 console.log(`  ✓✓ SUCCESS: Clock IN created! Record ID: ${newRecord.id}, Time: ${logTime.toISOString()}`);

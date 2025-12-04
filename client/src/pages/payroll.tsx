@@ -27,6 +27,8 @@ export default function PayrollPage() {
   const [calculatedPayroll, setCalculatedPayroll] = useState<any[]>([]);
   const [showSaveConfirm, setShowSaveConfirm] = useState(false);
   const [pendingCalculation, setPendingCalculation] = useState<any | null>(null);
+  // Track loan and advance deductions per employee
+  const [loanAdvanceMap, setLoanAdvanceMap] = useState<Record<number, { loanDeduction: number; advanceDeduction: number }>>({});
 
   const { data: payrollRecords, isLoading } = useQuery<PayrollRecordWithEmployee[]>({
     queryKey: ["/api/payroll"],
@@ -40,11 +42,25 @@ export default function PayrollPage() {
       const res = await apiRequest("POST", "/api/payroll/calculate", {
         startDate,
         endDate,
+        loanAdvanceMap: Object.keys(loanAdvanceMap).length > 0 ? loanAdvanceMap : undefined,
       });
       return await res.json();
     },
     onSuccess: (data: any) => {
-      setCalculatedPayroll(Array.isArray(data) ? data : []);
+      const payrollData = Array.isArray(data) ? data : [data];
+      setCalculatedPayroll(payrollData);
+      // Initialize loan/advance map with existing values or zeros
+      const newMap: Record<number, { loanDeduction: number; advanceDeduction: number }> = {};
+      payrollData.forEach((calc: any) => {
+        const empId = calc.employee?.id;
+        if (empId) {
+          newMap[empId] = {
+            loanDeduction: loanAdvanceMap[empId]?.loanDeduction || calc.loanDeduction || 0,
+            advanceDeduction: loanAdvanceMap[empId]?.advanceDeduction || calc.advanceDeduction || 0,
+          };
+        }
+      });
+      setLoanAdvanceMap(newMap);
       toast({
         title: "Success",
         description: "Payroll calculated successfully",
@@ -61,8 +77,12 @@ export default function PayrollPage() {
 
   const generateRecordMutation = useMutation({
     mutationFn: async (calculation: any) => {
+      const empId = calculation.employee.id;
+      const deductions = loanAdvanceMap[empId] || { loanDeduction: 0, advanceDeduction: 0 };
+      // Recalculate net salary with current loan/advance deductions
+      const netSalary = calculation.grossSalary - calculation.taxDeduction - deductions.loanDeduction - deductions.advanceDeduction;
       return await apiRequest("POST", "/api/payroll", {
-        employeeId: calculation.employee.id,
+        employeeId: empId,
         payPeriodStart: startDate,
         payPeriodEnd: endDate,
         regularHours: calculation.regularHours.toString(),
@@ -78,8 +98,10 @@ export default function PayrollPage() {
         // Calculated totals
         grossSalary: calculation.grossSalary.toString(),
         taxDeduction: calculation.taxDeduction.toString(),
-        netSalary: calculation.netSalary.toString(),
-        totalPay: calculation.totalPay.toString(),
+        loanDeduction: deductions.loanDeduction.toString(),
+        advanceDeduction: deductions.advanceDeduction.toString(),
+        netSalary: netSalary.toString(),
+        totalPay: netSalary.toString(),
         currency: calculation.currency || "USD",
         status: "pending",
       });
@@ -204,42 +226,92 @@ export default function PayrollPage() {
                       <TableHead className="text-right">Hours Pay</TableHead>
                       <TableHead className="text-right">Gross Salary</TableHead>
                       <TableHead className="text-right">Tax</TableHead>
+                      <TableHead className="text-right">Loan</TableHead>
+                      <TableHead className="text-right">Advance</TableHead>
                       <TableHead className="text-right">Net Salary</TableHead>
                       <TableHead>Action</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {calculatedPayroll.map((calc) => (
-                      <TableRow key={calc.employee.id}>
-                        <TableCell className="font-medium">
-                          {calc.employee.firstName} {calc.employee.lastName}
-                          <div className="text-xs text-muted-foreground">{calc.currency}</div>
-                        </TableCell>
-                        <TableCell className="text-right">{formatHours(calc.totalHours)}</TableCell>
-                        <TableCell className="text-right">{formatCurrency(calc.basicSalary, calc.currency)}</TableCell>
-                        <TableCell className="text-right">{formatCurrency(calc.medicalAllowance, calc.currency)}</TableCell>
-                        <TableCell className="text-right">{formatCurrency(calc.transportationAllowance, calc.currency)}</TableCell>
-                        <TableCell className="text-right">{formatCurrency(calc.regularPay + calc.overtimePay, calc.currency)}</TableCell>
-                        <TableCell className="text-right">{formatCurrency(calc.grossSalary, calc.currency)}</TableCell>
-                        <TableCell className="text-right text-destructive">{formatCurrency(calc.taxDeduction, calc.currency)}</TableCell>
-                        <TableCell className="text-right font-semibold">
-                          {formatCurrency(calc.netSalary, calc.currency)}
-                        </TableCell>
-                        <TableCell>
-                          <Button
-                            size="sm"
-                            onClick={() => {
-                              setPendingCalculation(calc);
-                              setShowSaveConfirm(true);
-                            }}
-                            disabled={generateRecordMutation.isPending}
-                            data-testid={`button-save-${calc.employee.id}`}
-                          >
-                            Save Record
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                    {calculatedPayroll.map((calc) => {
+                      const empId = calc.employee.id;
+                      const deductions = loanAdvanceMap[empId] || { loanDeduction: 0, advanceDeduction: 0 };
+                      // Recalculate net salary with current loan/advance values
+                      const netSalary = calc.grossSalary - calc.taxDeduction - deductions.loanDeduction - deductions.advanceDeduction;
+                      const updatedCalc = { ...calc, netSalary, loanDeduction: deductions.loanDeduction, advanceDeduction: deductions.advanceDeduction };
+                      
+                      return (
+                        <TableRow key={empId}>
+                          <TableCell className="font-medium">
+                            {calc.employee.firstName} {calc.employee.lastName}
+                            <div className="text-xs text-muted-foreground">{calc.currency}</div>
+                          </TableCell>
+                          <TableCell className="text-right">{formatHours(calc.totalHours)}</TableCell>
+                          <TableCell className="text-right">{formatCurrency(calc.basicSalary, calc.currency)}</TableCell>
+                          <TableCell className="text-right">{formatCurrency(calc.medicalAllowance, calc.currency)}</TableCell>
+                          <TableCell className="text-right">{formatCurrency(calc.transportationAllowance, calc.currency)}</TableCell>
+                          <TableCell className="text-right">{formatCurrency(calc.regularPay + calc.overtimePay, calc.currency)}</TableCell>
+                          <TableCell className="text-right">{formatCurrency(calc.grossSalary, calc.currency)}</TableCell>
+                          <TableCell className="text-right text-destructive">{formatCurrency(calc.taxDeduction, calc.currency)}</TableCell>
+                          <TableCell>
+                            <Input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              className="w-24 text-right"
+                              placeholder="0.00"
+                              value={deductions.loanDeduction || ""}
+                              onChange={(e) => {
+                                const value = parseFloat(e.target.value) || 0;
+                                setLoanAdvanceMap(prev => ({
+                                  ...prev,
+                                  [empId]: {
+                                    loanDeduction: value,
+                                    advanceDeduction: prev[empId]?.advanceDeduction || 0,
+                                  }
+                                }));
+                              }}
+                            />
+                          </TableCell>
+                          <TableCell>
+                            <Input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              className="w-24 text-right"
+                              placeholder="0.00"
+                              value={deductions.advanceDeduction || ""}
+                              onChange={(e) => {
+                                const value = parseFloat(e.target.value) || 0;
+                                setLoanAdvanceMap(prev => ({
+                                  ...prev,
+                                  [empId]: {
+                                    loanDeduction: prev[empId]?.loanDeduction || 0,
+                                    advanceDeduction: value,
+                                  }
+                                }));
+                              }}
+                            />
+                          </TableCell>
+                          <TableCell className="text-right font-semibold">
+                            {formatCurrency(netSalary, calc.currency)}
+                          </TableCell>
+                          <TableCell>
+                            <Button
+                              size="sm"
+                              onClick={() => {
+                                setPendingCalculation(updatedCalc);
+                                setShowSaveConfirm(true);
+                              }}
+                              disabled={generateRecordMutation.isPending}
+                              data-testid={`button-save-${empId}`}
+                            >
+                              Save Record
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
                   </TableBody>
                 </Table>
               </div>
@@ -268,6 +340,8 @@ export default function PayrollPage() {
                     <TableHead className="text-right">Transport</TableHead>
                     <TableHead className="text-right">Gross</TableHead>
                     <TableHead className="text-right">Tax</TableHead>
+                    <TableHead className="text-right">Loan</TableHead>
+                    <TableHead className="text-right">Advance</TableHead>
                     <TableHead className="text-right">Net Salary</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead className="text-right">Created</TableHead>
@@ -298,6 +372,8 @@ export default function PayrollPage() {
                         <TableCell className="text-right">{formatCurrency(record.transportationAllowance || "0", currency)}</TableCell>
                         <TableCell className="text-right">{formatCurrency(record.grossSalary, currency)}</TableCell>
                         <TableCell className="text-right text-destructive">{formatCurrency(record.taxDeduction || "0", currency)}</TableCell>
+                        <TableCell className="text-right text-destructive">{formatCurrency(record.loanDeduction || "0", currency)}</TableCell>
+                        <TableCell className="text-right text-destructive">{formatCurrency(record.advanceDeduction || "0", currency)}</TableCell>
                         <TableCell className="text-right font-semibold">
                           {formatCurrency(record.netSalary, currency)}
                         </TableCell>

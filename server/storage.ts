@@ -321,8 +321,8 @@ const CompanySettingsSchema = new mongoose.Schema({
   minimize: false
 });
 
-// Index for company lookups
-CompanySettingsSchema.index({ companyId: 1 }, { unique: true });
+// Note: No need for separate index - unique: true in field definition (line 300) already creates the index
+// Removing duplicate index to fix Mongoose warning
 
 // Create models
 const UserModel = mongoose.model('User', UserSchema);
@@ -592,12 +592,15 @@ export class DatabaseStorage implements IStorage {
     let employeeFilter: any = {};
     
     if (companyId) {
+      // Filter employees directly by companyId field
+      // Also include employees linked through users for backward compatibility
       const companyEmployeeIds = await this.getCompanyEmployeeIds(companyId);
-      if (companyEmployeeIds.length === 0) {
-        // No employees for this company, return empty array
-        return [];
-      }
-      employeeFilter.id = { $in: companyEmployeeIds };
+      employeeFilter = {
+        $or: [
+          { companyId: companyId }, // Direct companyId match
+          ...(companyEmployeeIds.length > 0 ? [{ id: { $in: companyEmployeeIds } }] : []) // Employees linked through users
+        ]
+      };
     }
     
     const employees = await EmployeeModel.find(employeeFilter).sort({ createdAt: -1 });
@@ -1052,8 +1055,21 @@ export class DatabaseStorage implements IStorage {
     let attendanceEmployeeFilter: any = {};
     
     if (companyId) {
+      // Filter employees directly by companyId field
+      // Also include employees linked through users for backward compatibility
       const companyEmployeeIds = await this.getCompanyEmployeeIds(companyId);
-      if (companyEmployeeIds.length === 0) {
+      const companyFilter: any[] = [{ companyId: companyId }];
+      if (companyEmployeeIds.length > 0) {
+        companyFilter.push({ id: { $in: companyEmployeeIds } });
+      }
+      employeeFilter.$or = companyFilter;
+      
+      // For attendance, we need to get all employee IDs for this company
+      const allCompanyEmployees = await EmployeeModel.find({ 
+        $or: companyFilter 
+      }).select('id');
+      const allCompanyEmployeeIds = allCompanyEmployees.map(e => e.id);
+      if (allCompanyEmployeeIds.length === 0) {
         // No employees for this company, return empty stats
         return {
           totalEmployees: 0,
@@ -1070,8 +1086,7 @@ export class DatabaseStorage implements IStorage {
           }
         };
       }
-      employeeFilter.id = { $in: companyEmployeeIds };
-      attendanceEmployeeFilter.employeeId = { $in: companyEmployeeIds };
+      attendanceEmployeeFilter.employeeId = { $in: allCompanyEmployeeIds };
     }
 
     const totalEmployees = await EmployeeModel.countDocuments(employeeFilter);
@@ -1241,12 +1256,14 @@ export class DatabaseStorage implements IStorage {
     // Get active employees (filtered by company if specified)
     let employeeFilter: any = { status: "active" };
     if (companyId) {
+      // Filter employees directly by companyId field
+      // Also include employees linked through users for backward compatibility
       const companyEmployeeIds = await this.getCompanyEmployeeIds(companyId);
+      const companyFilter: any[] = [{ companyId: companyId }];
       if (companyEmployeeIds.length > 0) {
-        employeeFilter.id = { $in: companyEmployeeIds };
-      } else {
-        employeeFilter.id = { $in: [] }; // No employees
+        companyFilter.push({ id: { $in: companyEmployeeIds } });
       }
+      employeeFilter.$or = companyFilter;
     }
     if (employeeId) {
       employeeFilter.id = employeeId;
@@ -2223,7 +2240,8 @@ export class DatabaseStorage implements IStorage {
 
   async updateBiometricDevice(id: number, device: Partial<InsertBiometricDevice>): Promise<BiometricDevice> {
     // Ensure companyId is never removed or set to null/undefined
-    if (device.companyId === null || device.companyId === undefined) {
+    // Only check if companyId is explicitly provided in the update object
+    if ('companyId' in device && (device.companyId === null || device.companyId === undefined || device.companyId === '')) {
       throw new Error("companyId cannot be removed. Device must remain associated with a company.");
     }
     

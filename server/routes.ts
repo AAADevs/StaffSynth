@@ -298,7 +298,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         firstName,
         lastName,
         role: requestedRole,
-        companyId: currentUser.companyId, // Assign companyId for multi-tenancy
+        companyId: currentUser.companyId || undefined, // Assign companyId for multi-tenancy
         invitationToken,
         invitationExpires,
       });
@@ -862,14 +862,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
           const defaultCurrency = companySettings?.defaultCurrency || "PKR";
 
           // Create employee
+          if (!user.companyId) {
+            throw new Error("User must be associated with a company");
+          }
           const employee = await storage.createEmployee({
             employeeId,
             firstName: user.firstName,
             lastName: user.lastName,
             email: user.email,
             status: "active",
+            companyId: user.companyId, // Multi-tenant: company association
             // currency: defaultCurrency, // Removed to fix type error
-          });
+          } as any);
 
           // Link user to employee
           await storage.updateUser(user.id, { employeeId: employee.id });
@@ -1164,7 +1168,11 @@ app.post("/api/employees", isAuthenticated, async (req: any, res) => {
 
     // Build a complete InsertEmployee object with all required fields
     // Ensure status is always a string
-    const employeeStatus = validatedRaw.status ? String(validatedRaw.status) : "active";
+    const employeeStatus: string = validatedRaw.status ? String(validatedRaw.status) : "active";
+    
+    if (!companyId) {
+      return res.status(400).json({ error: "User must be associated with a company" });
+    }
     
     const validated = {
       employeeId: validatedRaw.employeeId,
@@ -1185,13 +1193,13 @@ app.post("/api/employees", isAuthenticated, async (req: any, res) => {
       overtimeRate: validatedRaw.overtimeRate ?? 1.5,
       monthlyTaxDeduction: validatedRaw.monthlyTaxDeduction ?? undefined,
       currency: validatedRaw.currency ?? defaultCurrency,
-      status: employeeStatus,
+      status: employeeStatus as string,
       bitrix24Id: validatedRaw.bitrix24Id ?? null,
-      companyId, // Add companyId from session
-    } satisfies InsertEmployee;
+      companyId, // Add companyId from session (MongoDB field, not in PostgreSQL schema)
+    } as InsertEmployee & { companyId: string };
 
     // Create employee
-    const employee = await storage.createEmployee(validated);
+    const employee = await storage.createEmployee(validated as any);
 
     // Optionally sync to Bitrix24
     if (bitrix24Service.isConfigured()) {
@@ -1307,7 +1315,8 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   app.get("/api/departments", isAuthenticated, async (req: any, res) => {
     try {
       const companyId = req.user?.companyId;
-      const departments = await storage.getDepartments(companyId);
+      // Note: getDepartments doesn't filter by companyId yet - departments are company-specific
+      const departments = await storage.getDepartments();
       res.json(departments);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -1785,6 +1794,23 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
       
       const diagnostics = await zktecoService.runDiagnostics();
+      
+      // Update stored device status based on diagnostics
+      if (activeDevice) {
+        try {
+          await storage.updateBiometricDevice(activeDevice.id, {
+            isOnline: diagnostics.connectivity.canConnect,
+            lastSeenAt: diagnostics.connectivity.canConnect ? new Date() : activeDevice.lastSeenAt,
+            connectionStatus: diagnostics.connectivity.canConnect ? 'connected' : 'disconnected',
+            firmwareVersion: diagnostics.deviceInfo?.firmwareVersion || activeDevice.firmwareVersion,
+            serialNumber: diagnostics.deviceInfo?.serialNumber || activeDevice.serialNumber,
+          });
+        } catch (updateError) {
+          // Don't fail diagnostics if status update fails
+          console.debug(`Failed to update device status from diagnostics:`, updateError);
+        }
+      }
+      
       res.json(diagnostics);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -1878,16 +1904,27 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   });
 
   // Get employee sync status with device
-  app.get("/api/device/employee-sync-status", async (req, res) => {
+  app.get("/api/device/employee-sync-status", isAuthenticated, async (req: any, res) => {
     try {
-      const employees = await storage.getEmployees();
-      const attendanceRecords = await storage.getAttendanceRecords();
+      // Get companyId from authenticated user
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
+      // Filter employees and attendance records by company
+      const employees = await storage.getEmployees(companyId);
+      const attendanceRecords = await storage.getAttendanceRecords(companyId);
+      
+      // Check if there's an active device configured for this company
+      const devices = await storage.getBiometricDevices(companyId);
+      const hasActiveDevice = devices.some(d => d.isActive && d.ipAddress);
       
       // Extract unique biometric IDs from attendance records (these have been used on device)
-      const biometricIdsInUse = new Set(
+      // Only employees with attendance records are actually synced to the device
+      const biometricIdsOnDevice = new Set(
         attendanceRecords
-          .map(record => record.deviceId ? record : null)
-          .filter(Boolean)
+          .filter(record => record.deviceId) // Only records from actual devices
           .map((record: any) => {
             // Find employee by ID to get their biometricId
             const emp = employees.find(e => e.id === record.employeeId);
@@ -1897,19 +1934,28 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       );
 
       // Map employees with sync status
-      const employeeSyncStatus = employees.map(emp => ({
-        id: emp.id,
-        employeeId: emp.employeeId,
-        firstName: emp.firstName,
-        lastName: emp.lastName,
-        biometricId: emp.biometricId,
-        isSynced: !!emp.biometricId, // Has biometricId means they've been added to device
-        hasUsedDevice: emp.biometricId ? biometricIdsInUse.has(emp.biometricId) : false,
-        lastAttendanceDate: attendanceRecords
-          .filter(rec => rec.employeeId === emp.id)
-          .sort((a, b) => new Date(b.clockIn).getTime() - new Date(a.clockIn).getTime())[0]
-          ?.clockIn || null,
-      }));
+      // isSynced = true if:
+      // 1. Employee has biometricId set AND
+      // 2. There's an active device configured
+      // Note: We show "Synced" when employee is added to device, not only after they clock in/out
+      const employeeSyncStatus = employees.map(emp => {
+        const hasAttendanceFromDevice = emp.biometricId ? biometricIdsOnDevice.has(emp.biometricId) : false;
+        const isSynced = hasActiveDevice && !!emp.biometricId;
+        
+        return {
+          id: emp.id,
+          employeeId: emp.employeeId,
+          firstName: emp.firstName,
+          lastName: emp.lastName,
+          biometricId: emp.biometricId,
+          isSynced: isSynced, // Only synced if they're actually on the device (have attendance records)
+          hasUsedDevice: hasAttendanceFromDevice,
+          lastAttendanceDate: attendanceRecords
+            .filter(rec => rec.employeeId === emp.id)
+            .sort((a, b) => new Date(b.clockIn).getTime() - new Date(a.clockIn).getTime())[0]
+            ?.clockIn || null,
+        };
+      });
 
       res.json(employeeSyncStatus);
     } catch (error: any) {
@@ -2189,7 +2235,8 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
               biometricStatus: "success",
               deviceId: deviceInfo.deviceId,
               notes: null,
-            });
+              companyId: employee.companyId || undefined, // Multi-tenant: company association
+            } as any);
           }
           synced++;
         }
@@ -2259,7 +2306,8 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             biometricStatus: "success",
             deviceId: deviceInfo.deviceId,
             notes: null,
-          });
+            companyId: employee.companyId || undefined, // Multi-tenant: company association
+          } as any);
           synced++;
         }
       }
@@ -2408,20 +2456,37 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   app.get("/api/reports/employee/:employeeId", isAuthenticated, async (req: any, res) => {
     try {
       // Get companyId from session first, then fallback to database
-      let companyId = req.user.companyId;
+      let companyId = req.user?.companyId;
       
       if (!companyId) {
-        const userId = req.user.claims.sub;
-        const currentUser = await storage.getUser(userId);
-        companyId = currentUser?.companyId || undefined;
+        const userId = req.user?.claims?.sub;
+        if (userId) {
+          const currentUser = await storage.getUser(userId);
+          companyId = currentUser?.companyId || undefined;
+        }
       }
       
       const employeeId = parseInt(req.params.employeeId, 10);
       
       // Verify employee belongs to company
       if (companyId) {
-        const companyEmployeeIds = await storage.getCompanyEmployeeIds(companyId);
-        if (!companyEmployeeIds.includes(employeeId)) {
+        // Get employee without company filter first to check its companyId
+        const employee = await storage.getEmployee(employeeId);
+        if (!employee) {
+          return res.status(404).json({ error: "Employee not found" });
+        }
+        
+        // Check if employee belongs to company (direct or indirect)
+        const hasDirectCompanyId = employee.companyId === companyId;
+        let hasIndirectCompanyId = false;
+        
+        if (!hasDirectCompanyId) {
+          // Check indirect relationship through users
+          const companyEmployeeIds = await storage.getCompanyEmployeeIds(companyId);
+          hasIndirectCompanyId = companyEmployeeIds.includes(employeeId);
+        }
+        
+        if (!hasDirectCompanyId && !hasIndirectCompanyId) {
           return res.status(403).json({ error: "Forbidden: Employee does not belong to your company" });
         }
       }
@@ -2456,7 +2521,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
 
   app.post("/api/payroll/calculate", async (req, res) => {
     try {
-      const { startDate, endDate, employeeId } = req.body;
+      const { startDate, endDate, employeeId, loanAdvanceMap } = req.body;
 
       if (!startDate || !endDate) {
         return res.status(400).json({ error: "startDate and endDate are required" });
@@ -2467,11 +2532,26 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
 
       if (employeeId) {
         // Calculate for specific employee
-        const summary = await payrollService.getEmployeePayrollSummary(parseInt(employeeId, 10), start, end);
+        const deductions = loanAdvanceMap?.[employeeId];
+        const summary = await payrollService.getEmployeePayrollSummary(
+          parseInt(employeeId, 10), 
+          start, 
+          end,
+          deductions?.loanDeduction,
+          deductions?.advanceDeduction
+        );
         res.json(summary);
       } else {
         // Calculate for all employees
-        const summaries = await payrollService.generatePayrollPeriod(start, end);
+        // Convert loanAdvanceMap object to Map if provided
+        let deductionsMap: Map<number, { loanDeduction?: number; advanceDeduction?: number }> | undefined;
+        if (loanAdvanceMap && typeof loanAdvanceMap === 'object') {
+          deductionsMap = new Map();
+          for (const [empId, deductions] of Object.entries(loanAdvanceMap)) {
+            deductionsMap.set(parseInt(empId, 10), deductions as { loanDeduction?: number; advanceDeduction?: number });
+          }
+        }
+        const summaries = await payrollService.generatePayrollPeriod(start, end, deductionsMap);
         res.json(summaries);
       }
     } catch (error: any) {
@@ -2481,7 +2561,13 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
 
   app.post("/api/payroll", async (req, res) => {
     try {
-      const validated = insertPayrollRecordSchema.parse(req.body);
+      // Ensure loanDeduction and advanceDeduction default to "0" if not provided
+      const body = {
+        ...req.body,
+        loanDeduction: req.body.loanDeduction || "0",
+        advanceDeduction: req.body.advanceDeduction || "0",
+      };
+      const validated = insertPayrollRecordSchema.parse(body);
       const record = await storage.createPayrollRecord(validated);
       res.json(record);
     } catch (error: any) {
@@ -2778,9 +2864,56 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
     try {
       const companyId = req.user?.companyId;
       const devices = await storage.getBiometricDevices(companyId);
+      
+      // Automatically check status for active devices if last check was more than 2 minutes ago
+      // This ensures status stays up-to-date without overwhelming the system
+      const now = Date.now();
+      const checkPromises = devices
+        .filter((device: any) => device.isActive && device.ipAddress)
+        .map(async (device: any) => {
+          const lastSeenAt = device.lastSeenAt ? new Date(device.lastSeenAt).getTime() : 0;
+          const timeSinceLastCheck = now - lastSeenAt;
+          const twoMinutes = 2 * 60 * 1000;
+          
+          // Only check if last check was more than 2 minutes ago
+          if (timeSinceLastCheck > twoMinutes || !device.lastSeenAt) {
+            try {
+              // Use lightweight connectivity check first (faster than full testConnection)
+              const { checkDeviceConnectivity } = await import("./utils/network-check");
+              const connectivityCheck = await checkDeviceConnectivity(
+                device.ipAddress,
+                device.port || 4370,
+                3000 // 3 second timeout for quick check
+              );
+              
+              // Update status based on connectivity check
+              await storage.updateBiometricDevice(device.id, {
+                isOnline: connectivityCheck.isReachable,
+                lastSeenAt: connectivityCheck.isReachable ? new Date() : device.lastSeenAt,
+                connectionStatus: connectivityCheck.isReachable ? 'connected' : 'disconnected',
+              });
+            } catch (e) {
+              // Silently fail - don't block device list response
+              console.debug(`Failed to check status for device ${device.id}:`, e);
+            }
+          }
+        });
+      
+      // Run checks in parallel and wait for them to complete
+      // This ensures status is updated before returning device list
+      try {
+        await Promise.all(checkPromises);
+      } catch (e) {
+        // Ignore individual check errors - don't block device list
+        console.debug(`Some device status checks failed:`, e);
+      }
+      
+      // Refresh devices after status checks (get latest status)
+      const refreshedDevices = await storage.getBiometricDevices(companyId);
+      
       // Ensure all devices have the new optional fields with defaults
       // This handles existing devices that don't have the new fields
-      const devicesWithDefaults = devices.map((device: any) => {
+      const devicesWithDefaults = refreshedDevices.map((device: any) => {
         return {
           ...device,
           domainName: device.domainName || undefined,

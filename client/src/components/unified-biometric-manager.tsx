@@ -234,6 +234,7 @@ export function UnifiedBiometricManager() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/device/diagnostics"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] }); // Update device status badge
     },
   });
 

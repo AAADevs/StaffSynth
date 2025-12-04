@@ -282,7 +282,9 @@ export const payrollRecords = pgTable("payroll_records", {
   // Calculated totals
   grossSalary: numeric("gross_salary", { precision: 10, scale: 2 }).notNull(), // Basic + Allowances + Hours pay
   taxDeduction: numeric("tax_deduction", { precision: 10, scale: 2 }).default("0"), // Tax amount
-  netSalary: numeric("net_salary", { precision: 10, scale: 2 }).notNull(), // Gross - Tax (final amount)
+  loanDeduction: numeric("loan_deduction", { precision: 10, scale: 2 }).default("0"), // Loan repayment amount
+  advanceDeduction: numeric("advance_deduction", { precision: 10, scale: 2 }).default("0"), // Advance salary deduction
+  netSalary: numeric("net_salary", { precision: 10, scale: 2 }).notNull(), // Gross - Tax - Loan - Advance (final amount)
   totalPay: numeric("total_pay", { precision: 10, scale: 2 }).notNull(), // Deprecated - use netSalary
   currency: varchar("currency", { length: 3 }).default("USD").notNull(), // Currency code: USD, PKR, AED, EUR
   status: text("status").notNull().default("pending"), // pending, approved, paid
@@ -425,7 +427,8 @@ export const insertAttendanceRecordSchema = createInsertSchema(attendanceRecords
 }).extend({
   clockIn: z.union([z.date(), z.string().transform((val) => new Date(val))]),
   clockOut: z.union([z.date(), z.string().transform((val) => new Date(val)), z.null()]).optional(),
-  attendanceStatus: z.enum(["present", "absent", "half_day", "paid_leave"]).optional().default("present"),
+  attendanceStatus: z.enum(["present", "absent", "half_day", "paid_leave"]).optional(),
+  companyId: z.string().optional(), // Multi-tenant: company association (optional for backward compatibility)
 });
 
 export const insertSyncLogSchema = createInsertSchema(syncLogs).omit({

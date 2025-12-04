@@ -24,7 +24,9 @@ export interface PayrollCalculation {
   // Calculated totals
   grossSalary: number; // Basic + Allowances + Hours pay
   taxDeduction: number;
-  netSalary: number; // Gross - Tax
+  loanDeduction: number; // Loan repayment deduction
+  advanceDeduction: number; // Advance salary deduction
+  netSalary: number; // Gross - Tax - Loan - Advance
   totalPay: number; // Deprecated - same as netSalary
   currency: string; // Currency code (USD, PKR, AED, EUR)
 }
@@ -155,7 +157,9 @@ export class PayrollService {
   calculatePayroll(
     employee: Employee,
     hoursCalculation: HoursCalculation,
-    payPeriodDays?: number // Optional: number of days in pay period for prorating monthly salary
+    payPeriodDays?: number, // Optional: number of days in pay period for prorating monthly salary
+    loanDeduction?: number, // Optional: loan repayment amount for this period
+    advanceDeduction?: number // Optional: advance salary deduction for this period
   ): PayrollCalculation {
     const { regularHours, overtimeHours, totalHours } = hoursCalculation;
 
@@ -214,8 +218,12 @@ export class PayrollService {
           : parseFloat(String(employee.monthlyTaxDeduction)))
       : 0;
     
-    // Calculate net salary = gross - tax
-    const netSalary = grossSalary - taxDeduction;
+    // Get loan and advance deductions (default to 0 if not provided)
+    const loanDeductionAmount = loanDeduction || 0;
+    const advanceDeductionAmount = advanceDeduction || 0;
+    
+    // Calculate net salary = gross - tax - loan - advance
+    const netSalary = grossSalary - taxDeduction - loanDeductionAmount - advanceDeductionAmount;
 
     return {
       regularHours,
@@ -228,6 +236,8 @@ export class PayrollService {
       overtimePay: Math.round(overtimePay * 100) / 100,
       grossSalary: Math.round(grossSalary * 100) / 100,
       taxDeduction: Math.round(taxDeduction * 100) / 100,
+      loanDeduction: Math.round(loanDeductionAmount * 100) / 100,
+      advanceDeduction: Math.round(advanceDeductionAmount * 100) / 100,
       netSalary: Math.round(netSalary * 100) / 100,
       totalPay: Math.round(netSalary * 100) / 100, // Deprecated - same as netSalary
       currency: employee.currency || "USD", // Get currency from employee
@@ -241,7 +251,9 @@ export class PayrollService {
   async getEmployeePayrollSummary(
     employeeId: number,
     startDate: Date,
-    endDate: Date
+    endDate: Date,
+    loanDeduction?: number,
+    advanceDeduction?: number
   ): Promise<PayrollCalculation & { employee: Employee }> {
     // Get employee data
     const employee = await storage.getEmployee(employeeId);
@@ -276,7 +288,7 @@ export class PayrollService {
     const hoursCalculation = this.calculateHoursWorked(periodRecords, employee.shift || undefined);
 
     // Calculate payroll with pay period days for prorating monthly salaries
-    const payrollCalculation = this.calculatePayroll(employee, hoursCalculation, payPeriodDays);
+    const payrollCalculation = this.calculatePayroll(employee, hoursCalculation, payPeriodDays, loanDeduction, advanceDeduction);
 
     return {
       ...payrollCalculation,
@@ -286,10 +298,12 @@ export class PayrollService {
 
   /**
    * Generate payroll records for all employees for a given period
+   * @param loanAdvanceMap Optional map of employeeId -> { loanDeduction, advanceDeduction }
    */
   async generatePayrollPeriod(
     startDate: Date,
-    endDate: Date
+    endDate: Date,
+    loanAdvanceMap?: Map<number, { loanDeduction?: number; advanceDeduction?: number }>
   ): Promise<PayrollCalculation[]> {
     const employees = await storage.getEmployees();
     const payrollResults: PayrollCalculation[] = [];
@@ -297,7 +311,14 @@ export class PayrollService {
     for (const employee of employees) {
       if (employee.status !== "active") continue;
 
-      const payroll = await this.getEmployeePayrollSummary(employee.id, startDate, endDate);
+      const deductions = loanAdvanceMap?.get(employee.id);
+      const payroll = await this.getEmployeePayrollSummary(
+        employee.id, 
+        startDate, 
+        endDate,
+        deductions?.loanDeduction,
+        deductions?.advanceDeduction
+      );
       payrollResults.push(payroll);
     }
 
@@ -331,6 +352,8 @@ export class PayrollService {
       // Calculated totals
       grossSalary: summary.grossSalary.toString(),
       taxDeduction: summary.taxDeduction.toString(),
+      loanDeduction: summary.loanDeduction.toString(),
+      advanceDeduction: summary.advanceDeduction.toString(),
       netSalary: summary.netSalary.toString(),
       totalPay: summary.totalPay.toString(),
       currency: summary.currency,

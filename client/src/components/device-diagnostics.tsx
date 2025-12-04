@@ -52,6 +52,7 @@ export function DeviceDiagnostics() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/device/diagnostics"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] }); // Update device status badge
     },
   });
 
