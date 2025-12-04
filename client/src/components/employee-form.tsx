@@ -59,6 +59,30 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
     queryKey: ["/api/shifts"],
   });
 
+  // Fetch company settings to get default currency
+  const { data: companySettings } = useQuery<{ defaultCurrency?: string }>({
+    queryKey: ["/api/settings/company"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/settings/company");
+      if (!res.ok) return { defaultCurrency: "PKR" };
+      return await res.json();
+    },
+  });
+
+  // Get currency symbol helper
+  const getCurrencySymbol = (currencyCode: string): string => {
+    const currencyMap: Record<string, string> = {
+      PKR: "₨",
+      USD: "$",
+      EUR: "€",
+      GBP: "£",
+      AED: "د.إ",
+      SAR: "﷼",
+      INR: "₹",
+    };
+    return currencyMap[currencyCode] || currencyCode;
+  };
+
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
     defaultValues: {
@@ -81,12 +105,16 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
       salaryType: employee?.salaryType || "monthly",
       overtimeRate: typeof employee?.overtimeRate === "number" ? employee.overtimeRate : 1.5,
       monthlyTaxDeduction: typeof employee?.monthlyTaxDeduction === "number" ? employee.monthlyTaxDeduction : undefined,
-      currency: employee?.currency || "PKR",
+      currency: employee?.currency || companySettings?.defaultCurrency || "PKR",
       photoUrl: employee?.photoUrl || "",
     },
   });
 
-  // Reset form when employee changes (for editing)
+  // Get current currency (from form or default from settings) - must be after form initialization
+  const currentCurrency = form.watch("currency") || companySettings?.defaultCurrency || "PKR";
+  const currencySymbol = getCurrencySymbol(currentCurrency);
+
+  // Reset form when employee changes (for editing) or when company settings load
   useEffect(() => {
     if (employee) {
       form.reset({
@@ -109,11 +137,14 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
         salaryType: employee.salaryType || "monthly",
         overtimeRate: typeof employee.overtimeRate === "number" ? employee.overtimeRate : 1.5,
         monthlyTaxDeduction: typeof employee.monthlyTaxDeduction === "number" ? employee.monthlyTaxDeduction : undefined,
-        currency: employee.currency || "PKR",
+        currency: employee.currency || companySettings?.defaultCurrency || "PKR",
         photoUrl: employee.photoUrl || "",
       });
+    } else if (companySettings?.defaultCurrency && !form.getValues("currency")) {
+      // Set default currency for new employees when settings load
+      form.setValue("currency", companySettings.defaultCurrency);
     }
-  }, [employee, form]);
+  }, [employee, form, companySettings]);
 
   const mutation = useMutation({
     mutationFn: async (data: z.infer<typeof formSchema>) => {
@@ -488,17 +519,23 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                 <FormItem>
                   <FormLabel>Medical Allowance</FormLabel>
                   <FormControl>
-                    <Input 
-                      type="number" 
-                      step="0.01" 
-                      placeholder="500.00" 
-                      value={field.value || ""}
-                      onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
-                      name={field.name}
-                      onBlur={field.onBlur}
-                      ref={field.ref}
-                      data-testid="input-medical-allowance" 
-                    />
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
+                        {currencySymbol}
+                      </span>
+                      <Input 
+                        type="number" 
+                        step="0.01" 
+                        placeholder="500.00" 
+                        value={field.value || ""}
+                        onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
+                        name={field.name}
+                        onBlur={field.onBlur}
+                        ref={field.ref}
+                        data-testid="input-medical-allowance"
+                        className="pl-8"
+                      />
+                    </div>
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -511,17 +548,23 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                 <FormItem>
                   <FormLabel>Transportation Allowance</FormLabel>
                   <FormControl>
-                    <Input 
-                      type="number" 
-                      step="0.01" 
-                      placeholder="300.00" 
-                      value={field.value || ""}
-                      onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
-                      name={field.name}
-                      onBlur={field.onBlur}
-                      ref={field.ref}
-                      data-testid="input-transportation-allowance" 
-                    />
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
+                        {currencySymbol}
+                      </span>
+                      <Input 
+                        type="number" 
+                        step="0.01" 
+                        placeholder="300.00" 
+                        value={field.value || ""}
+                        onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
+                        name={field.name}
+                        onBlur={field.onBlur}
+                        ref={field.ref}
+                        data-testid="input-transportation-allowance"
+                        className="pl-8"
+                      />
+                    </div>
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -539,17 +582,23 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   <FormItem>
                     <FormLabel>Hourly Rate</FormLabel>
                     <FormControl>
-                      <Input 
-                        type="number" 
-                        step="0.01" 
-                        placeholder="25.00" 
-                        value={field.value || ""}
-                        onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
-                        name={field.name}
-                        onBlur={field.onBlur}
-                        ref={field.ref}
-                        data-testid="input-hourly-rate" 
-                      />
+                      <div className="relative">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
+                          {currencySymbol}
+                        </span>
+                        <Input 
+                          type="number" 
+                          step="0.01" 
+                          placeholder="25.00" 
+                          value={field.value || ""}
+                          onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
+                          name={field.name}
+                          onBlur={field.onBlur}
+                          ref={field.ref}
+                          data-testid="input-hourly-rate"
+                          className="pl-8"
+                        />
+                      </div>
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -591,17 +640,23 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
               <FormItem>
                 <FormLabel>Monthly Tax Deduction</FormLabel>
                 <FormControl>
-                  <Input 
-                    type="number" 
-                    step="0.01" 
-                    placeholder="0.00" 
-                    value={field.value || ""}
-                    onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
-                    name={field.name}
-                    onBlur={field.onBlur}
-                    ref={field.ref}
-                    data-testid="input-monthly-tax-deduction" 
-                  />
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
+                      {currencySymbol}
+                    </span>
+                    <Input 
+                      type="number" 
+                      step="0.01" 
+                      placeholder="0.00" 
+                      value={field.value || ""}
+                      onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
+                      name={field.name}
+                      onBlur={field.onBlur}
+                      ref={field.ref}
+                      data-testid="input-monthly-tax-deduction"
+                      className="pl-8"
+                    />
+                  </div>
                 </FormControl>
                 <FormMessage />
                 <p className="text-sm text-muted-foreground">

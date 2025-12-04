@@ -23,6 +23,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Pagination,
+  PaginationContent,
+  PaginationItem,
+  PaginationLink,
+  PaginationNext,
+  PaginationPrevious,
+  PaginationEllipsis,
+} from "@/components/ui/pagination";
 import { Skeleton } from "@/components/ui/skeleton";
 import { format } from "date-fns";
 import type { AttendanceWithEmployee } from "@shared/schema";
@@ -33,8 +42,10 @@ export default function Attendance() {
   const queryClient = useQueryClient();
   const [location, setLocation] = useLocation();
   const [filterStatus, setFilterStatus] = useState<string>("all");
-  const [filterPeriod, setFilterPeriod] = useState<string>("today");
+  const [filterPeriod, setFilterPeriod] = useState<string>("all");
   const [filterEmployeeId, setFilterEmployeeId] = useState<number | null>(null);
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(50);
 
   // Parse URL parameters
   useEffect(() => {
@@ -61,10 +72,23 @@ export default function Attendance() {
     }
   }, [location]);
 
-  const { data: attendance, isLoading } = useQuery<AttendanceWithEmployee[]>({
-    queryKey: ["/api/attendance"],
+  const { data: attendanceData, isLoading } = useQuery<{
+    records: AttendanceWithEmployee[];
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  }>({
+    queryKey: ["/api/attendance", currentPage, pageSize],
+    queryFn: async () => {
+      const res = await apiRequest("GET", `/api/attendance?page=${currentPage}&limit=${pageSize}`);
+      if (!res.ok) throw new Error("Failed to fetch attendance records");
+      return await res.json();
+    },
     refetchInterval: 15000, // Refetch every 15 seconds for real-time updates
   });
+
+  const attendance = attendanceData?.records || [];
 
   // Fetch active biometric device
   const { data: devices = [] } = useQuery<any[]>({
@@ -89,6 +113,7 @@ export default function Attendance() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
       queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] });
+      setCurrentPage(1); // Reset to first page after sync
       toast({
         title: "Sync Complete",
         description: "Attendance data synced from biometric device",
@@ -134,7 +159,12 @@ export default function Attendance() {
     }
     
     return true;
-  });
+  }) || [];
+
+  // Reset to page 1 when filters change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [filterEmployeeId, filterStatus, filterPeriod]);
 
   const calculateDuration = (clockIn: Date | string, clockOut: Date | string | null) => {
     if (!clockOut) return "Active";
@@ -228,6 +258,20 @@ export default function Attendance() {
                   <SelectItem value="all">All Time</SelectItem>
                 </SelectContent>
               </Select>
+              <Select value={pageSize.toString()} onValueChange={(value) => {
+                setPageSize(parseInt(value, 10));
+                setCurrentPage(1);
+              }}>
+                <SelectTrigger className="w-32">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="25">25 per page</SelectItem>
+                  <SelectItem value="50">50 per page</SelectItem>
+                  <SelectItem value="100">100 per page</SelectItem>
+                  <SelectItem value="200">200 per page</SelectItem>
+                </SelectContent>
+              </Select>
               <Select value={filterStatus} onValueChange={setFilterStatus}>
                 <SelectTrigger className="w-40" data-testid="select-status-filter">
                   <Filter className="w-4 h-4 mr-2" />
@@ -251,104 +295,176 @@ export default function Attendance() {
               ))}
             </div>
           ) : filteredAttendance && filteredAttendance.length > 0 ? (
-            <div className="rounded-lg border border-border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Employee</TableHead>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Clock In</TableHead>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Clock Out</TableHead>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Duration</TableHead>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Status</TableHead>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Device</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredAttendance.map((record) => (
-                    <TableRow 
-                      key={record.id} 
-                      data-testid={`row-attendance-${record.id}`}
-                      data-record-id={record.id}
-                      className="transition-all"
-                    >
-                      <TableCell>
-                        <Link href={`/employees?view=${record.employeeId}`}>
-                          <div className="flex items-center gap-3 hover:opacity-80 transition-opacity cursor-pointer">
-                            <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center">
-                              <span className="text-sm font-semibold text-primary">
-                                {record.employee?.firstName[0]}
-                                {record.employee?.lastName[0]}
-                              </span>
+            <>
+              <div className="rounded-lg border border-border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="text-xs font-semibold uppercase tracking-wide">Employee</TableHead>
+                      <TableHead className="text-xs font-semibold uppercase tracking-wide">Clock In</TableHead>
+                      <TableHead className="text-xs font-semibold uppercase tracking-wide">Clock Out</TableHead>
+                      <TableHead className="text-xs font-semibold uppercase tracking-wide">Duration</TableHead>
+                      <TableHead className="text-xs font-semibold uppercase tracking-wide">Status</TableHead>
+                      <TableHead className="text-xs font-semibold uppercase tracking-wide">Device</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {filteredAttendance.map((record) => (
+                      <TableRow 
+                        key={record.id} 
+                        data-testid={`row-attendance-${record.id}`}
+                        data-record-id={record.id}
+                        className="transition-all"
+                      >
+                        <TableCell>
+                          <Link href={`/employees?view=${record.employeeId}`}>
+                            <div className="flex items-center gap-3 hover:opacity-80 transition-opacity cursor-pointer">
+                              <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center">
+                                <span className="text-sm font-semibold text-primary">
+                                  {record.employee?.firstName[0]}
+                                  {record.employee?.lastName[0]}
+                                </span>
+                              </div>
+                              <div>
+                                <p className="text-sm font-medium text-foreground hover:text-primary transition-colors">
+                                  {record.employee?.firstName} {record.employee?.lastName}
+                                </p>
+                                <p className="text-xs text-muted-foreground font-mono">
+                                  {record.employee?.employeeId}
+                                </p>
+                              </div>
                             </div>
-                            <div>
-                              <p className="text-sm font-medium text-foreground hover:text-primary transition-colors">
-                                {record.employee?.firstName} {record.employee?.lastName}
-                              </p>
-                              <p className="text-xs text-muted-foreground font-mono">
-                                {record.employee?.employeeId}
-                              </p>
-                            </div>
-                          </div>
-                        </Link>
-                      </TableCell>
-                      <TableCell>
-                        <div className="space-y-1">
-                          <p className="text-sm font-mono text-foreground">
-                            {format(new Date(record.clockIn), "MMM dd, yyyy")}
-                          </p>
-                          <p className="text-xs text-muted-foreground font-mono">
-                            {format(new Date(record.clockIn), "hh:mm a")}
-                          </p>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        {record.clockOut ? (
+                          </Link>
+                        </TableCell>
+                        <TableCell>
                           <div className="space-y-1">
                             <p className="text-sm font-mono text-foreground">
-                              {format(new Date(record.clockOut), "MMM dd, yyyy")}
+                              {format(new Date(record.clockIn), "MMM dd, yyyy")}
                             </p>
                             <p className="text-xs text-muted-foreground font-mono">
-                              {format(new Date(record.clockOut), "hh:mm a")}
+                              {format(new Date(record.clockIn), "hh:mm a")}
                             </p>
                           </div>
-                        ) : (
-                          <span className="text-sm text-muted-foreground">—</span>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        {record.clockOut ? (
-                          <span className="text-sm font-mono text-foreground">
-                            {calculateDuration(record.clockIn, record.clockOut)}
-                          </span>
-                        ) : (
-                          <Badge variant="secondary" className="text-xs">
-                            Active
+                        </TableCell>
+                        <TableCell>
+                          {record.clockOut ? (
+                            <div className="space-y-1">
+                              <p className="text-sm font-mono text-foreground">
+                                {format(new Date(record.clockOut), "MMM dd, yyyy")}
+                              </p>
+                              <p className="text-xs text-muted-foreground font-mono">
+                                {format(new Date(record.clockOut), "hh:mm a")}
+                              </p>
+                            </div>
+                          ) : (
+                            <span className="text-sm text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          {record.clockOut ? (
+                            <span className="text-sm font-mono text-foreground">
+                              {calculateDuration(record.clockIn, record.clockOut)}
+                            </span>
+                          ) : (
+                            <Badge variant="secondary" className="text-xs">
+                              Active
+                            </Badge>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <Badge
+                            variant={
+                              record.biometricStatus === "success"
+                                ? "default"
+                                : record.biometricStatus === "failed"
+                                ? "destructive"
+                                : "secondary"
+                            }
+                          >
+                            {record.biometricStatus}
                           </Badge>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={
-                            record.biometricStatus === "success"
-                              ? "default"
-                              : record.biometricStatus === "failed"
-                              ? "destructive"
-                              : "secondary"
+                        </TableCell>
+                        <TableCell>
+                          <span className="text-xs text-muted-foreground font-mono">
+                            {record.deviceId || "N/A"}
+                          </span>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+              {attendanceData && attendanceData.totalPages > 1 && (
+              <div className="mt-4 flex items-center justify-between flex-wrap gap-4">
+                <div className="text-sm text-muted-foreground">
+                  Showing {((currentPage - 1) * pageSize) + 1} to {Math.min(currentPage * pageSize, attendanceData.total)} of {attendanceData.total} records
+                </div>
+                <Pagination>
+                  <PaginationContent>
+                    <PaginationItem>
+                      <PaginationPrevious
+                        href="#"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          if (currentPage > 1) {
+                            setCurrentPage(currentPage - 1);
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
                           }
-                        >
-                          {record.biometricStatus}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <span className="text-xs text-muted-foreground font-mono">
-                          {record.deviceId || "N/A"}
-                        </span>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
+                        }}
+                        className={currentPage === 1 ? "pointer-events-none opacity-50" : "cursor-pointer"}
+                      />
+                    </PaginationItem>
+                    {Array.from({ length: Math.min(5, attendanceData.totalPages) }, (_, i) => {
+                      let pageNum: number;
+                      if (attendanceData.totalPages <= 5) {
+                        pageNum = i + 1;
+                      } else if (currentPage <= 3) {
+                        pageNum = i + 1;
+                      } else if (currentPage >= attendanceData.totalPages - 2) {
+                        pageNum = attendanceData.totalPages - 4 + i;
+                      } else {
+                        pageNum = currentPage - 2 + i;
+                      }
+                      return (
+                        <PaginationItem key={pageNum}>
+                          <PaginationLink
+                            href="#"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              setCurrentPage(pageNum);
+                              window.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
+                            isActive={currentPage === pageNum}
+                            className="cursor-pointer"
+                          >
+                            {pageNum}
+                          </PaginationLink>
+                        </PaginationItem>
+                      );
+                    })}
+                    {attendanceData.totalPages > 5 && currentPage < attendanceData.totalPages - 2 && (
+                      <PaginationItem>
+                        <PaginationEllipsis />
+                      </PaginationItem>
+                    )}
+                    <PaginationItem>
+                      <PaginationNext
+                        href="#"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          if (currentPage < attendanceData.totalPages) {
+                            setCurrentPage(currentPage + 1);
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }
+                        }}
+                        className={currentPage >= attendanceData.totalPages ? "pointer-events-none opacity-50" : "cursor-pointer"}
+                      />
+                    </PaginationItem>
+                  </PaginationContent>
+                </Pagination>
+              </div>
+            )}
+          </>
           ) : (
             <div className="text-center py-12">
               <div className="w-16 h-16 rounded-full bg-muted mx-auto mb-4 flex items-center justify-center">

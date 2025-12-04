@@ -553,16 +553,21 @@ export class BiometricDeviceService {
           }
           
           // If no active session OR conditions not met, create new clock in
-          // Check for duplicate clock-in within 5 minutes
+          // Check for duplicate clock-in - exact same time or within 1 minute (to handle device clock drift)
           // Use companyId to ensure we only check records for this company
-          const allRecords = await storage.getAttendanceRecords(companyId);
-          const sameDayRecords = allRecords.filter(
-            rec => rec.employeeId === employee.id &&
+          const allRecordsResult = await storage.getAllAttendanceRecords(companyId);
+          const sameDayRecords = allRecordsResult.filter(
+            (rec: any) => rec.employeeId === employee.id &&
             new Date(rec.clockIn).toDateString() === logTime.toDateString()
           );
           
+          // Check for exact duplicate (same timestamp) or very close duplicate (within 1 minute)
           const duplicate = sameDayRecords.find(
-            rec => Math.abs(new Date(rec.clockIn).getTime() - logTime.getTime()) < 300000
+            (rec: any) => {
+              const timeDiff = Math.abs(new Date(rec.clockIn).getTime() - logTime.getTime());
+              // Consider duplicate if within 1 minute (60000ms) - handles device clock drift
+              return timeDiff < 60000;
+            }
           );
           
             if (!duplicate) {

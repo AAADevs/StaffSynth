@@ -43,6 +43,22 @@ interface Employee {
   updatedAt: Date;
 }
 
+interface EmployeeLoan {
+  id: number;
+  employeeId: number;
+  loanType: "loan" | "advance";
+  totalAmount: number;
+  monthlyDeduction: number;
+  remainingBalance: number;
+  startDate: Date;
+  expectedEndDate?: Date | null;
+  status: "active" | "completed" | "cancelled";
+  notes?: string | null;
+  companyId: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 interface Department {
   id: number;
   name: string;
@@ -95,6 +111,7 @@ type InsertEmployee = Omit<Employee, 'id' | 'createdAt' | 'updatedAt'>;
 type InsertDepartment = Omit<Department, 'id' | 'createdAt' | 'updatedAt'>;
 type InsertShift = Omit<Shift, 'id' | 'createdAt' | 'updatedAt'>;
 type InsertAttendanceRecord = Omit<AttendanceRecord, 'id' | 'createdAt' | 'updatedAt'>;
+type InsertEmployeeLoan = Omit<EmployeeLoan, 'id' | 'createdAt' | 'updatedAt'>;
 type InsertSubscription = Omit<LegacySubscription, 'id' | 'createdAt' | 'updatedAt'>;
 type UpsertUser = Partial<User> & { id: string };
 type EmployeeWithDepartment = Employee & { department: Department | null; shift: Shift | null };
@@ -324,6 +341,32 @@ const CompanySettingsSchema = new mongoose.Schema({
 // Note: No need for separate index - unique: true in field definition (line 300) already creates the index
 // Removing duplicate index to fix Mongoose warning
 
+const EmployeeLoanSchema = new mongoose.Schema({
+  id: { type: Number, required: true, unique: true },
+  employeeId: { type: Number, required: true },
+  loanType: { type: String, required: true, enum: ["loan", "advance"], default: "loan" },
+  totalAmount: { type: Number, required: true },
+  monthlyDeduction: { type: Number, required: true },
+  remainingBalance: { type: Number, required: true },
+  startDate: { type: Date, required: true },
+  expectedEndDate: { type: Date },
+  status: { type: String, required: true, enum: ["active", "completed", "cancelled"], default: "active" },
+  notes: { type: String },
+  companyId: { type: String, required: true }, // Multi-tenant: company association
+  createdAt: { type: Date, default: Date.now },
+  updatedAt: { type: Date, default: Date.now }
+}, {
+  strict: true,
+  minimize: false
+});
+
+// Index for employee lookups
+EmployeeLoanSchema.index({ employeeId: 1 });
+// Index for company lookups
+EmployeeLoanSchema.index({ companyId: 1 });
+// Compound index for active loans per employee
+EmployeeLoanSchema.index({ employeeId: 1, status: 1, companyId: 1 });
+
 // Create models
 const UserModel = mongoose.model('User', UserSchema);
 const EmployeeModel = mongoose.model('Employee', EmployeeSchema);
@@ -337,6 +380,7 @@ const RoleModel = mongoose.model('Role', RoleSchema);
 const PermissionModel = mongoose.model('Permission', PermissionSchema);
 const RolePermissionModel = mongoose.model('RolePermission', RolePermissionSchema);
 const UserRoleModel = mongoose.model('UserRole', UserRoleSchema);
+const EmployeeLoanModel = mongoose.model('EmployeeLoan', EmployeeLoanSchema);
 
 // Biometric Device Schema
 const BiometricDeviceSchema = new mongoose.Schema({
@@ -497,7 +541,8 @@ export interface IStorage {
   deleteShift(id: number): Promise<void>;
 
   // Attendance
-  getAttendanceRecords(): Promise<AttendanceWithEmployee[]>;
+  getAttendanceRecords(companyId?: string, page?: number, limit?: number): Promise<{ records: AttendanceWithEmployee[]; total: number; page: number; limit: number; totalPages: number } | AttendanceWithEmployee[]>;
+  getAllAttendanceRecords(companyId?: string): Promise<AttendanceWithEmployee[]>;
   getRecentAttendance(limit: number): Promise<AttendanceWithEmployee[]>;
   createAttendanceRecord(record: InsertAttendanceRecord): Promise<AttendanceRecord>;
   getActiveAttendance(employeeId: number): Promise<AttendanceRecord | undefined>;
@@ -536,6 +581,14 @@ export interface IStorage {
   createPayrollRecord(record: InsertPayrollRecord): Promise<PayrollRecord>;
   updatePayrollRecord(id: number, record: Partial<InsertPayrollRecord>): Promise<PayrollRecord>;
   deletePayrollRecord(id: number): Promise<void>;
+
+  // Employee Loans and Advances
+  getEmployeeLoans(employeeId?: number, companyId?: string, loanType?: "loan" | "advance"): Promise<EmployeeLoan[]>;
+  getEmployeeLoan(id: number, companyId?: string): Promise<EmployeeLoan | undefined>;
+  createEmployeeLoan(loan: InsertEmployeeLoan): Promise<EmployeeLoan>;
+  updateEmployeeLoan(id: number, loan: Partial<InsertEmployeeLoan>): Promise<EmployeeLoan>;
+  deleteEmployeeLoan(id: number): Promise<void>;
+  getActiveLoansForEmployee(employeeId: number, companyId?: string): Promise<EmployeeLoan[]>;
 
   // Company Settings
   getCompanySettings(companyId?: string): Promise<CompanySettings | null>;
@@ -576,7 +629,7 @@ export interface IStorage {
 
   // Reports
   getReportData(period: string, companyId?: string, employeeId?: number): Promise<any>;
-  getEmployeeAnalytics(employeeId: number, period: string): Promise<any>;
+  getEmployeeAnalytics(employeeId: number, period: string, companyId?: string, customStartDate?: Date, customEndDate?: Date): Promise<any>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -917,7 +970,47 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Attendance
-  async getAttendanceRecords(companyId?: string): Promise<AttendanceWithEmployee[]> {
+  async getAttendanceRecords(companyId?: string, page?: number, limit?: number): Promise<{ records: AttendanceWithEmployee[]; total: number; page: number; limit: number; totalPages: number } | AttendanceWithEmployee[]> {
+    const filter = companyId ? { companyId } : {};
+    
+    // If pagination not requested, return all records (backward compatibility)
+    if (page === undefined && limit === undefined) {
+      return this.getAllAttendanceRecords(companyId);
+    }
+    
+    // Get total count for pagination
+    const total = await AttendanceRecordModel.countDocuments(filter);
+    
+    // Calculate pagination
+    const pageNum = page || 1;
+    const limitNum = limit || 50;
+    const skip = (pageNum - 1) * limitNum;
+    const totalPages = Math.ceil(total / limitNum);
+    
+    // Get paginated records
+    const records = await AttendanceRecordModel.find(filter)
+      .sort({ clockIn: -1 })
+      .skip(skip)
+      .limit(limitNum);
+    
+    const employeeFilter = companyId ? { companyId } : {};
+    const employees = await EmployeeModel.find(employeeFilter);
+    const employeeMap = new Map();
+    employees.forEach(emp => employeeMap.set(emp.id, toPlainObject<Employee>(emp)));
+
+    return {
+      records: records.map(record => ({
+        ...toPlainObject<AttendanceRecord>(record),
+        employee: employeeMap.get(record.employeeId) || null
+      })),
+      total,
+      page: pageNum,
+      limit: limitNum,
+      totalPages
+    };
+  }
+
+  async getAllAttendanceRecords(companyId?: string): Promise<AttendanceWithEmployee[]> {
     const filter = companyId ? { companyId } : {};
     const records = await AttendanceRecordModel.find(filter).sort({ clockIn: -1 });
     
@@ -934,17 +1027,32 @@ export class DatabaseStorage implements IStorage {
 
   async getRecentAttendance(limit: number, companyId?: string): Promise<AttendanceWithEmployee[]> {
     const filter = companyId ? { companyId } : {};
-    const records = await AttendanceRecordModel.find(filter).sort({ clockIn: -1 }).limit(limit);
+    // Get more records than needed to account for deduplication
+    const records = await AttendanceRecordModel.find(filter).sort({ clockIn: -1 }).limit(limit * 3);
     
     const employeeFilter = companyId ? { companyId } : {};
     const employees = await EmployeeModel.find(employeeFilter);
     const employeeMap = new Map();
     employees.forEach(emp => employeeMap.set(emp.id, toPlainObject<Employee>(emp)));
 
-    return records.map(record => ({
+    const recordsWithEmployees = records.map(record => ({
       ...toPlainObject<AttendanceRecord>(record),
       employee: employeeMap.get(record.employeeId) || null
     }));
+
+    // Deduplicate by employee - keep only the most recent clock-in per employee
+    const employeeMap_dedup = new Map<number, AttendanceWithEmployee>();
+    for (const record of recordsWithEmployees) {
+      const existing = employeeMap_dedup.get(record.employeeId);
+      if (!existing || new Date(record.clockIn) > new Date(existing.clockIn)) {
+        employeeMap_dedup.set(record.employeeId, record);
+      }
+    }
+
+    // Return the most recent records, limited to the requested limit
+    return Array.from(employeeMap_dedup.values())
+      .sort((a, b) => new Date(b.clockIn).getTime() - new Date(a.clockIn).getTime())
+      .slice(0, limit);
   }
 
   async createAttendanceRecord(record: InsertAttendanceRecord): Promise<AttendanceRecord> {
@@ -977,10 +1085,24 @@ export class DatabaseStorage implements IStorage {
   }
 
   async updateAttendanceRecord(id: number, updates: Partial<AttendanceRecord>): Promise<AttendanceRecord> {
+    // Get existing record to preserve fields that shouldn't be overwritten
+    const existing = await AttendanceRecordModel.findOne({ id });
+    if (!existing) throw new Error(`Attendance record with id ${id} not found`);
+    
     // Ensure clockOut is a Date object if provided
     const updateData: any = { ...updates, updatedAt: new Date() };
     if (updates.clockOut) {
       updateData.clockOut = updates.clockOut instanceof Date ? updates.clockOut : new Date(updates.clockOut);
+    }
+    
+    // Preserve biometricStatus if not explicitly provided (manual entries should stay manual)
+    if (!('biometricStatus' in updates)) {
+      updateData.biometricStatus = existing.biometricStatus;
+    }
+    
+    // Preserve companyId if not explicitly provided
+    if (!('companyId' in updates) && existing.companyId) {
+      updateData.companyId = existing.companyId;
     }
     
     const updated = await AttendanceRecordModel.findOneAndUpdate(
@@ -991,7 +1113,7 @@ export class DatabaseStorage implements IStorage {
     if (!updated) throw new Error(`Attendance record with id ${id} not found`);
     
     const result = toPlainObject<AttendanceRecord>(updated);
-    console.log(`Updated attendance record ${id}: clockOut=${result.clockOut?.toISOString() || 'null'}`);
+    console.log(`Updated attendance record ${id}: clockOut=${result.clockOut?.toISOString() || 'null'}, biometricStatus=${result.biometricStatus}`);
     return result;
   }
 
@@ -1091,19 +1213,22 @@ export class DatabaseStorage implements IStorage {
 
     const totalEmployees = await EmployeeModel.countDocuments(employeeFilter);
     
-    // Count present employees (those with attendance records today that are NOT marked as absent)
-    const presentToday = await AttendanceRecordModel.countDocuments({
+    // Count DISTINCT present employees (those with attendance records today that are NOT marked as absent)
+    // Use distinct to avoid counting multiple records per employee
+    const presentRecords = await AttendanceRecordModel.find({
       ...attendanceEmployeeFilter,
       clockIn: { $gte: today, $lt: tomorrow },
       attendanceStatus: { $ne: "absent" } // Exclude records marked as absent
-    });
+    }).distinct('employeeId');
+    const presentToday = presentRecords.length;
 
-    // Count only employees explicitly marked as absent today
-    const absentToday = await AttendanceRecordModel.countDocuments({
+    // Count DISTINCT employees explicitly marked as absent today
+    const absentRecords = await AttendanceRecordModel.find({
       ...attendanceEmployeeFilter,
       clockIn: { $gte: today, $lt: tomorrow },
       attendanceStatus: "absent"
-    });
+    }).distinct('employeeId');
+    const absentToday = absentRecords.length;
 
     const activeSessions = await AttendanceRecordModel.countDocuments({
       ...attendanceEmployeeFilter,
@@ -1146,18 +1271,20 @@ export class DatabaseStorage implements IStorage {
         comparisonLabel = "yesterday";
     }
 
-    // Calculate comparison stats
-    const comparisonPresent = await AttendanceRecordModel.countDocuments({
+    // Calculate comparison stats - count distinct employees, not records
+    const comparisonPresentRecords = await AttendanceRecordModel.find({
       ...attendanceEmployeeFilter,
       clockIn: { $gte: comparisonStart, $lt: comparisonEnd },
       attendanceStatus: { $ne: "absent" }
-    });
+    }).distinct('employeeId');
+    const comparisonPresent = comparisonPresentRecords.length;
 
-    const comparisonAbsent = await AttendanceRecordModel.countDocuments({
+    const comparisonAbsentRecords = await AttendanceRecordModel.find({
       ...attendanceEmployeeFilter,
       clockIn: { $gte: comparisonStart, $lt: comparisonEnd },
       attendanceStatus: "absent"
-    });
+    }).distinct('employeeId');
+    const comparisonAbsent = comparisonAbsentRecords.length;
 
     const comparisonTotalEmployees = await EmployeeModel.countDocuments(employeeFilter);
 
@@ -1178,36 +1305,58 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Reports - Calculate real data from attendance records
-  async getReportData(period: string, companyId?: string, employeeId?: number): Promise<any> {
+  async getReportData(period: string, companyId?: string, employeeId?: number, customStartDate?: Date, customEndDate?: Date): Promise<any> {
     const now = new Date();
     let startDate: Date;
     let endDate: Date = new Date(now);
 
     // Calculate date range based on period
-    switch (period) {
-      case "week":
-        startDate = new Date(now);
-        startDate.setDate(now.getDate() - 7);
-        break;
-      case "month":
-        startDate = new Date(now);
-        startDate.setMonth(now.getMonth() - 1);
-        break;
-      case "quarter":
-        startDate = new Date(now);
-        startDate.setMonth(now.getMonth() - 3);
-        break;
-      case "year":
-        startDate = new Date(now);
-        startDate.setFullYear(now.getFullYear() - 1);
-        break;
-      default:
-        startDate = new Date(now);
-        startDate.setMonth(now.getMonth() - 1);
+    if (period === "custom" && customStartDate && customEndDate) {
+      // Use custom date range
+      startDate = new Date(customStartDate);
+      endDate = new Date(customEndDate);
+      // Set time to start of day for startDate and end of day for endDate
+      startDate.setHours(0, 0, 0, 0);
+      endDate.setHours(23, 59, 59, 999);
+    } else {
+      switch (period) {
+        case "week":
+          // Last 7 days
+          startDate = new Date(now);
+          startDate.setDate(now.getDate() - 7);
+          break;
+        case "month":
+          // Current calendar month (1st to last day of current month)
+          startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+          endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+          break;
+        case "quarter":
+          // Current quarter (first day of quarter to last day of quarter)
+          const quarter = Math.floor(now.getMonth() / 3);
+          startDate = new Date(now.getFullYear(), quarter * 3, 1);
+          endDate = new Date(now.getFullYear(), (quarter + 1) * 3, 0, 23, 59, 59, 999);
+          break;
+        case "year":
+          // Current calendar year (Jan 1 to Dec 31)
+          startDate = new Date(now.getFullYear(), 0, 1);
+          endDate = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999);
+          break;
+        default:
+          // Default to current calendar month
+          startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+          endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+      }
     }
 
-    startDate.setHours(0, 0, 0, 0);
-    endDate.setHours(23, 59, 59, 999);
+    // Only set hours if not already set (for month/quarter/year cases)
+    if (startDate.getHours() === 0 && startDate.getMinutes() === 0 && startDate.getSeconds() === 0) {
+      startDate.setHours(0, 0, 0, 0);
+    }
+    if (endDate.getHours() === 23 && endDate.getMinutes() === 59) {
+      endDate.setHours(23, 59, 59, 999);
+    } else {
+      endDate.setHours(23, 59, 59, 999);
+    }
 
     // Build query - filter by employee if specified, and by companyId for multi-tenancy
     const query: any = {
@@ -1272,24 +1421,62 @@ export class DatabaseStorage implements IStorage {
     const activeEmployees = await EmployeeModel.find(employeeFilter);
     const totalEmployees = activeEmployees.length;
 
-    // Calculate total hours worked (only count present records, not absent)
+    // Calculate total hours worked - group by employee and day to avoid double counting
     let totalHours = 0;
-    let totalRecords = 0;
     const employeeHours = new Map<number, number>();
+    const employeeDays = new Map<number, Map<string, { earliestClockIn: Date; latestClockOut: Date; status: string }>>();
 
+    // Group records by employee and day
     records.forEach(record => {
       const attendanceStatus = record.attendanceStatus || "present";
       // Only count hours for present records (not absent)
       if (record.clockOut && attendanceStatus !== "absent") {
         const clockIn = new Date(record.clockIn);
         const clockOut = new Date(record.clockOut);
-        const hours = (clockOut.getTime() - clockIn.getTime()) / (1000 * 60 * 60);
-        totalHours += hours;
-        totalRecords++;
-
-        const currentHours = employeeHours.get(record.employeeId) || 0;
-        employeeHours.set(record.employeeId, currentHours + hours);
+        const dateKey = clockIn.toISOString().split('T')[0];
+        
+        // Skip weekends
+        const dayOfWeek = clockIn.getDay();
+        if (dayOfWeek === 0 || dayOfWeek === 6) {
+          return;
+        }
+        
+        if (!employeeDays.has(record.employeeId)) {
+          employeeDays.set(record.employeeId, new Map());
+        }
+        
+        const dayMap = employeeDays.get(record.employeeId)!;
+        if (!dayMap.has(dateKey)) {
+          dayMap.set(dateKey, {
+            earliestClockIn: clockIn,
+            latestClockOut: clockOut,
+            status: attendanceStatus
+          });
+        } else {
+          const dayData = dayMap.get(dateKey)!;
+          if (clockIn < dayData.earliestClockIn) {
+            dayData.earliestClockIn = clockIn;
+          }
+          if (clockOut > dayData.latestClockOut) {
+            dayData.latestClockOut = clockOut;
+          }
+          if (attendanceStatus === "half_day") {
+            dayData.status = "half_day";
+          }
+        }
       }
+    });
+
+    // Calculate hours from grouped data
+    employeeDays.forEach((dayMap, empId) => {
+      let empTotalHours = 0;
+      dayMap.forEach((dayData, dateKey) => {
+        const hours = (dayData.latestClockOut.getTime() - dayData.earliestClockIn.getTime()) / (1000 * 60 * 60);
+        const dayHours = dayData.status === "half_day" ? Math.min(hours, 4.5) : hours;
+        empTotalHours += dayHours;
+      });
+      employeeHours.set(empId, empTotalHours);
+      totalHours += empTotalHours;
     });
 
     // Calculate average hours per employee
@@ -1417,36 +1604,58 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Employee-specific analytics
-  async getEmployeeAnalytics(employeeId: number, period: string, companyId?: string): Promise<any> {
+  async getEmployeeAnalytics(employeeId: number, period: string, companyId?: string, customStartDate?: Date, customEndDate?: Date): Promise<any> {
     const now = new Date();
     let startDate: Date;
     let endDate: Date = new Date(now);
 
     // Calculate date range based on period
-    switch (period) {
-      case "week":
-        startDate = new Date(now);
-        startDate.setDate(now.getDate() - 7);
-        break;
-      case "month":
-        startDate = new Date(now);
-        startDate.setMonth(now.getMonth() - 1);
-        break;
-      case "quarter":
-        startDate = new Date(now);
-        startDate.setMonth(now.getMonth() - 3);
-        break;
-      case "year":
-        startDate = new Date(now);
-        startDate.setFullYear(now.getFullYear() - 1);
-        break;
-      default:
-        startDate = new Date(now);
-        startDate.setMonth(now.getMonth() - 1);
+    if (period === "custom" && customStartDate && customEndDate) {
+      // Use custom date range
+      startDate = new Date(customStartDate);
+      endDate = new Date(customEndDate);
+      // Set time to start of day for startDate and end of day for endDate
+      startDate.setHours(0, 0, 0, 0);
+      endDate.setHours(23, 59, 59, 999);
+    } else {
+      switch (period) {
+        case "week":
+          // Last 7 days
+          startDate = new Date(now);
+          startDate.setDate(now.getDate() - 7);
+          break;
+        case "month":
+          // Current calendar month (1st to last day of current month)
+          startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+          endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+          break;
+        case "quarter":
+          // Current quarter (first day of quarter to last day of quarter)
+          const quarter = Math.floor(now.getMonth() / 3);
+          startDate = new Date(now.getFullYear(), quarter * 3, 1);
+          endDate = new Date(now.getFullYear(), (quarter + 1) * 3, 0, 23, 59, 59, 999);
+          break;
+        case "year":
+          // Current calendar year (Jan 1 to Dec 31)
+          startDate = new Date(now.getFullYear(), 0, 1);
+          endDate = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999);
+          break;
+        default:
+          // Default to current calendar month
+          startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+          endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+      }
     }
 
-    startDate.setHours(0, 0, 0, 0);
-    endDate.setHours(23, 59, 59, 999);
+    // Only set hours if not already set (for month/quarter/year cases)
+    if (startDate.getHours() === 0 && startDate.getMinutes() === 0 && startDate.getSeconds() === 0) {
+      startDate.setHours(0, 0, 0, 0);
+    }
+    if (endDate.getHours() === 23 && endDate.getMinutes() === 59) {
+      endDate.setHours(23, 59, 59, 999);
+    } else {
+      endDate.setHours(23, 59, 59, 999);
+    }
 
     // Get employee record - verify it belongs to company if companyId provided
     const employeeFilter: any = { id: employeeId };
@@ -1468,8 +1677,10 @@ export class DatabaseStorage implements IStorage {
     }
     const records = await AttendanceRecordModel.find(attendanceFilter).sort({ clockIn: -1 });
 
-    // Calculate metrics
+    // Calculate metrics using same logic as payroll (group by day, handle status properly)
     let totalHours = 0;
+    let regularHours = 0;
+    let overtimeHours = 0;
     let totalDays = 0; // Days with present records (not absent)
     let absentDays = 0; // Days explicitly marked as absent
     let lateArrivals = 0;
@@ -1479,56 +1690,135 @@ export class DatabaseStorage implements IStorage {
     const dailyHours: any[] = [];
     const weeklyHours: any[] = [];
 
-    // Expected work hours per day (assuming 8 hours standard)
-    const expectedDailyHours = 8;
-    const workingDaysInPeriod = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
+    // Expected work hours per day (get from employee shift or default 8)
+    const employeeShift = employee.shiftId ? await ShiftModel.findOne({ id: employee.shiftId }) : null;
+    let expectedDailyHours = 8;
+    if (employeeShift) {
+      const startTime = new Date(`2000-01-01T${employeeShift.startTime}`);
+      const endTime = new Date(`2000-01-01T${employeeShift.endTime}`);
+      if (endTime < startTime) {
+        endTime.setDate(endTime.getDate() + 1); // Handle overnight shifts
+      }
+      expectedDailyHours = (endTime.getTime() - startTime.getTime()) / (1000 * 60 * 60);
+    }
+    
+    const workingDaysInPeriod = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)) + 1;
     const expectedTotalHours = workingDaysInPeriod * expectedDailyHours;
 
     // Track which days have records
     const daysWithRecords = new Set<string>();
     const daysWithAbsentRecords = new Set<string>();
 
-    records.forEach(record => {
-      const attendanceStatus = record.attendanceStatus || "present"; // Default to present
+    // Group records by day (same as payroll logic)
+    const recordsByDay = new Map<string, any[]>();
+    for (const record of records) {
+      if (!record.clockOut) continue; // Skip incomplete records
       const clockIn = new Date(record.clockIn);
       const dateKey = clockIn.toISOString().split('T')[0];
+      if (!recordsByDay.has(dateKey)) {
+        recordsByDay.set(dateKey, []);
+      }
+      recordsByDay.get(dateKey)!.push(record);
+    }
+
+    // Process each day's records (same logic as payroll)
+    // If multiple records exist per day, use earliest clock-in and latest clock-out
+    for (const [dateKey, dayRecords] of Array.from(recordsByDay.entries())) {
+      const dayDate = new Date(dateKey);
       
-      if (attendanceStatus === "absent") {
-        // Explicitly marked as absent
-        daysWithAbsentRecords.add(dateKey);
-        absentDays++;
-      } else {
-        // Present (includes biometric records that were manually edited)
+      // Skip weekends
+      if (dayDate.getDay() === 0 || dayDate.getDay() === 6) {
+        continue;
+      }
+      
+      let dayTotalHours = 0;
+      let hasPresentRecord = false;
+      let earliestClockIn: Date | null = null;
+      let latestClockOut: Date | null = null;
+      let dayAttendanceStatus = "present";
+      
+      // Check attendance status for each record
+      for (const record of dayRecords) {
+        const attendanceStatus = record.attendanceStatus || "present";
+        
+        // Skip paid leave and absent days
+        if (attendanceStatus === "paid_leave" || attendanceStatus === "absent") {
+          daysWithAbsentRecords.add(dateKey);
+          absentDays++;
+          continue; // No hours counted for paid leave or absent
+        }
+        
+        // Present (includes manual entries and biometric records)
+        hasPresentRecord = true;
         daysWithRecords.add(dateKey);
         
-        if (record.clockOut) {
-          const clockOut = new Date(record.clockOut);
-          const hours = (clockOut.getTime() - clockIn.getTime()) / (1000 * 60 * 60);
-          totalHours += hours;
-          totalDays++;
-
-          // Check for late arrival (after 9 AM)
-          if (clockIn.getHours() > 9 || (clockIn.getHours() === 9 && clockIn.getMinutes() > 0)) {
-            lateArrivals++;
-          } else {
-            onTimeArrivals++;
+        // Track earliest clock-in and latest clock-out for the day
+        const recordClockIn = new Date(record.clockIn);
+        const recordClockOut = record.clockOut ? new Date(record.clockOut) : null;
+        
+        if (!earliestClockIn || recordClockIn < earliestClockIn) {
+          earliestClockIn = recordClockIn;
+        }
+        if (recordClockOut) {
+          if (!latestClockOut || recordClockOut > latestClockOut) {
+            latestClockOut = recordClockOut;
           }
-
-          // Check for early departure (before 5 PM)
-          if (clockOut.getHours() < 17) {
-            earlyDepartures++;
-          }
-
-          // Daily hours data
-          dailyHours.push({
-            date: dateKey,
-            name: clockIn.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-            hours: Math.round(hours * 10) / 10,
-            expected: expectedDailyHours
-          });
+        }
+        
+        // Use the status from any record (prefer half_day if any record is half_day)
+        if (attendanceStatus === "half_day") {
+          dayAttendanceStatus = "half_day";
         }
       }
-    });
+      
+      // Calculate hours for the day using earliest clock-in and latest clock-out
+      if (hasPresentRecord && earliestClockIn && latestClockOut) {
+        const actualHours = (latestClockOut.getTime() - earliestClockIn.getTime()) / (1000 * 60 * 60);
+        
+        // For half-day, cap at 4.5 hours
+        if (dayAttendanceStatus === "half_day") {
+          dayTotalHours = Math.min(actualHours, 4.5);
+        } else {
+          dayTotalHours = actualHours;
+        }
+        
+        // Check for late arrival (using earliest clock-in)
+        const expectedStartHour = employeeShift ? parseInt(employeeShift.startTime.split(':')[0]) : 9;
+        const expectedStartMinute = employeeShift ? parseInt(employeeShift.startTime.split(':')[1]) : 0;
+        if (earliestClockIn.getHours() > expectedStartHour || (earliestClockIn.getHours() === expectedStartHour && earliestClockIn.getMinutes() > expectedStartMinute)) {
+          lateArrivals++;
+        } else {
+          onTimeArrivals++;
+        }
+
+        // Check for early departure (using latest clock-out)
+        const expectedEndHour = employeeShift ? parseInt(employeeShift.endTime.split(':')[0]) : 17;
+        if (latestClockOut.getHours() < expectedEndHour) {
+          earlyDepartures++;
+        }
+      }
+      
+      // Apply overtime threshold once per day (same as payroll)
+      if (dayTotalHours > expectedDailyHours) {
+        regularHours += expectedDailyHours;
+        overtimeHours += dayTotalHours - expectedDailyHours;
+      } else {
+        regularHours += dayTotalHours;
+      }
+      
+      totalHours += dayTotalHours;
+      if (hasPresentRecord && dayTotalHours > 0) {
+        totalDays++;
+        
+        // Daily hours data
+        dailyHours.push({
+          date: dateKey,
+          name: earliestClockIn ? earliestClockIn.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : dateKey,
+          hours: Math.round(dayTotalHours * 10) / 10,
+          expected: expectedDailyHours
+        });
+      }
+    }
 
     averageHoursPerDay = totalDays > 0 ? totalHours / totalDays : 0;
 
@@ -1549,24 +1839,40 @@ export class DatabaseStorage implements IStorage {
       : 100;
     const performanceScore = Math.round((hoursScore + punctualityScore) / 2);
 
-    // Weekly aggregation (only count present records, not absent)
+    // Weekly aggregation using same grouped-by-day logic
     const weeklyMap = new Map<string, number>();
-    records.forEach(record => {
-      const attendanceStatus = record.attendanceStatus || "present";
-      // Only count hours for present records (not absent)
-      if (record.clockOut && attendanceStatus !== "absent") {
-        const clockIn = new Date(record.clockIn);
+    for (const [dateKey, dayRecords] of Array.from(recordsByDay.entries())) {
+      let dayTotalHours = 0;
+      let hasPresentRecord = false;
+      
+      for (const record of dayRecords) {
+        const attendanceStatus = record.attendanceStatus || "present";
+        if (attendanceStatus === "paid_leave" || attendanceStatus === "absent") {
+          continue;
+        }
+        hasPresentRecord = true;
+        
+        if (attendanceStatus === "half_day") {
+          const clockOut = new Date(record.clockOut);
+          const actualHours = (clockOut.getTime() - new Date(record.clockIn).getTime()) / (1000 * 60 * 60);
+          dayTotalHours += Math.min(actualHours, 4.5);
+        } else {
+          const clockOut = new Date(record.clockOut);
+          const actualHours = (clockOut.getTime() - new Date(record.clockIn).getTime()) / (1000 * 60 * 60);
+          dayTotalHours += actualHours;
+        }
+      }
+      
+      if (hasPresentRecord && dayTotalHours > 0) {
+        const clockIn = new Date(dayRecords[0].clockIn);
         const weekStart = new Date(clockIn);
         weekStart.setDate(clockIn.getDate() - clockIn.getDay()); // Start of week (Sunday)
         const weekKey = weekStart.toISOString().split('T')[0];
         
-        const clockOut = new Date(record.clockOut);
-        const hours = (clockOut.getTime() - clockIn.getTime()) / (1000 * 60 * 60);
-        
         const currentHours = weeklyMap.get(weekKey) || 0;
-        weeklyMap.set(weekKey, currentHours + hours);
+        weeklyMap.set(weekKey, currentHours + dayTotalHours);
       }
-    });
+    }
 
     weeklyMap.forEach((hours, weekKey) => {
       const weekStart = new Date(weekKey);
@@ -2074,6 +2380,106 @@ export class DatabaseStorage implements IStorage {
 
   async deletePayrollRecord(id: number): Promise<void> {
     // Implementation for MongoDB
+  }
+
+  // Employee Loans and Advances
+  async getEmployeeLoans(employeeId?: number, companyId?: string, loanType?: "loan" | "advance"): Promise<EmployeeLoan[]> {
+    const filter: any = {};
+    if (employeeId) filter.employeeId = employeeId;
+    if (companyId) filter.companyId = companyId;
+    if (loanType) filter.loanType = loanType;
+    
+    const loans = await EmployeeLoanModel.find(filter).sort({ createdAt: -1 });
+    return loans.map(loan => toPlainObject<EmployeeLoan>(loan));
+  }
+
+  async getEmployeeLoan(id: number, companyId?: string): Promise<EmployeeLoan | undefined> {
+    const filter: any = { id };
+    if (companyId) filter.companyId = companyId;
+    const loan = await EmployeeLoanModel.findOne(filter);
+    return loan ? toPlainObject<EmployeeLoan>(loan) : undefined;
+  }
+
+  async createEmployeeLoan(loan: InsertEmployeeLoan): Promise<EmployeeLoan> {
+    const id = await this.getNextId(EmployeeLoanModel);
+    
+    // Calculate expected end date if not provided
+    let expectedEndDate: Date | null = null;
+    if (loan.monthlyDeduction > 0 && loan.totalAmount > 0) {
+      const monthsToComplete = Math.ceil(loan.totalAmount / loan.monthlyDeduction);
+      expectedEndDate = new Date(loan.startDate);
+      expectedEndDate.setMonth(expectedEndDate.getMonth() + monthsToComplete);
+    }
+    
+    // Set remaining balance if not provided
+    const remainingBalance = loan.remainingBalance !== undefined ? loan.remainingBalance : loan.totalAmount;
+    
+    const newLoan = new EmployeeLoanModel({
+      ...loan,
+      id,
+      remainingBalance,
+      expectedEndDate: expectedEndDate || loan.expectedEndDate,
+    });
+    const saved = await newLoan.save();
+    return toPlainObject<EmployeeLoan>(saved);
+  }
+
+  async updateEmployeeLoan(id: number, loan: Partial<InsertEmployeeLoan>): Promise<EmployeeLoan> {
+    const existing = await EmployeeLoanModel.findOne({ id });
+    if (!existing) throw new Error('Employee loan not found');
+    
+    const updateData: any = { ...loan, updatedAt: new Date() };
+    
+    // Recalculate expected end date if monthly deduction or total amount changed
+    if (loan.monthlyDeduction !== undefined || loan.totalAmount !== undefined) {
+      const monthlyDeduction = loan.monthlyDeduction !== undefined ? loan.monthlyDeduction : existing.monthlyDeduction;
+      const totalAmount = loan.totalAmount !== undefined ? loan.totalAmount : existing.totalAmount;
+      
+      if (monthlyDeduction > 0 && totalAmount > 0) {
+        const monthsToComplete = Math.ceil(totalAmount / monthlyDeduction);
+        const startDate = loan.startDate ? new Date(loan.startDate) : existing.startDate;
+        const expectedEndDate = new Date(startDate);
+        expectedEndDate.setMonth(expectedEndDate.getMonth() + monthsToComplete);
+        updateData.expectedEndDate = expectedEndDate;
+      }
+    }
+    
+    // Update remaining balance if total amount changed
+    if (loan.totalAmount !== undefined) {
+      const paidAmount = existing.totalAmount - existing.remainingBalance;
+      updateData.remainingBalance = Math.max(0, loan.totalAmount - paidAmount);
+    }
+    
+    // Auto-complete if remaining balance is 0 or less
+    if (updateData.remainingBalance !== undefined && updateData.remainingBalance <= 0) {
+      updateData.status = "completed";
+    }
+    
+    const updated = await EmployeeLoanModel.findOneAndUpdate(
+      { id },
+      updateData,
+      { new: true }
+    );
+    if (!updated) throw new Error('Employee loan not found');
+    return toPlainObject<EmployeeLoan>(updated);
+  }
+
+  async deleteEmployeeLoan(id: number): Promise<void> {
+    const result = await EmployeeLoanModel.deleteOne({ id });
+    if (result.deletedCount === 0) {
+      throw new Error(`Employee loan with id ${id} not found`);
+    }
+  }
+
+  async getActiveLoansForEmployee(employeeId: number, companyId?: string): Promise<EmployeeLoan[]> {
+    const filter: any = {
+      employeeId,
+      status: "active"
+    };
+    if (companyId) filter.companyId = companyId;
+    
+    const loans = await EmployeeLoanModel.find(filter).sort({ createdAt: -1 });
+    return loans.map(loan => toPlainObject<EmployeeLoan>(loan));
   }
 
   // Company Settings

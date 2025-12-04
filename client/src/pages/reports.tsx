@@ -22,8 +22,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Calendar as CalendarComponent } from "@/components/ui/calendar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
+import { format } from "date-fns";
 import { 
   BarChart, 
   Bar, 
@@ -47,6 +50,21 @@ const COLORS = ['#3b82f6', '#ef4444', '#10b981', '#f59e0b', '#8b5cf6'];
 export default function Reports() {
   const [reportPeriod, setReportPeriod] = useState("month");
   const [selectedEmployee, setSelectedEmployee] = useState<string>("all");
+  const [customDateRange, setCustomDateRange] = useState<{
+    from: Date | undefined;
+    to: Date | undefined;
+  }>({
+    from: undefined,
+    to: undefined,
+  });
+  const [tempDateRange, setTempDateRange] = useState<{
+    from: Date | undefined;
+    to: Date | undefined;
+  }>({
+    from: undefined,
+    to: undefined,
+  });
+  const [isCalendarOpen, setIsCalendarOpen] = useState(false);
 
   // Fetch employees for selector
   const { data: employees = [], isLoading: employeesLoading } = useQuery<Employee[]>({
@@ -61,16 +79,28 @@ export default function Reports() {
 
   // Fetch report data - overall or employee-specific
   const { data: reportData, isLoading: reportLoading } = useQuery({
-    queryKey: ["/api/reports", reportPeriod, selectedEmployee],
+    queryKey: ["/api/reports", reportPeriod, selectedEmployee, customDateRange.from, customDateRange.to],
     queryFn: async () => {
-      const url = selectedEmployee === "all" 
+      let url = selectedEmployee === "all" 
         ? `/api/reports?period=${reportPeriod}`
         : `/api/reports/employee/${selectedEmployee}?period=${reportPeriod}`;
+      
+      // Add custom date range if period is "custom"
+      if (reportPeriod === "custom" && customDateRange.from && customDateRange.to) {
+        const params = new URLSearchParams();
+        params.append("period", "custom");
+        params.append("startDate", customDateRange.from.toISOString());
+        params.append("endDate", customDateRange.to.toISOString());
+        url = selectedEmployee === "all"
+          ? `/api/reports?${params.toString()}`
+          : `/api/reports/employee/${selectedEmployee}?${params.toString()}`;
+      }
+      
       const res = await apiRequest("GET", url);
       return await res.json();
     },
     refetchInterval: 30000,
-    enabled: selectedEmployee !== "all" || true, // Always enabled
+    enabled: reportPeriod !== "custom" || (customDateRange.from !== undefined && customDateRange.to !== undefined),
   });
 
   const isEmployeeView = selectedEmployee !== "all";
@@ -90,18 +120,120 @@ export default function Reports() {
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <Select value={reportPeriod} onValueChange={setReportPeriod}>
-            <SelectTrigger className="w-40" data-testid="select-report-period">
-              <Calendar className="w-4 h-4 mr-2" />
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="week">This Week</SelectItem>
-              <SelectItem value="month">This Month</SelectItem>
-              <SelectItem value="quarter">This Quarter</SelectItem>
-              <SelectItem value="year">This Year</SelectItem>
-            </SelectContent>
-          </Select>
+          {reportPeriod === "custom" ? (
+            <Popover 
+              open={isCalendarOpen} 
+              onOpenChange={(open) => {
+                setIsCalendarOpen(open);
+                if (open) {
+                  // Initialize temp range with current applied range when opening
+                  setTempDateRange({
+                    from: customDateRange.from,
+                    to: customDateRange.to,
+                  });
+                } else {
+                  // Reset temp range when closing without applying
+                  setTempDateRange({
+                    from: customDateRange.from,
+                    to: customDateRange.to,
+                  });
+                }
+              }}
+            >
+              <PopoverTrigger asChild>
+                <Button variant="outline" className="w-64 justify-start text-left font-normal">
+                  <Calendar className="mr-2 h-4 w-4" />
+                  {customDateRange.from && customDateRange.to ? (
+                    <>
+                      {format(customDateRange.from, "MMM dd, yyyy")} - {format(customDateRange.to, "MMM dd, yyyy")}
+                    </>
+                  ) : (
+                    <span>Select date range</span>
+                  )}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-auto p-0" align="start">
+                <div>
+                  <CalendarComponent
+                    initialFocus
+                    mode="range"
+                    defaultMonth={tempDateRange.from || customDateRange.from || new Date()}
+                    selected={{
+                      from: tempDateRange.from,
+                      to: tempDateRange.to,
+                    }}
+                    onSelect={(range) => {
+                      setTempDateRange({
+                        from: range?.from,
+                        to: range?.to,
+                      });
+                    }}
+                    numberOfMonths={2}
+                  />
+                  <div className="flex items-center justify-end gap-2 p-3 border-t">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setTempDateRange({ from: undefined, to: undefined });
+                        setIsCalendarOpen(false);
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        if (tempDateRange.from && tempDateRange.to) {
+                          setCustomDateRange({
+                            from: tempDateRange.from,
+                            to: tempDateRange.to,
+                          });
+                          setIsCalendarOpen(false);
+                        }
+                      }}
+                      disabled={!tempDateRange.from || !tempDateRange.to}
+                    >
+                      Apply
+                    </Button>
+                  </div>
+                </div>
+              </PopoverContent>
+            </Popover>
+          ) : (
+            <Select value={reportPeriod} onValueChange={(value) => {
+              setReportPeriod(value);
+              if (value !== "custom") {
+                setCustomDateRange({ from: undefined, to: undefined });
+                setTempDateRange({ from: undefined, to: undefined });
+              }
+            }}>
+              <SelectTrigger className="w-40" data-testid="select-report-period">
+                <Calendar className="w-4 h-4 mr-2" />
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="week">This Week</SelectItem>
+                <SelectItem value="month">This Month</SelectItem>
+                <SelectItem value="quarter">This Quarter</SelectItem>
+                <SelectItem value="year">This Year</SelectItem>
+                <SelectItem value="custom">Custom Range</SelectItem>
+              </SelectContent>
+            </Select>
+          )}
+          {reportPeriod === "custom" && customDateRange.from && customDateRange.to && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setReportPeriod("month");
+                setCustomDateRange({ from: undefined, to: undefined });
+                setTempDateRange({ from: undefined, to: undefined });
+              }}
+            >
+              Clear
+            </Button>
+          )}
           <Button data-testid="button-download-report">
             <Download className="w-4 h-4 mr-2" />
             Export

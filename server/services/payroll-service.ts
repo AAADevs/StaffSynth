@@ -33,11 +33,21 @@ export interface PayrollCalculation {
 
 export class PayrollService {
   /**
+   * Check if a date is a weekend (Saturday or Sunday)
+   */
+  private isWeekend(date: Date): boolean {
+    const day = date.getDay();
+    return day === 0 || day === 6; // 0 = Sunday, 6 = Saturday
+  }
+
+  /**
    * Calculate hours worked from attendance records for a given period
+   * @param calculationMethod "hours" = by actual hours worked, "attendance" = by present days
    */
   calculateHoursWorked(
     attendanceRecords: AttendanceRecord[],
-    shift?: Shift
+    shift?: Shift,
+    calculationMethod: "hours" | "attendance" = "hours"
   ): HoursCalculation {
     let totalHours = 0;
     let regularHours = 0;
@@ -53,7 +63,13 @@ export class PayrollService {
       if (!record.clockOut) continue; // Skip incomplete records
 
       // Use clock-in date as the day key (format: YYYY-MM-DD)
-      const dayKey = new Date(record.clockIn).toISOString().split('T')[0];
+      const clockInDate = new Date(record.clockIn);
+      const dayKey = clockInDate.toISOString().split('T')[0];
+      
+      // Exclude weekends automatically
+      if (this.isWeekend(clockInDate)) {
+        continue; // Skip weekend records
+      }
       
       if (!recordsByDay.has(dayKey)) {
         recordsByDay.set(dayKey, []);
@@ -63,7 +79,15 @@ export class PayrollService {
 
     // Process each day's records
     for (const [day, dayRecords] of Array.from(recordsByDay.entries())) {
+      const dayDate = new Date(day);
+      
+      // Skip weekends (shouldn't happen due to filtering above, but double-check)
+      if (this.isWeekend(dayDate)) {
+        continue;
+      }
+      
       let dailyHours = 0;
+      let hasPresentRecord = false;
       
       // Check attendance status for each record
       for (const record of dayRecords) {
@@ -74,24 +98,39 @@ export class PayrollService {
           continue; // No hours counted for paid leave or absent
         }
         
-        // For half-day, count 4.5 hours (or actual hours if less)
-        if (attendanceStatus === "half_day") {
-          const actualHours = this.calculateRecordHours(record);
-          dailyHours += Math.min(actualHours, 4.5); // Cap at 4.5 hours for half-day
+        hasPresentRecord = true;
+        
+        if (calculationMethod === "attendance") {
+          // By attendance: count full day hours if present (regardless of actual hours)
+          if (attendanceStatus === "half_day") {
+            dailyHours += 4.5; // Half day = 4.5 hours
+          } else {
+            dailyHours += shiftDailyHours; // Full day = expected shift hours
+          }
         } else {
-          // For present, count actual hours
-          dailyHours += this.calculateRecordHours(record);
+          // By hours: count actual hours worked
+          // For half-day, count 4.5 hours (or actual hours if less)
+          if (attendanceStatus === "half_day") {
+            const actualHours = this.calculateRecordHours(record);
+            dailyHours += Math.min(actualHours, 4.5); // Cap at 4.5 hours for half-day
+          } else {
+            // For present, count actual hours
+            dailyHours += this.calculateRecordHours(record);
+          }
         }
       }
       
-      totalHours += dailyHours;
-      
-      // Apply overtime threshold once per day
-      if (dailyHours > shiftDailyHours) {
-        regularHours += shiftDailyHours;
-        overtimeHours += dailyHours - shiftDailyHours;
-      } else {
-        regularHours += dailyHours;
+      // Only count days with present records
+      if (hasPresentRecord) {
+        totalHours += dailyHours;
+        
+        // Apply overtime threshold once per day
+        if (dailyHours > shiftDailyHours) {
+          regularHours += shiftDailyHours;
+          overtimeHours += dailyHours - shiftDailyHours;
+        } else {
+          regularHours += dailyHours;
+        }
       }
     }
 
@@ -253,10 +292,12 @@ export class PayrollService {
     startDate: Date,
     endDate: Date,
     loanDeduction?: number,
-    advanceDeduction?: number
+    advanceDeduction?: number,
+    calculationMethod: "hours" | "attendance" = "hours",
+    companyId?: string
   ): Promise<PayrollCalculation & { employee: Employee }> {
-    // Get employee data
-    const employee = await storage.getEmployee(employeeId);
+    // Get employee data - verify it belongs to company if companyId provided
+    const employee = await storage.getEmployee(employeeId, companyId);
     if (!employee) {
       throw new Error(`Employee not found: ${employeeId}`);
     }
@@ -272,7 +313,8 @@ export class PayrollService {
     // Calculate number of days in pay period for prorating monthly salaries
     const payPeriodDays = Math.ceil((endOfPeriod.getTime() - startOfPeriod.getTime()) / (1000 * 60 * 60 * 24)) + 1;
     
-    const allRecords = await storage.getAttendanceRecords();
+    const allRecordsResult = await storage.getAttendanceRecords();
+    const allRecords = Array.isArray(allRecordsResult) ? allRecordsResult : allRecordsResult.records;
     const periodRecords = allRecords.filter(
       (record) => {
         const clockInDate = new Date(record.clockIn);
@@ -284,8 +326,8 @@ export class PayrollService {
       }
     );
 
-    // Calculate hours worked
-    const hoursCalculation = this.calculateHoursWorked(periodRecords, employee.shift || undefined);
+    // Calculate hours worked (excludes weekends automatically)
+    const hoursCalculation = this.calculateHoursWorked(periodRecords, employee.shift || undefined, calculationMethod);
 
     // Calculate payroll with pay period days for prorating monthly salaries
     const payrollCalculation = this.calculatePayroll(employee, hoursCalculation, payPeriodDays, loanDeduction, advanceDeduction);
@@ -303,9 +345,11 @@ export class PayrollService {
   async generatePayrollPeriod(
     startDate: Date,
     endDate: Date,
-    loanAdvanceMap?: Map<number, { loanDeduction?: number; advanceDeduction?: number }>
+    loanAdvanceMap?: Map<number, { loanDeduction?: number; advanceDeduction?: number }>,
+    calculationMethod: "hours" | "attendance" = "hours",
+    companyId?: string
   ): Promise<PayrollCalculation[]> {
-    const employees = await storage.getEmployees();
+    const employees = await storage.getEmployees(companyId);
     const payrollResults: PayrollCalculation[] = [];
 
     for (const employee of employees) {
@@ -317,7 +361,9 @@ export class PayrollService {
         startDate, 
         endDate,
         deductions?.loanDeduction,
-        deductions?.advanceDeduction
+        deductions?.advanceDeduction,
+        calculationMethod,
+        companyId
       );
       payrollResults.push(payroll);
     }

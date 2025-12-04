@@ -62,7 +62,9 @@ export default function BulkCalendar() {
         throw new Error("Failed to fetch attendance records");
       }
       
-      return response.json();
+      const data = await response.json();
+      // Handle paginated response - extract records array if it exists
+      return Array.isArray(data) ? data : (data.records || []);
     },
     enabled: !!selectedEmployeeId,
   });
@@ -91,7 +93,7 @@ export default function BulkCalendar() {
 
   // Load existing attendance data when employee/month changes
   useMemo(() => {
-    if (!existingAttendance || !selectedEmployeeId) return;
+    if (!existingAttendance || !Array.isArray(existingAttendance) || !selectedEmployeeId) return;
     
     const newData = new Map<string, DayAttendance>();
     

@@ -15,6 +15,7 @@ import {
   insertPayrollRecordSchema,
   insertCompanySettingsSchema,
   insertBiometricDeviceSchema,
+  insertEmployeeLoanSchema,
 } from "@shared/schema";
 import { biometricDeviceService } from "./services/biometric-device-service";
 import { ObjectStorageService, ObjectNotFoundError } from "./objectStorage";
@@ -1426,14 +1427,37 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   app.get("/api/attendance", isAuthenticated, async (req: any, res) => {
     try {
       const companyId = req.user?.companyId;
-      const { employeeId, month, year } = req.query;
+      const { employeeId, month, year, page, limit } = req.query;
 
-      let records = await storage.getAttendanceRecords(companyId);
+      // Parse pagination parameters
+      const pageNum = page ? parseInt(page as string, 10) : 1;
+      const limitNum = limit ? parseInt(limit as string, 10) : 50;
 
-      // Filter by employee if provided
+      // Get paginated records
+      let result = await storage.getAttendanceRecords(companyId, pageNum, limitNum);
+
+      // Ensure result is paginated format (not array)
+      if (Array.isArray(result)) {
+        // This shouldn't happen when page/limit are provided, but handle it
+        res.json({
+          records: result,
+          total: result.length,
+          page: pageNum,
+          limit: limitNum,
+          totalPages: Math.ceil(result.length / limitNum)
+        });
+        return;
+      }
+
+      // Filter by employee if provided (client-side filter for now, can be optimized later)
       if (employeeId) {
         const empId = parseInt(employeeId as string, 10);
-        records = records.filter((r) => r.employeeId === empId);
+        result.records = result.records.filter((r: any) => r.employeeId === empId);
+        // Recalculate total for filtered results
+        if (result.records.length < result.total) {
+          result.total = result.records.length;
+          result.totalPages = Math.ceil(result.total / limitNum);
+        }
       }
 
       // Filter by month and year if provided
@@ -1441,13 +1465,18 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         const targetMonth = parseInt(month as string, 10);
         const targetYear = parseInt(year as string, 10);
 
-        records = records.filter((r) => {
+        result.records = result.records.filter((r: any) => {
           const clockInDate = new Date(r.clockIn);
           return clockInDate.getMonth() === targetMonth && clockInDate.getFullYear() === targetYear;
         });
+        // Recalculate total for filtered results
+        if (result.records.length < result.total) {
+          result.total = result.records.length;
+          result.totalPages = Math.ceil(result.total / limitNum);
+        }
       }
 
-      res.json(records);
+      res.json(result);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -1476,6 +1505,23 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const employee = await storage.getEmployee(validated.employeeId, companyId);
       if (!employee) {
         return res.status(404).json({ error: "Employee not found or does not belong to your company" });
+      }
+      
+      // Check for duplicate attendance record (same employee, same clock-in time within 1 minute)
+      const clockInDate = new Date(validated.clockIn);
+      const allRecords = await storage.getAllAttendanceRecords(companyId);
+      const duplicate = allRecords.find((rec: any) => {
+        if (rec.employeeId !== validated.employeeId) return false;
+        const recClockIn = new Date(rec.clockIn);
+        const timeDiff = Math.abs(recClockIn.getTime() - clockInDate.getTime());
+        // Consider duplicate if within 1 minute (60000ms)
+        return timeDiff < 60000;
+      });
+      
+      if (duplicate) {
+        return res.status(400).json({ 
+          error: "Duplicate attendance record detected. A record with the same clock-in time already exists for this employee." 
+        });
       }
       
       const record = await storage.createAttendanceRecord({ ...validated, companyId });
@@ -1914,7 +1960,8 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       
       // Filter employees and attendance records by company
       const employees = await storage.getEmployees(companyId);
-      const attendanceRecords = await storage.getAttendanceRecords(companyId);
+      const attendanceRecordsResult = await storage.getAttendanceRecords(companyId);
+      const attendanceRecords = Array.isArray(attendanceRecordsResult) ? attendanceRecordsResult : attendanceRecordsResult.records;
       
       // Check if there's an active device configured for this company
       const devices = await storage.getBiometricDevices(companyId);
@@ -1951,8 +1998,8 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           isSynced: isSynced, // Only synced if they're actually on the device (have attendance records)
           hasUsedDevice: hasAttendanceFromDevice,
           lastAttendanceDate: attendanceRecords
-            .filter(rec => rec.employeeId === emp.id)
-            .sort((a, b) => new Date(b.clockIn).getTime() - new Date(a.clockIn).getTime())[0]
+            .filter((rec: any) => rec.employeeId === emp.id)
+            .sort((a: any, b: any) => new Date(b.clockIn).getTime() - new Date(a.clockIn).getTime())[0]
             ?.clockIn || null,
         };
       });
@@ -2291,8 +2338,9 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       let synced = 0;
       for (const record of monthRecords) {
         // Check if this record already exists
-        const existingRecords = await storage.getAttendanceRecords();
-        const alreadyExists = existingRecords.some((existing) => {
+        const existingRecordsResult = await storage.getAttendanceRecords();
+        const existingRecords = Array.isArray(existingRecordsResult) ? existingRecordsResult : existingRecordsResult.records;
+        const alreadyExists = existingRecords.some((existing: any) => {
           const existingDate = new Date(existing.clockIn);
           const recordDate = new Date(record.timestamp);
           return existing.employeeId === employeeId && existingDate.getTime() === recordDate.getTime();
@@ -2446,7 +2494,16 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       
       const period = (req.query.period as string) || "month";
       const employeeId = req.query.employeeId ? parseInt(req.query.employeeId as string, 10) : undefined;
-      const reportData = await storage.getReportData(period, companyId, employeeId);
+      
+      // Handle custom date range
+      let startDate: Date | undefined;
+      let endDate: Date | undefined;
+      if (period === "custom" && req.query.startDate && req.query.endDate) {
+        startDate = new Date(req.query.startDate as string);
+        endDate = new Date(req.query.endDate as string);
+      }
+      
+      const reportData = await storage.getReportData(period, companyId, employeeId, startDate, endDate);
       res.json(reportData);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -2492,7 +2549,16 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
       
       const period = (req.query.period as string) || "month";
-      const analytics = await storage.getEmployeeAnalytics(employeeId, period);
+      
+      // Handle custom date range
+      let startDate: Date | undefined;
+      let endDate: Date | undefined;
+      if (period === "custom" && req.query.startDate && req.query.endDate) {
+        startDate = new Date(req.query.startDate as string);
+        endDate = new Date(req.query.endDate as string);
+      }
+      
+      const analytics = await storage.getEmployeeAnalytics(employeeId, period, companyId, startDate, endDate);
       res.json(analytics);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -2519,9 +2585,10 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
     }
   });
 
-  app.post("/api/payroll/calculate", async (req, res) => {
+  app.post("/api/payroll/calculate", isAuthenticated, async (req: any, res) => {
     try {
-      const { startDate, endDate, employeeId, loanAdvanceMap } = req.body;
+      const { startDate, endDate, employeeId, loanAdvanceMap, calculationMethod } = req.body;
+      const companyId = req.user?.companyId;
 
       if (!startDate || !endDate) {
         return res.status(400).json({ error: "startDate and endDate are required" });
@@ -2529,29 +2596,83 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
 
       const start = new Date(startDate);
       const end = new Date(endDate);
+      const method: "hours" | "attendance" = calculationMethod || "hours";
 
       if (employeeId) {
         // Calculate for specific employee
-        const deductions = loanAdvanceMap?.[employeeId];
+        const empId = parseInt(employeeId, 10);
+        
+        // Verify employee belongs to company FIRST
+        const employee = await storage.getEmployee(empId, companyId);
+        if (!employee) {
+          return res.status(403).json({ error: "Employee not found or does not belong to your company" });
+        }
+        
+        // Get active loans/advances for this employee (already filtered by companyId)
+        const activeLoans = await storage.getActiveLoansForEmployee(empId, companyId);
+        let loanDeduction = 0;
+        let advanceDeduction = 0;
+        
+        activeLoans.forEach(loan => {
+          if (loan.loanType === "loan") {
+            loanDeduction += loan.monthlyDeduction;
+          } else if (loan.loanType === "advance") {
+            advanceDeduction += loan.monthlyDeduction;
+          }
+        });
+        
+        // Override with manual values if provided
+        const deductions = loanAdvanceMap?.[empId];
+        if (deductions) {
+          if (deductions.loanDeduction !== undefined) loanDeduction = deductions.loanDeduction;
+          if (deductions.advanceDeduction !== undefined) advanceDeduction = deductions.advanceDeduction;
+        }
+        
         const summary = await payrollService.getEmployeePayrollSummary(
-          parseInt(employeeId, 10), 
+          empId, 
           start, 
           end,
-          deductions?.loanDeduction,
-          deductions?.advanceDeduction
+          loanDeduction,
+          advanceDeduction,
+          method,
+          companyId
         );
         res.json(summary);
       } else {
         // Calculate for all employees
-        // Convert loanAdvanceMap object to Map if provided
-        let deductionsMap: Map<number, { loanDeduction?: number; advanceDeduction?: number }> | undefined;
-        if (loanAdvanceMap && typeof loanAdvanceMap === 'object') {
-          deductionsMap = new Map();
-          for (const [empId, deductions] of Object.entries(loanAdvanceMap)) {
-            deductionsMap.set(parseInt(empId, 10), deductions as { loanDeduction?: number; advanceDeduction?: number });
+        const employees = await storage.getEmployees(companyId);
+        
+        // Build loan/advance map from active loans
+        const deductionsMap = new Map<number, { loanDeduction: number; advanceDeduction: number }>();
+        
+        for (const employee of employees) {
+          if (employee.status !== "active") continue;
+          
+          const activeLoans = await storage.getActiveLoansForEmployee(employee.id, companyId);
+          let loanDeduction = 0;
+          let advanceDeduction = 0;
+          
+          activeLoans.forEach(loan => {
+            if (loan.loanType === "loan") {
+              loanDeduction += loan.monthlyDeduction;
+            } else if (loan.loanType === "advance") {
+              advanceDeduction += loan.monthlyDeduction;
+            }
+          });
+          
+          // Override with manual values if provided
+          const manualDeductions = loanAdvanceMap?.[employee.id];
+          if (manualDeductions) {
+            if (manualDeductions.loanDeduction !== undefined) loanDeduction = manualDeductions.loanDeduction;
+            if (manualDeductions.advanceDeduction !== undefined) advanceDeduction = manualDeductions.advanceDeduction;
+          }
+          
+          if (loanDeduction > 0 || advanceDeduction > 0) {
+            deductionsMap.set(employee.id, { loanDeduction, advanceDeduction });
           }
         }
-        const summaries = await payrollService.generatePayrollPeriod(start, end, deductionsMap);
+        
+        const summaries = await payrollService.generatePayrollPeriod(start, end, deductionsMap, method, companyId);
         res.json(summaries);
       }
     } catch (error: any) {
@@ -2590,6 +2711,110 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
     try {
       const id = parseInt(req.params.id, 10);
       await storage.deletePayrollRecord(id);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Employee Loans and Advances routes
+  app.get("/api/employee-loans", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      const { employeeId, loanType } = req.query;
+      
+      const loans = await storage.getEmployeeLoans(
+        employeeId ? parseInt(employeeId as string, 10) : undefined,
+        companyId,
+        loanType as "loan" | "advance" | undefined
+      );
+      res.json(loans);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get("/api/employee-loans/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const companyId = req.user?.companyId;
+      
+      const loan = await storage.getEmployeeLoan(id, companyId);
+      if (!loan) {
+        return res.status(404).json({ error: "Loan not found or does not belong to your company" });
+      }
+      res.json(loan);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/employee-loans", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
+      const validated = insertEmployeeLoanSchema.parse(req.body);
+      
+      // Verify employee belongs to company
+      const employee = await storage.getEmployee(validated.employeeId, companyId);
+      if (!employee) {
+        return res.status(404).json({ error: "Employee not found or does not belong to your company" });
+      }
+      
+      const loan = await storage.createEmployeeLoan({
+        ...validated,
+        companyId,
+        remainingBalance: validated.remainingBalance !== undefined ? validated.remainingBalance : validated.totalAmount,
+      });
+      res.json(loan);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.patch("/api/employee-loans/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const companyId = req.user?.companyId;
+      
+      // Verify loan belongs to company
+      const existingLoan = await storage.getEmployeeLoan(id, companyId);
+      if (!existingLoan) {
+        return res.status(404).json({ error: "Loan not found or does not belong to your company" });
+      }
+      
+      const validated = insertEmployeeLoanSchema.partial().parse(req.body);
+      // Ensure companyId is not changed during update (preserve existing)
+      const updateData: any = { ...validated };
+      if (updateData.companyId === null || updateData.companyId === undefined) {
+        delete updateData.companyId;
+      }
+      // Never allow companyId to be changed
+      delete updateData.companyId;
+      const loan = await storage.updateEmployeeLoan(id, updateData);
+      
+      // If remaining balance reached 0, it's automatically marked as completed
+      res.json(loan);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.delete("/api/employee-loans/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const companyId = req.user?.companyId;
+      
+      // Verify loan belongs to company
+      const existingLoan = await storage.getEmployeeLoan(id, companyId);
+      if (!existingLoan) {
+        return res.status(404).json({ error: "Loan not found or does not belong to your company" });
+      }
+      
+      await storage.deleteEmployeeLoan(id);
       res.json({ success: true });
     } catch (error: any) {
       res.status(500).json({ error: error.message });

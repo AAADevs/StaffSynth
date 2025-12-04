@@ -293,6 +293,23 @@ export const payrollRecords = pgTable("payroll_records", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
+// Employee loans table - track employee loans and repayments
+export const employeeLoans = pgTable("employee_loans", {
+  id: serial("id").primaryKey(),
+  employeeId: integer("employee_id").references(() => employees.id).notNull(),
+  loanType: text("loan_type").notNull().default("loan"), // "loan" or "advance"
+  totalAmount: numeric("total_amount", { precision: 10, scale: 2 }).notNull(), // Total loan/advance amount
+  monthlyDeduction: numeric("monthly_deduction", { precision: 10, scale: 2 }).notNull(), // Amount to deduct per month
+  remainingBalance: numeric("remaining_balance", { precision: 10, scale: 2 }).notNull(), // Remaining amount to be paid
+  startDate: date("start_date").notNull(), // When loan/advance was granted
+  expectedEndDate: date("expected_end_date"), // Expected completion date (calculated)
+  status: text("status").notNull().default("active"), // active, completed, cancelled
+  notes: text("notes"), // Additional notes
+  companyId: varchar("company_id", { length: 255 }), // Multi-tenant: company association
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
 // Company settings table - stores organization information
 export const companySettings = pgTable("company_settings", {
   id: serial("id").primaryKey(),
@@ -347,6 +364,13 @@ export const attendanceRecordsRelations = relations(attendanceRecords, ({ one })
 export const payrollRecordsRelations = relations(payrollRecords, ({ one }) => ({
   employee: one(employees, {
     fields: [payrollRecords.employeeId],
+    references: [employees.id],
+  }),
+}));
+
+export const employeeLoansRelations = relations(employeeLoans, ({ one }) => ({
+  employee: one(employees, {
+    fields: [employeeLoans.employeeId],
     references: [employees.id],
   }),
 }));
@@ -462,6 +486,37 @@ export const insertPayrollRecordSchema = createInsertSchema(payrollRecords).omit
 export const insertCompanySettingsSchema = createInsertSchema(companySettings).omit({
   id: true,
   updatedAt: true,
+});
+
+export const insertEmployeeLoanSchema = createInsertSchema(employeeLoans).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+}).extend({
+  totalAmount: z.union([z.string(), z.number()]).transform((val) => {
+    if (typeof val === 'string') return parseFloat(val) || 0;
+    return val;
+  }),
+  monthlyDeduction: z.union([z.string(), z.number()]).transform((val) => {
+    if (typeof val === 'string') return parseFloat(val) || 0;
+    return val;
+  }),
+  remainingBalance: z.union([z.string(), z.number()]).optional().transform((val) => {
+    if (val === undefined || val === null) return undefined;
+    if (typeof val === 'string') return parseFloat(val) || 0;
+    return val;
+  }),
+  startDate: z.union([z.date(), z.string()]).transform((val) => {
+    if (typeof val === 'string') return new Date(val);
+    return val;
+  }),
+  expectedEndDate: z.union([z.date(), z.string(), z.null()]).optional().transform((val) => {
+    if (val === null || val === undefined) return null;
+    if (typeof val === 'string') return new Date(val);
+    return val;
+  }),
+  loanType: z.enum(["loan", "advance"]).default("loan"),
+  status: z.enum(["active", "completed", "cancelled"]).default("active"),
 });
 
 export const insertSubscriptionSchema = createInsertSchema(subscriptions).omit({
@@ -604,6 +659,9 @@ export type UpsertUser = z.infer<typeof upsertUserSchema>;
 
 export type PayrollRecord = typeof payrollRecords.$inferSelect;
 export type InsertPayrollRecord = z.infer<typeof insertPayrollRecordSchema>;
+
+export type EmployeeLoan = typeof employeeLoans.$inferSelect;
+export type InsertEmployeeLoan = z.infer<typeof insertEmployeeLoanSchema>;
 
 export type CompanySettings = typeof companySettings.$inferSelect;
 export type InsertCompanySettings = z.infer<typeof insertCompanySettingsSchema>;
