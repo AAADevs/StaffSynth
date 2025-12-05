@@ -523,18 +523,18 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
                         {currencySymbol}
                       </span>
-                      <Input 
-                        type="number" 
-                        step="0.01" 
-                        placeholder="500.00" 
-                        value={field.value || ""}
-                        onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
-                        name={field.name}
-                        onBlur={field.onBlur}
-                        ref={field.ref}
-                        data-testid="input-medical-allowance"
+                    <Input 
+                      type="number" 
+                      step="0.01" 
+                      placeholder="500.00" 
+                      value={field.value || ""}
+                      onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
+                      name={field.name}
+                      onBlur={field.onBlur}
+                      ref={field.ref}
+                      data-testid="input-medical-allowance" 
                         className="pl-8"
-                      />
+                    />
                     </div>
                   </FormControl>
                   <FormMessage />
@@ -552,18 +552,18 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
                         {currencySymbol}
                       </span>
-                      <Input 
-                        type="number" 
-                        step="0.01" 
-                        placeholder="300.00" 
-                        value={field.value || ""}
-                        onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
-                        name={field.name}
-                        onBlur={field.onBlur}
-                        ref={field.ref}
-                        data-testid="input-transportation-allowance"
+                    <Input 
+                      type="number" 
+                      step="0.01" 
+                      placeholder="300.00" 
+                      value={field.value || ""}
+                      onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
+                      name={field.name}
+                      onBlur={field.onBlur}
+                      ref={field.ref}
+                      data-testid="input-transportation-allowance" 
                         className="pl-8"
-                      />
+                    />
                     </div>
                   </FormControl>
                   <FormMessage />
@@ -586,18 +586,18 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                         <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
                           {currencySymbol}
                         </span>
-                        <Input 
-                          type="number" 
-                          step="0.01" 
-                          placeholder="25.00" 
-                          value={field.value || ""}
-                          onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
-                          name={field.name}
-                          onBlur={field.onBlur}
-                          ref={field.ref}
-                          data-testid="input-hourly-rate"
+                      <Input 
+                        type="number" 
+                        step="0.01" 
+                        placeholder="25.00" 
+                        value={field.value || ""}
+                        onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
+                        name={field.name}
+                        onBlur={field.onBlur}
+                        ref={field.ref}
+                        data-testid="input-hourly-rate" 
                           className="pl-8"
-                        />
+                      />
                       </div>
                     </FormControl>
                     <FormMessage />
@@ -644,18 +644,18 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
                       {currencySymbol}
                     </span>
-                    <Input 
-                      type="number" 
-                      step="0.01" 
-                      placeholder="0.00" 
-                      value={field.value || ""}
-                      onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
-                      name={field.name}
-                      onBlur={field.onBlur}
-                      ref={field.ref}
-                      data-testid="input-monthly-tax-deduction"
+                  <Input 
+                    type="number" 
+                    step="0.01" 
+                    placeholder="0.00" 
+                    value={field.value || ""}
+                    onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
+                    name={field.name}
+                    onBlur={field.onBlur}
+                    ref={field.ref}
+                    data-testid="input-monthly-tax-deduction" 
                       className="pl-8"
-                    />
+                  />
                   </div>
                 </FormControl>
                 <FormMessage />

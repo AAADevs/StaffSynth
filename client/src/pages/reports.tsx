@@ -208,18 +208,18 @@ export default function Reports() {
                 setTempDateRange({ from: undefined, to: undefined });
               }
             }}>
-              <SelectTrigger className="w-40" data-testid="select-report-period">
-                <Calendar className="w-4 h-4 mr-2" />
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="week">This Week</SelectItem>
-                <SelectItem value="month">This Month</SelectItem>
-                <SelectItem value="quarter">This Quarter</SelectItem>
-                <SelectItem value="year">This Year</SelectItem>
+            <SelectTrigger className="w-40" data-testid="select-report-period">
+              <Calendar className="w-4 h-4 mr-2" />
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="week">This Week</SelectItem>
+              <SelectItem value="month">This Month</SelectItem>
+              <SelectItem value="quarter">This Quarter</SelectItem>
+              <SelectItem value="year">This Year</SelectItem>
                 <SelectItem value="custom">Custom Range</SelectItem>
-              </SelectContent>
-            </Select>
+            </SelectContent>
+          </Select>
           )}
           {reportPeriod === "custom" && customDateRange.from && customDateRange.to && (
             <Button

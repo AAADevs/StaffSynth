@@ -331,7 +331,7 @@ export default function PayrollPage() {
         </TabsList>
 
         <TabsContent value="payroll" className="space-y-6">
-          <Card>
+      <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Calculator className="h-5 w-5" />
@@ -403,17 +403,17 @@ export default function PayrollPage() {
                       
                       return (
                         <TableRow key={empId}>
-                          <TableCell className="font-medium">
-                            {calc.employee.firstName} {calc.employee.lastName}
-                            <div className="text-xs text-muted-foreground">{calc.currency}</div>
-                          </TableCell>
-                          <TableCell className="text-right">{formatHours(calc.totalHours)}</TableCell>
-                          <TableCell className="text-right">{formatCurrency(calc.basicSalary, calc.currency)}</TableCell>
-                          <TableCell className="text-right">{formatCurrency(calc.medicalAllowance, calc.currency)}</TableCell>
-                          <TableCell className="text-right">{formatCurrency(calc.transportationAllowance, calc.currency)}</TableCell>
-                          <TableCell className="text-right">{formatCurrency(calc.regularPay + calc.overtimePay, calc.currency)}</TableCell>
-                          <TableCell className="text-right">{formatCurrency(calc.grossSalary, calc.currency)}</TableCell>
-                          <TableCell className="text-right text-destructive">{formatCurrency(calc.taxDeduction, calc.currency)}</TableCell>
+                        <TableCell className="font-medium">
+                          {calc.employee.firstName} {calc.employee.lastName}
+                          <div className="text-xs text-muted-foreground">{calc.currency}</div>
+                        </TableCell>
+                        <TableCell className="text-right">{formatHours(calc.totalHours)}</TableCell>
+                        <TableCell className="text-right">{formatCurrency(calc.basicSalary, calc.currency)}</TableCell>
+                        <TableCell className="text-right">{formatCurrency(calc.medicalAllowance, calc.currency)}</TableCell>
+                        <TableCell className="text-right">{formatCurrency(calc.transportationAllowance, calc.currency)}</TableCell>
+                        <TableCell className="text-right">{formatCurrency(calc.regularPay + calc.overtimePay, calc.currency)}</TableCell>
+                        <TableCell className="text-right">{formatCurrency(calc.grossSalary, calc.currency)}</TableCell>
+                        <TableCell className="text-right text-destructive">{formatCurrency(calc.taxDeduction, calc.currency)}</TableCell>
                           <TableCell>
                             <Input
                               type="number"
@@ -454,23 +454,23 @@ export default function PayrollPage() {
                               }}
                             />
                           </TableCell>
-                          <TableCell className="text-right font-semibold">
+                        <TableCell className="text-right font-semibold">
                             {formatCurrency(netSalary, calc.currency)}
-                          </TableCell>
-                          <TableCell>
-                            <Button
-                              size="sm"
-                              onClick={() => {
+                        </TableCell>
+                        <TableCell>
+                          <Button
+                            size="sm"
+                            onClick={() => {
                                 setPendingCalculation(updatedCalc);
-                                setShowSaveConfirm(true);
-                              }}
-                              disabled={generateRecordMutation.isPending}
+                              setShowSaveConfirm(true);
+                            }}
+                            disabled={generateRecordMutation.isPending}
                               data-testid={`button-save-${empId}`}
-                            >
-                              Save Record
-                            </Button>
-                          </TableCell>
-                        </TableRow>
+                          >
+                            Save Record
+                          </Button>
+                        </TableCell>
+                      </TableRow>
                       );
                     })}
                   </TableBody>
@@ -562,18 +562,18 @@ export default function PayrollPage() {
         </CardContent>
       </Card>
       
-          <ConfirmDialog
-            open={showSaveConfirm}
-            onOpenChange={setShowSaveConfirm}
-            onConfirm={() => {
-              if (pendingCalculation) {
-                generateRecordMutation.mutate(pendingCalculation);
-              }
-            }}
-            title="Save Payroll Record"
-            description={`Are you sure you want to save the payroll record for ${pendingCalculation?.employee.firstName} ${pendingCalculation?.employee.lastName} with a net salary of ${formatCurrency(pendingCalculation?.netSalary || 0, pendingCalculation?.currency || "USD")}? This will create a permanent record in the database.`}
-            confirmText="Save Record"
-          />
+      <ConfirmDialog
+        open={showSaveConfirm}
+        onOpenChange={setShowSaveConfirm}
+        onConfirm={() => {
+          if (pendingCalculation) {
+            generateRecordMutation.mutate(pendingCalculation);
+          }
+        }}
+        title="Save Payroll Record"
+        description={`Are you sure you want to save the payroll record for ${pendingCalculation?.employee.firstName} ${pendingCalculation?.employee.lastName} with a net salary of ${formatCurrency(pendingCalculation?.netSalary || 0, pendingCalculation?.currency || "USD")}? This will create a permanent record in the database.`}
+        confirmText="Save Record"
+      />
         </TabsContent>
 
         <TabsContent value="loans" className="space-y-6">

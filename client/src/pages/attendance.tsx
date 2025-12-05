@@ -296,104 +296,104 @@ export default function Attendance() {
             </div>
           ) : filteredAttendance && filteredAttendance.length > 0 ? (
             <>
-              <div className="rounded-lg border border-border">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="text-xs font-semibold uppercase tracking-wide">Employee</TableHead>
-                      <TableHead className="text-xs font-semibold uppercase tracking-wide">Clock In</TableHead>
-                      <TableHead className="text-xs font-semibold uppercase tracking-wide">Clock Out</TableHead>
-                      <TableHead className="text-xs font-semibold uppercase tracking-wide">Duration</TableHead>
-                      <TableHead className="text-xs font-semibold uppercase tracking-wide">Status</TableHead>
-                      <TableHead className="text-xs font-semibold uppercase tracking-wide">Device</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {filteredAttendance.map((record) => (
-                      <TableRow 
-                        key={record.id} 
-                        data-testid={`row-attendance-${record.id}`}
-                        data-record-id={record.id}
-                        className="transition-all"
-                      >
-                        <TableCell>
-                          <Link href={`/employees?view=${record.employeeId}`}>
-                            <div className="flex items-center gap-3 hover:opacity-80 transition-opacity cursor-pointer">
-                              <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center">
-                                <span className="text-sm font-semibold text-primary">
-                                  {record.employee?.firstName[0]}
-                                  {record.employee?.lastName[0]}
-                                </span>
-                              </div>
-                              <div>
-                                <p className="text-sm font-medium text-foreground hover:text-primary transition-colors">
-                                  {record.employee?.firstName} {record.employee?.lastName}
-                                </p>
-                                <p className="text-xs text-muted-foreground font-mono">
-                                  {record.employee?.employeeId}
-                                </p>
-                              </div>
+            <div className="rounded-lg border border-border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Employee</TableHead>
+                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Clock In</TableHead>
+                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Clock Out</TableHead>
+                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Duration</TableHead>
+                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Status</TableHead>
+                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Device</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filteredAttendance.map((record) => (
+                    <TableRow 
+                      key={record.id} 
+                      data-testid={`row-attendance-${record.id}`}
+                      data-record-id={record.id}
+                      className="transition-all"
+                    >
+                      <TableCell>
+                        <Link href={`/employees?view=${record.employeeId}`}>
+                          <div className="flex items-center gap-3 hover:opacity-80 transition-opacity cursor-pointer">
+                            <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center">
+                              <span className="text-sm font-semibold text-primary">
+                                {record.employee?.firstName[0]}
+                                {record.employee?.lastName[0]}
+                              </span>
                             </div>
-                          </Link>
-                        </TableCell>
-                        <TableCell>
-                          <div className="space-y-1">
-                            <p className="text-sm font-mono text-foreground">
-                              {format(new Date(record.clockIn), "MMM dd, yyyy")}
-                            </p>
-                            <p className="text-xs text-muted-foreground font-mono">
-                              {format(new Date(record.clockIn), "hh:mm a")}
-                            </p>
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          {record.clockOut ? (
-                            <div className="space-y-1">
-                              <p className="text-sm font-mono text-foreground">
-                                {format(new Date(record.clockOut), "MMM dd, yyyy")}
+                            <div>
+                              <p className="text-sm font-medium text-foreground hover:text-primary transition-colors">
+                                {record.employee?.firstName} {record.employee?.lastName}
                               </p>
                               <p className="text-xs text-muted-foreground font-mono">
-                                {format(new Date(record.clockOut), "hh:mm a")}
+                                {record.employee?.employeeId}
                               </p>
                             </div>
-                          ) : (
-                            <span className="text-sm text-muted-foreground">—</span>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          {record.clockOut ? (
-                            <span className="text-sm font-mono text-foreground">
-                              {calculateDuration(record.clockIn, record.clockOut)}
-                            </span>
-                          ) : (
-                            <Badge variant="secondary" className="text-xs">
-                              Active
-                            </Badge>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          <Badge
-                            variant={
-                              record.biometricStatus === "success"
-                                ? "default"
-                                : record.biometricStatus === "failed"
-                                ? "destructive"
-                                : "secondary"
-                            }
-                          >
-                            {record.biometricStatus}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <span className="text-xs text-muted-foreground font-mono">
-                            {record.deviceId || "N/A"}
+                          </div>
+                        </Link>
+                      </TableCell>
+                      <TableCell>
+                        <div className="space-y-1">
+                          <p className="text-sm font-mono text-foreground">
+                            {format(new Date(record.clockIn), "MMM dd, yyyy")}
+                          </p>
+                          <p className="text-xs text-muted-foreground font-mono">
+                            {format(new Date(record.clockIn), "hh:mm a")}
+                          </p>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        {record.clockOut ? (
+                          <div className="space-y-1">
+                            <p className="text-sm font-mono text-foreground">
+                              {format(new Date(record.clockOut), "MMM dd, yyyy")}
+                            </p>
+                            <p className="text-xs text-muted-foreground font-mono">
+                              {format(new Date(record.clockOut), "hh:mm a")}
+                            </p>
+                          </div>
+                        ) : (
+                          <span className="text-sm text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        {record.clockOut ? (
+                          <span className="text-sm font-mono text-foreground">
+                            {calculateDuration(record.clockIn, record.clockOut)}
                           </span>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
+                        ) : (
+                          <Badge variant="secondary" className="text-xs">
+                            Active
+                          </Badge>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <Badge
+                          variant={
+                            record.biometricStatus === "success"
+                              ? "default"
+                              : record.biometricStatus === "failed"
+                              ? "destructive"
+                              : "secondary"
+                          }
+                        >
+                          {record.biometricStatus}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>
+                        <span className="text-xs text-muted-foreground font-mono">
+                          {record.deviceId || "N/A"}
+                        </span>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
               {attendanceData && attendanceData.totalPages > 1 && (
               <div className="mt-4 flex items-center justify-between flex-wrap gap-4">
                 <div className="text-sm text-muted-foreground">
