@@ -18,6 +18,15 @@ interface SubscriptionData {
   daysRemaining: number;
 }
 
+interface SubscriptionPlan {
+  id: string;
+  name: string;
+  slug: string;
+  monthlyPrice: number;
+  userLimit: number;
+  features: string[];
+}
+
 export function SubscriptionStatus() {
   const { toast } = useToast();
 
@@ -41,6 +50,27 @@ export function SubscriptionStatus() {
       } catch (err) {
         // Return null for any error, so we can show default content
         console.warn("Subscription status fetch failed:", err);
+        return null;
+      }
+    },
+  });
+
+  // Fetch Tier 1 plan pricing
+  const { data: tier1Plan } = useQuery<SubscriptionPlan>({
+    queryKey: ["/api/subscription-plans/slug/tier-1"],
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: async () => {
+      try {
+        const res = await fetch("/api/subscription-plans/slug/tier-1", {
+          credentials: "include",
+        });
+        if (!res.ok) {
+          throw new Error(`Failed to fetch tier 1 plan: ${res.statusText}`);
+        }
+        return await res.json();
+      } catch (err) {
+        console.warn("Tier 1 plan fetch failed:", err);
         return null;
       }
     },
@@ -175,19 +205,31 @@ export function SubscriptionStatus() {
         <button
           onClick={() => upgradeMutation.mutate()}
           disabled={upgradeMutation.isPending}
-          className="relative overflow-hidden rounded-[14px] w-[340px] h-[46px] hover:opacity-80 transition-opacity disabled:opacity-50"
+          className="relative overflow-hidden rounded-[14px] w-[340px] h-[46px] hover:opacity-80 transition-opacity disabled:opacity-50 bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]"
         >
-          <div className="absolute bg-[rgba(14,22,42,0.8)] h-[46px] left-px rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] top-0 w-[339px]" />
-          <div className="absolute flex gap-2 h-6 items-center justify-center left-1/2 rounded-[14px] top-1/2 -translate-x-1/2 -translate-y-1/2">
+          {/* -45 degree static light sweep on border only */}
+          <div
+            className="absolute inset-0 rounded-[14px]"
+            style={{
+              padding: '1px',
+              background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+              WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+              WebkitMaskComposite: 'xor',
+              mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+              maskComposite: 'exclude',
+              pointerEvents: 'none'
+            }}
+          />
+          <div className="absolute flex gap-2 h-6 items-center justify-center left-1/2 rounded-[14px] top-1/2 -translate-x-1/2 -translate-y-1/2 z-10">
             <div className="relative w-5 h-5">
               <div className="absolute inset-[-75.84%_-71.68%]">
                 <img alt="" className="block max-w-none w-full h-full" src={imgIcon1} />
               </div>
             </div>
-            <p className="text-xs font-medium text-[#f9faff] text-center leading-[24px]" style={{ fontFamily: "'Aeonik'" }}>
+            <p className="text-xs font-medium text-[#f9faff] text-center leading-[24px] whitespace-nowrap" style={{ fontFamily: "'Aeonik'" }}>
               {upgradeMutation.isPending
                 ? "Processing..."
-                : `Upgrade to Paid Plan - $${subscriptionData.monthlyPrice || "8"}/month`}
+                : `Upgrade to Paid Plan - $${tier1Plan?.monthlyPrice?.toFixed(2) || "29.99"}/month`}
             </p>
           </div>
         </button>

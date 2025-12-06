@@ -1095,16 +1095,24 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "No subscription found" });
       }
 
+      // Get Tier 1 plan from database
+      const { subscriptionPlanService } = await import("./modules/subscription-plans/service");
+      const tier1Plan = await subscriptionPlanService.findBySlug("tier-1");
+      
+      if (!tier1Plan) {
+        return res.status(404).json({ message: "Tier 1 subscription plan not found" });
+      }
+
       // Calculate new expiry date (30 days from now for monthly plan)
       const now = new Date();
       const newExpiryDate = new Date(now);
       newExpiryDate.setDate(newExpiryDate.getDate() + 30);
 
-      // Update subscription to paid plan
+      // Update subscription to tier-1 plan
       const updatedSubscription = await storage.updateSubscription(subscription.id, {
         planType: "paid",
         status: "active",
-        monthlyPrice: "5.00",
+        monthlyPrice: tier1Plan.monthlyPrice.toString(),
         expiryDate: newExpiryDate,
       });
 

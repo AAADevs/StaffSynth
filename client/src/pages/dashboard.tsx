@@ -29,7 +29,7 @@ const imgVector1 = "https://www.figma.com/api/mcp/asset/6df12731-dea2-469d-b5da-
 const imgVector2 = "https://www.figma.com/api/mcp/asset/b4239f6e-d52b-4836-820d-f34dfc345af5";
 const imgVectorClock1 = "https://www.figma.com/api/mcp/asset/8b640df9-3e5b-45a0-a13b-36d0064ff534";
 const imgVectorClock2 = "https://www.figma.com/api/mcp/asset/a1422ae6-e619-4ea7-9baa-29962112bf37";
-const imgIcon18 = "https://www.figma.com/api/mcp/asset/aed379c8-bd18-4e0d-a3f3-48e7a348dfac";
+const imgIcon18 = "https://www.figma.com/api/mcp/asset/73d68a02-78e9-4f29-b3d5-383fdbb76531";
 const imgIcon19 = "https://www.figma.com/api/mcp/asset/592014d2-5641-4c98-9fb0-5dbb45152f25";
 
 // Navigation menu items
@@ -281,8 +281,7 @@ export default function Dashboard() {
                     </p>
                   </div>
                   <div className="relative">
-                    <div className="absolute inset-0 bg-gradient-to-b from-[#2f8cff] to-[#b24cff] blur-md opacity-50 rounded-full" />
-                    <Avatar className="relative w-10 h-10 border-2 border-[rgba(47,140,255,0.3)] shadow-lg">
+                    <Avatar className="relative w-10 h-10 border-2 border-[rgba(47,140,255,0.3)]">
                       {user.profileImageUrl ? (
                         <AvatarImage
                           src={user.profileImageUrl.startsWith("data:") || user.profileImageUrl.startsWith("http") 
@@ -317,24 +316,36 @@ export default function Dashboard() {
               {statsCards.map((stat, index) => (
                 <div
                   key={index}
-                  className="relative h-[185px] w-[190px] rounded-2xl overflow-hidden shadow-lg"
+                  className="relative h-[185px] w-[190px] rounded-2xl overflow-hidden shadow-lg bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]"
                 >
-                  <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)]" />
+                  {/* -45 degree static light sweep on border only */}
+                  <div
+                    className="absolute inset-0 rounded-2xl"
+                    style={{
+                      padding: '1px',
+                      background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                      WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                      WebkitMaskComposite: 'xor',
+                      mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                      maskComposite: 'exclude',
+                      pointerEvents: 'none',
+                      zIndex: 1
+                    }}
+                  />
+                  <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)] z-0" />
                   <div className="absolute inset-0">
                     <div className={`absolute ${stat.bgBlur1} blur-[100px] w-[137px] h-[137px] rounded-lg right-0 -top-3`} />
                     <div className={`absolute ${stat.bgBlur2} blur-[100px] w-[93px] h-[93px] rounded-lg -left-2 bottom-0`} />
                   </div>
-                  <div className="relative p-6 flex flex-col gap-2">
+                  <div className="relative p-6 flex flex-col gap-2 z-10">
                     {/* Icon */}
-                    <div className="relative w-12 h-12 rounded-[14px] shadow-lg">
-                      <div className="absolute inset-0.5 bg-[#050814] rounded-[14px] flex items-center justify-center">
-                        {index === 2 ? (
-                          <img src={imgVectorWave} alt="" className="block" style={{ width: '16.667px', height: '16.667px' }} />
-                        ) : (
-                          <img src={stat.icon} alt="" className="w-12 h-12" />
-                        )}
-                      </div>
-                      <div className={`absolute inset-0 bg-gradient-to-b ${stat.gradientFrom} ${stat.gradientTo} blur-md opacity-40 rounded-[14px]`} />
+                    <div className="relative w-12 h-12 rounded-[14px] flex items-center justify-center">
+                      {index === 2 ? (
+                        <img src={imgVectorWave} alt="" className="block" style={{ width: '16.667px', height: '16.667px' }} />
+                      ) : (
+                        <img src={stat.icon} alt="" className="w-12 h-12" />
+                      )}
+                      <div className={`absolute inset-0 bg-gradient-to-b ${stat.gradientFrom} ${stat.gradientTo} blur-md opacity-40 rounded-[14px] -z-10`} />
                     </div>
                     {/* Label */}
                     <p className="text-xs text-[rgba(118,180,255,0.7)] uppercase tracking-[0.6px]" style={{ fontFamily: "'Aeonik'" }}>
@@ -372,34 +383,75 @@ export default function Dashboard() {
             {/* Right: Subscription Status and Employee Overview */}
             <div className="absolute left-[976px] top-8 w-[380px] flex flex-col gap-4">
               {/* Subscription Status */}
-              <div className="relative h-[336px] rounded-2xl overflow-hidden shadow-lg">
-                <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)]" />
+              <div className="relative h-[336px] rounded-2xl overflow-hidden shadow-lg bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
+                {/* -45 degree static light sweep on border only */}
+                <div
+                  className="absolute inset-0 rounded-2xl"
+                  style={{
+                    padding: '1px',
+                    background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                    WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                    WebkitMaskComposite: 'xor',
+                    mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                    maskComposite: 'exclude',
+                    pointerEvents: 'none',
+                    zIndex: 1
+                  }}
+                />
+                <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0" />
                 <div className="absolute inset-0">
                   <div className="absolute bg-[rgba(178,76,255,0.2)] blur-[100px] w-[256px] h-[256px] rounded-full left-20 top-36" />
                   <div className="absolute bg-[rgba(47,140,255,0.2)] blur-[100px] w-[256px] h-[256px] rounded-full left-0 -top-6" />
                 </div>
-                <SubscriptionStatus />
+                <div className="relative z-10">
+                  <SubscriptionStatus />
+                </div>
               </div>
 
               {/* Employee Overview */}
-              <div className="relative h-[441px] rounded-2xl overflow-hidden shadow-lg">
-                <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)]" />
+              <div className="relative h-[441px] rounded-2xl overflow-hidden shadow-lg bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
+                {/* -45 degree static light sweep on border only */}
+                <div
+                  className="absolute inset-0 rounded-2xl"
+                  style={{
+                    padding: '1px',
+                    background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                    WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                    WebkitMaskComposite: 'xor',
+                    mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                    maskComposite: 'exclude',
+                    pointerEvents: 'none',
+                    zIndex: 1
+                  }}
+                />
+                <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0" />
                 <div className="absolute inset-0">
                   <div className="absolute bg-[rgba(47,140,255,0.4)] blur-[100px] w-[93px] h-[93px] rounded-lg -left-2 top-26" />
                   <div className="absolute bg-[rgba(47,140,255,0.4)] blur-[100px] w-[93px] h-[93px] rounded-lg right-16 top-72" />
                   <div className="absolute bg-[rgba(255,63,191,0.15)] blur-[80px] w-[192px] h-[192px] rounded-full right-12 top-0" />
                   <div className="absolute bg-[rgba(255,63,191,0.15)] blur-[80px] w-[317px] h-[317px] rounded-full -left-14 bottom-0" />
                 </div>
-                <div className="relative p-6 flex flex-col gap-4">
+                <div className="relative p-6 flex flex-col gap-4 z-10">
                   {/* Header */}
                   <div className="flex items-center gap-2.5">
                     <div className="relative w-10 h-10 rounded-[10px] shadow-lg">
+                      {/* Glow effect behind the button */}
+                      <div className="absolute inset-0 bg-gradient-to-b from-[rgba(255,63,191,0.4)] to-[rgba(178,76,255,0.4)] blur-lg opacity-60 rounded-[10px] -z-10" />
                       <div className="absolute inset-0.5 bg-[#050814] rounded-[10px] flex items-center justify-center">
-                        <img src={imgIcon18} alt="" className="w-5 h-5" />
+                        <div className="relative w-5 h-5">
+                          <div className="absolute inset-[-71.67%_-75.83%]">
+                            <img src={imgIcon18} alt="" className="block max-w-none w-full h-full" />
+                          </div>
+                        </div>
                       </div>
                       <div className="absolute inset-0 bg-gradient-to-b from-[rgba(255,63,191,0.2)] to-[rgba(178,76,255,0.2)] blur-md opacity-40 rounded-[10px]" />
                     </div>
-                    <p className="text-base font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
+                    <p 
+                      className="text-base font-medium text-[#f9faff]" 
+                      style={{ 
+                        fontFamily: "'Aeonik'"
+                      }}
+                    >
                       Employee overview
                     </p>
                   </div>
@@ -440,9 +492,21 @@ export default function Dashboard() {
                               </p>
                             </div>
                           </div>
-                          <div className="relative">
-                            <div className="absolute inset-0 bg-[rgba(92,255,113,0.3)] blur-lg opacity-[0.857] rounded-full" />
-                            <div className="relative bg-[rgba(92,255,113,0.2)] px-4 py-1.5 rounded-full shadow-lg">
+                          <div className="relative inline-block">
+                            <div className="absolute inset-0 bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] rounded-full" />
+                            <div
+                              className="absolute inset-0 rounded-full"
+                              style={{
+                                padding: '1px',
+                                background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                                WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                WebkitMaskComposite: 'xor',
+                                mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                maskComposite: 'exclude',
+                                pointerEvents: 'none'
+                              }}
+                            />
+                            <div className="relative bg-[rgba(92,255,113,0.2)] px-4 py-1.5 rounded-full z-10">
                               <p className="text-xs text-[#c4ffd0]" style={{ fontFamily: "'Aeonik'" }}>
                                 Active
                               </p>
@@ -471,14 +535,27 @@ export default function Dashboard() {
             {/* Main Content Grid */}
             <div className="absolute left-8 top-[236px] flex gap-6">
               {/* Left: Recent Clock-Ins Table */}
-              <div className="relative h-[592px] w-[920px] rounded-[16px] overflow-hidden border-2 border-[rgba(47,140,255,0.3)] bg-[#050814]" style={{ fontFamily: "'Aeonik'" }}>
-                <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)]" />
-                <div className="absolute inset-0">
+              <div className="relative h-[592px] w-[920px] rounded-[16px] overflow-hidden bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]" style={{ fontFamily: "'Aeonik'" }}>
+                <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0" />
+                <div className="absolute inset-0 z-0">
                   <div className="absolute bg-[rgba(178,76,255,0.4)] blur-[100px] w-[137px] h-[137px] rounded-lg -left-[19px] top-[55.5px]" />
                   <div className="absolute bg-[rgba(47,140,255,0.4)] blur-[100px] w-[295px] h-[92px] rounded-lg left-[507px] -top-[54px]" />
                 </div>
+                {/* -45 degree static light sweep on border only */}
+                <div
+                  className="absolute inset-0 rounded-[16px] z-[1]"
+                  style={{
+                    padding: '1px',
+                    background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                    WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                    WebkitMaskComposite: 'xor',
+                    mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                    maskComposite: 'exclude',
+                    pointerEvents: 'none'
+                  }}
+                />
                 {/* Table Header */}
-                <div className="relative bg-[#080d1f] h-16 overflow-hidden" style={{ fontFamily: "'Aeonik'" }}>
+                <div className="relative bg-[#080d1f] h-16 overflow-hidden z-10" style={{ fontFamily: "'Aeonik'" }}>
                   <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)]" />
                   <p className="absolute left-[50px] top-5 text-base font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
                     Date
@@ -494,7 +571,7 @@ export default function Dashboard() {
                   </p>
                 </div>
                 {/* Table Body */}
-                <div className="relative overflow-y-auto h-[536px]" style={{ fontFamily: "'Aeonik'" }}>
+                <div className="relative overflow-y-auto h-[536px] z-10" style={{ fontFamily: "'Aeonik'" }}>
                   {attendanceLoading ? (
                     <div className="space-y-0">
                       {[...Array(10)].map((_, i) => (
@@ -567,8 +644,21 @@ export default function Dashboard() {
                                 </div>
                               </div>
                             ) : (
-                              <div className="bg-[rgba(8,13,31,0.6)] border border-[rgba(38,52,83,0.4)] flex items-center px-[13px] py-[7px] rounded-full h-[28px]">
-                                <p className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
+                              <div className="relative bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] flex items-center px-[13px] py-[7px] rounded-full h-[28px] overflow-hidden">
+                                {/* -45 degree static light sweep on border only */}
+                                <div
+                                  className="absolute inset-0 rounded-full"
+                                  style={{
+                                    padding: '1px',
+                                    background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                                    WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                    WebkitMaskComposite: 'xor',
+                                    mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                    maskComposite: 'exclude',
+                                    pointerEvents: 'none'
+                                  }}
+                                />
+                                <p className="text-xs text-[#c3c8d9] relative z-10" style={{ fontFamily: "'Aeonik'" }}>
                                   Manual
                                 </p>
                               </div>
