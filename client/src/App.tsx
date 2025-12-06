@@ -137,9 +137,9 @@ function AuthenticatedLayout() {
       <NewSidebar />
       
       {/* Main Content Area */}
-      <div className="flex-1 overflow-hidden flex flex-col">
+      <div className="flex-1 overflow-hidden flex flex-col min-w-0">
         {isDashboard ? (
-          <main className="flex-1 overflow-hidden relative">
+          <main className="flex-1 overflow-hidden relative min-h-0">
             <Router />
           </main>
         ) : (
@@ -234,7 +234,7 @@ function AuthenticatedLayout() {
                 </div>
               </div>
             </header>
-            <main className="flex-1 overflow-auto">
+            <main className="flex-1 overflow-auto min-h-0">
               <div className="max-w-7xl mx-auto px-6 py-8">
                 <Router />
               </div>

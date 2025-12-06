@@ -189,18 +189,18 @@ export default function Dashboard() {
   ];
 
   return (
-    <div className="h-full w-full bg-[#050814] flex overflow-hidden">
+    <div className="h-full w-full bg-[#050814] flex flex-col overflow-hidden">
       {/* Background gradient blurs */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none">
+      <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
         <div className="absolute bg-[rgba(47,140,255,0.2)] blur-[120px] rounded-full w-[384px] h-[384px] -left-48 top-60" />
         <div className="absolute bg-[rgba(178,76,255,0.2)] blur-[120px] rounded-full w-[384px] h-[384px] right-48 top-80" />
         <div className="absolute bg-[rgba(255,63,191,0.1)] blur-[150px] rounded-full w-[600px] h-[600px] left-1/4 top-44" />
       </div>
 
       {/* Dashboard Content */}
-      <div className="flex-1 flex flex-col overflow-hidden">
+      <div className="flex-1 flex flex-col overflow-hidden relative z-10">
         {/* Header */}
-        <div className="relative h-[88px] border-b border-[rgba(38,52,83,0.3)] bg-[rgba(8,13,31,0.9)] backdrop-blur-sm flex-shrink-0">
+        <div className="relative h-[88px] border-b border-[rgba(38,52,83,0.3)] bg-[rgba(8,13,31,0.9)] backdrop-blur-sm flex-shrink-0 z-20">
           <div className="absolute inset-0 bg-gradient-to-r from-[rgba(47,140,255,0.05)] to-[rgba(178,76,255,0.05)]" />
           <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-[#2f8cff] to-transparent opacity-60" />
           <div className="relative flex items-center justify-between h-full px-8">
@@ -310,8 +310,8 @@ export default function Dashboard() {
         </div>
 
         {/* Main Content */}
-        <div className="flex-1 overflow-auto relative">
-          <div className="relative border border-[#122750] min-h-full">
+        <div className="flex-1 overflow-auto relative z-10 min-h-0">
+          <div className="relative w-full h-full">
             {/* Stats Cards Row */}
             <div className="absolute flex gap-4 left-8 top-8">
               {statsCards.map((stat, index) => (

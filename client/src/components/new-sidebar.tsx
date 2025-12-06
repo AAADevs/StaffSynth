@@ -45,7 +45,7 @@ export function NewSidebar() {
   const sidebarWidth = isCollapsed ? 80 : 256;
 
   return (
-    <div className="relative h-full flex-shrink-0 transition-all duration-300" style={{ width: `${sidebarWidth}px` }}>
+    <div className="relative h-screen flex-shrink-0 transition-all duration-300 overflow-hidden" style={{ width: `${sidebarWidth}px` }}>
       <div className="absolute bg-[rgba(8,13,31,0.8)] h-full left-0 top-0 transition-all duration-300" style={{ width: `${sidebarWidth}px` }} />
       <div className="absolute bg-gradient-to-b from-[rgba(47,140,255,0.05)] h-full left-0 to-transparent top-0 transition-all duration-300" style={{ width: `${sidebarWidth}px` }} />
       <div className="absolute bg-[rgba(38,52,83,0.5)] h-full top-0 w-px transition-all duration-300" style={{ left: `${sidebarWidth - 1}px` }} />
@@ -91,7 +91,7 @@ export function NewSidebar() {
         </div>
 
         {/* Navigation */}
-        <div className="absolute left-0 pb-0 pt-4 top-[94px] flex flex-col gap-3 transition-all duration-300" style={{ width: `${sidebarWidth}px`, paddingLeft: isCollapsed ? '20px' : '16px', paddingRight: isCollapsed ? '20px' : '16px' }}>
+        <div className="absolute left-0 pb-20 top-[94px] bottom-0 flex flex-col gap-3 transition-all duration-300 overflow-y-auto" style={{ width: `${sidebarWidth}px`, paddingLeft: isCollapsed ? '20px' : '16px', paddingRight: isCollapsed ? '20px' : '16px', paddingTop: isCollapsed ? '0px' : '16px' }}>
           {!isCollapsed && (
             <div className="h-4 relative w-full">
               <p className="absolute font-['Aeonik',sans-serif] leading-4 left-3 not-italic text-[#8a90a3] text-xs top-0 tracking-[0.6px] uppercase">
@@ -185,7 +185,7 @@ export function NewSidebar() {
 
         {/* Footer */}
         {!isCollapsed && (
-          <div className="absolute left-4 px-3 py-0 top-[880px] w-[224px] flex flex-col">
+          <div className="absolute left-4 px-3 py-4 bottom-0 w-[224px] flex flex-col">
             <div className="h-6 relative w-full">
               <p className="absolute font-['Aeonik',sans-serif] leading-6 left-0 not-italic text-[#8a90a3] text-base top-0">
                 © 2025 StaffSynth

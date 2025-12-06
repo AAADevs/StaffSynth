@@ -252,8 +252,15 @@
     font-family: var(--font-sans);
   }
 
-  body {
+  html, body {
     @apply font-sans antialiased bg-background text-foreground;
+    height: 100%;
+    overflow: hidden;
+  }
+
+  #root {
+    height: 100vh;
+    overflow: hidden;
   }
 
   /* Ensure all numbers use Aeonik font */
