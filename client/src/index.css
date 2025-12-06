@@ -263,6 +263,21 @@
     overflow: hidden;
   }
 
+  /* Allow natural scrolling on landing page */
+  html.landing-page,
+  body.landing-page {
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+  }
+
+  html.landing-page #root,
+  body.landing-page #root {
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+  }
+
   /* Ensure all numbers use Aeonik font */
   p, span, div, h1, h2, h3, h4, h5, h6 {
     font-family: var(--font-sans) !important;

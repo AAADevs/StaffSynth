@@ -26,6 +26,16 @@ export default function Landing() {
   const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
   const [invitationToken, setInvitationToken] = useState<string | null>(null);
 
+  // Add class to body for CSS targeting
+  useEffect(() => {
+    document.body.classList.add('landing-page');
+    document.documentElement.classList.add('landing-page');
+    return () => {
+      document.body.classList.remove('landing-page');
+      document.documentElement.classList.remove('landing-page');
+    };
+  }, []);
+
   // Check for invitation token in URL
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -58,7 +68,7 @@ export default function Landing() {
   ];
 
   return (
-    <div className="relative min-h-screen w-full overflow-x-hidden bg-[#0a0118]">
+    <div className="relative min-h-screen w-full overflow-x-hidden bg-[#0a0118]" data-landing-page>
       {/* Background gradient blurs */}
       <div className="absolute -left-[207px] -top-[99px] h-[818px] w-[818px] rounded-full bg-[rgba(47,140,255,0.2)] opacity-[0.989] blur-[120px]" />
       <div className="absolute left-[1207.5px] top-[2222.38px] h-[1030px] w-[1031px] rounded-full bg-[rgba(47,140,255,0.2)] opacity-[0.989] blur-[154.35px]" />
