@@ -1,5 +1,6 @@
 import { Link, useLocation } from "wouter";
 import { useState, useEffect } from "react";
+import { LogOut } from "lucide-react";
 
 // Figma asset URLs (exact from Figma design)
 const imgImageStaffSynthLogo = "https://www.figma.com/api/mcp/asset/8e826f92-1a98-4411-8b33-e09a755746a4";
@@ -91,7 +92,7 @@ export function NewSidebar() {
         </div>
 
         {/* Navigation */}
-        <div className="absolute left-0 pb-20 top-[94px] bottom-0 flex flex-col gap-3 transition-all duration-300 overflow-y-auto" style={{ width: `${sidebarWidth}px`, paddingLeft: isCollapsed ? '20px' : '16px', paddingRight: isCollapsed ? '20px' : '16px', paddingTop: isCollapsed ? '0px' : '16px' }}>
+        <div className="absolute left-0 pb-20 top-[94px] bottom-0 flex flex-col gap-3 transition-all duration-300 overflow-y-auto" style={{ width: `${sidebarWidth}px`, paddingLeft: isCollapsed ? '20px' : '16px', paddingRight: isCollapsed ? '20px' : '16px', paddingTop: '16px' }}>
           {!isCollapsed && (
             <div className="h-4 relative w-full">
               <p className="absolute font-['Aeonik',sans-serif] leading-4 left-3 not-italic text-[#8a90a3] text-xs top-0 tracking-[0.6px] uppercase">
@@ -184,20 +185,50 @@ export function NewSidebar() {
         </div>
 
         {/* Footer */}
-        {!isCollapsed && (
-          <div className="absolute left-4 px-3 py-4 bottom-0 w-[224px] flex flex-col">
+        <div className={`absolute ${isCollapsed ? 'left-4' : 'left-4'} px-3 py-4 bottom-0 ${isCollapsed ? 'w-[40px]' : 'w-[224px]'} flex flex-col gap-3`}>
+          <button
+            onClick={() => {
+              window.location.href = "/api/logout";
+            }}
+            className={`relative rounded-[10px] h-10 transition-all duration-300 hover:opacity-80 ${isCollapsed ? 'w-10 mx-auto' : 'w-full'}`}
+            data-testid="button-logout"
+          >
+            <div className={`absolute bg-transparent rounded-[10px] top-0 h-10 ${isCollapsed ? 'left-0 w-10' : 'left-0 w-[224px]'}`} />
+            <div className={`absolute flex items-center justify-center ${isCollapsed ? 'inset-0' : 'left-3 top-3 w-4 h-4'}`}>
+              <LogOut
+                className="w-4 h-4"
+                style={{
+                  filter: 'brightness(0) saturate(100%) invert(100%)',
+                  opacity: 0.75
+                }}
+              />
+            </div>
+            {!isCollapsed && (
+              <div className="absolute h-5 left-10 top-2.5 w-[48px]">
+                <p 
+                  className="absolute font-['Aeonik',sans-serif] leading-5 left-[24px] not-italic text-[#c3c8d9] text-sm text-center top-[-1px] translate-x-[-50%]"
+                >
+                  Logout
+                </p>
+              </div>
+            )}
+          </button>
+          {isCollapsed ? (
+            <div className="relative w-10 h-10 mx-auto">
+              <img 
+                src={imgImageStaffSynthLogo} 
+                alt="StaffSynth Logo" 
+                className="w-full h-full object-cover drop-shadow-[0px_0px_16px_rgba(47,140,255,0.3)]" 
+              />
+            </div>
+          ) : (
             <div className="h-6 relative w-full">
-              <p className="absolute font-['Aeonik',sans-serif] leading-6 left-0 not-italic text-[#8a90a3] text-base top-0">
+              <p className="absolute font-['Aeonik',sans-serif] leading-4 left-0 not-italic text-[#8a90a3] text-[12px] top-0">
                 © 2025 StaffSynth
               </p>
             </div>
-            <div className="h-6 relative w-full">
-              <p className="absolute font-['Aeonik',sans-serif] leading-6 left-0 not-italic text-base text-[rgba(138,144,163,0.6)] top-0">
-                v2.0.0
-              </p>
-            </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );

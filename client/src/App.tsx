@@ -220,15 +220,6 @@ function AuthenticatedLayout() {
                           </p>
                         )}
                       </div>
-                      <button
-                        onClick={() => {
-                          window.location.href = "/api/logout";
-                        }}
-                        className="text-sm text-muted-foreground hover:text-foreground transition-colors px-2 py-1 rounded-md hover:bg-muted/50"
-                        data-testid="button-logout"
-                      >
-                        Logout
-                      </button>
                     </>
                   )}
                 </div>
