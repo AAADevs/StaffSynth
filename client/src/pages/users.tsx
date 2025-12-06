@@ -544,13 +544,7 @@ export default function Users() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold">Users & Roles</h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Manage system users, roles, and permissions
-          </p>
-        </div>
+      <div className="flex items-start justify-end">
         {currentUser && (
           <Card className="w-auto">
             <CardContent className="py-3 px-4">

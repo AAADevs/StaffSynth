@@ -224,15 +224,7 @@ export default function Employees() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-semibold text-foreground" data-testid="heading-employees">
-            Employees
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Manage your workforce and employee information
-          </p>
-        </div>
+      <div className="flex items-center justify-end">
         {canCreateEmployee ? (
           <div className="flex items-center gap-2">
             {isAdmin && (

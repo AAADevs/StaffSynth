@@ -44,15 +44,6 @@ export default function Integrations() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-semibold text-foreground" data-testid="heading-integrations">
-          Integrations
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          Manage connections with Bitrix24 CRM
-        </p>
-      </div>
-
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">

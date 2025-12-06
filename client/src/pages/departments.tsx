@@ -202,13 +202,7 @@ export default function Departments() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold text-foreground">Departments</h1>
-          <p className="text-sm text-muted-foreground mt-2">
-            Manage company departments and organizational structure
-          </p>
-        </div>
+      <div className="flex items-center justify-end">
         <Button onClick={() => setIsCreateDialogOpen(true)}>
           <Plus className="w-4 h-4 mr-2" />
           Add Department

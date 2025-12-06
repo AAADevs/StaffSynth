@@ -47,15 +47,6 @@ export default function Settings() {
 
   return (
     <div className="space-y-4 sm:space-y-6">
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-semibold text-foreground" data-testid="heading-settings">
-          Settings
-        </h1>
-        <p className="text-xs sm:text-sm text-muted-foreground mt-1">
-          Configure your application preferences
-        </p>
-      </div>
-
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList className={`grid w-full gap-1 h-auto p-1 ${isBasicUser ? "grid-cols-1" : "grid-cols-5"}`} data-testid="tabs-settings">
           {!isBasicUser && (

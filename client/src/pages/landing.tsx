@@ -72,10 +72,10 @@ export default function Landing() {
         <div className="h-16 w-16 sm:h-20 sm:w-20 md:h-[100px] md:w-[100px]">
           <img 
             src={imgStaffSynthLogo} 
-            alt="StaffSynth Logo" 
+              alt="StaffSynth Logo" 
             className="h-full w-full object-contain drop-shadow-[0px_0px_16px_rgba(47,140,255,0.3)]"
-          />
-        </div>
+            />
+          </div>
         <nav className="hidden gap-6 sm:flex md:absolute md:left-1/2 md:top-[78.75px] md:-translate-x-1/2 md:gap-10" style={{ fontFamily: "'Aeonik', sans-serif" }}>
           <a href="#features" className="text-sm md:text-[15px] leading-[22.5px] text-[#cad5e2] hover:text-white transition-colors">Features</a>
           <a href="#solutions" className="text-sm md:text-[15px] leading-[22.5px] text-[#cad5e2] hover:text-white transition-colors">Solutions</a>
@@ -119,7 +119,7 @@ export default function Landing() {
                 <p className="mb-2 whitespace-nowrap text-[12px] uppercase tracking-[0.3px] text-[#90a1b9]" style={{ fontFamily: "Arial, sans-serif" }}>Auto-comment</p>
                 <p className="mb-2 text-[13px] text-white" style={{ fontFamily: "Arial, sans-serif" }}>AI-triggered tasks</p>
                 <p className="text-[13px] text-[#90a1b9]" style={{ fontFamily: "Arial, sans-serif" }}>Q1 enterprise</p>
-              </div>
+          </div>
 
               {/* Notification Center Card */}
               <div className="border-sweep h-[119px] w-full rounded-[24px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-4 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] sm:w-[201px] sm:p-[25px]">
@@ -147,7 +147,7 @@ export default function Landing() {
               <button className="h-8 w-8 rounded-[14px] bg-[rgba(255,255,255,0.1)] shadow-[0px_10px_15px_-3px_rgba(0,0,0,0.1),0px_4px_6px_-4px_rgba(0,0,0,0.1)] sm:h-10 sm:w-10">
                 <Search className="mx-auto h-4 w-4 text-white sm:h-5 sm:w-5" />
               </button>
-            </div>
+                  </div>
 
             {/* Total Active Employees Card with Graph and Real-Time Activity Feed - Side by Side */}
             <div className="flex flex-col gap-4 lg:flex-row">
@@ -284,9 +284,69 @@ export default function Landing() {
               <button className="flex h-11 w-11 items-center justify-center rounded-full border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)]">
                 <img src={imgIconFolder} alt="" className="h-5 w-5" />
               </button>
+                  </div>
+                </div>
+
+          {/* Feature Card 4 */}
+          <div className="border-sweep h-auto min-h-[344px] rounded-[28px] border border-[rgba(255,255,255,0.05)] p-6 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] sm:p-8" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
+            <div className="relative mb-6 sm:mb-8">
+              <div className="absolute left-0 top-0 h-16 w-16 rounded-full bg-[rgba(255,165,0,0.4)] blur-[25px] sm:h-20 sm:w-20" />
+              <img src={imgIconHR} alt="" className="relative left-4 top-4 h-7 w-7 sm:left-[22px] sm:top-[22px] sm:h-9 sm:w-9" />
             </div>
-          </div>
-        </div>
+            <h3 className="mb-3 text-lg leading-tight text-white sm:text-xl lg:text-[22px] lg:leading-[33px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Smart Analytics</h3>
+            <p className="mb-6 text-sm leading-relaxed tracking-[1px] text-[#c3c8d9] sm:text-[15px] sm:leading-[24.375px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              Data-driven insights and comprehensive reporting tools
+            </p>
+            <div className="flex gap-3">
+              <button className="flex h-11 w-11 items-center justify-center rounded-full border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)]">
+                <img src={imgIconDoc} alt="" className="h-5 w-5" />
+              </button>
+              <button className="flex h-11 w-11 items-center justify-center rounded-full border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)]">
+                <img src={imgIconFolder} alt="" className="h-5 w-5" />
+              </button>
+                  </div>
+                </div>
+
+          {/* Feature Card 5 */}
+          <div className="border-sweep h-auto min-h-[344px] rounded-[28px] border border-[rgba(255,255,255,0.05)] p-6 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] sm:p-8" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
+            <div className="relative mb-6 sm:mb-8">
+              <div className="absolute left-0 top-0 h-16 w-16 rounded-full bg-[rgba(138,43,226,0.4)] blur-[25px] sm:h-20 sm:w-20" />
+              <img src={imgIconPlatform} alt="" className="relative left-4 top-4 h-7 w-7 sm:left-[22px] sm:top-[22px] sm:h-9 sm:w-9" />
+            </div>
+            <h3 className="mb-3 text-lg leading-tight text-white sm:text-xl lg:text-[22px] lg:leading-[33px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Time Tracking</h3>
+            <p className="mb-6 text-sm leading-relaxed tracking-[1px] text-[#c3c8d9] sm:text-[15px] sm:leading-[24.375px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              Automated attendance and precise time management
+            </p>
+            <div className="flex gap-3">
+              <button className="flex h-11 w-11 items-center justify-center rounded-full border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)]">
+                <img src={imgIconDoc} alt="" className="h-5 w-5" />
+              </button>
+              <button className="flex h-11 w-11 items-center justify-center rounded-full border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)]">
+                <img src={imgIconFolder} alt="" className="h-5 w-5" />
+              </button>
+                  </div>
+                </div>
+
+          {/* Feature Card 6 */}
+          <div className="border-sweep h-auto min-h-[344px] rounded-[28px] border border-[rgba(255,255,255,0.05)] p-6 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] sm:p-8" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
+            <div className="relative mb-6 sm:mb-8">
+              <div className="absolute left-0 top-0 h-16 w-16 rounded-full bg-[rgba(0,191,255,0.4)] blur-[25px] sm:h-20 sm:w-20" />
+              <img src={imgIconPayroll} alt="" className="relative left-4 top-4 h-7 w-7 sm:left-[22px] sm:top-[22px] sm:h-9 sm:w-9" />
+            </div>
+            <h3 className="mb-3 text-lg leading-tight text-white sm:text-xl lg:text-[22px] lg:leading-[33px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Employee Portal</h3>
+            <p className="mb-6 text-sm leading-relaxed tracking-[1px] text-[#c3c8d9] sm:text-[15px] sm:leading-[24.375px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              Self-service portal for seamless employee experience
+            </p>
+            <div className="flex gap-3">
+              <button className="flex h-11 w-11 items-center justify-center rounded-full border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)]">
+                <img src={imgIconDoc} alt="" className="h-5 w-5" />
+              </button>
+              <button className="flex h-11 w-11 items-center justify-center rounded-full border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)]">
+                <img src={imgIconFolder} alt="" className="h-5 w-5" />
+              </button>
+            </div>
+                  </div>
+                </div>
       </section>
 
       {/* Testimonials Section */}
@@ -304,7 +364,7 @@ export default function Landing() {
                 <div className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-full border-4 border-[rgba(0,211,242,0.4)] p-1 sm:h-20 sm:w-20">
                   <img src={imgEmmaRodriguez} alt="Emma Rodriguez" className="h-full w-full rounded-full object-cover" />
                 </div>
-                <div>
+              <div>
                   <h3 className="text-lg leading-tight text-white sm:text-[20px] sm:leading-[30px]" style={{ fontFamily: "Arial, sans-serif" }}>Emma Rodriguez</h3>
                   <p className="text-xs text-[#90a1b9] sm:text-[14px]" style={{ fontFamily: "Arial, sans-serif" }}>Employee Snapstats</p>
                 </div>
@@ -319,8 +379,8 @@ export default function Landing() {
                 <button className="flex h-11 w-11 items-center justify-center rounded-[20px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)]">
                   <img src={imgIconFolder} alt="" className="h-5 w-5" />
                 </button>
-              </div>
-            </div>
+                  </div>
+                </div>
 
             {/* Michael Chen Testimonial */}
             <div className="border-sweep rounded-[28px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-6 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] sm:p-[33px]">
@@ -343,14 +403,14 @@ export default function Landing() {
                 <button className="flex h-11 w-11 items-center justify-center rounded-[34px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)]">
                   <img src={imgIconFolder} alt="" className="h-5 w-5" />
                 </button>
-              </div>
-            </div>
+                  </div>
+                </div>
           </div>
         </div>
       </section>
 
       {/* Footer */}
-      <footer className="relative z-10 border-t border-[rgba(255,255,255,0.1)] px-4 pb-12 pt-12 sm:px-8 sm:pb-16 sm:pt-16 md:px-24 md:pb-[103.75px] md:pt-20">
+      <footer className="relative z-10 border-t border-[rgba(255,255,255,0.1)] px-4 pt-6 pb-4 sm:px-8 sm:pt-8 sm:pb-6 md:px-24 md:pt-12 md:pb-8">
         <div className="mb-5 flex items-center justify-center gap-3 sm:gap-4">
           <button className="flex h-12 w-12 items-center justify-center rounded-full border border-[rgba(0,211,242,0.3)] bg-[rgba(0,184,219,0.1)] shadow-[0px_10px_15px_-3px_rgba(0,0,0,0.1),0px_4px_6px_-4px_rgba(0,0,0,0.1)] sm:h-16 sm:w-16">
             <img src={imgIconTwitter} alt="Twitter" className="h-5 w-5 sm:h-6 sm:w-6" />
@@ -369,16 +429,16 @@ export default function Landing() {
           <div className="absolute -top-4 left-1/2 h-16 w-16 -translate-x-1/2 sm:-top-5 sm:h-20 sm:w-20 md:h-[100px] md:w-[100px]">
             <img 
               src={imgStaffSynthLogo} 
-              alt="StaffSynth Logo" 
+                alt="StaffSynth Logo" 
               className="h-full w-full object-contain drop-shadow-[0px_0px_16px_rgba(47,140,255,0.3)]"
-            />
-          </div>
+              />
+              </div>
           <div className="mt-16 flex flex-wrap items-center justify-center gap-4 sm:mt-20 sm:gap-8">
             <a href="#privacy" className="text-xs leading-[21px] text-[#90a1b9] hover:text-white transition-colors sm:text-[14px]" style={{ fontFamily: "Arial, sans-serif" }}>Privacy Policy</a>
             <a href="#terms" className="text-xs leading-[21px] text-[#90a1b9] hover:text-white transition-colors sm:text-[14px]" style={{ fontFamily: "Arial, sans-serif" }}>Terms of Service</a>
             <a href="#contact" className="text-xs leading-[21px] text-[#90a1b9] hover:text-white transition-colors sm:text-[14px]" style={{ fontFamily: "Arial, sans-serif" }}>Contact</a>
             <a href="#support" className="text-xs leading-[21px] text-[#90a1b9] hover:text-white transition-colors sm:text-[14px]" style={{ fontFamily: "Arial, sans-serif" }}>Support</a>
-          </div>
+            </div>
           <p className="mt-4 text-xs leading-[19.5px] text-[#62748e] sm:text-[13px]" style={{ fontFamily: "Arial, sans-serif" }}>
             © 2025 StaffSynth. All rights reserved.
           </p>
@@ -389,7 +449,7 @@ export default function Landing() {
         open={authDialogOpen}
         onOpenChange={setAuthDialogOpen}
         defaultMode={authMode}
-        invitationToken={invitationToken}
+            invitationToken={invitationToken}
       />
     </div>
   );

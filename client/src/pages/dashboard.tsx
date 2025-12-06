@@ -1,11 +1,50 @@
 import { useQuery } from "@tanstack/react-query";
-import { Users, Clock, CheckCircle, XCircle, ArrowUpRight, ArrowDownRight } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Badge } from "@/components/ui/badge";
+import { Bell } from "lucide-react";
 import { format } from "date-fns";
 import type { Employee, AttendanceWithEmployee } from "@shared/schema";
 import { SubscriptionStatus } from "@/components/subscription-status";
+import { useAuth } from "@/hooks/useAuth";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Skeleton } from "@/components/ui/skeleton";
+import { apiRequest } from "@/lib/queryClient";
+
+// Figma asset URLs (exact from Figma design)
+const imgImageStaffSynthLogo = "https://www.figma.com/api/mcp/asset/8e826f92-1a98-4411-8b33-e09a755746a4";
+const imgIcon = "https://www.figma.com/api/mcp/asset/3024d952-62a0-44f5-8862-d52adbfa784d";
+const imgIcon1 = "https://www.figma.com/api/mcp/asset/4bcdbaaa-73c9-437c-97a2-2365b26043f7";
+const imgIcon2 = "https://www.figma.com/api/mcp/asset/101cdbd6-73e8-498b-bdfb-7f8adab4fd5f";
+const imgIcon3 = "https://www.figma.com/api/mcp/asset/28a81487-983b-4967-84c5-43cd9902a058";
+const imgIcon4 = "https://www.figma.com/api/mcp/asset/7fcc4439-63d2-4a0e-b75d-d927c1fa6f08";
+const imgIcon5 = "https://www.figma.com/api/mcp/asset/ef4e5abb-5592-4f76-8d37-314a3af8e727";
+const imgIcon6 = "https://www.figma.com/api/mcp/asset/b1a30b40-3c1c-4e2e-8403-deb942789837";
+const imgIcon7 = "https://www.figma.com/api/mcp/asset/188d02b3-ed41-4bf4-b060-4b8d26ac8b8f";
+const imgIcon8 = "https://www.figma.com/api/mcp/asset/e8bef659-43ee-4a6d-a60a-b4148b47fa21";
+const imgIcon9 = "https://www.figma.com/api/mcp/asset/ddf41df8-6f75-4ba8-996e-7c96c8a67b98";
+const imgIcon12 = "https://www.figma.com/api/mcp/asset/2dfe5404-014f-437d-971c-fe28f5321a80";
+const imgIcon13 = "https://www.figma.com/api/mcp/asset/5d114014-39be-4fd0-afdc-b8c6178a0621";
+const imgIcon14 = "https://www.figma.com/api/mcp/asset/753e7c3a-9197-422a-9ded-05bed1fde08d";
+const imgVectorWave = "https://www.figma.com/api/mcp/asset/94665959-f839-46be-b463-d979a4501a42";
+const imgIcon15 = "https://www.figma.com/api/mcp/asset/5c34fc2c-fee7-4521-958a-fcf2bf6a305c";
+const imgVector1 = "https://www.figma.com/api/mcp/asset/6df12731-dea2-469d-b5da-e71ba0d6f3c5";
+const imgVector2 = "https://www.figma.com/api/mcp/asset/b4239f6e-d52b-4836-820d-f34dfc345af5";
+const imgVectorClock1 = "https://www.figma.com/api/mcp/asset/8b640df9-3e5b-45a0-a13b-36d0064ff534";
+const imgVectorClock2 = "https://www.figma.com/api/mcp/asset/a1422ae6-e619-4ea7-9baa-29962112bf37";
+const imgIcon18 = "https://www.figma.com/api/mcp/asset/aed379c8-bd18-4e0d-a3f3-48e7a348dfac";
+const imgIcon19 = "https://www.figma.com/api/mcp/asset/592014d2-5641-4c98-9fb0-5dbb45152f25";
+
+// Navigation menu items
+const menuItems = [
+  { title: "Dashboard", url: "/", icon: imgIcon1 },
+  { title: "Employees", url: "/employees", icon: imgIcon2 },
+  { title: "Departments", url: "/departments", icon: imgIcon3 },
+  { title: "Attendance", url: "/attendance", icon: imgIcon4 },
+  { title: "Stats", url: "/stats", icon: imgIcon5 },
+  { title: "Payroll", url: "/payroll", icon: imgIcon6 },
+  { title: "Reports", url: "/reports", icon: imgIcon5 },
+  { title: "Integrations", url: "/integrations", icon: imgIcon7 },
+  { title: "Users", url: "/users", icon: imgIcon8 },
+  { title: "Settings", url: "/settings", icon: imgIcon9 },
+];
 
 // Define the proper type for stats
 interface StatsData {
@@ -24,13 +63,25 @@ interface StatsData {
 }
 
 export default function Dashboard() {
+  const { user } = useAuth();
   const { data: stats, isLoading: statsLoading } = useQuery<StatsData>({
     queryKey: ["/api/stats"],
     refetchInterval: 30000,
   });
 
-  const { data: recentAttendance, isLoading: attendanceLoading } = useQuery<AttendanceWithEmployee[]>({
-    queryKey: ["/api/attendance/recent"],
+  const { data: attendanceData, isLoading: attendanceLoading } = useQuery<{
+    records: AttendanceWithEmployee[];
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  }>({
+    queryKey: ["/api/attendance", 1, 15],
+    queryFn: async () => {
+      const res = await fetch("/api/attendance?page=1&limit=15");
+      if (!res.ok) throw new Error("Failed to fetch attendance records");
+      return await res.json();
+    },
     refetchInterval: 10000,
   });
 
@@ -38,236 +89,506 @@ export default function Dashboard() {
     queryKey: ["/api/employees"],
   });
 
-  // Calculate trends based on comparison data
-  const calculateTrend = (current: number, previous: number, label: string) => {
+  // Fetch biometric devices to check connection status
+  type BiometricDevice = {
+    id: number;
+    isOnline: boolean;
+    isActive: boolean;
+  };
+
+  const { data: devices = [] } = useQuery<BiometricDevice[]>({
+    queryKey: ["/api/biometric-devices"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/biometric-devices");
+      if (!res.ok) {
+        if (res.status === 403) return [];
+        throw new Error("Failed to fetch devices");
+      }
+      return await res.json();
+    },
+    refetchInterval: 20000, // Refetch every 20 seconds
+  });
+
+  // Check if primary device (or any active device) is online
+  const primaryDevice = devices.find(d => d.isActive) || devices[0];
+  const isDeviceOnline = primaryDevice?.isOnline ?? false;
+
+  // Calculate duration between clock in and clock out
+  const calculateDuration = (clockIn: Date | string, clockOut: Date | string | null) => {
+    if (!clockOut) return null;
+    const start = clockIn instanceof Date ? clockIn : new Date(clockIn);
+    const end = clockOut instanceof Date ? clockOut : new Date(clockOut);
+    const diff = Math.abs(end.getTime() - start.getTime());
+    const hours = Math.floor(diff / (1000 * 60 * 60));
+    const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+    return `${hours}h ${minutes}m`;
+  };
+
+  // Calculate trends
+  const calculateTrend = (current: number, previous: number) => {
     if (previous === 0) {
-      return current > 0 ? { value: "100%", up: true } : { value: "0%", up: false };
+      return current > 0 ? { value: "+0%", up: true } : { value: "0%", up: false };
     }
     const change = ((current - previous) / previous) * 100;
-    const absChange = Math.abs(change);
     return {
       value: `${change >= 0 ? "+" : ""}${change.toFixed(0)}%`,
       up: change >= 0,
     };
   };
 
+  const recentAttendance = attendanceData?.records || [];
+  const recentEmployees = employees?.slice(0, 1) || [];
+
   const statsCards = [
     {
-      title: "Total Employees",
+      title: "total employees",
       value: stats?.totalEmployees ?? 0,
-      icon: Users,
+      icon: imgIcon12,
       trend: stats?.comparison 
-        ? calculateTrend(stats.totalEmployees, stats.comparison.totalEmployees, stats.comparison.label)
-        : { value: "0%", up: true },
-      testId: "stat-employees",
+        ? calculateTrend(stats.totalEmployees, stats.comparison.totalEmployees)
+        : { value: "+0%", up: true },
+      gradientFrom: "from-[#2f8cff]",
+      gradientTo: "to-[#76b4ff]",
+      bgBlur1: "bg-[rgba(178,76,255,0.4)]",
+      bgBlur2: "bg-[rgba(47,140,255,0.4)]",
     },
     {
-      title: "Present Today",
-      value: stats?.presentToday ?? 0,
-      icon: CheckCircle,
-      trend: stats?.comparison
-        ? calculateTrend(stats.presentToday, stats.comparison.presentToday, stats.comparison.label)
-        : { value: "0%", up: true },
-      color: "text-green-600",
-      testId: "stat-present",
-    },
-    {
-      title: "Absent Today",
+      title: "Absent today",
       value: stats?.absentToday ?? 0,
-      icon: XCircle,
+      icon: imgIcon13,
       trend: stats?.comparison
-        ? calculateTrend(stats.absentToday, stats.comparison.absentToday, stats.comparison.label)
+        ? calculateTrend(stats.absentToday, stats.comparison.absentToday)
         : { value: "0%", up: false },
-      color: "text-red-600",
-      testId: "stat-absent",
+      gradientFrom: "from-[#ff3fbf]",
+      gradientTo: "to-[#ff7bd4]",
+      bgBlur1: "bg-[rgba(47,140,255,0.4)]",
+      bgBlur2: "bg-[rgba(47,140,255,0.4)]",
     },
     {
-      title: "Active Sessions",
+      title: "active sessions",
       value: stats?.activeSessions ?? 0,
-      icon: Clock,
-      trend: { value: "Live", up: true },
-      color: "text-blue-600",
-      testId: "stat-active",
+      icon: imgIcon14,
+      trend: { value: "0%", up: false },
+      gradientFrom: "from-[#8e31d9]",
+      gradientTo: "to-[#b24cff]",
+      bgBlur1: "bg-[rgba(178,76,255,0.4)]",
+      bgBlur2: "bg-[rgba(47,140,255,0.4)]",
+    },
+    {
+      title: "present today",
+      value: stats?.presentToday ?? 0,
+      icon: imgIcon15,
+      trend: stats?.comparison
+        ? calculateTrend(stats.presentToday, stats.comparison.presentToday)
+        : { value: "0%", up: false },
+      gradientFrom: "from-[#b24cff]",
+      gradientTo: "to-[#d08cff]",
+      bgBlur1: "bg-[rgba(178,76,255,0.4)]",
+      bgBlur2: "bg-[rgba(47,140,255,0.4)]",
     },
   ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold text-foreground tracking-tight" data-testid="heading-dashboard">
-            Dashboard
-          </h1>
-          <p className="text-sm text-muted-foreground mt-2">
-            Real-time overview of your attendance system
-          </p>
-        </div>
-        <Badge variant="outline" className="px-3 py-1.5">
-          <div className="w-2 h-2 bg-green-500 rounded-full mr-2 animate-pulse" />
-          Live Data
-        </Badge>
+    <div className="h-full w-full bg-[#050814] flex overflow-hidden">
+      {/* Background gradient blurs */}
+      <div className="absolute inset-0 overflow-hidden pointer-events-none">
+        <div className="absolute bg-[rgba(47,140,255,0.2)] blur-[120px] rounded-full w-[384px] h-[384px] -left-48 top-60" />
+        <div className="absolute bg-[rgba(178,76,255,0.2)] blur-[120px] rounded-full w-[384px] h-[384px] right-48 top-80" />
+        <div className="absolute bg-[rgba(255,63,191,0.1)] blur-[150px] rounded-full w-[600px] h-[600px] left-1/4 top-44" />
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        {statsCards.map((stat) => (
-          <Card key={stat.title} className="hover-elevate overflow-hidden border-0 shadow-lg" data-testid={stat.testId}>
-            <div className="absolute inset-0 bg-gradient-to-br from-primary/5 to-transparent" />
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2 relative">
-              <CardTitle className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">
-                {stat.title}
-              </CardTitle>
-              <div className={`p-2.5 rounded-xl bg-gradient-to-br ${
-                stat.color?.includes("green") ? "from-green-500 to-green-600" :
-                stat.color?.includes("red") ? "from-red-500 to-red-600" :
-                stat.color?.includes("blue") ? "from-blue-500 to-blue-600" :
-                "from-primary to-primary/80"
-              } shadow-lg`}>
-                <stat.icon className="h-5 w-5 text-white" />
+      {/* Dashboard Content */}
+      <div className="flex-1 flex flex-col overflow-hidden">
+        {/* Header */}
+        <div className="relative h-[88px] border-b border-[rgba(38,52,83,0.3)] bg-[rgba(8,13,31,0.9)] backdrop-blur-sm flex-shrink-0">
+          <div className="absolute inset-0 bg-gradient-to-r from-[rgba(47,140,255,0.05)] to-[rgba(178,76,255,0.05)]" />
+          <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-[#2f8cff] to-transparent opacity-60" />
+          <div className="relative flex items-center justify-between h-full px-8">
+            <div className="flex flex-col gap-1">
+              <h1 className="text-2xl font-medium text-[#f9faff] tracking-tight" style={{ fontFamily: "'Aeonik'" }}>
+                Dashboard
+              </h1>
+              <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
+                Real-time overview of your attendance system
+              </p>
+            </div>
+            <div className="flex items-center gap-3">
+              {/* Live Data Badge */}
+              <div 
+                className={`relative flex items-center gap-2 px-3 py-1.5 rounded-full bg-transparent ${
+                  isDeviceOnline 
+                    ? 'shadow-[inset_0_0_10px_rgba(196,255,208,0.1)]' 
+                    : 'shadow-[inset_0_0_10px_rgba(239,68,68,0.1)]'
+                }`}
+              >
+                {/* -45 degree static light sweep on border only */}
+                <div 
+                  className="absolute inset-0 rounded-full"
+                  style={{
+                    padding: '1px',
+                    background: isDeviceOnline
+                      ? 'linear-gradient(-45deg, rgba(196,255,208,0.4) 0%, rgba(196,255,208,0.15) 25%, rgba(196,255,208,0.05) 50%, rgba(196,255,208,0.15) 75%, rgba(196,255,208,0.4) 100%)'
+                      : 'linear-gradient(-45deg, rgba(239,68,68,0.4) 0%, rgba(239,68,68,0.15) 25%, rgba(239,68,68,0.05) 50%, rgba(239,68,68,0.15) 75%, rgba(239,68,68,0.4) 100%)',
+                    WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                    WebkitMaskComposite: 'xor',
+                    mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                    maskComposite: 'exclude',
+                    pointerEvents: 'none'
+                  }}
+                />
+                <div 
+                  className={`relative z-10 w-2 h-2 rounded-full ${
+                    isDeviceOnline 
+                      ? 'bg-green-400 shadow-[0px_0px_8px_0px_rgba(34,197,94,0.8)]' 
+                      : 'bg-red-400 shadow-[0px_0px_8px_0px_rgba(239,68,68,0.8)]'
+                  }`}
+                />
+                <span 
+                  className={`relative z-10 text-xs ${
+                    isDeviceOnline ? 'text-[#c4ffd0]' : 'text-[#fca5a5]'
+                  }`}
+                  style={{ fontFamily: "'Aeonik'" }}
+                >
+                  Live Data
+                </span>
               </div>
-            </CardHeader>
-            <CardContent className="relative">
-              {statsLoading ? (
-                <Skeleton className="h-10 w-24" />
-              ) : (
-                <>
-                  <div className="text-4xl font-bold text-foreground tracking-tight">{stat.value}</div>
-                  <div className="flex items-center gap-1.5 mt-3">
-                    {stat.trend.up ? (
-                      <ArrowUpRight className="h-4 w-4 text-green-600" />
-                    ) : (
-                      <ArrowDownRight className="h-4 w-4 text-red-600" />
-                    )}
-                    <span className={`text-sm font-semibold ${stat.trend.up ? "text-green-600" : "text-red-600"}`}>
-                      {stat.trend.value}
-                    </span>
-                    {stats?.comparison && stat.trend.value !== "Live" && (
-                      <span className="text-xs text-muted-foreground">from {stats.comparison.label}</span>
-                    )}
+              {/* Notification Icon */}
+              <button className="w-9 h-9 rounded-[10px] bg-transparent flex items-center justify-center hover:opacity-80 transition-opacity overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] relative">
+                {/* -45 degree static light sweep on border only */}
+                <div 
+                  className="absolute inset-0 rounded-[10px]"
+                  style={{
+                    padding: '1px',
+                    background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                    WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                    WebkitMaskComposite: 'xor',
+                    mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                    maskComposite: 'exclude',
+                    pointerEvents: 'none'
+                  }}
+                />
+                <Bell className="w-4 h-4 text-[#c3c8d9] relative z-10" />
+              </button>
+              {/* User Info */}
+              {user && (
+                <div className="flex items-center gap-3">
+                  <div className="text-right hidden sm:block">
+                    <p className="text-sm font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
+                      {user.firstName} {user.lastName}
+                    </p>
+                    <p className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
+                      {user.role || "User"}
+                    </p>
                   </div>
-                </>
+                  <div className="relative">
+                    <div className="absolute inset-0 bg-gradient-to-b from-[#2f8cff] to-[#b24cff] blur-md opacity-50 rounded-full" />
+                    <Avatar className="relative w-10 h-10 border-2 border-[rgba(47,140,255,0.3)] shadow-lg">
+                      {user.profileImageUrl ? (
+                        <AvatarImage
+                          src={user.profileImageUrl.startsWith("data:") || user.profileImageUrl.startsWith("http") 
+                            ? user.profileImageUrl 
+                            : user.profileImageUrl.startsWith("/uploads/") 
+                              ? user.profileImageUrl 
+                              : user.profileImageUrl.startsWith("/") 
+                                ? user.profileImageUrl 
+                                : `/uploads/${user.profileImageUrl}`}
+                          alt={`${user.firstName} ${user.lastName}`}
+                          className="object-cover"
+                        />
+                      ) : (
+                        <AvatarFallback className="bg-gradient-to-b from-[#2f8cff] to-[#b24cff] text-white text-xs font-medium" style={{ fontFamily: "'Aeonik'" }}>
+                          {user.firstName?.[0]?.toUpperCase() || ""}
+                          {user.lastName?.[0]?.toUpperCase() || ""}
+                        </AvatarFallback>
+                      )}
+                    </Avatar>
+                  </div>
+                </div>
               )}
-            </CardContent>
-          </Card>
-        ))}
-      </div>
+            </div>
+          </div>
+        </div>
 
-      {/* Subscription Status */}
-      <SubscriptionStatus />
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <Card className="shadow-md">
-          <CardHeader className="border-b">
-            <CardTitle className="text-xl font-bold flex items-center gap-2">
-              <Clock className="w-5 h-5 text-primary" />
-              Recent Clock-Ins
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="pt-6">
-            {attendanceLoading ? (
-              <div className="space-y-3">
-                {[...Array(5)].map((_, i) => (
-                  <div key={i} className="flex items-center gap-3">
-                    <Skeleton className="h-10 w-10 rounded-full" />
-                    <div className="flex-1">
-                      <Skeleton className="h-4 w-32 mb-2" />
-                      <Skeleton className="h-3 w-24" />
+        {/* Main Content */}
+        <div className="flex-1 overflow-auto relative">
+          <div className="relative border border-[#122750] min-h-full">
+            {/* Stats Cards Row */}
+            <div className="absolute flex gap-4 left-8 top-8">
+              {statsCards.map((stat, index) => (
+                <div
+                  key={index}
+                  className="relative h-[185px] w-[190px] rounded-2xl overflow-hidden shadow-lg"
+                >
+                  <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)]" />
+                  <div className="absolute inset-0">
+                    <div className={`absolute ${stat.bgBlur1} blur-[100px] w-[137px] h-[137px] rounded-lg right-0 -top-3`} />
+                    <div className={`absolute ${stat.bgBlur2} blur-[100px] w-[93px] h-[93px] rounded-lg -left-2 bottom-0`} />
+                  </div>
+                  <div className="relative p-6 flex flex-col gap-2">
+                    {/* Icon */}
+                    <div className="relative w-12 h-12 rounded-[14px] shadow-lg">
+                      <div className="absolute inset-0.5 bg-[#050814] rounded-[14px] flex items-center justify-center">
+                        {index === 2 ? (
+                          <img src={imgVectorWave} alt="" className="block" style={{ width: '16.667px', height: '16.667px' }} />
+                        ) : (
+                          <img src={stat.icon} alt="" className="w-12 h-12" />
+                        )}
+                      </div>
+                      <div className={`absolute inset-0 bg-gradient-to-b ${stat.gradientFrom} ${stat.gradientTo} blur-md opacity-40 rounded-[14px]`} />
+                    </div>
+                    {/* Label */}
+                    <p className="text-xs text-[rgba(118,180,255,0.7)] uppercase tracking-[0.6px]" style={{ fontFamily: "'Aeonik'" }}>
+                      {stat.title}
+                    </p>
+                    {/* Value */}
+                    {statsLoading ? (
+                      <Skeleton className="h-10 w-16" style={{ fontFamily: "'Aeonik'" }} />
+                    ) : (
+                      <p 
+                        className="text-4xl font-bold text-[#f9faff]" 
+                        style={{ 
+                          fontFamily: "'Aeonik'",
+                          fontFeatureSettings: 'normal',
+                          fontVariantNumeric: 'normal'
+                        }}
+                      >
+                        {stat.value}
+                      </p>
+                    )}
+                    {/* Trend */}
+                    <div className="flex items-center gap-2">
+                      <span className={`text-xs ${stat.trend.up ? "text-[#76b4ff]" : "text-[#c3c8d9]"}`} style={{ fontFamily: "'Aeonik'" }}>
+                        {stat.trend.value}
+                      </span>
+                      <span className="text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>
+                        {stat.title === "active sessions" ? "from last hour" : "from yesterday"}
+                      </span>
                     </div>
                   </div>
-                ))}
-              </div>
-            ) : recentAttendance && recentAttendance.length > 0 ? (
-              <div className="space-y-4" data-testid="list-recent-attendance">
-                {recentAttendance.slice(0, 5).map((record) => (
-                  <div key={record.id} className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center">
-                        <Users className="w-5 h-5 text-primary" />
-                      </div>
-                      <div>
-                        <p className="text-sm font-medium text-foreground">
-                          {record.employee?.firstName} {record.employee?.lastName}
-                        </p>
-                        <p className="text-xs text-muted-foreground font-mono">
-                          {record.clockIn ? format(new Date(record.clockIn), "hh:mm a") : "N/A"}
-                        </p>
-                      </div>
-                    </div>
-                    <Badge
-                      variant={record.biometricStatus === "success" ? "default" : "secondary"}
-                      className="text-xs"
-                    >
-                      {record.biometricStatus}
-                    </Badge>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="text-center py-8">
-                <Clock className="h-12 w-12 text-muted-foreground mx-auto mb-3" />
-                <p className="text-sm text-muted-foreground">No attendance records yet</p>
-              </div>
-            )}
-          </CardContent>
-        </Card>
+                </div>
+              ))}
+            </div>
 
-        <Card className="shadow-md">
-          <CardHeader className="border-b">
-            <CardTitle className="text-xl font-bold flex items-center gap-2">
-              <Users className="w-5 h-5 text-primary" />
-              Employee Overview
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="pt-6">
-            {employeesLoading ? (
-              <div className="space-y-3">
-                {[...Array(5)].map((_, i) => (
-                  <Skeleton key={i} className="h-12 w-full" />
-                ))}
+            {/* Right: Subscription Status and Employee Overview */}
+            <div className="absolute left-[976px] top-8 w-[380px] flex flex-col gap-4">
+              {/* Subscription Status */}
+              <div className="relative h-[336px] rounded-2xl overflow-hidden shadow-lg">
+                <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)]" />
+                <div className="absolute inset-0">
+                  <div className="absolute bg-[rgba(178,76,255,0.2)] blur-[100px] w-[256px] h-[256px] rounded-full left-20 top-36" />
+                  <div className="absolute bg-[rgba(47,140,255,0.2)] blur-[100px] w-[256px] h-[256px] rounded-full left-0 -top-6" />
+                </div>
+                <SubscriptionStatus />
               </div>
-            ) : employees && employees.length > 0 ? (
-              <div className="space-y-3" data-testid="list-employee-overview">
-                {employees.slice(0, 5).map((employee) => (
-                  <div
-                    key={employee.id}
-                    className="flex items-center justify-between p-3 rounded-lg hover-elevate border border-border"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center">
-                        <span className="text-sm font-semibold text-primary">
-                          {employee.firstName[0]}
-                          {employee.lastName[0]}
-                        </span>
+
+              {/* Employee Overview */}
+              <div className="relative h-[441px] rounded-2xl overflow-hidden shadow-lg">
+                <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)]" />
+                <div className="absolute inset-0">
+                  <div className="absolute bg-[rgba(47,140,255,0.4)] blur-[100px] w-[93px] h-[93px] rounded-lg -left-2 top-26" />
+                  <div className="absolute bg-[rgba(47,140,255,0.4)] blur-[100px] w-[93px] h-[93px] rounded-lg right-16 top-72" />
+                  <div className="absolute bg-[rgba(255,63,191,0.15)] blur-[80px] w-[192px] h-[192px] rounded-full right-12 top-0" />
+                  <div className="absolute bg-[rgba(255,63,191,0.15)] blur-[80px] w-[317px] h-[317px] rounded-full -left-14 bottom-0" />
+                </div>
+                <div className="relative p-6 flex flex-col gap-4">
+                  {/* Header */}
+                  <div className="flex items-center gap-2.5">
+                    <div className="relative w-10 h-10 rounded-[10px] shadow-lg">
+                      <div className="absolute inset-0.5 bg-[#050814] rounded-[10px] flex items-center justify-center">
+                        <img src={imgIcon18} alt="" className="w-5 h-5" />
                       </div>
-                      <div>
-                        <p className="text-sm font-medium text-foreground">
-                          {employee.firstName} {employee.lastName}
-                        </p>
-                        <p className="text-xs text-muted-foreground">{employee.position || "N/A"}</p>
-                      </div>
+                      <div className="absolute inset-0 bg-gradient-to-b from-[rgba(255,63,191,0.2)] to-[rgba(178,76,255,0.2)] blur-md opacity-40 rounded-[10px]" />
                     </div>
-                    <Badge
-                      variant={
-                        employee.status === "active"
-                          ? "default"
-                          : employee.status === "on_leave"
-                          ? "secondary"
-                          : "outline"
-                      }
-                      className="text-xs"
-                    >
-                      {employee.status}
-                    </Badge>
+                    <p className="text-base font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
+                      Employee overview
+                    </p>
                   </div>
-                ))}
+                  {/* Employee List */}
+                  {employeesLoading ? (
+                    <div className="space-y-3">
+                      {[...Array(3)].map((_, i) => (
+                        <Skeleton key={i} className="h-16 w-full rounded-lg" style={{ fontFamily: "'Aeonik'" }} />
+                      ))}
+                    </div>
+                  ) : recentEmployees.length > 0 ? (
+                    <div className="space-y-3">
+                      {recentEmployees.map((employee) => (
+                        <div
+                          key={employee.id}
+                          className="bg-[rgba(8,13,31,0.4)] border border-[rgba(38,52,83,0.3)] rounded-lg p-2.5 flex items-center justify-between shadow-lg"
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-10 h-10 rounded-full bg-white overflow-hidden">
+                              {employee.photoUrl ? (
+                                <img
+                                  src={employee.photoUrl.startsWith("http") ? employee.photoUrl : `/uploads/${employee.photoUrl}`}
+                                  alt={`${employee.firstName} ${employee.lastName}`}
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <div className="w-full h-full bg-gradient-to-br from-green-400 to-green-600 flex items-center justify-center text-white font-semibold text-sm" style={{ fontFamily: "'Aeonik'" }}>
+                                  {employee.firstName[0]}{employee.lastName[0]}
+                                </div>
+                              )}
+                            </div>
+                            <div>
+                              <p className="text-base text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
+                                {employee.firstName} {employee.lastName}
+                              </p>
+                              <p className="text-sm text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>
+                                {employee.position || "N/A"}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="relative">
+                            <div className="absolute inset-0 bg-[rgba(92,255,113,0.3)] blur-lg opacity-[0.857] rounded-full" />
+                            <div className="relative bg-[rgba(92,255,113,0.2)] px-4 py-1.5 rounded-full shadow-lg">
+                              <p className="text-xs text-[#c4ffd0]" style={{ fontFamily: "'Aeonik'" }}>
+                                Active
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center justify-center h-full -mt-8">
+                      <div className="relative w-16 h-16 mb-4">
+                        <div className="absolute inset-0 bg-[rgba(255,63,191,0.2)] blur-lg rounded-full" />
+                        <div className="relative w-full h-full flex items-center justify-center">
+                          <img src={imgIcon19} alt="" className="w-8 h-8" />
+                        </div>
+                      </div>
+                      <p className="text-sm text-[#8a90a3] text-center" style={{ fontFamily: "'Aeonik'" }}>
+                        Add more employees to see them here
+                      </p>
+                    </div>
+                  )}
+                </div>
               </div>
-            ) : (
-              <div className="text-center py-8">
-                <Users className="h-12 w-12 text-muted-foreground mx-auto mb-3" />
-                <p className="text-sm text-muted-foreground">No employees yet</p>
+            </div>
+
+            {/* Main Content Grid */}
+            <div className="absolute left-8 top-[236px] flex gap-6">
+              {/* Left: Recent Clock-Ins Table */}
+              <div className="relative h-[592px] w-[920px] rounded-[16px] overflow-hidden border-2 border-[rgba(47,140,255,0.3)] bg-[#050814]" style={{ fontFamily: "'Aeonik'" }}>
+                <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)]" />
+                <div className="absolute inset-0">
+                  <div className="absolute bg-[rgba(178,76,255,0.4)] blur-[100px] w-[137px] h-[137px] rounded-lg -left-[19px] top-[55.5px]" />
+                  <div className="absolute bg-[rgba(47,140,255,0.4)] blur-[100px] w-[295px] h-[92px] rounded-lg left-[507px] -top-[54px]" />
+                </div>
+                {/* Table Header */}
+                <div className="relative bg-[#080d1f] h-16 overflow-hidden" style={{ fontFamily: "'Aeonik'" }}>
+                  <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)]" />
+                  <p className="absolute left-[50px] top-5 text-base font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
+                    Date
+                  </p>
+                  <p className="absolute left-[235px] top-5 text-base font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
+                    Clock in
+                  </p>
+                  <p className="absolute left-[425px] top-5 text-base font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
+                    Clock out
+                  </p>
+                  <p className="absolute left-[604px] top-5 text-base font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
+                    Type
+                  </p>
+                </div>
+                {/* Table Body */}
+                <div className="relative overflow-y-auto h-[536px]" style={{ fontFamily: "'Aeonik'" }}>
+                  {attendanceLoading ? (
+                    <div className="space-y-0">
+                      {[...Array(10)].map((_, i) => (
+                        <div key={i} className={`h-11 overflow-hidden ${i % 2 === 0 ? "bg-[rgba(38,52,83,0.7)]" : "bg-[rgba(20,27,43,0.7)]"}`}>
+                          <Skeleton className="h-4 w-24 absolute left-[50px] top-1/2 -translate-y-1/2" style={{ fontFamily: "'Aeonik'" }} />
+                        </div>
+                      ))}
+                    </div>
+                  ) : recentAttendance.length > 0 ? (
+                    recentAttendance.map((record, index) => {
+                      const duration = calculateDuration(record.clockIn, record.clockOut);
+                      const isClockedIn = record.biometricStatus === "success" && !record.clockOut;
+                      
+                      return (
+                        <div
+                          key={record.id}
+                          className={`h-11 overflow-hidden relative ${
+                            index % 2 === 0 ? "bg-[rgba(38,52,83,0.7)]" : "bg-[rgba(20,27,43,0.7)]"
+                          }`}
+                        >
+                          {/* Date */}
+                          <p className="absolute left-[50px] top-1/2 -translate-y-1/2 text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
+                            {format(new Date(record.clockIn), "MM/dd/yyyy")}
+                          </p>
+                          {/* Clock in & out */}
+                          <div className="absolute left-[235px] top-1/2 -translate-y-1/2 flex items-center gap-[30px]">
+                            <p className="text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
+                              {format(new Date(record.clockIn), "hh:mm a")}
+                            </p>
+                            {duration && (
+                              <div className="flex items-center gap-[5px]">
+                                <div className="h-0 w-[16.344px] relative">
+                                  <div className="absolute bottom-[-1.33px] left-[-8.16%] right-0 top-[-1.33px]">
+                                    <img src={imgVectorClock1} alt="" className="block max-w-none w-full h-full" />
+                                  </div>
+                                </div>
+                                <p className="text-[10px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>
+                                  {duration}
+                                </p>
+                                <div className="h-0 w-[16.344px] relative">
+                                  <div className="absolute bottom-[-1.33px] left-0 right-[-8.16%] top-[-1.33px]">
+                                    <img src={imgVectorClock2} alt="" className="block max-w-none w-full h-full" />
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+                            {!duration && (
+                              <>
+                                <div className="absolute left-1/2 -translate-x-1/2 bg-[rgba(70,94,146,0.3)] blur h-[35px] rounded-full w-[74px]" />
+                                <p className="text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
+                                  --
+                                </p>
+                              </>
+                            )}
+                            {duration && (
+                              <p className="text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
+                                {format(new Date(record.clockOut!), "hh:mm a")}
+                              </p>
+                            )}
+                          </div>
+                          {/* Type */}
+                          <div className="absolute left-[604px] top-1/2 -translate-y-1/2">
+                            {isClockedIn ? (
+                              <div className="relative h-[28px] inline-block">
+                                <div className="absolute inset-0 bg-[rgba(47,140,255,0.3)] blur rounded-full" />
+                                <div className="relative bg-[rgba(47,140,255,0.2)] border border-[rgba(47,140,255,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full whitespace-nowrap">
+                                  <p className="text-xs text-[#76b4ff]" style={{ fontFamily: "'Aeonik'" }}>
+                                    Clocked-in
+                                  </p>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="bg-[rgba(8,13,31,0.6)] border border-[rgba(38,52,83,0.4)] flex items-center px-[13px] py-[7px] rounded-full h-[28px]">
+                                <p className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
+                                  Manual
+                                </p>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div className="flex items-center justify-center h-full">
+                      <p className="text-sm text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>
+                        No attendance records yet
+                      </p>
+                    </div>
+                  )}
+                </div>
               </div>
-            )}
-          </CardContent>
-        </Card>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );

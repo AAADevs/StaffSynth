@@ -313,17 +313,6 @@ export default function PayrollPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight" data-testid="text-page-title">
-            Payroll Management
-          </h1>
-          <p className="text-muted-foreground mt-1">
-            Calculate and manage employee salaries based on hours worked
-          </p>
-        </div>
-      </div>
-
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList className="grid w-full grid-cols-2">
           <TabsTrigger value="payroll">Payroll</TabsTrigger>

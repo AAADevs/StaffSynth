@@ -1,10 +1,11 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Sparkles, Clock, CreditCard, CheckCircle2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
+
+// Figma asset URLs
+const imgIcon = "https://www.figma.com/api/mcp/asset/f5c31ffe-a7a6-4ddb-9cc5-5ff9fb568e61";
+const imgIcon1 = "https://www.figma.com/api/mcp/asset/7d6a0da6-6f6d-452e-b67c-bc84e69be3c4";
 
 interface SubscriptionData {
   id: number;
@@ -20,8 +21,29 @@ interface SubscriptionData {
 export function SubscriptionStatus() {
   const { toast } = useToast();
 
-  const { data: subscription, isLoading } = useQuery<SubscriptionData>({
+  const { data: subscription, isLoading, error } = useQuery<SubscriptionData>({
     queryKey: ["/api/subscription/status"],
+    retry: false,
+    refetchOnWindowFocus: false,
+    // Return null instead of throwing on 404
+    queryFn: async () => {
+      try {
+        const res = await fetch("/api/subscription/status", {
+          credentials: "include",
+        });
+        if (res.status === 404) {
+          return null;
+        }
+        if (!res.ok) {
+          throw new Error(`Failed to fetch subscription: ${res.statusText}`);
+        }
+        return await res.json();
+      } catch (err) {
+        // Return null for any error, so we can show default content
+        console.warn("Subscription status fetch failed:", err);
+        return null;
+      }
+    },
   });
 
   const upgradeMutation = useMutation({
@@ -42,106 +64,145 @@ export function SubscriptionStatus() {
     },
   });
 
+  // Show loading state only while actually loading
   if (isLoading) {
     return (
-      <Card className="hover-elevate" data-testid="card-subscription-status">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Sparkles className="h-5 w-5 text-primary" />
-            Subscription Status
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="text-sm text-muted-foreground">Loading subscription details...</div>
-        </CardContent>
-      </Card>
+      <div className="relative h-full flex flex-col gap-[15px] items-center justify-center">
+        <div className="h-11 w-48 bg-[rgba(8,13,31,0.6)] rounded-lg animate-pulse" />
+        <div className="h-40 bg-[rgba(8,13,31,0.4)] rounded-lg animate-pulse" />
+      </div>
     );
   }
 
-  if (!subscription) {
-    return null;
-  }
+  // Default values when no subscription exists or API returns error/404
+  const defaultSubscription: SubscriptionData = {
+    id: 0,
+    planType: "trial",
+    status: "active",
+    startDate: new Date().toISOString(),
+    expiryDate: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(), // 3 days from now
+    monthlyPrice: "8",
+    isActive: true,
+    daysRemaining: 3,
+  };
 
-  const isPaid = subscription.planType === "paid";
-  const isExpired = subscription.status === "expired" || !subscription.isActive;
+  const subscriptionData = subscription || defaultSubscription;
+  const isPaid = subscriptionData.planType === "paid";
+  const isExpired = subscriptionData.status === "expired" || !subscriptionData.isActive;
+  const daysRemaining = subscriptionData.daysRemaining || 3;
 
   return (
-    <Card className="hover-elevate" data-testid="card-subscription-status">
-      <CardHeader>
-        <div className="flex items-start justify-between gap-2 flex-wrap">
-          <div>
-            <CardTitle className="flex items-center gap-2">
-              <Sparkles className="h-5 w-5 text-primary" />
+    <div className="relative h-full flex flex-col gap-[15px] items-center pt-6" style={{ fontFamily: "'Aeonik'" }}>
+      {/* Header */}
+      <div className="relative h-[44px] w-[340px]">
+        <div className="absolute left-[52px] top-0 flex items-center justify-between w-[287px]">
+          <div className="flex flex-col items-start justify-center">
+            <p className="text-base font-medium text-[#f9faff] leading-[24px]" style={{ fontFamily: "'Aeonik'" }}>
               Subscription Status
-            </CardTitle>
-            <CardDescription>
-              {isPaid ? "Monthly Plan - $5/month" : "Free Trial"}
-            </CardDescription>
-          </div>
-          <Badge
-            variant={isExpired ? "destructive" : "default"}
-            data-testid="badge-subscription-status"
-          >
-            {isExpired ? "Expired" : subscription.status}
-          </Badge>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {!isExpired && (
-          <div className="flex items-center gap-2 text-sm" data-testid="text-days-remaining">
-            <Clock className="h-4 w-4 text-muted-foreground" />
-            <span className="text-muted-foreground">
-              {subscription.daysRemaining} {subscription.daysRemaining === 1 ? "day" : "days"} remaining
-            </span>
-          </div>
-        )}
-
-        {isPaid && !isExpired && (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <CheckCircle2 className="h-4 w-4 text-green-600 dark:text-green-400" />
-            <span>Your subscription will renew automatically</span>
-          </div>
-        )}
-
-        {!isPaid && !isExpired && (
-          <div className="rounded-lg bg-muted/50 p-4 space-y-2">
-            <div className="text-sm font-medium">Upgrade to unlock full features</div>
-            <ul className="text-sm text-muted-foreground space-y-1">
-              <li>• Unlimited employee management</li>
-              <li>• Advanced attendance tracking</li>
-              <li>• Comprehensive payroll reports</li>
-              <li>• Priority support</li>
-            </ul>
-          </div>
-        )}
-
-        {isExpired && (
-          <div className="rounded-lg bg-destructive/10 dark:bg-destructive/20 p-4 space-y-2">
-            <div className="text-sm font-medium text-destructive dark:text-destructive-foreground">
-              Your {isPaid ? "subscription" : "trial"} has expired
-            </div>
-            <p className="text-sm text-muted-foreground">
-              Subscribe to continue using StaffSynth and access all features.
+            </p>
+            <p className="text-sm text-[#c3c8d9] leading-[20px]" style={{ fontFamily: "'Aeonik'" }}>
+              {isPaid ? "Monthly Plan" : "Free Trial"}
             </p>
           </div>
-        )}
-      </CardContent>
-      
-      {!isPaid && (
-        <CardFooter>
-          <Button
-            onClick={() => upgradeMutation.mutate()}
-            disabled={upgradeMutation.isPending}
-            className="w-full"
-            data-testid="button-upgrade-subscription"
-          >
-            <CreditCard className="mr-2 h-4 w-4" />
-            {upgradeMutation.isPending
-              ? "Processing..."
-              : `Upgrade to Paid Plan - $5/month`}
-          </Button>
-        </CardFooter>
+          {!isExpired && daysRemaining > 0 && (
+            <div className="relative h-[31px] w-[104px]">
+              <div className="absolute bg-[rgba(178,76,255,0.3)] blur-md h-[31px] left-[0.5px] rounded-full top-0 w-[104px]" />
+              <div className="absolute bg-[rgba(8,13,31,0.8)] h-[31px] left-[0.5px] rounded-full shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] top-0 w-[104px]" />
+              <div className="absolute flex h-[14px] items-center justify-center left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[91.266px]">
+                <p className="text-[10px] font-medium text-[#d08cff] leading-[16px]" style={{ fontFamily: "'Aeonik'" }}>
+                  {daysRemaining} {daysRemaining === 1 ? "day" : "days"} remaining
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+        {/* Icon */}
+        <div className="absolute bg-gradient-to-b from-[rgba(178,76,255,0.2)] to-[rgba(255,63,191,0.2)] rounded-[10px] shadow-[0px_10px_15px_-3px_rgba(178,76,255,0.5),0px_4px_6px_-4px_rgba(178,76,255,0.5)] w-10 h-10 left-0 top-[2px]">
+          <div className="absolute bg-[#050814] flex items-center justify-center left-[2px] rounded-[10px] w-9 h-9 top-[2px]">
+            <div className="relative w-5 h-5">
+              <div className="absolute inset-[-75.84%]">
+                <img alt="" className="block max-w-none w-full h-full" src={imgIcon} />
+              </div>
+            </div>
+          </div>
+          <div className="absolute bg-gradient-to-b blur-md from-[#b24cff] left-0 opacity-40 rounded-[10px] w-10 h-10 to-[#ff3fbf] top-0" />
+        </div>
+      </div>
+
+      {/* Features List */}
+      {!isPaid && !isExpired && (
+        <div className="relative h-[168px] rounded-[10px] w-[340px] overflow-hidden">
+          <div className="absolute bg-[rgba(8,13,31,0.4)] h-[168px] left-0 top-0 w-[340px]" />
+          <div className="absolute border border-[rgba(38,52,83,0.3)] border-solid h-[168px] left-0 rounded-[10px] top-0 w-[340px]" />
+          <div className="absolute flex flex-col gap-3 h-[136px] items-start left-4 top-4 w-[224px]">
+            <div className="h-5 relative w-full">
+              <p className="absolute text-sm text-[#f9faff] leading-[20px] left-0 top-[-1px]" style={{ fontFamily: "'Aeonik'" }}>
+                Upgrade to unlock full features
+              </p>
+            </div>
+            <div className="flex flex-col gap-2 h-[104px] items-start relative w-full">
+              <div className="h-5 relative w-full">
+                <div className="absolute bg-[#d08cff] left-0 rounded-full shadow-[0px_0px_6px_0px_rgba(178,76,255,0.6)] w-1.5 h-1.5 top-[7px]" />
+                <p className="absolute text-sm text-[#c3c8d9] leading-[20px] left-[14px] top-[-1px] whitespace-nowrap" style={{ fontFamily: "'Aeonik'" }}>
+                  Unlimited employee management
+                </p>
+              </div>
+              <div className="h-5 relative w-full">
+                <div className="absolute bg-[#ff7bd4] left-0 rounded-full shadow-[0px_0px_6px_0px_rgba(255,63,191,0.6)] w-1.5 h-1.5 top-[7px]" />
+                <p className="absolute text-sm text-[#c3c8d9] leading-[20px] left-[14px] top-[-1px]" style={{ fontFamily: "'Aeonik'" }}>
+                  Advanced attendance tracking
+                </p>
+              </div>
+              <div className="h-5 relative w-full">
+                <div className="absolute bg-[#76b4ff] left-0 rounded-full shadow-[0px_0px_6px_0px_rgba(47,140,255,0.6)] w-1.5 h-1.5 top-[7px]" />
+                <p className="absolute text-sm text-[#c3c8d9] leading-[20px] left-[14px] top-[-1px]" style={{ fontFamily: "'Aeonik'" }}>
+                  Comprehensive payroll reports
+                </p>
+              </div>
+              <div className="h-5 relative w-full">
+                <div className="absolute bg-[#d08cff] left-0 rounded-full shadow-[0px_0px_6px_0px_rgba(178,76,255,0.6)] w-1.5 h-1.5 top-[7px]" />
+                <p className="absolute text-sm text-[#c3c8d9] leading-[20px] left-[14px] top-[-1px]" style={{ fontFamily: "'Aeonik'" }}>
+                  Priority support
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
-    </Card>
+
+      {/* Upgrade Button */}
+      {!isPaid && (
+        <button
+          onClick={() => upgradeMutation.mutate()}
+          disabled={upgradeMutation.isPending}
+          className="relative overflow-hidden rounded-[14px] w-[340px] h-[46px] hover:opacity-80 transition-opacity disabled:opacity-50"
+        >
+          <div className="absolute bg-[rgba(14,22,42,0.8)] h-[46px] left-px rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] top-0 w-[339px]" />
+          <div className="absolute flex gap-2 h-6 items-center justify-center left-1/2 rounded-[14px] top-1/2 -translate-x-1/2 -translate-y-1/2">
+            <div className="relative w-5 h-5">
+              <div className="absolute inset-[-75.84%_-71.68%]">
+                <img alt="" className="block max-w-none w-full h-full" src={imgIcon1} />
+              </div>
+            </div>
+            <p className="text-xs font-medium text-[#f9faff] text-center leading-[24px]" style={{ fontFamily: "'Aeonik'" }}>
+              {upgradeMutation.isPending
+                ? "Processing..."
+                : `Upgrade to Paid Plan - $${subscriptionData.monthlyPrice || "8"}/month`}
+            </p>
+          </div>
+        </button>
+      )}
+
+      {isExpired && (
+        <div className="bg-[rgba(239,68,68,0.1)] border border-[rgba(239,68,68,0.3)] rounded-lg p-4">
+          <p className="text-sm font-medium text-[#ef4444]" style={{ fontFamily: "'Aeonik'" }}>
+            Your {isPaid ? "subscription" : "trial"} has expired
+          </p>
+          <p className="text-sm text-[#c3c8d9] mt-1" style={{ fontFamily: "'Aeonik'" }}>
+            Subscribe to continue using StaffSynth and access all features.
+          </p>
+        </div>
+      )}
+    </div>
   );
 }

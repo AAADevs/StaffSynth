@@ -109,16 +109,7 @@ export default function Reports() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-semibold text-foreground" data-testid="heading-reports">
-            Reports & Analytics
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Comprehensive attendance and performance insights
-          </p>
-        </div>
+      <div className="flex items-center justify-end">
         <div className="flex items-center gap-3">
           {reportPeriod === "custom" ? (
             <Popover 

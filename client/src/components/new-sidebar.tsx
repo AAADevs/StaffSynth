@@ -1,0 +1,205 @@
+import { Link, useLocation } from "wouter";
+import { useState, useEffect } from "react";
+
+// Figma asset URLs (exact from Figma design)
+const imgImageStaffSynthLogo = "https://www.figma.com/api/mcp/asset/8e826f92-1a98-4411-8b33-e09a755746a4";
+const imgIcon = "https://www.figma.com/api/mcp/asset/3024d952-62a0-44f5-8862-d52adbfa784d";
+const imgIcon1 = "https://www.figma.com/api/mcp/asset/fc692238-28f3-43c2-a5c6-b2c4df0a9dec";
+const imgIcon2 = "https://www.figma.com/api/mcp/asset/101cdbd6-73e8-498b-bdfb-7f8adab4fd5f";
+const imgIcon3 = "https://www.figma.com/api/mcp/asset/28a81487-983b-4967-84c5-43cd9902a058";
+const imgIcon4 = "https://www.figma.com/api/mcp/asset/7fcc4439-63d2-4a0e-b75d-d927c1fa6f08";
+const imgIcon5 = "https://www.figma.com/api/mcp/asset/ef4e5abb-5592-4f76-8d37-314a3af8e727";
+const imgIcon6 = "https://www.figma.com/api/mcp/asset/b1a30b40-3c1c-4e2e-8403-deb942789837";
+const imgIcon7 = "https://www.figma.com/api/mcp/asset/188d02b3-ed41-4bf4-b060-4b8d26ac8b8f";
+const imgIcon8 = "https://www.figma.com/api/mcp/asset/e8bef659-43ee-4a6d-a60a-b4148b47fa21";
+const imgIcon9 = "https://www.figma.com/api/mcp/asset/ddf41df8-6f75-4ba8-996e-7c96c8a67b98";
+
+// Navigation menu items
+const menuItems = [
+  { title: "Dashboard", url: "/", icon: imgIcon1 },
+  { title: "Employees", url: "/employees", icon: imgIcon2 },
+  { title: "Departments", url: "/departments", icon: imgIcon3 },
+  { title: "Attendance", url: "/attendance", icon: imgIcon4 },
+  { title: "Payroll", url: "/payroll", icon: imgIcon6 },
+  { title: "Reports", url: "/reports", icon: imgIcon5 },
+  { title: "Integrations", url: "/integrations", icon: imgIcon7 },
+  { title: "Users", url: "/users", icon: imgIcon8 },
+  { title: "Settings", url: "/settings", icon: imgIcon9 },
+];
+
+export function NewSidebar() {
+  const [location] = useLocation();
+  const [isCollapsed, setIsCollapsed] = useState(() => {
+    const saved = localStorage.getItem('sidebarCollapsed');
+    return saved ? JSON.parse(saved) : false;
+  });
+
+  useEffect(() => {
+    localStorage.setItem('sidebarCollapsed', JSON.stringify(isCollapsed));
+  }, [isCollapsed]);
+
+  const toggleCollapse = () => {
+    setIsCollapsed(!isCollapsed);
+  };
+
+  const sidebarWidth = isCollapsed ? 80 : 256;
+
+  return (
+    <div className="relative h-full flex-shrink-0 transition-all duration-300" style={{ width: `${sidebarWidth}px` }}>
+      <div className="absolute bg-[rgba(8,13,31,0.8)] h-full left-0 top-0 transition-all duration-300" style={{ width: `${sidebarWidth}px` }} />
+      <div className="absolute bg-gradient-to-b from-[rgba(47,140,255,0.05)] h-full left-0 to-transparent top-0 transition-all duration-300" style={{ width: `${sidebarWidth}px` }} />
+      <div className="absolute bg-[rgba(38,52,83,0.5)] h-full top-0 w-px transition-all duration-300" style={{ left: `${sidebarWidth - 1}px` }} />
+      
+      <div className="absolute h-full left-0 top-0 transition-all duration-300" style={{ width: `${sidebarWidth}px` }}>
+        {/* Logo Section */}
+        <div className="absolute border-b border-[rgba(38,52,83,0.3)] border-l-0 border-r-0 border-solid border-t-0 left-0 pb-px pt-8 top-0 transition-all duration-300" style={{ paddingLeft: isCollapsed ? '20px' : '24px', paddingRight: isCollapsed ? '20px' : '24px' }}>
+          <div className="relative h-[69px] transition-all duration-300" style={{ width: isCollapsed ? '40px' : '208px' }}>
+            {!isCollapsed && (
+              <div className="absolute left-0 w-20 h-20 top-[-25px]">
+                <img 
+                  src={imgImageStaffSynthLogo} 
+                  alt="StaffSynth Logo" 
+                  className="w-full h-full object-cover drop-shadow-[0px_0px_16px_rgba(47,140,255,0.3)]" 
+                />
+              </div>
+            )}
+            <button 
+              onClick={toggleCollapse}
+              className={`absolute bg-transparent rounded-[10px] transition-all duration-300 hover:opacity-80 cursor-pointer overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] flex items-center justify-center ${isCollapsed ? 'h-10 w-10' : 'w-8 h-8'} top-0`}
+              style={{ left: isCollapsed ? '0px' : '176px' }}
+            >
+              {/* -45 degree static light sweep on border only */}
+              <div 
+                className="absolute inset-0 rounded-[10px]"
+                style={{
+                  padding: '1px',
+                  background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                  WebkitMaskComposite: 'xor',
+                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                  maskComposite: 'exclude',
+                  pointerEvents: 'none'
+                }}
+              />
+              <div className="relative z-10 w-4 h-4 flex items-center justify-center">
+                <div className="absolute inset-[-79.17%_-66.67%]">
+                  <img src={imgIcon} alt="" className="block w-full h-full" />
+                </div>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        {/* Navigation */}
+        <div className="absolute left-0 pb-0 pt-4 top-[94px] flex flex-col gap-3 transition-all duration-300" style={{ width: `${sidebarWidth}px`, paddingLeft: isCollapsed ? '20px' : '16px', paddingRight: isCollapsed ? '20px' : '16px' }}>
+          {!isCollapsed && (
+            <div className="h-4 relative w-full">
+              <p className="absolute font-['Aeonik',sans-serif] leading-4 left-3 not-italic text-[#8a90a3] text-xs top-0 tracking-[0.6px] uppercase">
+                NAVIGATION
+              </p>
+            </div>
+          )}
+          <div className="flex flex-col gap-1 w-full">
+            {menuItems.map((item) => {
+              const isActive = location === item.url;
+              // Calculate text width based on item title (approximate from Figma)
+              const textWidths: { [key: string]: string } = {
+                "Dashboard": "w-[68.453px]",
+                "Employees": "w-[68.125px]",
+                "Departments": "w-[81.063px]",
+                "Attendance": "w-[72.031px]",
+                "Stats": "w-[31.875px]",
+                "Payroll": "w-[40px]",
+                "Reports": "w-[48.188px]",
+                "Integrations": "w-[73.516px]",
+                "Users": "w-[35.5px]",
+                "Settings": "w-[50.625px]",
+              };
+              const textLefts: { [key: string]: string } = {
+                "Dashboard": "left-[34.5px]",
+                "Employees": "left-[34.5px]",
+                "Departments": "left-[41px]",
+                "Attendance": "left-[36px]",
+                "Stats": "left-[16px]",
+                "Payroll": "left-[20.5px]",
+                "Reports": "left-[24.5px]",
+                "Integrations": "left-[37px]",
+                "Users": "left-[18px]",
+                "Settings": "left-[25.5px]",
+              };
+              return (
+                <Link key={item.title} href={item.url}>
+                  <div className={`relative rounded-[10px] transition-all duration-300 ${isCollapsed ? 'h-10 w-10 mx-auto' : 'h-10 w-full'}`}>
+                    {isActive ? (
+                      <div 
+                        className={`absolute rounded-[10px] top-0 bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] relative transition-all duration-300 ${isCollapsed ? 'h-10 w-10' : 'h-10 left-0'}`}
+                        style={{ width: isCollapsed ? '40px' : '224px' }}
+                      >
+                        <div 
+                          className="absolute inset-0 rounded-[10px]"
+                          style={{
+                            padding: '1px',
+                            background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                            WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                            WebkitMaskComposite: 'xor',
+                            mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                            maskComposite: 'exclude',
+                            pointerEvents: 'none'
+                          }}
+                        />
+                      </div>
+                    ) : (
+                      <div 
+                        className={`absolute bg-transparent rounded-[10px] top-0 transition-all duration-300 ${isCollapsed ? 'h-10 w-10' : 'h-10 left-0'}`}
+                        style={{ width: isCollapsed ? '40px' : '224px' }}
+                      />
+                    )}
+                    <div className={`absolute flex items-center justify-center ${isCollapsed ? 'inset-0' : 'left-3 top-3 w-4 h-4'}`}>
+                      <img
+                        src={item.icon}
+                        alt=""
+                        className="w-4 h-4"
+                        style={{
+                          filter: isActive 
+                            ? 'brightness(0) saturate(100%) invert(67%) sepia(99%) saturate(1352%) hue-rotate(189deg) brightness(101%) contrast(101%) drop-shadow(0px 0px 4px rgba(47, 140, 255, 0.8))' 
+                            : 'brightness(0) saturate(100%) invert(100%)',
+                          opacity: isActive ? 1 : 0.75
+                        }}
+                      />
+                    </div>
+                    {!isCollapsed && (
+                      <div className={`absolute h-5 left-10 top-2.5 ${textWidths[item.title] || "w-auto"}`}>
+                        <p 
+                          className={`absolute font-['Aeonik',sans-serif] leading-5 ${textLefts[item.title] || "left-0"} not-italic ${isActive ? "text-[#f9faff]" : "text-[#c3c8d9]"} text-sm text-center top-[-1px] translate-x-[-50%]`}
+                        >
+                          {item.title}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Footer */}
+        {!isCollapsed && (
+          <div className="absolute left-4 px-3 py-0 top-[880px] w-[224px] flex flex-col">
+            <div className="h-6 relative w-full">
+              <p className="absolute font-['Aeonik',sans-serif] leading-6 left-0 not-italic text-[#8a90a3] text-base top-0">
+                © 2025 StaffSynth
+              </p>
+            </div>
+            <div className="h-6 relative w-full">
+              <p className="absolute font-['Aeonik',sans-serif] leading-6 left-0 not-italic text-base text-[rgba(138,144,163,0.6)] top-0">
+                v2.0.0
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+

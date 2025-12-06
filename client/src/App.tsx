@@ -3,10 +3,8 @@ import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
-import { AppSidebar } from "@/components/app-sidebar";
+import { NewSidebar } from "@/components/new-sidebar";
 import { ThemeProvider } from "@/components/theme-provider";
-import { ThemeToggle } from "@/components/theme-toggle";
 import { useAuth } from "@/hooks/useAuth";
 import { useQuery } from "@tanstack/react-query";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -65,6 +63,7 @@ function Router() {
 function AuthenticatedLayout() {
   const { user } = useAuth();
   const [isInvitationRoute] = useRoute("/accept-invitation");
+  const [location] = useLocation();
   
   // Never show layout for invitation page
   if (isInvitationRoute) {
@@ -75,10 +74,6 @@ function AuthenticatedLayout() {
     queryKey: ["/api/settings/company"],
     retry: false,
   });
-  const style = {
-    "--sidebar-width": "16rem",
-    "--sidebar-width-icon": "3rem",
-  };
 
   const companyLogoUrl = companySettings?.logoUrl
     ? (companySettings.logoUrl.startsWith("http") 
@@ -88,16 +83,72 @@ function AuthenticatedLayout() {
           : `/uploads/${companySettings.logoUrl}`)
     : null;
 
+  const isDashboard = location === "/";
+
+  // Route to page title and description mapping
+  const pageInfo: Record<string, { title: string; description: string }> = {
+    "/employees": {
+      title: "Employees",
+      description: "Manage your workforce and employee information"
+    },
+    "/departments": {
+      title: "Departments",
+      description: "Manage company departments and organizational structure"
+    },
+    "/attendance": {
+      title: "Attendance Records",
+      description: "Track and manage employee clock-in and clock-out records"
+    },
+    "/bulk-calendar": {
+      title: "Bulk Attendance Calendars",
+      description: "Select employee and mark attendance for the entire month"
+    },
+    "/shifts": {
+      title: "Shift Management",
+      description: "Manage work schedules and assign employees to shifts"
+    },
+    "/payroll": {
+      title: "Payroll Management",
+      description: "Calculate and manage employee salaries based on hours worked"
+    },
+    "/reports": {
+      title: "Reports & Analytics",
+      description: "Comprehensive attendance and performance insights"
+    },
+    "/integrations": {
+      title: "Integrations",
+      description: "Manage connections with Bitrix24 CRM"
+    },
+    "/users": {
+      title: "Users & Roles",
+      description: "Manage system users, roles, and permissions"
+    },
+    "/settings": {
+      title: "Settings",
+      description: "Configure your application preferences"
+    }
+  };
+
+  const currentPageInfo = pageInfo[location] || { title: "", description: "" };
+
   return (
-    <SidebarProvider style={style as React.CSSProperties}>
-      <div className="flex h-screen w-full">
-        <AppSidebar />
-        <div className="flex flex-col flex-1 overflow-hidden">
-          <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-background">
-            <div className="flex items-center gap-4">
-              <SidebarTrigger data-testid="button-sidebar-toggle" />
-              {(companyLogoUrl || companySettings?.companyName) && (
-                <div className="flex items-center gap-3">
+    <div className="flex h-screen w-full bg-[#050814] overflow-hidden">
+      {/* New Figma Sidebar - Always visible for all pages */}
+      <NewSidebar />
+      
+      {/* Main Content Area */}
+      <div className="flex-1 overflow-hidden flex flex-col">
+        {isDashboard ? (
+          <main className="flex-1 overflow-hidden relative">
+            <Router />
+          </main>
+        ) : (
+          <>
+            <header className="relative h-[88px] border-b border-[rgba(38,52,83,0.3)] bg-[rgba(8,13,31,0.9)] backdrop-blur-sm flex-shrink-0">
+              <div className="absolute inset-0 bg-gradient-to-r from-[rgba(47,140,255,0.05)] to-[rgba(178,76,255,0.05)]" />
+              <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-[#2f8cff] to-transparent opacity-60" />
+              <div className="relative flex items-center justify-between h-full px-8">
+                <div className="flex items-center gap-4">
                   {companyLogoUrl && (
                     <div className="h-8 w-8 flex items-center justify-center flex-shrink-0">
                       <img
@@ -112,73 +163,86 @@ function AuthenticatedLayout() {
                       />
                     </div>
                   )}
-                  {companySettings?.companyName && (
-                    <h1 className="text-lg font-semibold text-foreground hidden sm:block" data-testid="text-company-name">
-                      {companySettings.companyName}
-                    </h1>
+                  {currentPageInfo.title && (
+                    <div className="flex flex-col gap-1">
+                      <h1 className="text-2xl font-medium text-[#f9faff] tracking-tight" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        {currentPageInfo.title}
+                      </h1>
+                      {currentPageInfo.description && (
+                        <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          {currentPageInfo.description}
+                        </p>
+                      )}
+                    </div>
                   )}
                 </div>
-              )}
-            </div>
-            <div className="flex items-center gap-3">
-              {user && (
-                <>
-                  <Avatar className="h-9 w-9 flex-shrink-0">
-                    {user.profileImageUrl ? (
-                      <AvatarImage
-                        src={user.profileImageUrl.startsWith("data:") || user.profileImageUrl.startsWith("http") 
-                          ? user.profileImageUrl 
-                          : user.profileImageUrl.startsWith("/uploads/") 
-                            ? user.profileImageUrl 
-                            : user.profileImageUrl.startsWith("/") 
+                <div className="flex items-center gap-3">
+                  {user && (
+                    <>
+                      <Avatar className="h-9 w-9 flex-shrink-0">
+                        {user.profileImageUrl ? (
+                          <AvatarImage
+                            src={user.profileImageUrl.startsWith("data:") || user.profileImageUrl.startsWith("http") 
                               ? user.profileImageUrl 
-                              : `/uploads/${user.profileImageUrl}`}
-                        alt={`${user.firstName} ${user.lastName}`}
-                        className="object-cover"
-                        onError={(e) => {
-                          // If image fails to load, hide it and show fallback
-                          const target = e.target as HTMLImageElement;
-                          target.style.display = 'none';
+                              : user.profileImageUrl.startsWith("/uploads/") 
+                                ? user.profileImageUrl 
+                                : user.profileImageUrl.startsWith("/") 
+                                  ? user.profileImageUrl 
+                                  : `/uploads/${user.profileImageUrl}`}
+                            alt={`${user.firstName} ${user.lastName}`}
+                            className="object-cover"
+                            onError={(e) => {
+                              const target = e.target as HTMLImageElement;
+                              target.style.display = 'none';
+                            }}
+                          />
+                        ) : (
+                          <AvatarFallback className="text-xs font-medium flex items-center justify-center">
+                            {user.firstName?.[0]?.toUpperCase() || ""}
+                            {user.lastName?.[0]?.toUpperCase() || ""}
+                          </AvatarFallback>
+                        )}
+                      </Avatar>
+                      <div className="hidden sm:block min-w-0">
+                        <p className="text-sm font-medium truncate text-[#f9faff]" data-testid="text-user-name">
+                          {user.firstName} {user.lastName}
+                        </p>
+                        <p className="text-xs text-muted-foreground capitalize truncate" data-testid="text-user-role">
+                          {user.role || "User"}
+                        </p>
+                        {companySettings?.companyName && (
+                          <p 
+                            className="text-[12px] text-muted-foreground truncate" 
+                            data-testid="text-company-name"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          >
+                            {companySettings.companyName}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        onClick={() => {
+                          window.location.href = "/api/logout";
                         }}
-                      />
-                    ) : (
-                      <AvatarFallback className="text-xs font-medium flex items-center justify-center">
-                        {user.firstName?.[0]?.toUpperCase() || ""}
-                        {user.lastName?.[0]?.toUpperCase() || ""}
-                      </AvatarFallback>
-                    )}
-                  </Avatar>
-                  <div className="hidden sm:block min-w-0">
-                    <p className="text-sm font-medium truncate" data-testid="text-user-name">
-                      {user.firstName} {user.lastName}
-                    </p>
-                    <p className="text-xs text-muted-foreground capitalize truncate" data-testid="text-user-role">
-                      {user.role || "User"}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => {
-                      window.location.href = "/api/logout";
-                    }}
-                    className="text-sm text-muted-foreground hover:text-foreground transition-colors px-2 py-1 rounded-md hover:bg-muted/50"
-                    data-testid="button-logout"
-                  >
-                    Logout
-                  </button>
-                </>
-              )}
-              <div className="h-6 w-px bg-border" />
-              <ThemeToggle />
-            </div>
-          </header>
-          <main className="flex-1 overflow-auto">
-            <div className="max-w-7xl mx-auto px-6 py-8">
-              <Router />
-            </div>
-          </main>
-        </div>
+                        className="text-sm text-muted-foreground hover:text-foreground transition-colors px-2 py-1 rounded-md hover:bg-muted/50"
+                        data-testid="button-logout"
+                      >
+                        Logout
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            </header>
+            <main className="flex-1 overflow-auto">
+              <div className="max-w-7xl mx-auto px-6 py-8">
+                <Router />
+              </div>
+            </main>
+          </>
+        )}
       </div>
-    </SidebarProvider>
+    </div>
   );
 }
 

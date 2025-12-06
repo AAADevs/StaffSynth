@@ -538,13 +538,7 @@ export default function Shifts() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold text-foreground">Shift Management</h1>
-          <p className="text-muted-foreground mt-1">
-            Manage work schedules and assign employees to shifts
-          </p>
-        </div>
+      <div className="flex items-center justify-end">
         <div className="flex gap-3">
           <Tabs value={viewMode} onValueChange={(v) => setViewMode(v as "calendar" | "grid")}>
             <TabsList>

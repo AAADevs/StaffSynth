@@ -178,15 +178,7 @@ export default function Attendance() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-semibold text-foreground" data-testid="heading-attendance">
-            Attendance Records
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Track and manage employee clock-in and clock-out records
-          </p>
-        </div>
+      <div className="flex items-center justify-end">
         <div className="flex gap-3">
           <Link href="/bulk-calendar">
             <Button variant="default" data-testid="button-bulk-calendar">

@@ -249,10 +249,16 @@
 @layer base {
   * {
     @apply border-border;
+    font-family: var(--font-sans);
   }
 
   body {
     @apply font-sans antialiased bg-background text-foreground;
+  }
+
+  /* Ensure all numbers use Aeonik font */
+  p, span, div, h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-sans) !important;
   }
 }
 
@@ -460,11 +466,53 @@
     mask-composite: exclude;
     animation: borderSweep 5s ease-in-out infinite;
     pointer-events: none;
-    z-index: 1;
+    z-index: 0;
   }
 
   .border-sweep > * {
     position: relative;
-    z-index: 2;
+    z-index: 1;
   }
+
+  /* Custom Scrollbar Styling - Match Theme Colors */
+  /* Webkit browsers (Chrome, Safari, Edge) */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: hsl(var(--background));
+    border-radius: 4px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgba(47, 140, 255, 0.3);
+    border-radius: 4px;
+    border: 1px solid hsl(var(--background));
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(47, 140, 255, 0.5);
+  }
+
+  /* Firefox */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(47, 140, 255, 0.3) hsl(var(--background));
+  }
+
+  /* Dark mode specific scrollbar colors */
+  .dark ::-webkit-scrollbar-thumb {
+    background: rgba(47, 140, 255, 0.3);
+  }
+
+  .dark ::-webkit-scrollbar-thumb:hover {
+    background: rgba(47, 140, 255, 0.5);
+  }
+
+  .dark * {
+    scrollbar-color: rgba(47, 140, 255, 0.3) hsl(var(--background));
+  }
+
 }
