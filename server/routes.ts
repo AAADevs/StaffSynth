@@ -1460,7 +1460,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   app.get("/api/attendance", isAuthenticated, async (req: any, res) => {
     try {
       const companyId = req.user?.companyId;
-      const { employeeId, month, year, page, limit } = req.query;
+      const { employeeId, month, year, page, limit, activeOnly } = req.query;
 
       // Parse pagination parameters
       const pageNum = page ? parseInt(page as string, 10) : 1;
@@ -1480,6 +1480,16 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           totalPages: Math.ceil(result.length / limitNum)
         });
         return;
+      }
+
+      // Filter for active sessions only (clockOut is null or undefined)
+      if (activeOnly === 'true') {
+        result.records = result.records.filter((r: any) => r.clockOut === null || r.clockOut === undefined);
+        // Recalculate total for filtered results
+        if (result.records.length < result.total) {
+          result.total = result.records.length;
+          result.totalPages = Math.ceil(result.total / limitNum);
+        }
       }
 
       // Filter by employee if provided (client-side filter for now, can be optimized later)
@@ -1508,6 +1518,23 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           result.totalPages = Math.ceil(result.total / limitNum);
         }
       }
+
+      // Ensure records are sorted by clockIn date/time (newest first) after filtering
+      // This is critical to maintain sort order after client-side filtering
+      result.records.sort((a: any, b: any) => {
+        // Handle edge cases where clockIn might be null/undefined
+        if (!a.clockIn && !b.clockIn) return 0;
+        if (!a.clockIn) return 1; // Put records without clockIn at the end
+        if (!b.clockIn) return -1;
+        
+        const dateA = new Date(a.clockIn).getTime();
+        const dateB = new Date(b.clockIn).getTime();
+        
+        // If dates are equal, maintain original order (stable sort)
+        if (dateA === dateB) return 0;
+        
+        return dateB - dateA; // Descending order (newest first)
+      });
 
       res.json(result);
     } catch (error: any) {
@@ -1587,12 +1614,76 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
     }
   });
 
+  app.put("/api/attendance/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (isNaN(id)) {
+        return res.status(400).json({ error: "Invalid attendance record ID" });
+      }
+      
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
+      // Get existing record to verify it belongs to the company
+      const allRecords = await storage.getAllAttendanceRecords(companyId);
+      const existing = allRecords.find((r: any) => r.id === id);
+      if (!existing) {
+        return res.status(404).json({ error: "Attendance record not found" });
+      }
+      
+      // Verify the record belongs to the user's company
+      if (existing.companyId !== companyId) {
+        return res.status(403).json({ error: "You don't have permission to edit this record" });
+      }
+      
+      // Validate and update the record
+      const { clockIn, clockOut, notes } = req.body;
+      const updates: any = {};
+      
+      if (clockIn) {
+        updates.clockIn = new Date(clockIn);
+      }
+      if (clockOut !== undefined) {
+        updates.clockOut = clockOut ? new Date(clockOut) : null;
+      }
+      if (notes !== undefined) {
+        updates.notes = notes;
+      }
+      
+      const updated = await storage.updateAttendanceRecord(id, updates);
+      res.json(updated);
+    } catch (error: any) {
+      const statusCode = error.message?.includes("not found") ? 404 : 500;
+      res.status(statusCode).json({ error: error.message });
+    }
+  });
+
   app.delete("/api/attendance/:id", isAuthenticated, async (req: any, res) => {
     try {
       const id = parseInt(req.params.id, 10);
       if (isNaN(id)) {
         return res.status(400).json({ error: "Invalid attendance record ID" });
       }
+      
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
+      // Get existing record to verify it belongs to the company
+      const allRecords = await storage.getAllAttendanceRecords(companyId);
+      const existing = allRecords.find((r: any) => r.id === id);
+      if (!existing) {
+        return res.status(404).json({ error: "Attendance record not found" });
+      }
+      
+      // Verify the record belongs to the user's company
+      if (existing.companyId !== companyId) {
+        return res.status(403).json({ error: "You don't have permission to delete this record" });
+      }
+      
       await storage.deleteAttendanceRecord(id);
       res.json({ success: true, message: "Attendance record deleted successfully" });
     } catch (error: any) {

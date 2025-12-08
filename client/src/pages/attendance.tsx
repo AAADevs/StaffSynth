@@ -1,13 +1,25 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { Calendar, Download, Filter, Clock, User, RefreshCw } from "lucide-react";
+import { Calendar, Download, Filter, Clock, User, RefreshCw, ChevronUp, ChevronDown, Pencil, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Link } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import { useAuth } from "@/hooks/useAuth";
 import {
   Table,
   TableBody,
@@ -46,6 +58,15 @@ export default function Attendance() {
   const [filterEmployeeId, setFilterEmployeeId] = useState<number | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(50);
+  const [sortField, setSortField] = useState<'employee' | 'clockIn' | 'clockOut' | 'duration' | 'status' | 'device' | null>('clockIn');
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
+  const [editingRecord, setEditingRecord] = useState<AttendanceWithEmployee | null>(null);
+  const [deletingRecordId, setDeletingRecordId] = useState<number | null>(null);
+  const [editFormData, setEditFormData] = useState<{
+    clockIn: string;
+    clockOut: string;
+    notes: string;
+  } | null>(null);
 
   // Parse URL parameters
   useEffect(() => {
@@ -83,12 +104,29 @@ export default function Attendance() {
     queryFn: async () => {
       const res = await apiRequest("GET", `/api/attendance?page=${currentPage}&limit=${pageSize}`);
       if (!res.ok) throw new Error("Failed to fetch attendance records");
-      return await res.json();
+      const data = await res.json();
+      // Ensure records are sorted by clockIn (newest first) immediately after fetch
+      if (data.records && Array.isArray(data.records)) {
+        data.records.sort((a: AttendanceWithEmployee, b: AttendanceWithEmployee) => {
+          const dateA = a.clockIn ? new Date(a.clockIn).getTime() : 0;
+          const dateB = b.clockIn ? new Date(b.clockIn).getTime() : 0;
+          return dateB - dateA; // Descending order (newest first)
+        });
+      }
+      return data;
     },
     refetchInterval: 15000, // Refetch every 15 seconds for real-time updates
   });
 
   const attendance = attendanceData?.records || [];
+
+  // Check user role for admin access
+  const { user: currentUser } = useAuth();
+  
+  const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
+  const isSuperAdmin = normalizedRole === "super_admin" || normalizedRole === "super admin";
+  const isAdmin = normalizedRole === "admin" || normalizedRole === "company admin";
+  const canEditDelete = isSuperAdmin || isAdmin;
 
   // Fetch active biometric device
   const { data: devices = [] } = useQuery<any[]>({
@@ -128,43 +166,208 @@ export default function Attendance() {
     },
   });
 
-  const filteredAttendance = attendance?.filter((record) => {
-    // Filter by employee if specified
-    if (filterEmployeeId && record.employeeId !== filterEmployeeId) {
-      return false;
-    }
-    
-    // Filter by status
-    if (filterStatus !== "all" && record.biometricStatus !== filterStatus) {
-      return false;
-    }
-    
-    // Filter by period
-    if (filterPeriod !== "all") {
-      const recordDate = new Date(record.clockIn);
-      const now = new Date();
-      
-      if (filterPeriod === "today") {
-        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-        if (recordDate < today) return false;
-      } else if (filterPeriod === "week") {
-        const weekAgo = new Date(now);
-        weekAgo.setDate(weekAgo.getDate() - 7);
-        if (recordDate < weekAgo) return false;
-      } else if (filterPeriod === "month") {
-        const monthAgo = new Date(now);
-        monthAgo.setMonth(monthAgo.getMonth() - 1);
-        if (recordDate < monthAgo) return false;
+  // Filter attendance records
+  const filteredAttendance = useMemo(() => {
+    const filtered = (attendance?.filter((record) => {
+      // Filter by employee if specified
+      if (filterEmployeeId && record.employeeId !== filterEmployeeId) {
+        return false;
       }
-    }
+      
+      // Filter by status
+      if (filterStatus !== "all" && record.biometricStatus !== filterStatus) {
+        return false;
+      }
+      
+      // Filter by period
+      if (filterPeriod !== "all") {
+        const recordDate = new Date(record.clockIn);
+        const now = new Date();
+        
+        if (filterPeriod === "today") {
+          const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+          if (recordDate < today) return false;
+        } else if (filterPeriod === "week") {
+          const weekAgo = new Date(now);
+          weekAgo.setDate(weekAgo.getDate() - 7);
+          if (recordDate < weekAgo) return false;
+        } else if (filterPeriod === "month") {
+          const monthAgo = new Date(now);
+          monthAgo.setMonth(monthAgo.getMonth() - 1);
+          if (recordDate < monthAgo) return false;
+        }
+      }
+      
+      return true;
+    }) || []).slice();
     
-    return true;
-  }) || [];
+    // Sort based on selected column and direction
+    if (!sortField) return filtered;
+    
+    return filtered.sort((a, b) => {
+      let comparison = 0;
+      
+      switch (sortField) {
+        case 'employee':
+          const nameA = a.employee 
+            ? `${a.employee.firstName} ${a.employee.lastName}`.toLowerCase()
+            : `Employee #${a.employeeId}`.toLowerCase();
+          const nameB = b.employee 
+            ? `${b.employee.firstName} ${b.employee.lastName}`.toLowerCase()
+            : `Employee #${b.employeeId}`.toLowerCase();
+          comparison = nameA.localeCompare(nameB);
+          break;
+          
+        case 'clockIn':
+          const dateA = a.clockIn ? new Date(a.clockIn).getTime() : 0;
+          const dateB = b.clockIn ? new Date(b.clockIn).getTime() : 0;
+          comparison = dateA - dateB;
+          break;
+          
+        case 'clockOut':
+          const outA = a.clockOut ? new Date(a.clockOut).getTime() : 0;
+          const outB = b.clockOut ? new Date(b.clockOut).getTime() : 0;
+          comparison = outA - outB;
+          break;
+          
+        case 'duration':
+          const durA = a.clockOut && a.clockIn 
+            ? new Date(a.clockOut).getTime() - new Date(a.clockIn).getTime()
+            : 0;
+          const durB = b.clockOut && b.clockIn
+            ? new Date(b.clockOut).getTime() - new Date(b.clockIn).getTime()
+            : 0;
+          comparison = durA - durB;
+          break;
+          
+        case 'status':
+          const statusA = (a.biometricStatus || 'manual').toLowerCase();
+          const statusB = (b.biometricStatus || 'manual').toLowerCase();
+          comparison = statusA.localeCompare(statusB);
+          break;
+          
+        case 'device':
+          const deviceA = (a.deviceId || 'N/A').toLowerCase();
+          const deviceB = (b.deviceId || 'N/A').toLowerCase();
+          comparison = deviceA.localeCompare(deviceB);
+          break;
+      }
+      
+      return sortDirection === 'asc' ? comparison : -comparison;
+    });
+  }, [attendance, filterEmployeeId, filterStatus, filterPeriod, sortField, sortDirection]);
+  
+  const handleSort = (field: typeof sortField) => {
+    if (sortField === field) {
+      setSortDirection(sortDirection === 'asc' ? 'desc' : 'asc');
+    } else {
+      setSortField(field);
+      setSortDirection('desc');
+    }
+  };
+  
+  const SortArrow = ({ field }: { field: typeof sortField }) => {
+    if (sortField !== field) {
+      return <ChevronUp className="w-3 h-3 opacity-30" />;
+    }
+    return sortDirection === 'asc' 
+      ? <ChevronUp className="w-3 h-3" />
+      : <ChevronDown className="w-3 h-3" />;
+  };
 
   // Reset to page 1 when filters change
   useEffect(() => {
     setCurrentPage(1);
   }, [filterEmployeeId, filterStatus, filterPeriod]);
+
+  // Edit attendance mutation
+  const editMutation = useMutation({
+    mutationFn: async ({ id, data }: { id: number; data: { clockIn?: string; clockOut?: string | null; notes?: string } }) => {
+      const res = await apiRequest("PUT", `/api/attendance/${id}`, data);
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to update attendance record");
+      }
+      return await res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      setEditingRecord(null);
+      setEditFormData(null);
+      toast({
+        title: "Success",
+        description: "Attendance record updated successfully",
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Update Failed",
+        description: error.message || "Failed to update attendance record",
+        variant: "destructive",
+      });
+    },
+  });
+
+  // Delete attendance mutation
+  const deleteMutation = useMutation({
+    mutationFn: async (id: number) => {
+      const res = await apiRequest("DELETE", `/api/attendance/${id}`);
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to delete attendance record");
+      }
+      return await res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      setDeletingRecordId(null);
+      toast({
+        title: "Success",
+        description: "Attendance record deleted successfully",
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Delete Failed",
+        description: error.message || "Failed to delete attendance record",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const handleEditClick = (record: AttendanceWithEmployee) => {
+    setEditingRecord(record);
+    // Format dates for input fields (datetime-local format: YYYY-MM-DDTHH:mm)
+    const clockInDate = new Date(record.clockIn);
+    const clockOutDate = record.clockOut ? new Date(record.clockOut) : null;
+    
+    setEditFormData({
+      clockIn: clockInDate.toISOString().slice(0, 16), // Format: YYYY-MM-DDTHH:mm
+      clockOut: clockOutDate ? clockOutDate.toISOString().slice(0, 16) : "",
+      notes: record.notes || "",
+    });
+  };
+
+  const handleEditSubmit = () => {
+    if (!editingRecord || !editFormData) return;
+    
+    editMutation.mutate({
+      id: editingRecord.id,
+      data: {
+        clockIn: new Date(editFormData.clockIn).toISOString(),
+        clockOut: editFormData.clockOut ? new Date(editFormData.clockOut).toISOString() : null,
+        notes: editFormData.notes,
+      },
+    });
+  };
+
+  const handleDeleteConfirm = () => {
+    if (deletingRecordId) {
+      deleteMutation.mutate(deletingRecordId);
+    }
+  };
 
   const calculateDuration = (clockIn: Date | string, clockOut: Date | string | null) => {
     if (!clockOut) return "Active";
@@ -292,12 +495,65 @@ export default function Attendance() {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Employee</TableHead>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Clock In</TableHead>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Clock Out</TableHead>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Duration</TableHead>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Status</TableHead>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Device</TableHead>
+                    <TableHead className="text-xs font-semibold uppercase tracking-wide">
+                      <button
+                        onClick={() => handleSort('employee')}
+                        className="flex items-center gap-1 hover:text-foreground transition-colors"
+                      >
+                        Employee
+                        <SortArrow field="employee" />
+                      </button>
+                    </TableHead>
+                    <TableHead className="text-xs font-semibold uppercase tracking-wide">
+                      <button
+                        onClick={() => handleSort('clockIn')}
+                        className="flex items-center gap-1 hover:text-foreground transition-colors"
+                      >
+                        Clock In
+                        <SortArrow field="clockIn" />
+                      </button>
+                    </TableHead>
+                    <TableHead className="text-xs font-semibold uppercase tracking-wide">
+                      <button
+                        onClick={() => handleSort('clockOut')}
+                        className="flex items-center gap-1 hover:text-foreground transition-colors"
+                      >
+                        Clock Out
+                        <SortArrow field="clockOut" />
+                      </button>
+                    </TableHead>
+                    <TableHead className="text-xs font-semibold uppercase tracking-wide">
+                      <button
+                        onClick={() => handleSort('duration')}
+                        className="flex items-center gap-1 hover:text-foreground transition-colors"
+                      >
+                        Duration
+                        <SortArrow field="duration" />
+                      </button>
+                    </TableHead>
+                    <TableHead className="text-xs font-semibold uppercase tracking-wide">
+                      <button
+                        onClick={() => handleSort('status')}
+                        className="flex items-center gap-1 hover:text-foreground transition-colors"
+                      >
+                        Status
+                        <SortArrow field="status" />
+                      </button>
+                    </TableHead>
+                    <TableHead className="text-xs font-semibold uppercase tracking-wide">
+                      <button
+                        onClick={() => handleSort('device')}
+                        className="flex items-center gap-1 hover:text-foreground transition-colors"
+                      >
+                        Device
+                        <SortArrow field="device" />
+                      </button>
+                    </TableHead>
+                    {canEditDelete && (
+                      <TableHead className="text-xs font-semibold uppercase tracking-wide w-24">
+                        Actions
+                      </TableHead>
+                    )}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -381,6 +637,30 @@ export default function Attendance() {
                           {record.deviceId || "N/A"}
                         </span>
                       </TableCell>
+                      {canEditDelete && (
+                        <TableCell>
+                          <div className="flex items-center gap-2">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8"
+                              onClick={() => handleEditClick(record)}
+                              data-testid={`button-edit-${record.id}`}
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8 text-destructive hover:text-destructive"
+                              onClick={() => setDeletingRecordId(record.id)}
+                              data-testid={`button-delete-${record.id}`}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
+                        </TableCell>
+                      )}
                     </TableRow>
                   ))}
                 </TableBody>
@@ -467,6 +747,72 @@ export default function Attendance() {
           )}
         </CardContent>
       </Card>
+
+      {/* Edit Attendance Dialog */}
+      <Dialog open={!!editingRecord} onOpenChange={(open) => !open && setEditingRecord(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit Attendance Record</DialogTitle>
+            <DialogDescription>
+              Update the clock-in, clock-out times, or notes for this attendance record.
+            </DialogDescription>
+          </DialogHeader>
+          {editingRecord && editFormData && (
+            <div className="space-y-4 py-4">
+              <div className="space-y-2">
+                <Label htmlFor="edit-clockIn">Clock In</Label>
+                <Input
+                  id="edit-clockIn"
+                  type="datetime-local"
+                  value={editFormData.clockIn}
+                  onChange={(e) => setEditFormData({ ...editFormData, clockIn: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="edit-clockOut">Clock Out (leave empty if still active)</Label>
+                <Input
+                  id="edit-clockOut"
+                  type="datetime-local"
+                  value={editFormData.clockOut}
+                  onChange={(e) => setEditFormData({ ...editFormData, clockOut: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="edit-notes">Notes</Label>
+                <Input
+                  id="edit-notes"
+                  value={editFormData.notes}
+                  onChange={(e) => setEditFormData({ ...editFormData, notes: e.target.value })}
+                  placeholder="Optional notes"
+                />
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditingRecord(null)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={handleEditSubmit}
+              disabled={editMutation.isPending}
+            >
+              {editMutation.isPending ? "Saving..." : "Save Changes"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Confirmation Dialog */}
+      <ConfirmDialog
+        open={!!deletingRecordId}
+        onOpenChange={(open) => !open && setDeletingRecordId(null)}
+        onConfirm={handleDeleteConfirm}
+        title="Delete Attendance Record"
+        description="Are you sure you want to delete this attendance record? This action cannot be undone."
+        confirmText="Delete"
+        cancelText="Cancel"
+        variant="destructive"
+      />
     </div>
   );
 }

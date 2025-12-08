@@ -1,20 +1,9 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { Plus, Search, Edit, Trash2, Mail, Phone, DollarSign, Download, Fingerprint } from "lucide-react";
+import { Plus, Search, Edit, Trash2, Mail, Phone, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import {
   Dialog,
   DialogContent,
@@ -223,216 +212,315 @@ export default function Employees() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-end">
-        {canCreateEmployee ? (
-          <div className="flex items-center gap-2">
-            {isAdmin && (
-              <Button
-                variant="outline"
-                onClick={() => syncFromDeviceMutation.mutate()}
-                disabled={syncFromDeviceMutation.isPending || availableDevices.length === 0}
-                data-testid="button-sync-from-device"
-              >
-                <Download className="w-4 h-4 mr-2" />
-                {syncFromDeviceMutation.isPending ? "Syncing..." : "Sync from Device"}
-              </Button>
-            )}
-            <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
-              <DialogTrigger asChild>
-                <Button data-testid="button-add-employee">
-                  <Plus className="w-4 h-4 mr-2" />
-                  Add Employee
-                </Button>
-              </DialogTrigger>
-              <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-                <DialogHeader>
-                  <DialogTitle>Add New Employee</DialogTitle>
-                  <DialogDescription>
-                    Create a new employee record in the system
-                  </DialogDescription>
-                </DialogHeader>
-                <EmployeeForm onSuccess={() => setIsCreateOpen(false)} />
-              </DialogContent>
-            </Dialog>
-          </div>
-        ) : null}
-      </div>
-
-      <Card>
-        <CardHeader>
+    <div className="relative w-full -mx-[44px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+      {/* Main Container */}
+      <div className="relative bg-[rgba(8,13,31,0.6)] rounded-[16px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-hidden px-[25px]">
+        {/* Background blur effects */}
+        <div className="absolute bg-[rgba(178,76,255,0.1)] blur-[100px] filter left-[-179px] rounded-full w-[461px] h-[461px] top-[116px]" />
+        
+        {/* Header Section */}
+        <div className="relative px-2 pt-4 pb-4">
+          {/* Title */}
+          <h2 className="text-[16px] leading-[24px] text-[#f9faff] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            Employee Directory
+          </h2>
+          
+          {/* Search and Buttons Row */}
           <div className="flex items-center justify-between gap-4">
-            <CardTitle className="text-lg font-semibold">Employee Directory</CardTitle>
-            <div className="relative w-full max-w-sm">
-              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+            {/* Search Bar */}
+            <div className="relative bg-[rgba(14,22,42,0.6)] h-[36px] rounded-[10px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] flex-1 max-w-[827px]">
+              <div className="absolute left-[15px] top-1/2 -translate-y-1/2 w-5 h-5">
+                <Search className="w-5 h-5 text-[rgba(195,200,217,0.5)]" />
+              </div>
               <Input
-                placeholder="Search employees..."
+                placeholder="Search Employees..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="pl-10"
+                className="absolute inset-0 bg-transparent border-0 pl-[45px] pr-4 text-[14px] text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0"
                 data-testid="input-search-employees"
+                style={{ fontFamily: "'Aeonik', sans-serif" }}
               />
             </div>
+            
+            {/* Action Buttons */}
+            {canCreateEmployee && (
+              <div className="flex items-center gap-2 h-[36px]">
+                {isAdmin && (
+                  <button
+                    onClick={() => syncFromDeviceMutation.mutate()}
+                    disabled={syncFromDeviceMutation.isPending || availableDevices.length === 0}
+                    data-testid="button-sync-from-device"
+                    className="relative h-[36px] bg-[rgba(8,13,31,0.6)] border-0 rounded-[10px] overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] transition hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {/* 45-degree static light sweep on border only */}
+                    <div 
+                      className="absolute inset-0 rounded-[10px]"
+                      style={{
+                        padding: '1px',
+                        background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                        WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                        WebkitMaskComposite: 'xor',
+                        mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                        maskComposite: 'exclude',
+                        pointerEvents: 'none'
+                      }}
+                    />
+                    <div className="relative flex items-center gap-2 px-4 h-full z-10">
+                      <RefreshCw className="w-4 h-4 text-[#c3c8d9]" />
+                      <span className="text-[14px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        {syncFromDeviceMutation.isPending ? "Syncing..." : "Sync from Device"}
+                      </span>
+                    </div>
+                  </button>
+                )}
+                <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
+                  <DialogTrigger asChild>
+                    <button
+                      data-testid="button-add-employee"
+                      className="relative h-[36px] bg-[rgba(8,13,31,0.6)] border-0 rounded-[10px] overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] transition hover:opacity-90"
+                    >
+                      {/* 45-degree static light sweep on border only */}
+                      <div 
+                        className="absolute inset-0 rounded-[10px]"
+                        style={{
+                          padding: '1px',
+                          background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                          WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                          WebkitMaskComposite: 'xor',
+                          mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                          maskComposite: 'exclude',
+                          pointerEvents: 'none'
+                        }}
+                      />
+                      <div className="relative flex items-center gap-2 px-4 h-full z-10">
+                        <Plus className="w-5 h-5 text-[#c3c8d9]" />
+                        <span className="text-[14px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          Add Employee
+                        </span>
+                      </div>
+                    </button>
+                  </DialogTrigger>
+                  <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+                    <DialogHeader>
+                      <DialogTitle>Add New Employee</DialogTitle>
+                      <DialogDescription>
+                        Create a new employee record in the system
+                      </DialogDescription>
+                    </DialogHeader>
+                    <EmployeeForm onSuccess={() => setIsCreateOpen(false)} />
+                  </DialogContent>
+                </Dialog>
+              </div>
+            )}
           </div>
-        </CardHeader>
-        <CardContent>
-          {isLoading ? (
-            <div className="space-y-3">
-              {[...Array(5)].map((_, i) => (
-                <Skeleton key={i} className="h-16 w-full" />
-              ))}
-            </div>
-          ) : filteredEmployees && filteredEmployees.length > 0 ? (
-            <div className="rounded-lg border border-border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Employee</TableHead>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">ID</TableHead>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Contact</TableHead>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Department</TableHead>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Salary Type</TableHead>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Total Salary</TableHead>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">Status</TableHead>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide text-right">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredEmployees.map((employee) => (
-                    <TableRow key={employee.id} data-testid={`row-employee-${employee.id}`}>
-                      <TableCell>
-                        <div className="flex items-center gap-3">
-                          <Avatar className="h-10 w-10 flex-shrink-0">
+        </div>
+
+        {/* Table Container */}
+        <div className="relative px-2 pb-6">
+          <div className="relative rounded-[14px] overflow-hidden min-h-[693px]">
+            {isLoading ? (
+              <div className="space-y-3 p-6">
+                {[...Array(5)].map((_, i) => (
+                  <Skeleton key={i} className="h-11 w-full" />
+                ))}
+              </div>
+            ) : filteredEmployees && filteredEmployees.length > 0 ? (
+              <>
+                {/* Table Header */}
+                <div className="relative bg-[#080d1f] h-[64px] overflow-hidden rounded-t-[14px]">
+                  <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)]" />
+                  <div className="absolute bg-[rgba(178,76,255,0.4)] blur-[100px] filter left-[-19px] rounded-[10px] w-[137px] h-[137px] top-[55.5px]" />
+                  <div className="absolute bg-[rgba(47,140,255,0.4)] blur-[100px] filter h-[92px] left-[806px] rounded-[10px] top-[-74px] w-[376px]" />
+                  <div className="relative flex items-center h-full px-[20px] gap-4">
+                    <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[2] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>Employee</p>
+                    <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[1] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>ID</p>
+                    <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[1.5] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>Contact</p>
+                    <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[1.5] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>Department</p>
+                    <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[1] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>Salary Type</p>
+                    <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[1.5] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>Total salary</p>
+                    <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[1] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>Status</p>
+                    <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[0.8] min-w-0 text-right" style={{ fontFamily: "'Aeonik', sans-serif" }}>Actions</p>
+                  </div>
+                </div>
+
+                {/* Table Body */}
+                <div className="relative max-h-[600px] overflow-y-auto">
+                  {filteredEmployees.map((employee, index) => {
+                    const isAlternate = index % 2 === 1;
+                    return (
+                      <div
+                        key={employee.id}
+                        className={`relative h-[44px] overflow-hidden flex items-center px-[20px] gap-4 ${isAlternate ? 'bg-[rgba(20,27,43,0.7)]' : 'bg-[rgba(38,52,83,0.7)]'}`}
+                        data-testid={`row-employee-${employee.id}`}
+                      >
+                        {/* Employee Column */}
+                        <div className="flex items-center gap-3 flex-[2] min-w-0">
+                          <div className="w-[30px] h-[30px] rounded-full bg-white overflow-hidden flex-shrink-0">
                             {employee.photoUrl ? (
-                              <AvatarImage 
-                                src={employee.photoUrl.startsWith("data:") || employee.photoUrl.startsWith("http") 
-                                  ? employee.photoUrl 
-                                  : employee.photoUrl.startsWith("/") 
-                                    ? employee.photoUrl 
-                                    : `/uploads/${employee.photoUrl}`} 
+                              <img
+                                src={employee.photoUrl.startsWith("data:") || employee.photoUrl.startsWith("http")
+                                  ? employee.photoUrl
+                                  : employee.photoUrl.startsWith("/")
+                                    ? employee.photoUrl
+                                    : `/uploads/${employee.photoUrl}`}
                                 alt={`${employee.firstName} ${employee.lastName}`}
-                                className="object-cover"
+                                className="w-full h-full object-cover"
+                                onError={(e) => {
+                                  const target = e.target as HTMLImageElement;
+                                  target.style.display = 'none';
+                                }}
                               />
-                            ) : (
-                              <AvatarFallback className="text-xs font-semibold uppercase flex items-center justify-center">
+                            ) : null}
+                            {!employee.photoUrl && (
+                              <div className="w-full h-full bg-gradient-to-br from-[#2f8cff] to-[#b24cff] flex items-center justify-center text-white text-xs font-semibold" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                                 {`${employee.firstName?.[0] ?? ""}${employee.lastName?.[0] ?? ""}` || "EE"}
-                              </AvatarFallback>
+                              </div>
                             )}
-                          </Avatar>
-                          <div>
-                            <button
-                              onClick={() => setViewingEmployee(employee)}
-                              className="text-sm font-medium text-foreground hover:text-primary transition-colors text-left"
-                            >
-                              {employee.firstName} {employee.lastName}
-                            </button>
-                            <p className="text-xs text-muted-foreground">{employee.position || "N/A"}</p>
                           </div>
+                          <button
+                            onClick={() => setViewingEmployee(employee)}
+                            className="text-[14px] leading-[24px] text-[#f9faff] hover:text-[#c3c8d9] transition-colors text-left truncate flex-1 min-w-0"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          >
+                            {employee.firstName} {employee.lastName}
+                          </button>
                         </div>
-                      </TableCell>
-                      <TableCell>
-                        <span className="text-sm font-mono text-foreground">{employee.employeeId}</span>
-                      </TableCell>
-                      <TableCell>
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                            <Mail className="h-3 w-3" />
-                            <span>{employee.email}</span>
+
+                        {/* ID Column */}
+                        <p className="text-[14px] leading-[24px] text-[#f9faff] truncate flex-[1] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          {employee.employeeId}
+                        </p>
+
+                        {/* Contact Column */}
+                        <div className="flex-[1.5] min-w-0" style={{ lineHeight: '1.6' }}>
+                          <div className="flex items-center gap-2 mb-1">
+                            <Mail className="w-3 h-3 text-[#c3c8d9] flex-shrink-0" />
+                            <p className="text-[10px] text-[#c3c8d9] truncate flex-1 min-w-0" style={{ fontFamily: "'Aeonik', sans-serif", lineHeight: '1.6' }}>
+                              {employee.email}
+                            </p>
                           </div>
                           {employee.phone && (
-                            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                              <Phone className="h-3 w-3" />
-                              <span>{employee.phone}</span>
+                            <div className="flex items-center gap-2">
+                              <Phone className="w-3 h-3 text-[#c3c8d9] flex-shrink-0" />
+                              <p className="text-[10px] text-[#c3c8d9] truncate flex-1 min-w-0" style={{ fontFamily: "'Aeonik', sans-serif", lineHeight: '1.6' }}>
+                                {employee.phone}
+                              </p>
                             </div>
                           )}
                         </div>
-                      </TableCell>
-                      <TableCell>
-                        <span className="text-sm text-foreground">
+
+                        {/* Department Column */}
+                        <p className="text-[14px] leading-[24px] text-[#f9faff] truncate flex-[1.5] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                           {employee.department?.name || "N/A"}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-col gap-1">
-                          <Badge variant="outline" className="text-xs w-fit">
-                            {employee.salaryType || "monthly"}
-                          </Badge>
-                          {employee.salaryType === "hourly" && employee.hourlyRate && (
-                            <span className="text-xs text-muted-foreground">
-                              {employee.currency} {employee.hourlyRate}/hr
-                            </span>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-2">
-                          <DollarSign className="h-3 w-3 text-green-600" />
-                          <div className="flex flex-col">
-                            <span className="text-sm font-semibold text-foreground">
+                        </p>
+
+                        {/* Salary Type Column */}
+                        <p className="text-[14px] leading-[24px] text-[#f9faff] truncate flex-[1] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          {employee.salaryType === "monthly" ? "Monthly" : employee.salaryType === "hourly" ? "Hourly" : "Monthly"}
+                        </p>
+
+                        {/* Total Salary Column */}
+                        <div className="flex-[1.5] min-w-0" style={{ lineHeight: '1.6' }}>
+                          <div className="flex flex-col" style={{ lineHeight: '1.6' }}>
+                            <span className="text-[14px] text-[#f9faff] font-semibold truncate" style={{ fontFamily: "'Aeonik', sans-serif", lineHeight: '1.6' }}>
                               {employee.currency} {calculateTotalSalary(employee).toLocaleString()}
                             </span>
-                            <span className="text-xs text-muted-foreground">
+                            <span className="text-[10px] text-[#c3c8d9] truncate" style={{ fontFamily: "'Aeonik', sans-serif", lineHeight: '1.6' }}>
                               {employee.salaryType === "monthly" ? "monthly" : "estimated"}
                             </span>
                           </div>
                         </div>
-                      </TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={
-                            employee.status === "active"
-                              ? "default"
-                              : employee.status === "on_leave"
-                              ? "secondary"
-                              : "outline"
-                          }
-                        >
-                          {employee.status}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {(canEditEmployee || canDeleteEmployee) && (
-                          <div className="flex items-center justify-end gap-2">
-                            {canEditEmployee && (
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => setEditingEmployee(employee)}
-                                data-testid={`button-edit-${employee.id}`}
-                              >
-                                <Edit className="h-4 w-4" />
-                              </Button>
-                            )}
-                            {canDeleteEmployee && (
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => setDeletingEmployee(employee)}
-                                data-testid={`button-delete-${employee.id}`}
-                              >
-                                <Trash2 className="h-4 w-4 text-destructive" />
-                              </Button>
-                            )}
+
+                        {/* Status Column */}
+                        <div className="flex-[1] min-w-0 flex items-center">
+                          <div className="relative h-[30px] overflow-hidden rounded-full bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
+                            {/* 45-degree static light sweep on border only */}
+                            <div 
+                              className="absolute inset-0 rounded-full"
+                              style={{
+                                padding: '1px',
+                                background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                                WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                WebkitMaskComposite: 'xor',
+                                mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                maskComposite: 'exclude',
+                                pointerEvents: 'none'
+                              }}
+                            />
+                            <div className="absolute inset-0 bg-[rgba(92,255,113,0.3)] blur-lg opacity-[0.857] rounded-full" />
+                            <div className="relative bg-[rgba(92,255,113,0.2)] flex items-center justify-center px-[15px] h-full rounded-full whitespace-nowrap z-10">
+                              <p className="text-[12px] leading-[16px] text-[#c4ffd0]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                                {employee.status === "active" ? "Active" : employee.status === "on_leave" ? "On Leave" : "Inactive"}
+                              </p>
+                            </div>
                           </div>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          ) : (
-            <div className="text-center py-12">
-              <div className="w-16 h-16 rounded-full bg-muted mx-auto mb-4 flex items-center justify-center">
-                <Search className="h-8 w-8 text-muted-foreground" />
+                        </div>
+
+                        {/* Actions Column */}
+                        <div className="flex-[0.8] min-w-0 flex items-center justify-end gap-2">
+                          {canEditEmployee && (
+                            <button
+                              onClick={() => setEditingEmployee(employee)}
+                              data-testid={`button-edit-${employee.id}`}
+                              className="relative w-[30px] h-[30px] rounded-full bg-transparent overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] transition hover:opacity-90"
+                            >
+                              {/* 45-degree static light sweep on border only */}
+                              <div 
+                                className="absolute inset-0 rounded-full"
+                                style={{
+                                  padding: '1px',
+                                  background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                  WebkitMaskComposite: 'xor',
+                                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                  maskComposite: 'exclude',
+                                  pointerEvents: 'none'
+                                }}
+                              />
+                              <Edit className="relative z-10 h-4 w-4 text-[#c3c8d9] m-auto" />
+                            </button>
+                          )}
+                          {canDeleteEmployee && (
+                            <button
+                              onClick={() => setDeletingEmployee(employee)}
+                              data-testid={`button-delete-${employee.id}`}
+                              className="relative w-[30px] h-[30px] rounded-full bg-transparent overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] transition hover:opacity-90"
+                            >
+                              {/* 45-degree static light sweep on border only */}
+                              <div 
+                                className="absolute inset-0 rounded-full"
+                                style={{
+                                  padding: '1px',
+                                  background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                  WebkitMaskComposite: 'xor',
+                                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                  maskComposite: 'exclude',
+                                  pointerEvents: 'none'
+                                }}
+                              />
+                              <Trash2 className="relative z-10 h-4 w-4 text-[#ff3e7a] m-auto" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              <div className="text-center py-12">
+                <div className="w-16 h-16 rounded-full bg-muted mx-auto mb-4 flex items-center justify-center">
+                  <Search className="h-8 w-8 text-muted-foreground" />
+                </div>
+                <p className="text-sm text-muted-foreground" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  {searchTerm ? "No employees found" : "No employees yet"}
+                </p>
               </div>
-              <p className="text-sm text-muted-foreground">
-                {searchTerm ? "No employees found" : "No employees yet"}
-              </p>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+            )}
+          </div>
+        </div>
+      </div>
 
       {/* Add Employee to Device Dialog */}
       {addingToDeviceEmployee && (

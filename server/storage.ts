@@ -1213,14 +1213,31 @@ export class DatabaseStorage implements IStorage {
 
     const totalEmployees = await EmployeeModel.countDocuments(employeeFilter);
     
-    // Count DISTINCT present employees (those with attendance records today that are NOT marked as absent)
+    // Count DISTINCT present employees
+    // Include: 1) Employees with attendance records today, 2) Employees with active sessions (clockOut is null)
     // Use distinct to avoid counting multiple records per employee
-    const presentRecords = await AttendanceRecordModel.find({
+    
+    // Get employees with attendance records today
+    const presentRecordsToday = await AttendanceRecordModel.distinct('employeeId', {
       ...attendanceEmployeeFilter,
-      clockIn: { $gte: today, $lt: tomorrow },
-      attendanceStatus: { $ne: "absent" } // Exclude records marked as absent
-    }).distinct('employeeId');
-    const presentToday = presentRecords.length;
+      clockIn: { $gte: today, $lt: tomorrow }
+    });
+    
+    // Get employees with active sessions (clockOut is null or undefined) regardless of date
+    const activeSessionsRecords = await AttendanceRecordModel.distinct('employeeId', {
+      ...attendanceEmployeeFilter,
+      $or: [
+        { clockOut: null },
+        { clockOut: { $exists: false } }
+      ]
+    });
+    
+    // Combine both sets (present today + active sessions) and get unique employee IDs
+    const allPresentEmployeeIds = new Set([
+      ...(presentRecordsToday || []),
+      ...(activeSessionsRecords || [])
+    ]);
+    const presentToday = allPresentEmployeeIds.size;
 
     // Count DISTINCT employees explicitly marked as absent today
     const absentRecords = await AttendanceRecordModel.find({

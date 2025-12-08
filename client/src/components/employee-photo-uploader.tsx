@@ -15,6 +15,7 @@ import {
   cropImageToSquare,
   fileToDataUrl,
   getImageDimensionsFromFile,
+  resizeImageToSquare,
   type ImageDimensions,
 } from "@/lib/image";
 import { cn } from "@/lib/utils";
@@ -24,6 +25,7 @@ const MIN_DIMENSION = 256;
 const MAX_DIMENSION = 512;
 const CROP_VIEWPORT_SIZE = 320;
 const EXPORT_SIZE = 512;
+const TARGET_SIZE = 512; // Target size for auto-resize
 
 type CropSession = {
   imageSrc: string;
@@ -62,7 +64,7 @@ export function EmployeePhotoUploader({
     }
 
     if (file.size > MAX_IMAGE_SIZE_BYTES) {
-      return "Image must be smaller than 2MB.";
+      return "Image must be smaller than 5MB.";
     }
 
     const dimensions = await getImageDimensionsFromFile(file);
@@ -70,10 +72,7 @@ export function EmployeePhotoUploader({
       return `Image must be at least ${MIN_DIMENSION}px on the shorter side.`;
     }
 
-    if (Math.max(dimensions.width, dimensions.height) > MAX_DIMENSION) {
-      return `Image cannot exceed ${MAX_DIMENSION}px on the longest side.`;
-    }
-
+    // Allow larger images - we'll resize them automatically
     return dimensions;
   };
 
@@ -89,6 +88,44 @@ export function EmployeePhotoUploader({
         return;
       }
 
+      // Check if image is larger than target size (512x512)
+      const maxDimension = Math.max(validationResult.width, validationResult.height);
+      const minDimension = Math.min(validationResult.width, validationResult.height);
+      
+      // If image is larger than 512px on any side, auto-resize it
+      if (maxDimension > TARGET_SIZE || minDimension > TARGET_SIZE) {
+        const dataUrl = await fileToDataUrl(file);
+        const resizedDataUrl = await resizeImageToSquare({
+          imageSrc: dataUrl,
+          size: TARGET_SIZE,
+        });
+
+        // Convert resized data URL to Blob and upload
+        const response = await fetch(resizedDataUrl);
+        const blob = await response.blob();
+        const resizedFile = new File([blob], "photo.jpg", { type: "image/jpeg" });
+
+        // Upload to server
+        const formData = new FormData();
+        formData.append("file", resizedFile);
+
+        const uploadResponse = await fetch("/api/photos/upload", {
+          method: "POST",
+          body: formData,
+        });
+
+        if (!uploadResponse.ok) {
+          const errorData = await uploadResponse.json().catch(() => ({ error: "Upload failed" }));
+          throw new Error(errorData.error || "Failed to upload photo");
+        }
+
+        const result = await uploadResponse.json();
+        onChange(result.filePath || result.url);
+        setError(null);
+        return;
+      }
+
+      // If image is 512x512 or smaller, proceed with normal crop flow
       const dataUrl = await fileToDataUrl(file);
       const baseScale =
         Math.min(1, CROP_VIEWPORT_SIZE / Math.max(validationResult.width, validationResult.height)) || 1;

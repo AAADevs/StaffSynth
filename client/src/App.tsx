@@ -83,6 +83,15 @@ function AuthenticatedLayout() {
           : `/uploads/${companySettings.logoUrl}`)
     : null;
 
+  // Check if user is super admin
+  const normalizedRole = user?.role?.toLowerCase().replace(/[\s-]/g, "_");
+  const isSuperAdmin = normalizedRole === "super_admin" || normalizedRole === "super admin";
+  
+  // For super admin, use company logo as profile picture if available
+  const profileImageUrl = isSuperAdmin && companyLogoUrl 
+    ? companyLogoUrl 
+    : user?.profileImageUrl;
+
   const isDashboard = location === "/";
 
   // Route to page title and description mapping
@@ -149,20 +158,6 @@ function AuthenticatedLayout() {
               <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-[#2f8cff] to-transparent opacity-60" />
               <div className="relative flex items-center justify-between h-full px-8">
                 <div className="flex items-center gap-4">
-                  {companyLogoUrl && (
-                    <div className="h-8 w-8 flex items-center justify-center flex-shrink-0">
-                      <img
-                        src={companyLogoUrl}
-                        alt="Company logo"
-                        className="h-full w-full object-contain"
-                        data-testid="img-company-logo-header"
-                        onError={(e) => {
-                          const target = e.target as HTMLImageElement;
-                          target.style.display = 'none';
-                        }}
-                      />
-                    </div>
-                  )}
                   {currentPageInfo.title && (
                     <div className="flex flex-col gap-1">
                       <h1 className="text-2xl font-medium text-[#f9faff] tracking-tight" style={{ fontFamily: "'Aeonik', sans-serif" }}>
@@ -180,16 +175,16 @@ function AuthenticatedLayout() {
                   {user && (
                     <>
                       <Avatar className="h-9 w-9 flex-shrink-0">
-                        {user.profileImageUrl ? (
+                        {profileImageUrl ? (
                           <AvatarImage
-                            src={user.profileImageUrl.startsWith("data:") || user.profileImageUrl.startsWith("http") 
-                              ? user.profileImageUrl 
-                              : user.profileImageUrl.startsWith("/uploads/") 
-                                ? user.profileImageUrl 
-                                : user.profileImageUrl.startsWith("/") 
-                                  ? user.profileImageUrl 
-                                  : `/uploads/${user.profileImageUrl}`}
-                            alt={`${user.firstName} ${user.lastName}`}
+                            src={profileImageUrl.startsWith("data:") || profileImageUrl.startsWith("http") 
+                              ? profileImageUrl 
+                              : profileImageUrl.startsWith("/uploads/") 
+                                ? profileImageUrl 
+                                : profileImageUrl.startsWith("/") 
+                                  ? profileImageUrl 
+                                  : `/uploads/${profileImageUrl}`}
+                            alt={isSuperAdmin && companyLogoUrl ? "Company logo" : `${user.firstName} ${user.lastName}`}
                             className="object-cover"
                             onError={(e) => {
                               const target = e.target as HTMLImageElement;
@@ -204,21 +199,21 @@ function AuthenticatedLayout() {
                         )}
                       </Avatar>
                       <div className="hidden sm:block min-w-0">
-                        <p className="text-sm font-medium truncate text-[#f9faff]" data-testid="text-user-name">
-                          {user.firstName} {user.lastName}
-                        </p>
-                        <p className="text-xs text-muted-foreground capitalize truncate" data-testid="text-user-role">
-                          {user.role || "User"}
-                        </p>
                         {companySettings?.companyName && (
                           <p 
-                            className="text-[12px] text-muted-foreground truncate" 
+                            className="text-sm font-medium truncate mb-0 text-[#f9faff]" 
                             data-testid="text-company-name"
-                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                            style={{ fontFamily: "'Aeonik', sans-serif", lineHeight: '1.5' }}
                           >
                             {companySettings.companyName}
                           </p>
                         )}
+                        <p className="text-[12px] truncate mb-0 text-[#f9faff]" data-testid="text-user-name" style={{ lineHeight: '1.5' }}>
+                          {user.firstName} {user.lastName}
+                        </p>
+                        <p className="text-xs text-muted-foreground capitalize truncate mb-0" data-testid="text-user-role" style={{ lineHeight: '1.5' }}>
+                          {user.role || "User"}
+                        </p>
                       </div>
                     </>
                   )}

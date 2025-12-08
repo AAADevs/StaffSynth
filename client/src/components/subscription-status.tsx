@@ -119,7 +119,27 @@ export function SubscriptionStatus() {
   const subscriptionData = subscription || defaultSubscription;
   const isPaid = subscriptionData.planType === "paid";
   const isExpired = subscriptionData.status === "expired" || !subscriptionData.isActive;
-  const daysRemaining = subscriptionData.daysRemaining || 3;
+  
+  // Calculate days remaining accurately from expiry date
+  // Use backend value if available, otherwise calculate from expiry date
+  let daysRemaining: number;
+  if (subscriptionData.daysRemaining !== undefined && subscriptionData.daysRemaining !== null) {
+    // Use the backend-calculated value (most accurate)
+    daysRemaining = subscriptionData.daysRemaining;
+  } else if (subscriptionData.expiryDate) {
+    // Calculate client-side if backend value not provided
+    const now = new Date();
+    const expiryDate = new Date(subscriptionData.expiryDate);
+    const diffTime = expiryDate.getTime() - now.getTime();
+    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+    daysRemaining = diffDays > 0 ? diffDays : 0;
+  } else {
+    // Fallback to default only if no data available
+    daysRemaining = 3;
+  }
+  
+  // Ensure daysRemaining is never negative
+  daysRemaining = Math.max(0, daysRemaining);
 
   return (
     <div className="relative h-full flex flex-col gap-[15px] items-center pt-6" style={{ fontFamily: "'Aeonik'" }}>
@@ -135,11 +155,11 @@ export function SubscriptionStatus() {
             </p>
           </div>
           {!isExpired && daysRemaining > 0 && (
-            <div className="relative h-[31px] w-[104px]">
-              <div className="absolute bg-[rgba(178,76,255,0.3)] blur-md h-[31px] left-[0.5px] rounded-full top-0 w-[104px]" />
-              <div className="absolute bg-[rgba(8,13,31,0.8)] h-[31px] left-[0.5px] rounded-full shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] top-0 w-[104px]" />
-              <div className="absolute flex h-[14px] items-center justify-center left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[91.266px]">
-                <p className="text-[10px] font-medium text-[#d08cff] leading-[16px]" style={{ fontFamily: "'Aeonik'" }}>
+            <div className="relative h-[31px] inline-flex items-center">
+              <div className="absolute bg-[rgba(178,76,255,0.3)] blur-md h-[31px] left-[0.5px] rounded-full top-0 right-0" />
+              <div className="absolute bg-[rgba(8,13,31,0.8)] h-[31px] left-[0.5px] rounded-full shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] top-0 right-0" />
+              <div className="relative flex items-center justify-center px-3 h-full">
+                <p className="text-[10px] font-medium text-[#d08cff] leading-[16px] whitespace-nowrap" style={{ fontFamily: "'Aeonik'" }}>
                   {daysRemaining} {daysRemaining === 1 ? "day" : "days"} remaining
                 </p>
               </div>

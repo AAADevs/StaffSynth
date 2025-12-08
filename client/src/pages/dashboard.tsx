@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { Bell } from "lucide-react";
+import { Bell, ChevronUp, ChevronDown } from "lucide-react";
 import { format } from "date-fns";
+import { useState, useMemo } from "react";
 import type { Employee, AttendanceWithEmployee } from "@shared/schema";
 import { SubscriptionStatus } from "@/components/subscription-status";
 import { useAuth } from "@/hooks/useAuth";
@@ -62,8 +63,13 @@ interface StatsData {
   };
 }
 
+type SortField = 'employee' | 'date' | 'clockIn' | 'clockOut' | 'type' | null;
+type SortDirection = 'asc' | 'desc';
+
 export default function Dashboard() {
   const { user } = useAuth();
+  const [sortField, setSortField] = useState<SortField>('date');
+  const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
   const { data: stats, isLoading: statsLoading } = useQuery<StatsData>({
     queryKey: ["/api/stats"],
     refetchInterval: 30000,
@@ -80,13 +86,36 @@ export default function Dashboard() {
     queryFn: async () => {
       const res = await fetch("/api/attendance?page=1&limit=15");
       if (!res.ok) throw new Error("Failed to fetch attendance records");
-      return await res.json();
+      const data = await res.json();
+      // Ensure records are sorted by clockIn (newest first) immediately after fetch
+      if (data.records && Array.isArray(data.records)) {
+        data.records.sort((a: AttendanceWithEmployee, b: AttendanceWithEmployee) => {
+          const dateA = a.clockIn ? new Date(a.clockIn).getTime() : 0;
+          const dateB = b.clockIn ? new Date(b.clockIn).getTime() : 0;
+          return dateB - dateA; // Descending order (newest first)
+        });
+      }
+      return data;
     },
     refetchInterval: 10000,
   });
 
   const { data: employees, isLoading: employeesLoading } = useQuery<Employee[]>({
     queryKey: ["/api/employees"],
+  });
+
+  // Fetch active attendance sessions (employees currently clocked in)
+  const { data: activeSessionsData, isLoading: activeSessionsLoading } = useQuery<{
+    records: AttendanceWithEmployee[];
+  }>({
+    queryKey: ["/api/attendance", "active"],
+    queryFn: async () => {
+      // Fetch attendance records where clockOut is null (active sessions)
+      const res = await fetch("/api/attendance?limit=100&activeOnly=true");
+      if (!res.ok) throw new Error("Failed to fetch active sessions");
+      return await res.json();
+    },
+    refetchInterval: 10000, // Refetch every 10 seconds to keep it real-time
   });
 
   // Fetch biometric devices to check connection status
@@ -136,8 +165,95 @@ export default function Dashboard() {
     };
   };
 
-  const recentAttendance = attendanceData?.records || [];
-  const recentEmployees = employees?.slice(0, 1) || [];
+  // Sort attendance records based on selected column and direction
+  const recentAttendance = useMemo(() => {
+    const records = (attendanceData?.records || []).slice();
+    
+    if (!sortField) return records;
+    
+    return records.sort((a, b) => {
+      let comparison = 0;
+      
+      switch (sortField) {
+        case 'employee':
+          const nameA = a.employee 
+            ? `${a.employee.firstName} ${a.employee.lastName}`.toLowerCase()
+            : `Employee #${a.employeeId}`.toLowerCase();
+          const nameB = b.employee 
+            ? `${b.employee.firstName} ${b.employee.lastName}`.toLowerCase()
+            : `Employee #${b.employeeId}`.toLowerCase();
+          comparison = nameA.localeCompare(nameB);
+          break;
+          
+        case 'date':
+        case 'clockIn':
+          const dateA = a.clockIn ? new Date(a.clockIn).getTime() : 0;
+          const dateB = b.clockIn ? new Date(b.clockIn).getTime() : 0;
+          comparison = dateA - dateB;
+          break;
+          
+        case 'clockOut':
+          const outA = a.clockOut ? new Date(a.clockOut).getTime() : 0;
+          const outB = b.clockOut ? new Date(b.clockOut).getTime() : 0;
+          comparison = outA - outB;
+          break;
+          
+        case 'type':
+          const typeA = (a.biometricStatus || 'manual').toLowerCase();
+          const typeB = (b.biometricStatus || 'manual').toLowerCase();
+          comparison = typeA.localeCompare(typeB);
+          break;
+      }
+      
+      return sortDirection === 'asc' ? comparison : -comparison;
+    });
+  }, [attendanceData?.records, sortField, sortDirection]);
+  
+  const handleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortDirection(sortDirection === 'asc' ? 'desc' : 'asc');
+    } else {
+      setSortField(field);
+      setSortDirection('desc');
+    }
+  };
+  
+  const SortArrow = ({ field }: { field: SortField }) => {
+    if (sortField !== field) {
+      return <ChevronUp className="w-3 h-3 opacity-30" />;
+    }
+    return sortDirection === 'asc' 
+      ? <ChevronUp className="w-3 h-3" />
+      : <ChevronDown className="w-3 h-3" />;
+  };
+  
+  // Get employees with active sessions (only those that haven't clocked out)
+  // Show ALL active sessions regardless of when they started
+  const activeSessions = (activeSessionsData?.records || []).filter(
+    (record: AttendanceWithEmployee) => {
+      // Must be active (no clockOut)
+      return record.clockOut === null || record.clockOut === undefined;
+    }
+  );
+  
+  // Group by employeeId and get only the most recent active session per employee
+  const employeeSessionsMap = new Map<number, AttendanceWithEmployee>();
+  activeSessions.forEach(record => {
+    const existing = employeeSessionsMap.get(record.employeeId);
+    if (!existing || new Date(record.clockIn) > new Date(existing.clockIn)) {
+      employeeSessionsMap.set(record.employeeId, record);
+    }
+  });
+  
+  // Convert to array of employees with their most recent active session
+  // Sort by clock-in time (most recent first) and show all active employees
+  const employeesWithActiveSessions = Array.from(employeeSessionsMap.values())
+    .sort((a, b) => new Date(b.clockIn).getTime() - new Date(a.clockIn).getTime())
+    .map(record => {
+      const employee = employees?.find(emp => emp.id === record.employeeId);
+      return employee ? { ...employee, activeSession: record } : null;
+    })
+    .filter((emp): emp is Employee & { activeSession: AttendanceWithEmployee } => emp !== null);
 
   const statsCards = [
     {
@@ -431,9 +547,9 @@ export default function Dashboard() {
                   <div className="absolute bg-[rgba(255,63,191,0.15)] blur-[80px] w-[192px] h-[192px] rounded-full right-12 top-0" />
                   <div className="absolute bg-[rgba(255,63,191,0.15)] blur-[80px] w-[317px] h-[317px] rounded-full -left-14 bottom-0" />
                 </div>
-                <div className="relative p-6 flex flex-col gap-4 z-10">
+                <div className="relative p-6 flex flex-col gap-4 z-10 h-full">
                   {/* Header */}
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2.5 flex-shrink-0">
                     <div className="relative w-10 h-10 rounded-[10px] shadow-lg">
                       {/* Glow effect behind the button */}
                       <div className="absolute inset-0 bg-gradient-to-b from-[rgba(255,63,191,0.4)] to-[rgba(178,76,255,0.4)] blur-lg opacity-60 rounded-[10px] -z-10" />
@@ -456,67 +572,82 @@ export default function Dashboard() {
                     </p>
                   </div>
                   {/* Employee List */}
-                  {employeesLoading ? (
-                    <div className="space-y-3">
+                  {employeesLoading || activeSessionsLoading ? (
+                    <div className="space-y-3 flex-1">
                       {[...Array(3)].map((_, i) => (
                         <Skeleton key={i} className="h-16 w-full rounded-lg" style={{ fontFamily: "'Aeonik'" }} />
                       ))}
                     </div>
-                  ) : recentEmployees.length > 0 ? (
-                    <div className="space-y-3">
-                      {recentEmployees.map((employee) => (
-                        <div
-                          key={employee.id}
-                          className="bg-[rgba(8,13,31,0.4)] border border-[rgba(38,52,83,0.3)] rounded-lg p-2.5 flex items-center justify-between shadow-lg"
-                        >
-                          <div className="flex items-center gap-2.5">
-                            <div className="w-10 h-10 rounded-full bg-white overflow-hidden">
-                              {employee.photoUrl ? (
-                                <img
-                                  src={employee.photoUrl.startsWith("http") ? employee.photoUrl : `/uploads/${employee.photoUrl}`}
-                                  alt={`${employee.firstName} ${employee.lastName}`}
-                                  className="w-full h-full object-cover"
-                                />
-                              ) : (
-                                <div className="w-full h-full bg-gradient-to-br from-green-400 to-green-600 flex items-center justify-center text-white font-semibold text-sm" style={{ fontFamily: "'Aeonik'" }}>
-                                  {employee.firstName[0]}{employee.lastName[0]}
-                                </div>
-                              )}
+                  ) : employeesWithActiveSessions.length > 0 ? (
+                    <div className="space-y-3 flex-1 overflow-y-auto">
+                      {employeesWithActiveSessions.map((employee) => {
+                        const clockInTime = employee.activeSession.clockIn;
+                        const clockInDate = new Date(clockInTime);
+                        const duration = calculateDuration(clockInTime, null);
+                        
+                        return (
+                          <div
+                            key={employee.id}
+                            className="bg-[rgba(8,13,31,0.4)] border border-[rgba(38,52,83,0.3)] rounded-lg p-2.5 flex items-center justify-between shadow-lg"
+                          >
+                            <div className="flex items-center gap-2.5">
+                              <div className="w-10 h-10 rounded-full bg-white overflow-hidden">
+                                {employee.photoUrl ? (
+                                  <img
+                                    src={employee.photoUrl.startsWith("data:") || employee.photoUrl.startsWith("http") 
+                                      ? employee.photoUrl 
+                                      : employee.photoUrl.startsWith("/") 
+                                        ? employee.photoUrl 
+                                        : `/uploads/${employee.photoUrl}`}
+                                    alt={`${employee.firstName} ${employee.lastName}`}
+                                    className="w-full h-full object-cover"
+                                    onError={(e) => {
+                                      const target = e.target as HTMLImageElement;
+                                      target.style.display = 'none';
+                                      // Show fallback by hiding the image
+                                    }}
+                                  />
+                                ) : (
+                                  <div className="w-full h-full bg-gradient-to-br from-green-400 to-green-600 flex items-center justify-center text-white font-semibold text-sm" style={{ fontFamily: "'Aeonik'" }}>
+                                    {employee.firstName[0]}{employee.lastName[0]}
+                                  </div>
+                                )}
+                              </div>
+                              <div>
+                                <p className="text-base text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
+                                  {employee.firstName} {employee.lastName}
+                                </p>
+                                <p className="text-sm text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>
+                                  Clocked in {format(clockInDate, "hh:mm a")}
+                                </p>
+                              </div>
                             </div>
-                            <div>
-                              <p className="text-base text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
-                                {employee.firstName} {employee.lastName}
-                              </p>
-                              <p className="text-sm text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>
-                                {employee.position || "N/A"}
-                              </p>
+                            <div className="relative inline-block">
+                              <div className="absolute inset-0 bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] rounded-full" />
+                              <div
+                                className="absolute inset-0 rounded-full"
+                                style={{
+                                  padding: '1px',
+                                  background: 'linear-gradient(-45deg, rgba(92,255,113,0.4) 0%, rgba(92,255,113,0.15) 25%, rgba(92,255,113,0.05) 50%, rgba(92,255,113,0.15) 75%, rgba(92,255,113,0.4) 100%)',
+                                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                  WebkitMaskComposite: 'xor',
+                                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                  maskComposite: 'exclude',
+                                  pointerEvents: 'none'
+                                }}
+                              />
+                              <div className="relative bg-[rgba(92,255,113,0.2)] px-4 py-1.5 rounded-full z-10">
+                                <p className="text-xs text-[#c4ffd0]" style={{ fontFamily: "'Aeonik'" }}>
+                                  Active
+                                </p>
+                              </div>
                             </div>
                           </div>
-                          <div className="relative inline-block">
-                            <div className="absolute inset-0 bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] rounded-full" />
-                            <div
-                              className="absolute inset-0 rounded-full"
-                              style={{
-                                padding: '1px',
-                                background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                                WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                WebkitMaskComposite: 'xor',
-                                mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                maskComposite: 'exclude',
-                                pointerEvents: 'none'
-                              }}
-                            />
-                            <div className="relative bg-[rgba(92,255,113,0.2)] px-4 py-1.5 rounded-full z-10">
-                              <p className="text-xs text-[#c4ffd0]" style={{ fontFamily: "'Aeonik'" }}>
-                                Active
-                              </p>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : (
-                    <div className="flex flex-col items-center justify-center h-full -mt-8">
+                    <div className="flex flex-col items-center justify-center flex-1">
                       <div className="relative w-16 h-16 mb-4">
                         <div className="absolute inset-0 bg-[rgba(255,63,191,0.2)] blur-lg rounded-full" />
                         <div className="relative w-full h-full flex items-center justify-center">
@@ -557,18 +688,49 @@ export default function Dashboard() {
                 {/* Table Header */}
                 <div className="relative bg-[#080d1f] h-16 overflow-hidden z-10" style={{ fontFamily: "'Aeonik'" }}>
                   <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)]" />
-                  <p className="absolute left-[50px] top-5 text-base font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
-                    Date
+                  <button
+                    onClick={() => handleSort('employee')}
+                    className="absolute left-[50px] top-5 flex items-center gap-1 text-base font-medium text-[#c3c8d9] hover:text-[#f9faff] transition-colors cursor-pointer"
+                    style={{ fontFamily: "'Aeonik'" }}
+                  >
+                    <span style={{ fontFamily: "'Aeonik'" }}>Employee</span>
+                    <SortArrow field="employee" />
+                  </button>
+                  <button
+                    onClick={() => handleSort('date')}
+                    className="absolute left-[200px] top-5 flex items-center gap-1 text-base font-medium text-[#c3c8d9] hover:text-[#f9faff] transition-colors cursor-pointer"
+                    style={{ fontFamily: "'Aeonik'" }}
+                  >
+                    <span style={{ fontFamily: "'Aeonik'" }}>Date</span>
+                    <SortArrow field="date" />
+                  </button>
+                  <button
+                    onClick={() => handleSort('clockIn')}
+                    className="absolute left-[300px] top-5 flex items-center gap-1 text-base font-medium text-[#c3c8d9] hover:text-[#f9faff] transition-colors cursor-pointer"
+                    style={{ fontFamily: "'Aeonik'" }}
+                  >
+                    <span style={{ fontFamily: "'Aeonik'" }}>Clock in</span>
+                    <SortArrow field="clockIn" />
+                  </button>
+                  <p className="absolute left-[420px] top-5 text-base font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
+                    Activity Hours
                   </p>
-                  <p className="absolute left-[235px] top-5 text-base font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
-                    Clock in
-                  </p>
-                  <p className="absolute left-[425px] top-5 text-base font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
-                    Clock out
-                  </p>
-                  <p className="absolute left-[604px] top-5 text-base font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
-                    Type
-                  </p>
+                  <button
+                    onClick={() => handleSort('clockOut')}
+                    className="absolute left-[580px] top-5 flex items-center gap-1 text-base font-medium text-[#c3c8d9] hover:text-[#f9faff] transition-colors cursor-pointer"
+                    style={{ fontFamily: "'Aeonik'" }}
+                  >
+                    <span style={{ fontFamily: "'Aeonik'" }}>Clock out</span>
+                    <SortArrow field="clockOut" />
+                  </button>
+                  <button
+                    onClick={() => handleSort('type')}
+                    className="absolute left-[720px] top-5 flex items-center gap-1 text-base font-medium text-[#c3c8d9] hover:text-[#f9faff] transition-colors cursor-pointer"
+                    style={{ fontFamily: "'Aeonik'" }}
+                  >
+                    <span style={{ fontFamily: "'Aeonik'" }}>Type</span>
+                    <SortArrow field="type" />
+                  </button>
                 </div>
                 {/* Table Body */}
                 <div className="relative overflow-y-auto h-[536px] z-10" style={{ fontFamily: "'Aeonik'" }}>
@@ -576,7 +738,8 @@ export default function Dashboard() {
                     <div className="space-y-0">
                       {[...Array(10)].map((_, i) => (
                         <div key={i} className={`h-11 overflow-hidden ${i % 2 === 0 ? "bg-[rgba(38,52,83,0.7)]" : "bg-[rgba(20,27,43,0.7)]"}`}>
-                          <Skeleton className="h-4 w-24 absolute left-[50px] top-1/2 -translate-y-1/2" style={{ fontFamily: "'Aeonik'" }} />
+                          <Skeleton className="h-4 w-32 absolute left-[50px] top-1/2 -translate-y-1/2" style={{ fontFamily: "'Aeonik'" }} />
+                          <Skeleton className="h-4 w-20 absolute left-[200px] top-1/2 -translate-y-1/2" style={{ fontFamily: "'Aeonik'" }} />
                         </div>
                       ))}
                     </div>
@@ -592,17 +755,25 @@ export default function Dashboard() {
                             index % 2 === 0 ? "bg-[rgba(38,52,83,0.7)]" : "bg-[rgba(20,27,43,0.7)]"
                           }`}
                         >
-                          {/* Date */}
+                          {/* Employee */}
                           <p className="absolute left-[50px] top-1/2 -translate-y-1/2 text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
+                            {record.employee 
+                              ? `${record.employee.firstName} ${record.employee.lastName}`
+                              : `Employee #${record.employeeId}`
+                            }
+                          </p>
+                          {/* Date */}
+                          <p className="absolute left-[200px] top-1/2 -translate-y-1/2 text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
                             {format(new Date(record.clockIn), "MM/dd/yyyy")}
                           </p>
-                          {/* Clock in & out */}
-                          <div className="absolute left-[235px] top-1/2 -translate-y-1/2 flex items-center gap-[30px]">
-                            <p className="text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
-                              {format(new Date(record.clockIn), "hh:mm a")}
-                            </p>
-                            {duration && (
-                              <div className="flex items-center gap-[5px]">
+                          {/* Clock in */}
+                          <p className="absolute left-[300px] top-1/2 -translate-y-1/2 text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
+                            {format(new Date(record.clockIn), "hh:mm a")}
+                          </p>
+                          {/* Activity Hours (Duration) */}
+                          <div className="absolute left-[420px] top-1/2 -translate-y-1/2 flex items-center gap-[5px]">
+                            {duration ? (
+                              <>
                                 <div className="h-0 w-[16.344px] relative">
                                   <div className="absolute bottom-[-1.33px] left-[-8.16%] right-0 top-[-1.33px]">
                                     <img src={imgVectorClock1} alt="" className="block max-w-none w-full h-full" />
@@ -616,35 +787,41 @@ export default function Dashboard() {
                                     <img src={imgVectorClock2} alt="" className="block max-w-none w-full h-full" />
                                   </div>
                                 </div>
-                              </div>
-                            )}
-                            {!duration && (
-                              <>
-                                <div className="absolute left-1/2 -translate-x-1/2 bg-[rgba(70,94,146,0.3)] blur h-[35px] rounded-full w-[74px]" />
-                                <p className="text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
-                                  --
-                                </p>
                               </>
-                            )}
-                            {duration && (
-                              <p className="text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
-                                {format(new Date(record.clockOut!), "hh:mm a")}
-                              </p>
+                            ) : (
+                              <span className="text-[10px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>-</span>
                             )}
                           </div>
+                          {/* Clock out */}
+                          <p className="absolute left-[580px] top-1/2 -translate-y-1/2 text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
+                            {record.clockOut ? (
+                              format(new Date(record.clockOut), "hh:mm a")
+                            ) : (
+                              <span className="text-[#8a90a3]">-</span>
+                            )}
+                          </p>
                           {/* Type */}
-                          <div className="absolute left-[604px] top-1/2 -translate-y-1/2">
+                          <div className="absolute left-[720px] top-1/2 -translate-y-1/2 flex items-center">
                             {isClockedIn ? (
-                              <div className="relative h-[28px] inline-block">
-                                <div className="absolute inset-0 bg-[rgba(47,140,255,0.3)] blur rounded-full" />
-                                <div className="relative bg-[rgba(47,140,255,0.2)] border border-[rgba(47,140,255,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full whitespace-nowrap">
-                                  <p className="text-xs text-[#76b4ff]" style={{ fontFamily: "'Aeonik'" }}>
+                              <div className="relative h-[28px] inline-flex items-center justify-center">
+                                <div className="absolute inset-0 bg-[rgba(92,255,113,0.3)] blur rounded-full" />
+                                <div className="relative bg-[rgba(92,255,113,0.2)] border border-[rgba(92,255,113,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full whitespace-nowrap h-full">
+                                  <p className="text-xs text-[#c4ffd0]" style={{ fontFamily: "'Aeonik'" }}>
                                     Clocked-in
                                   </p>
                                 </div>
                               </div>
+                            ) : record.clockOut ? (
+                              <div className="relative h-[28px] inline-flex items-center justify-center">
+                                <div className="absolute inset-0 bg-[rgba(47,140,255,0.3)] blur rounded-full" />
+                                <div className="relative bg-[rgba(47,140,255,0.2)] border border-[rgba(47,140,255,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full whitespace-nowrap h-full">
+                                  <p className="text-xs text-[#76b4ff]" style={{ fontFamily: "'Aeonik'" }}>
+                                    Clocked-out
+                                  </p>
+                                </div>
+                              </div>
                             ) : (
-                              <div className="relative bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] flex items-center px-[13px] py-[7px] rounded-full h-[28px] overflow-hidden">
+                              <div className="relative bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] flex items-center justify-center px-[13px] py-[7px] rounded-full h-[28px] overflow-hidden">
                                 {/* -45 degree static light sweep on border only */}
                                 <div
                                   className="absolute inset-0 rounded-full"
