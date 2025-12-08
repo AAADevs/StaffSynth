@@ -57,14 +57,12 @@ import {
   Wifi,
   WifiOff,
   RefreshCw,
-  Download,
   AlertCircle,
   CheckCircle2,
   Clock,
   Fingerprint,
   Network,
   Settings,
-  Activity,
 } from "lucide-react";
 
 // Device models supported
@@ -163,8 +161,6 @@ export function BiometricDeviceManager() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingDevice, setEditingDevice] = useState<BiometricDevice | null>(null);
   const [testingDeviceId, setTestingDeviceId] = useState<number | null>(null);
-  const [syncingDeviceId, setSyncingDeviceId] = useState<number | null>(null);
-  const [diagnosingDeviceId, setDiagnosingDeviceId] = useState<number | null>(null);
 
   // Fetch devices
   const { data: devices = [], isLoading } = useQuery<BiometricDevice[]>({
@@ -342,62 +338,6 @@ export function BiometricDeviceManager() {
     },
   });
 
-  // Run diagnostics
-  const diagnosticsMutation = useMutation({
-    mutationFn: async (id: number) => {
-      setDiagnosingDeviceId(id);
-      const res = await apiRequest("GET", `/api/device/diagnostics`);
-      if (!res.ok) throw new Error("Diagnostics failed");
-      return await res.json();
-    },
-    onSuccess: (result) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] });
-      toast({
-        title: "Diagnostics Complete",
-        description: result.message || "Device diagnostics completed successfully",
-        variant: "default",
-      });
-    },
-    onError: (error: any) => {
-      toast({
-        title: "Diagnostics Failed",
-        description: error.message || "Failed to run diagnostics",
-        variant: "destructive",
-      });
-    },
-    onSettled: () => {
-      setDiagnosingDeviceId(null);
-    },
-  });
-
-  // Sync attendance
-  const syncAttendanceMutation = useMutation({
-    mutationFn: async (id: number) => {
-      setSyncingDeviceId(id);
-      const res = await apiRequest("POST", `/api/biometric-devices/${id}/sync-attendance`);
-      if (!res.ok) throw new Error("Sync failed");
-      return await res.json();
-    },
-    onSuccess: (result) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
-      toast({
-        title: result.success ? "Sync Successful" : "Sync Completed with Errors",
-        description: result.message || `Processed ${result.recordsProcessed || 0} records`,
-        variant: result.success ? "default" : "destructive",
-      });
-    },
-    onError: (error: any) => {
-      toast({
-        title: "Sync Failed",
-        description: error.message,
-        variant: "destructive",
-      });
-    },
-    onSettled: () => {
-      setSyncingDeviceId(null);
-    },
-  });
 
   const handleEdit = (device: BiometricDevice) => {
     setEditingDevice(device);
@@ -438,20 +378,12 @@ export function BiometricDeviceManager() {
     setIsDialogOpen(true);
   };
 
-  const handleRunDiagnostics = (id: number) => {
-    diagnosticsMutation.mutate(id);
-  };
-
   const handleDelete = (id: number) => {
     deleteMutation.mutate(id);
   };
 
   const handleTestConnection = (id: number) => {
     testConnectionMutation.mutate(id);
-  };
-
-  const handleSyncAttendance = (id: number) => {
-    syncAttendanceMutation.mutate(id);
   };
 
   const onSubmit = (data: DeviceFormData) => {
@@ -538,35 +470,7 @@ export function BiometricDeviceManager() {
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-2">
-                        {/* 1. Run Diagnostic */}
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleRunDiagnostics(device.id)}
-                          disabled={diagnosingDeviceId === device.id}
-                          title="Run Diagnostics"
-                        >
-                          {diagnosingDeviceId === device.id ? (
-                            <RefreshCw className="w-4 h-4 animate-spin" />
-                          ) : (
-                            <Activity className="w-4 h-4" />
-                          )}
-                        </Button>
-                        {/* 2. Sync Now */}
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleSyncAttendance(device.id)}
-                          disabled={syncingDeviceId === device.id}
-                          title="Sync Attendance Now"
-                        >
-                          {syncingDeviceId === device.id ? (
-                            <RefreshCw className="w-4 h-4 animate-spin" />
-                          ) : (
-                            <Download className="w-4 h-4" />
-                          )}
-                        </Button>
-                        {/* 3. Test Connection (Wifi Icon) */}
+                        {/* Test Connection - Device-specific action */}
                         <Button
                           size="sm"
                           variant="outline"
@@ -580,7 +484,7 @@ export function BiometricDeviceManager() {
                             <Wifi className="w-4 h-4" />
                           )}
                         </Button>
-                        {/* Edit and Delete */}
+                        {/* Edit and Delete - Device management actions */}
                         <Button
                           size="sm"
                           variant="outline"
