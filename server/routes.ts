@@ -981,11 +981,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(401).json({ message: "Invalid email or password" });
       }
 
-      // Check subscription status (disabled in development)
-      // TODO: Re-enable subscription checks before production/MVP launch
+      // Check subscription status using the new multi-tenant system (by companyId)
+      // Only check in production, skip in development for easier testing
       if (process.env.NODE_ENV === 'production') {
         try {
-          const subscriptionStatus = await storage.checkSubscriptionStatus(user.id);
+          // Ensure user has a companyId
+          if (!user.companyId) {
+            console.error(`[SIGNIN] User ${user.id} has no companyId`);
+            return res.status(500).json({
+              message: "Account configuration error. Please contact support.",
+            });
+          }
+
+          // Use the new subscription service that checks by companyId
+          const { subscriptionService } = await import("./modules/subscriptions/service");
+          const subscriptionStatus = await subscriptionService.checkSubscriptionStatus(user.companyId);
+          
           if (!subscriptionStatus.isActive) {
             return res.status(403).json({
               message: "Your trial has expired. Please subscribe to a paid plan to continue using StaffSynth.",
@@ -994,8 +1005,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
             });
           }
         } catch (subError: any) {
-          console.error("Subscription check error:", subError);
-          // Continue with login even if subscription check fails
+          console.error("[SIGNIN] Subscription check error:", subError);
+          // Continue with login even if subscription check fails to avoid blocking users
         }
       }
 
@@ -1063,8 +1074,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Subscription routes
   app.get("/api/subscription/status", isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const subscriptionStatus = await storage.checkSubscriptionStatus(userId);
+      const userId = req.user.claims.sub || req.user.id;
+      const user = await storage.getUser(userId);
+      
+      if (!user) {
+        return res.status(404).json({ message: "User not found" });
+      }
+
+      if (!user.companyId) {
+        return res.status(404).json({ message: "No company found for user" });
+      }
+
+      // Use the new subscription service that checks by companyId
+      const { subscriptionService } = await import("./modules/subscriptions/service");
+      const subscriptionStatus = await subscriptionService.checkSubscriptionStatus(user.companyId);
 
       if (!subscriptionStatus.subscription) {
         return res.status(404).json({ message: "No subscription found" });
@@ -1079,6 +1102,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ...subscriptionStatus.subscription,
         isActive: subscriptionStatus.isActive,
         daysRemaining: daysRemaining > 0 ? daysRemaining : 0,
+        plan: subscriptionStatus.plan,
+        userLimit: subscriptionStatus.userLimit,
       });
     } catch (error: any) {
       console.error("Error fetching subscription status:", error);
