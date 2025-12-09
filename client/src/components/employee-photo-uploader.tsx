@@ -330,70 +330,41 @@ export function EmployeePhotoUploader({
   };
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-start gap-4 rounded-lg border bg-card/40 p-4">
-        <Avatar className="h-16 w-16 min-h-16 min-w-16 flex-shrink-0">
-          {value ? (
-            <AvatarImage 
-              src={value.startsWith("data:") || value.startsWith("http") 
-                ? value 
-                : value.startsWith("/") 
-                  ? value 
-                  : `/uploads/${value}`} 
-              alt="Employee photo"
-              className="object-cover"
-            />
-          ) : (
-            <AvatarFallback className="flex items-center justify-center">
-              {fallbackLabel?.trim() || <Upload className="h-4 w-4" />}
-            </AvatarFallback>
-          )}
-        </Avatar>
-
-        <div className="flex-1 space-y-2">
-          <div>
-            <p className="text-sm font-semibold leading-none">Profile Photo</p>
-            <p className="text-xs text-muted-foreground">
-              Displayed across employee directory, attendance records, and reports.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={handleUploadClick}>
-              <Upload className="mr-2 h-4 w-4" />
-              {value ? "Change Photo" : "Upload Photo"}
-            </Button>
-            {value && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={handleRemove}
-                className="text-red-600 hover:bg-red-50 dark:hover:bg-red-950"
-              >
-                <X className="mr-2 h-4 w-4" />
-                Remove
-              </Button>
-            )}
-          </div>
-
-          <ul className="text-xs text-muted-foreground">
-            <li>• JPG, PNG, or WEBP up to 5MB</li>
-            <li>• Minimum {MIN_DIMENSION}px, maximum {MAX_DIMENSION}px</li>
-            <li>• Crop to a square before saving</li>
-          </ul>
-
-          {error && <p className="text-xs text-destructive">{error}</p>}
-        </div>
-
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept={ALLOWED_IMAGE_TYPES.join(",")}
-          className="hidden"
-          onChange={handleFileChange}
+    <>
+      <button
+        type="button"
+        onClick={handleUploadClick}
+        className="relative h-[36px] w-[190px] bg-transparent rounded-[10px] overflow-hidden hover:opacity-80 transition-opacity shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]"
+      >
+        {/* Liquid-button border effect */}
+        <div 
+          className="absolute inset-0 rounded-[10px] z-0"
+          style={{
+            padding: '1px',
+            background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+            WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+            WebkitMaskComposite: 'xor',
+            mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+            maskComposite: 'exclude',
+            pointerEvents: 'none'
+          }}
         />
-      </div>
+        <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] rounded-[10px] z-0" />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#b24cff] to-[#ff3fbf] opacity-10 rounded-[10px] z-0" />
+        <div className="relative flex items-center justify-center gap-2 h-full z-10">
+          <Upload className="w-4 h-4 text-[#c3c8d9]" />
+          <span className="text-sm text-[#c3c8d9] leading-5" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            Upload Profile Picture
+          </span>
+        </div>
+      </button>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept={ALLOWED_IMAGE_TYPES.join(",")}
+        className="hidden"
+        onChange={handleFileChange}
+      />
 
       <Dialog open={isCropping} onOpenChange={setIsCropping}>
         <DialogContent className="sm:max-w-[420px]">
@@ -458,7 +429,7 @@ export function EmployeePhotoUploader({
           </div>
         </DialogContent>
       </Dialog>
-    </div>
+    </>
   );
 }
 

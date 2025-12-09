@@ -1,8 +1,9 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { Plus, Search, Edit, Trash2, Mail, Phone, RefreshCw } from "lucide-react";
+import { Plus, Search, Edit, Trash2, Mail, Phone, RefreshCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import { Input } from "@/components/ui/input";
 import {
   Dialog,
@@ -11,6 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
+  DialogClose,
 } from "@/components/ui/dialog";
 import {
   Select,
@@ -19,16 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { EmployeeForm } from "@/components/employee-form";
 import { EmployeeDetailsDialog } from "@/components/employee-details-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -246,68 +239,56 @@ export default function Employees() {
             {canCreateEmployee && (
               <div className="flex items-center gap-2 h-[36px]">
                 {isAdmin && (
-                  <button
+                  <PurpleLiquidButton
                     onClick={() => syncFromDeviceMutation.mutate()}
                     disabled={syncFromDeviceMutation.isPending || availableDevices.length === 0}
                     data-testid="button-sync-from-device"
-                    className="relative h-[36px] bg-[rgba(8,13,31,0.6)] border-0 rounded-[10px] overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] transition hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
+                    icon={RefreshCw}
+                    iconSize={16}
                   >
-                    {/* 45-degree static light sweep on border only */}
-                    <div 
-                      className="absolute inset-0 rounded-[10px]"
-                      style={{
-                        padding: '1px',
-                        background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                        WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                        WebkitMaskComposite: 'xor',
-                        mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                        maskComposite: 'exclude',
-                        pointerEvents: 'none'
-                      }}
-                    />
-                    <div className="relative flex items-center gap-2 px-4 h-full z-10">
-                      <RefreshCw className="w-4 h-4 text-[#c3c8d9]" />
-                      <span className="text-[14px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                        {syncFromDeviceMutation.isPending ? "Syncing..." : "Sync from Device"}
-                      </span>
-                    </div>
-                  </button>
+                    {syncFromDeviceMutation.isPending ? "Syncing..." : "Sync from Device"}
+                  </PurpleLiquidButton>
                 )}
                 <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
                   <DialogTrigger asChild>
-                    <button
+                    <PurpleLiquidButton
                       data-testid="button-add-employee"
-                      className="relative h-[36px] bg-[rgba(8,13,31,0.6)] border-0 rounded-[10px] overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] transition hover:opacity-90"
+                      icon={Plus}
+                      iconSize={20}
                     >
-                      {/* 45-degree static light sweep on border only */}
-                      <div 
-                        className="absolute inset-0 rounded-[10px]"
-                        style={{
-                          padding: '1px',
-                          background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                          WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                          WebkitMaskComposite: 'xor',
-                          mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                          maskComposite: 'exclude',
-                          pointerEvents: 'none'
-                        }}
-                      />
-                      <div className="relative flex items-center gap-2 px-4 h-full z-10">
-                        <Plus className="w-5 h-5 text-[#c3c8d9]" />
-                        <span className="text-[14px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                          Add Employee
-                        </span>
-                      </div>
-                    </button>
+                      Add Employee
+                    </PurpleLiquidButton>
                   </DialogTrigger>
-                  <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-                    <DialogHeader>
-                      <DialogTitle>Add New Employee</DialogTitle>
-                      <DialogDescription>
-                        Create a new employee record in the system
-                      </DialogDescription>
-                    </DialogHeader>
-                    <EmployeeForm onSuccess={() => setIsCreateOpen(false)} />
+                  <DialogContent className="max-w-[524px] max-h-[90vh] p-0 bg-transparent border-0 shadow-none [&>button]:hidden overflow-hidden">
+                    <div className="relative bg-gradient-to-b from-[rgba(5,8,20,0)] to-[#050814] to-[59.679%] w-[524px] max-h-[90vh] rounded-[14px] overflow-hidden flex flex-col">
+                      <div className="absolute bg-[rgba(8,13,31,0.6)] h-full w-full rounded-[14px]" />
+                      <DialogClose className="absolute right-5 top-5 w-6 h-6 flex items-center justify-center text-[#c3c8d9] hover:text-[#f9faff] transition-colors z-10">
+                        <X className="w-6 h-6" />
+                      </DialogClose>
+                      <div className="relative flex-1 w-full overflow-y-auto min-h-0">
+                        <div className="relative w-[524px] min-h-[1224px] pb-4">
+                          <div className="absolute flex flex-col gap-1 left-[32px] top-[16px] w-[460px]">
+                            <h2 className="text-2xl font-medium text-[#f9faff] leading-8" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                              {editingEmployee ? "Edit Employee" : "Add New Employees"}
+                            </h2>
+                            <p className="text-sm text-[#c3c8d9] leading-6 whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                              Create a new employee record in the system
+                            </p>
+                          </div>
+                          <EmployeeForm 
+                            employee={editingEmployee || undefined} 
+                            onSuccess={() => {
+                              setIsCreateOpen(false);
+                              setEditingEmployee(null);
+                            }} 
+                          />
+                          <div className="absolute bg-[rgba(38,52,83,0.3)] h-[872px] right-[12px] rounded-[10px] top-[221px] w-[5px]">
+                            <div className="absolute bg-[#263453] h-[490px] right-0 rounded-[10px] top-0 w-[5px]" />
+                          </div>
+                        </div>
+                      </div>
+                      <div className="absolute bg-[rgba(47,140,255,0.1)] blur-[100px] filter left-[488px] rounded-[33554400px] size-[256px] top-[580px] pointer-events-none" />
+                    </div>
                   </DialogContent>
                 </Dialog>
               </div>
@@ -593,41 +574,49 @@ export default function Employees() {
 
       {editingEmployee && (
         <Dialog open={!!editingEmployee} onOpenChange={() => setEditingEmployee(null)}>
-          <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>Edit Employee</DialogTitle>
-              <DialogDescription>
-                Update employee information
-              </DialogDescription>
-            </DialogHeader>
-            <EmployeeForm
-              employee={editingEmployee}
-              onSuccess={() => setEditingEmployee(null)}
-            />
+          <DialogContent className="max-w-[524px] max-h-[90vh] p-0 bg-transparent border-0 shadow-none [&>button]:hidden overflow-hidden">
+            <div className="relative bg-gradient-to-b from-[rgba(5,8,20,0)] to-[#050814] to-[59.679%] w-[524px] max-h-[90vh] rounded-[14px] overflow-hidden flex flex-col">
+              <div className="absolute bg-[rgba(8,13,31,0.6)] h-full w-full rounded-[14px]" />
+              <DialogClose className="absolute right-5 top-5 w-6 h-6 flex items-center justify-center text-[#c3c8d9] hover:text-[#f9faff] transition-colors z-10">
+                <X className="w-6 h-6" />
+              </DialogClose>
+              <div className="relative flex-1 w-full overflow-y-auto min-h-0">
+                <div className="relative w-[524px] min-h-[1224px] pb-4">
+                  <div className="absolute flex flex-col gap-1 left-[32px] top-[16px] w-[460px]">
+                    <h2 className="text-2xl font-medium text-[#f9faff] leading-8" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      Edit Employee
+                    </h2>
+                    <p className="text-sm text-[#c3c8d9] leading-6 whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      Update employee information
+                    </p>
+                  </div>
+                  <EmployeeForm
+                    employee={editingEmployee}
+                    onSuccess={() => setEditingEmployee(null)}
+                  />
+                  <div className="absolute bg-[rgba(38,52,83,0.3)] h-[872px] right-[12px] rounded-[10px] top-[221px] w-[5px]">
+                    <div className="absolute bg-[#263453] h-[490px] right-0 rounded-[10px] top-0 w-[5px]" />
+                  </div>
+                </div>
+              </div>
+              <div className="absolute bg-[rgba(47,140,255,0.1)] blur-[100px] filter left-[488px] rounded-[33554400px] size-[256px] top-[580px] pointer-events-none" />
+            </div>
           </DialogContent>
         </Dialog>
       )}
 
-      <AlertDialog open={!!deletingEmployee} onOpenChange={() => setDeletingEmployee(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Are you sure?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This will permanently delete {deletingEmployee?.firstName} {deletingEmployee?.lastName} and all associated attendance records. This action cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel data-testid="button-cancel-delete">Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => deletingEmployee && deleteMutation.mutate(deletingEmployee.id)}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              data-testid="button-confirm-delete"
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <DeleteConfirmDialog
+        open={!!deletingEmployee}
+        onOpenChange={(open) => !open && setDeletingEmployee(null)}
+        onConfirm={() => {
+          if (deletingEmployee) {
+            deleteMutation.mutate(deletingEmployee.id);
+          }
+        }}
+        title="Delete Employee"
+        description={deletingEmployee ? `Are you sure you want to delete "${deletingEmployee.firstName} ${deletingEmployee.lastName}"? This will permanently delete the employee and all associated attendance records. This action cannot be undone.` : ""}
+        itemName={deletingEmployee ? `${deletingEmployee.firstName} ${deletingEmployee.lastName}` : undefined}
+      />
 
       {/* Employee Details Dialog */}
       <EmployeeDetailsDialog
