@@ -298,15 +298,15 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
         </div>
 
         {/* Employee ID - top: 193px, left: 32px */}
-        <FormField
-          control={form.control}
-          name="employeeId"
-          render={({ field }) => (
+          <FormField
+            control={form.control}
+            name="employeeId"
+            render={({ field }) => (
             <FormItem className="absolute left-[32px] top-[193px] w-[225px]">
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Employee ID
               </FormLabel>
-              <FormControl>
+                <FormControl>
                 <Input 
                   placeholder="EMP0001" 
                   {...field} 
@@ -314,52 +314,52 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
-              </FormControl>
+                </FormControl>
               <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
-            </FormItem>
-          )}
-        />
+              </FormItem>
+            )}
+          />
 
         {/* Status - top: 193px, left: 267px */}
-        <FormField
-          control={form.control}
-          name="status"
-          render={({ field }) => (
+          <FormField
+            control={form.control}
+            name="status"
+            render={({ field }) => (
             <FormItem className="absolute left-[267px] top-[193px] w-[225px]">
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Status
               </FormLabel>
               <Select onValueChange={field.onChange} value={field.value}>
-                <FormControl>
+                  <FormControl>
                   <SelectTrigger 
                     data-testid="select-status"
                     className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] focus:ring-0 focus:ring-offset-0 px-[15px]"
                     style={{ fontFamily: "'Aeonik', sans-serif" }}
                   >
-                    <SelectValue placeholder="Select status" />
-                  </SelectTrigger>
-                </FormControl>
+                      <SelectValue placeholder="Select status" />
+                    </SelectTrigger>
+                  </FormControl>
                 <SelectContent className="bg-[rgba(14,22,42,0.95)] border-[rgba(38,52,83,0.5)]">
                   <SelectItem value="active" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Active</SelectItem>
                   <SelectItem value="inactive" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Inactive</SelectItem>
                   <SelectItem value="on_leave" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>On Leave</SelectItem>
-                </SelectContent>
-              </Select>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
+                  </SelectContent>
+                </Select>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
 
         {/* First Name - top: 286px, left: 32px */}
-        <FormField
-          control={form.control}
-          name="firstName"
-          render={({ field }) => (
+          <FormField
+            control={form.control}
+            name="firstName"
+            render={({ field }) => (
             <FormItem className="absolute left-[32px] top-[286px] w-[225px]">
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 First Name
               </FormLabel>
-              <FormControl>
+                <FormControl>
                 <Input 
                   placeholder="John" 
                   {...field} 
@@ -367,22 +367,22 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
-              </FormControl>
+                </FormControl>
               <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
-            </FormItem>
-          )}
-        />
+              </FormItem>
+            )}
+          />
 
         {/* Last Name - top: 286px, left: 267px */}
-        <FormField
-          control={form.control}
-          name="lastName"
-          render={({ field }) => (
+          <FormField
+            control={form.control}
+            name="lastName"
+            render={({ field }) => (
             <FormItem className="absolute left-[267px] top-[286px] w-[225px]">
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Last Name
               </FormLabel>
-              <FormControl>
+                <FormControl>
                 <Input 
                   placeholder="Doe" 
                   {...field} 
@@ -390,22 +390,22 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
-              </FormControl>
+                </FormControl>
               <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
-            </FormItem>
-          )}
-        />
+              </FormItem>
+            )}
+          />
 
         {/* Email - top: 379px, left: 32px */}
-        <FormField
-          control={form.control}
-          name="email"
-          render={({ field }) => (
+          <FormField
+            control={form.control}
+            name="email"
+            render={({ field }) => (
             <FormItem className="absolute left-[32px] top-[379px] w-[225px]">
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Email
               </FormLabel>
-              <FormControl>
+                <FormControl>
                 <Input 
                   type="email" 
                   placeholder="john.doe@gmail.com" 
@@ -414,22 +414,22 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
-              </FormControl>
+                </FormControl>
               <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
-            </FormItem>
-          )}
-        />
+              </FormItem>
+            )}
+          />
 
         {/* Phone - top: 379px, left: 267px */}
-        <FormField
-          control={form.control}
-          name="phone"
-          render={({ field }) => (
+          <FormField
+            control={form.control}
+            name="phone"
+            render={({ field }) => (
             <FormItem className="absolute left-[267px] top-[379px] w-[225px]">
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Phone (optional)
               </FormLabel>
-              <FormControl>
+                <FormControl>
                 <Input 
                   placeholder="+1 234 567 8900" 
                   {...field} 
@@ -438,92 +438,92 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
-              </FormControl>
+                </FormControl>
               <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
-            </FormItem>
-          )}
-        />
+              </FormItem>
+            )}
+          />
 
         {/* Department - top: 472px, left: 32px */}
-        <FormField
-          control={form.control}
-          name="departmentId"
-          render={({ field }) => (
+          <FormField
+            control={form.control}
+            name="departmentId"
+            render={({ field }) => (
             <FormItem className="absolute left-[32px] top-[472px] w-[225px]">
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Department (optional)
               </FormLabel>
-              <Select
-                onValueChange={(value) => field.onChange(value ? parseInt(value) : undefined)}
+                <Select
+                  onValueChange={(value) => field.onChange(value ? parseInt(value) : undefined)}
                 value={field.value?.toString()}
-              >
-                <FormControl>
+                >
+                  <FormControl>
                   <SelectTrigger 
                     data-testid="select-department"
                     className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus:ring-0 focus:ring-offset-0 px-[15px]"
                     style={{ fontFamily: "'Aeonik', sans-serif" }}
                   >
-                    <SelectValue placeholder="Select department" />
-                  </SelectTrigger>
-                </FormControl>
+                      <SelectValue placeholder="Select department" />
+                    </SelectTrigger>
+                  </FormControl>
                 <SelectContent className="bg-[rgba(14,22,42,0.95)] border-[rgba(38,52,83,0.5)]">
-                  {departments?.map((dept) => (
+                    {departments?.map((dept) => (
                     <SelectItem key={dept.id} value={dept.id.toString()} className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                      {dept.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
+                        {dept.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
 
         {/* Shift - top: 472px, left: 267px */}
-        <FormField
-          control={form.control}
-          name="shiftId"
-          render={({ field }) => (
+          <FormField
+            control={form.control}
+            name="shiftId"
+            render={({ field }) => (
             <FormItem className="absolute left-[267px] top-[472px] w-[225px]">
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Shift (optional)
               </FormLabel>
-              <Select
-                onValueChange={(value) => field.onChange(value ? parseInt(value) : undefined)}
+                <Select
+                  onValueChange={(value) => field.onChange(value ? parseInt(value) : undefined)}
                 value={field.value?.toString()}
-              >
-                <FormControl>
+                >
+                  <FormControl>
                   <SelectTrigger 
                     data-testid="select-shift"
                     className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#676d7f] placeholder:text-[#676d7f] focus:ring-0 focus:ring-offset-0 px-[15px]"
                     style={{ fontFamily: "'Aeonik', sans-serif" }}
                   >
-                    <SelectValue placeholder="Select shift" />
-                  </SelectTrigger>
-                </FormControl>
+                      <SelectValue placeholder="Select shift" />
+                    </SelectTrigger>
+                  </FormControl>
                 <SelectContent className="bg-[rgba(14,22,42,0.95)] border-[rgba(38,52,83,0.5)]">
-                  {shifts?.map((shift) => (
+                    {shifts?.map((shift) => (
                     <SelectItem key={shift.id} value={shift.id.toString()} className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                      {shift.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
+                        {shift.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
 
         {/* Position - top: 565px, left: 32px, width: 459px */}
-        <FormField
-          control={form.control}
-          name="position"
-          render={({ field }) => (
+          <FormField
+            control={form.control}
+            name="position"
+            render={({ field }) => (
             <FormItem className="absolute left-[32px] top-[565px] w-[459px]">
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Position (optional)
               </FormLabel>
-              <FormControl>
+                <FormControl>
                 <Input 
                   placeholder="Software Engineer" 
                   {...field} 
@@ -532,22 +532,22 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
-              </FormControl>
+                </FormControl>
               <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
-            </FormItem>
-          )}
-        />
+              </FormItem>
+            )}
+          />
 
         {/* Biometric ID - top: 658px, left: 32px */}
-        <FormField
-          control={form.control}
-          name="biometricId"
-          render={({ field }) => (
+          <FormField
+            control={form.control}
+            name="biometricId"
+            render={({ field }) => (
             <FormItem className="absolute left-[32px] top-[658px] w-[225px]">
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Biometric ID (optional)
               </FormLabel>
-              <FormControl>
+                <FormControl>
                 <Input 
                   placeholder="Device user ID" 
                   {...field} 
@@ -556,22 +556,22 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
-              </FormControl>
+                </FormControl>
               <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
-            </FormItem>
-          )}
-        />
+              </FormItem>
+            )}
+          />
 
         {/* Bitrix24 ID - top: 658px, left: 267px */}
-        <FormField
-          control={form.control}
-          name="bitrix24Id"
-          render={({ field }) => (
+          <FormField
+            control={form.control}
+            name="bitrix24Id"
+            render={({ field }) => (
             <FormItem className="absolute left-[267px] top-[658px] w-[225px]">
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Bitrix24 ID (optional)
               </FormLabel>
-              <FormControl>
+                <FormControl>
                 <Input 
                   placeholder="Bitrix24 contact ID" 
                   {...field} 
@@ -580,11 +580,11 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
-              </FormControl>
+                </FormControl>
               <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
-            </FormItem>
-          )}
-        />
+              </FormItem>
+            )}
+          />
 
         {/* Divider - top: 756px */}
         <div className="absolute flex h-px items-center justify-center left-1/2 top-[756px] -translate-x-1/2 w-[460px]">
@@ -595,245 +595,245 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
         <h3 className="absolute left-[32px] top-[777px] text-xl font-medium text-[#f9faff] leading-8" style={{ fontFamily: "'Aeonik', sans-serif" }}>
           Payroll Information
         </h3>
-
+          
         {/* Salary Type - top: 829px, left: 32px */}
-        <FormField
-          control={form.control}
-          name="salaryType"
-          render={({ field }) => (
+            <FormField
+              control={form.control}
+              name="salaryType"
+              render={({ field }) => (
             <FormItem className="absolute left-[32px] top-[829px] w-[225px]">
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Salary Type
               </FormLabel>
-              <Select onValueChange={field.onChange} value={field.value ?? "monthly"}>
-                <FormControl>
+                  <Select onValueChange={field.onChange} value={field.value ?? "monthly"}>
+                    <FormControl>
                   <SelectTrigger 
                     data-testid="select-salary-type"
                     className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus:ring-0 focus:ring-offset-0 px-[15px]"
                     style={{ fontFamily: "'Aeonik', sans-serif" }}
                   >
-                    <SelectValue placeholder="Select salary type" />
-                  </SelectTrigger>
-                </FormControl>
+                        <SelectValue placeholder="Select salary type" />
+                      </SelectTrigger>
+                    </FormControl>
                 <SelectContent className="bg-[rgba(14,22,42,0.95)] border-[rgba(38,52,83,0.5)]">
                   <SelectItem value="hourly" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Hourly</SelectItem>
                   <SelectItem value="monthly" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Monthly</SelectItem>
-                </SelectContent>
-              </Select>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
+                    </SelectContent>
+                  </Select>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
 
         {/* Currency - top: 829px, left: 267px */}
-        <FormField
-          control={form.control}
-          name="currency"
-          render={({ field }) => (
+            <FormField
+              control={form.control}
+              name="currency"
+              render={({ field }) => (
             <FormItem className="absolute left-[267px] top-[829px] w-[225px]">
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Currency
               </FormLabel>
-              <Select onValueChange={field.onChange} value={field.value ?? "PKR"}>
-                <FormControl>
+                  <Select onValueChange={field.onChange} value={field.value ?? "PKR"}>
+                    <FormControl>
                   <SelectTrigger 
                     data-testid="select-currency"
                     className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#676d7f] placeholder:text-[#676d7f] focus:ring-0 focus:ring-offset-0 px-[15px]"
                     style={{ fontFamily: "'Aeonik', sans-serif" }}
                   >
-                    <SelectValue placeholder="Select currency" />
-                  </SelectTrigger>
-                </FormControl>
+                        <SelectValue placeholder="Select currency" />
+                      </SelectTrigger>
+                    </FormControl>
                 <SelectContent className="bg-[rgba(14,22,42,0.95)] border-[rgba(38,52,83,0.5)]">
                   <SelectItem value="PKR" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>PKR - Pakistani Rupee</SelectItem>
                   <SelectItem value="USD" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>USD - US Dollar</SelectItem>
                   <SelectItem value="AED" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>AED - UAE Dirham</SelectItem>
                   <SelectItem value="EUR" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>EUR - Euro</SelectItem>
-                </SelectContent>
-              </Select>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
+                    </SelectContent>
+                  </Select>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
 
         {/* Basic Salary - top: 922px, left: 32px, width: 150px */}
-        <FormField
-          control={form.control}
-          name="basicSalary"
-          render={({ field }) => (
+            <FormField
+              control={form.control}
+              name="basicSalary"
+              render={({ field }) => (
             <FormItem className="absolute left-[32px] top-[922px] w-[150px]">
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Basic Salary
               </FormLabel>
-              <FormControl>
-                <Input 
-                  type="number" 
-                  step="0.01" 
-                  placeholder="5000.00" 
-                  value={field.value || ""}
-                  onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
-                  name={field.name}
-                  onBlur={field.onBlur}
-                  ref={field.ref}
-                  data-testid="input-basic-salary"
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                  style={{ fontFamily: "'Aeonik', sans-serif" }}
-                />
-              </FormControl>
-              <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
-            </FormItem>
-          )}
-        />
-
-        {/* Medical Allowance - top: 922px, left: 187px, width: 150px */}
-        <FormField
-          control={form.control}
-          name="medicalAllowance"
-          render={({ field }) => (
-            <FormItem className="absolute left-[187px] top-[922px] w-[150px]">
-              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Medical Allowance
-              </FormLabel>
-              <FormControl>
-                <Input 
-                  type="number" 
-                  step="0.01" 
-                  placeholder="500.00" 
-                  value={field.value || ""}
-                  onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
-                  name={field.name}
-                  onBlur={field.onBlur}
-                  ref={field.ref}
-                  data-testid="input-medical-allowance"
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#676d7f] placeholder:text-[#676d7f] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                  style={{ fontFamily: "'Aeonik', sans-serif" }}
-                />
-              </FormControl>
-              <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
-            </FormItem>
-          )}
-        />
-
-        {/* Transportation Allowance - top: 922px, left: 342px, width: 150px */}
-        <FormField
-          control={form.control}
-          name="transportationAllowance"
-          render={({ field }) => (
-            <FormItem className="absolute left-[342px] top-[922px] w-[150px]">
-              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Transportation Allowance
-              </FormLabel>
-              <FormControl>
-                <Input 
-                  type="number" 
-                  step="0.01" 
-                  placeholder="200.00" 
-                  value={field.value || ""}
-                  onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
-                  name={field.name}
-                  onBlur={field.onBlur}
-                  ref={field.ref}
-                  data-testid="input-transportation-allowance"
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#676d7f] placeholder:text-[#676d7f] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                  style={{ fontFamily: "'Aeonik', sans-serif" }}
-                />
-              </FormControl>
-              <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
-            </FormItem>
-          )}
-        />
-
-        {/* Hourly Rate Fields - only for hourly employees */}
-        {form.watch("salaryType") === "hourly" && (
-          <>
-            <FormField
-              control={form.control}
-              name="hourlyRate"
-              render={({ field }) => (
-                <FormItem className="absolute left-[32px] top-[1015px] w-[225px]">
-                  <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                    Hourly Rate
-                  </FormLabel>
                   <FormControl>
                     <Input 
                       type="number" 
                       step="0.01" 
-                      placeholder="25.00" 
+                      placeholder="5000.00" 
                       value={field.value || ""}
                       onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
                       name={field.name}
                       onBlur={field.onBlur}
                       ref={field.ref}
-                      data-testid="input-hourly-rate"
-                      className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
-                      style={{ fontFamily: "'Aeonik', sans-serif" }}
+                      data-testid="input-basic-salary" 
+                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
                     />
                   </FormControl>
-                  <FormMessage />
+              <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
                 </FormItem>
               )}
             />
+
+        {/* Medical Allowance - top: 922px, left: 187px, width: 150px */}
             <FormField
               control={form.control}
-              name="overtimeRate"
+              name="medicalAllowance"
               render={({ field }) => (
+            <FormItem className="absolute left-[187px] top-[922px] w-[150px]">
+              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Medical Allowance
+              </FormLabel>
+                  <FormControl>
+                    <Input 
+                      type="number" 
+                      step="0.01" 
+                      placeholder="500.00" 
+                      value={field.value || ""}
+                      onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
+                      name={field.name}
+                      onBlur={field.onBlur}
+                      ref={field.ref}
+                      data-testid="input-medical-allowance" 
+                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#676d7f] placeholder:text-[#676d7f] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
+                    />
+                  </FormControl>
+              <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
+                </FormItem>
+              )}
+            />
+
+        {/* Transportation Allowance - top: 922px, left: 342px, width: 150px */}
+            <FormField
+              control={form.control}
+              name="transportationAllowance"
+              render={({ field }) => (
+            <FormItem className="absolute left-[342px] top-[922px] w-[150px]">
+              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Transportation Allowance
+              </FormLabel>
+                  <FormControl>
+                    <Input 
+                      type="number" 
+                      step="0.01" 
+                  placeholder="200.00" 
+                      value={field.value || ""}
+                      onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
+                      name={field.name}
+                      onBlur={field.onBlur}
+                      ref={field.ref}
+                      data-testid="input-transportation-allowance" 
+                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#676d7f] placeholder:text-[#676d7f] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
+                    />
+                  </FormControl>
+              <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
+                </FormItem>
+              )}
+            />
+
+          {/* Hourly Rate Fields - only for hourly employees */}
+          {form.watch("salaryType") === "hourly" && (
+          <>
+              <FormField
+                control={form.control}
+                name="hourlyRate"
+                render={({ field }) => (
+                <FormItem className="absolute left-[32px] top-[1015px] w-[225px]">
+                  <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Hourly Rate
+                  </FormLabel>
+                    <FormControl>
+                      <Input 
+                        type="number" 
+                        step="0.01" 
+                        placeholder="25.00" 
+                        value={field.value || ""}
+                        onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
+                        name={field.name}
+                        onBlur={field.onBlur}
+                        ref={field.ref}
+                        data-testid="input-hourly-rate" 
+                      className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
+                      style={{ fontFamily: "'Aeonik', sans-serif" }}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="overtimeRate"
+                render={({ field }) => (
                 <FormItem className="absolute left-[267px] top-[1015px] w-[225px]">
                   <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                     Overtime Multiplier
                   </FormLabel>
-                  <FormControl>
-                    <Input 
-                      type="number" 
-                      step="0.1" 
-                      placeholder="1.5" 
-                      value={field.value || ""}
-                      onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
-                      name={field.name}
-                      onBlur={field.onBlur}
-                      ref={field.ref}
-                      data-testid="input-overtime-rate"
+                    <FormControl>
+                      <Input 
+                        type="number" 
+                        step="0.1" 
+                        placeholder="1.5" 
+                        value={field.value || ""}
+                        onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
+                        name={field.name}
+                        onBlur={field.onBlur}
+                        ref={field.ref}
+                        data-testid="input-overtime-rate" 
                       className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
                       style={{ fontFamily: "'Aeonik', sans-serif" }}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
           </>
-        )}
+          )}
 
         {/* Monthly Tax Deduction - top: 1015px, left: 32px, width: 459px */}
-        <FormField
-          control={form.control}
-          name="monthlyTaxDeduction"
-          render={({ field }) => (
+          <FormField
+            control={form.control}
+            name="monthlyTaxDeduction"
+            render={({ field }) => (
             <FormItem className="absolute left-[32px] top-[1015px] w-[459px]">
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Monthly Tax Deduction
               </FormLabel>
-              <FormControl>
-                <Input 
-                  type="number" 
-                  step="0.01" 
-                  placeholder="0.00" 
-                  value={field.value || ""}
-                  onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
-                  name={field.name}
-                  onBlur={field.onBlur}
-                  ref={field.ref}
-                  data-testid="input-monthly-tax-deduction"
+                <FormControl>
+                  <Input 
+                    type="number" 
+                    step="0.01" 
+                    placeholder="0.00" 
+                    value={field.value || ""}
+                    onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
+                    name={field.name}
+                    onBlur={field.onBlur}
+                    ref={field.ref}
+                    data-testid="input-monthly-tax-deduction" 
                   className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
-                />
-              </FormControl>
-              <FormMessage />
+                  />
+                </FormControl>
+                <FormMessage />
               <p className="text-xs text-[#c3c8d9] leading-5 mt-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Enter the monthly tax deduction amount, or leave empty to set as 0.
-              </p>
-            </FormItem>
-          )}
-        />
+                </p>
+              </FormItem>
+            )}
+          />
 
         {/* Divider - top: 1141px */}
         <div className="absolute flex h-px items-center justify-center left-[calc(50%-0.5px)] top-[1141px] -translate-x-1/2 w-[459px]">

@@ -1838,17 +1838,107 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             continue;
           }
 
-          await storage.createAttendanceRecord({
-            employeeId: employee.id,
-            clockIn: logTime,
-            clockOut: null,
-            biometricStatus: "success",
-            companyId: employee.companyId, // Multi-tenant: company association
-            deviceId: device.deviceId,
-            notes: null,
-          });
+          const companyId = employee.companyId;
+          const logTimeMs = logTime.getTime();
+          
+          // Check if employee already has an active session
+          const activeSession = await storage.getActiveAttendance(employee.id, companyId);
 
-          created++;
+          if (activeSession) {
+            // Intelligent clock out logic
+            const clockInTime = new Date(activeSession.clockIn).getTime();
+            const timeDiff = logTimeMs - clockInTime;
+            
+            // Check if this is a duplicate scan (within 1 minute of clock in)
+            const isDuplicateScan = Math.abs(timeDiff) < 60000; // Within 1 minute = duplicate scan
+            
+            if (isDuplicateScan && timeDiff <= 0) {
+              // This is a duplicate scan at or before clock in time - skip it
+              console.log(`Skipping duplicate scan for employee ${employee.id} (within 1 minute of clock in, timeDiff: ${timeDiff}ms)`);
+              continue;
+            }
+            
+            // If there's an active session and the new scan is after clock in, it's a clock out
+            // Always close the active session unless it's a duplicate
+            if (timeDiff > 0) {
+              // This is a clock out - update existing record with device timestamp
+              try {
+                // Calculate hours worked to determine if half-day
+                const hoursWorked = timeDiff / (1000 * 60 * 60);
+                
+                // Determine attendance status: half-day if 4.5-5 hours, otherwise present
+                let attendanceStatus = "present";
+                if (hoursWorked >= 4.5 && hoursWorked <= 5.5) {
+                  attendanceStatus = "half_day";
+                }
+                
+                await storage.updateAttendanceRecord(activeSession.id, {
+                  clockOut: logTime,
+                  attendanceStatus: attendanceStatus,
+                } as any);
+                
+                console.log(`✓ Clock OUT updated for employee ${employee.id}: Record ${activeSession.id}, ClockIn: ${new Date(activeSession.clockIn).toISOString()}, ClockOut: ${logTime.toISOString()}`);
+                created++;
+              } catch (updateError: any) {
+                errors.push(`Log ${processed}: Failed to update clock out: ${updateError.message}`);
+                console.error(`✗ Failed to update clock out for employee ${employee.id}: ${updateError.message}`);
+                console.error(`  Error stack: ${updateError.stack}`);
+              }
+            } else {
+              // Time difference is negative or zero - this shouldn't happen normally
+              // But if it does, close the old session and create a new one
+              console.log(`⚠ Active session exists but log time (${logTime.toISOString()}) is before clock in (${new Date(activeSession.clockIn).toISOString()}) - closing old session`);
+              try {
+                const clockInDate = activeSession.clockIn instanceof Date ? activeSession.clockIn : new Date(activeSession.clockIn);
+                await storage.updateAttendanceRecord(activeSession.id, {
+                  clockOut: new Date(clockInDate.getTime() + 8 * 60 * 60 * 1000), // Default 8 hours if no clock out
+                  attendanceStatus: "present",
+                } as any);
+                console.log(`Closed old session for employee ${employee.id} and creating new one`);
+                
+                // Create new clock in
+                await storage.createAttendanceRecord({
+                  employeeId: employee.id,
+                  clockIn: logTime,
+                  clockOut: null,
+                  biometricStatus: "success",
+                  companyId: companyId,
+                  deviceId: device.deviceId,
+                  notes: null,
+                });
+                created++;
+              } catch (e) {
+                console.error(`Error closing old session: ${e}`);
+                errors.push(`Log ${processed}: Error closing old session: ${e}`);
+              }
+            }
+          } else {
+            // No active session - create new clock in
+            // Check for duplicate clock-in within 1 minute to avoid duplicates
+            const allRecords = await storage.getAllAttendanceRecords(companyId);
+            const employeeRecords = allRecords.filter((rec: any) => rec.employeeId === employee.id);
+            
+            const isDuplicate = employeeRecords.some((rec: any) => {
+              if (!rec.clockIn) return false;
+              const recTime = new Date(rec.clockIn).getTime();
+              return Math.abs(recTime - logTimeMs) < 60000; // Within 1 minute
+            });
+            
+            if (!isDuplicate) {
+              await storage.createAttendanceRecord({
+                employeeId: employee.id,
+                clockIn: logTime,
+                clockOut: null,
+                biometricStatus: "success",
+                companyId: companyId,
+                deviceId: device.deviceId,
+                notes: null,
+              });
+              created++;
+            } else {
+              console.log(`Skipping duplicate clock in for employee ${employee.id} (within 1 minute of existing record)`);
+            }
+          }
         } catch (e: any) {
           const msg = e?.message || String(e);
           errors.push(`Log ${processed}: ${msg}`);
@@ -2391,23 +2481,103 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             }
           }
           
+          const logTime = new Date(record.timestamp);
+          const companyId = employee.companyId || undefined;
+          
           // Check if employee already has an active session
-          const activeSession = await storage.getActiveAttendance(employee.id);
+          const activeSession = await storage.getActiveAttendance(employee.id, companyId);
 
           if (activeSession) {
-            // Clock out the active session
-            await storage.clockOut(activeSession.id);
+            // Intelligent clock out logic
+            const clockInTime = new Date(activeSession.clockIn).getTime();
+            const logTimeMs = logTime.getTime();
+            const timeDiff = logTimeMs - clockInTime;
+            
+            // Check if this is a duplicate scan (within 1 minute of clock in)
+            const isDuplicateScan = Math.abs(timeDiff) < 60000; // Within 1 minute = duplicate scan
+            
+            if (isDuplicateScan && timeDiff <= 0) {
+              // This is a duplicate scan at or before clock in time - skip it
+              console.log(`Skipping duplicate scan for employee ${employee.id} (within 1 minute of clock in, timeDiff: ${timeDiff}ms)`);
+              continue;
+            }
+            
+            // If there's an active session and the new scan is after clock in, it's a clock out
+            // Always close the active session unless it's a duplicate
+            if (timeDiff > 0) {
+              // This is a clock out - update existing record with device timestamp
+              try {
+                // Calculate hours worked to determine if half-day
+                const hoursWorked = timeDiff / (1000 * 60 * 60);
+                
+                // Determine attendance status: half-day if 4.5-5 hours, otherwise present
+                let attendanceStatus = "present";
+                if (hoursWorked >= 4.5 && hoursWorked <= 5.5) {
+                  attendanceStatus = "half_day";
+                }
+                
+                await storage.updateAttendanceRecord(activeSession.id, {
+                  clockOut: logTime,
+                  attendanceStatus: attendanceStatus,
+                } as any);
+                
+                console.log(`✓ Clock OUT updated for employee ${employee.id}: Record ${activeSession.id}, ClockIn: ${new Date(activeSession.clockIn).toISOString()}, ClockOut: ${logTime.toISOString()}`);
+              } catch (updateError: any) {
+                console.error(`✗ Failed to update clock out for employee ${employee.id}: ${updateError.message}`);
+                console.error(`  Error stack: ${updateError.stack}`);
+              }
+            } else {
+              // Time difference is negative or zero - this shouldn't happen normally
+              // But if it does, close the old session and create a new one
+              console.log(`⚠ Active session exists but log time (${logTime.toISOString()}) is before clock in (${new Date(activeSession.clockIn).toISOString()}) - closing old session`);
+              try {
+                const clockInDate = activeSession.clockIn instanceof Date ? activeSession.clockIn : new Date(activeSession.clockIn);
+                await storage.updateAttendanceRecord(activeSession.id, {
+                  clockOut: new Date(clockInDate.getTime() + 8 * 60 * 60 * 1000), // Default 8 hours if no clock out
+                  attendanceStatus: "present",
+                } as any);
+                console.log(`Closed old session for employee ${employee.id} and creating new one`);
+                
+                // Create new clock in
+                await storage.createAttendanceRecord({
+                  employeeId: employee.id,
+                  clockIn: logTime,
+                  clockOut: null,
+                  biometricStatus: "success",
+                  deviceId: deviceInfo.deviceId,
+                  notes: null,
+                  companyId: companyId,
+                } as any);
+              } catch (e) {
+                console.error(`Error closing old session: ${e}`);
+              }
+            }
           } else {
-            // Clock in
-            await storage.createAttendanceRecord({
-              employeeId: employee.id,
-              clockIn: record.timestamp,
-              clockOut: null,
-              biometricStatus: "success",
-              deviceId: deviceInfo.deviceId,
-              notes: null,
-              companyId: employee.companyId || undefined, // Multi-tenant: company association
-            } as any);
+            // No active session - create new clock in
+            // Check for duplicate clock-in within 1 minute to avoid duplicates
+            const allRecords = await storage.getAllAttendanceRecords(companyId);
+            const employeeRecords = allRecords.filter((rec: any) => rec.employeeId === employee.id);
+            
+            const isDuplicate = employeeRecords.some((rec: any) => {
+              if (!rec.clockIn) return false;
+              const recTime = new Date(rec.clockIn).getTime();
+              return Math.abs(recTime - logTimeMs) < 60000; // Within 1 minute
+            });
+            
+            if (!isDuplicate) {
+              await storage.createAttendanceRecord({
+                employeeId: employee.id,
+                clockIn: logTime,
+                clockOut: null,
+                biometricStatus: "success",
+                deviceId: deviceInfo.deviceId,
+                notes: null,
+                companyId: companyId,
+              } as any);
+            } else {
+              console.log(`Skipping duplicate clock in for employee ${employee.id} (within 1 minute of existing record)`);
+              continue;
+            }
           }
           synced++;
         }

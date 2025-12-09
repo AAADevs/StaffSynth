@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Button } from "@/components/ui/button";
+import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import {
   Form,
   FormControl,
@@ -18,20 +18,21 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import type { Employee } from "@shared/schema";
 import { z } from "zod";
-import { Clock } from "lucide-react";
+import { ChevronDown, Calendar } from "lucide-react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import DatePicker from "react-datepicker";
+import "react-datepicker/dist/react-datepicker.css";
+import "@/datepicker-custom.css";
 
 const manualAttendanceSchema = z.object({
   employeeId: z.coerce.number().min(1, "Please select an employee"),
   clockIn: z.string().min(1, "Clock-in time is required"),
   clockOut: z.string().optional(),
   biometricStatus: z.enum(["manual", "success", "failed"]).default("manual"),
-  notes: z.string().optional(),
 });
 
 type ManualAttendanceFormProps = {
@@ -51,7 +52,6 @@ export function ManualAttendanceForm({ onSuccess }: ManualAttendanceFormProps) {
     resolver: zodResolver(manualAttendanceSchema),
     defaultValues: {
       biometricStatus: "manual",
-      notes: "",
     },
   });
 
@@ -98,102 +98,153 @@ export function ManualAttendanceForm({ onSuccess }: ManualAttendanceFormProps) {
 
   return (
     <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+      <form onSubmit={form.handleSubmit(onSubmit)} className="relative flex flex-col gap-[8px]">
+        {/* Employee Field */}
         <FormField
           control={form.control}
           name="employeeId"
           render={({ field }) => (
-            <FormItem>
-              <FormLabel>Employee</FormLabel>
+            <FormItem className="mb-0">
+              <FormLabel 
+                className="text-[14px] leading-[20px] text-[#f9faff] mb-2 block"
+                style={{ fontFamily: "'Aeonik', sans-serif" }}
+              >
+                Employee
+              </FormLabel>
               <Select
                 onValueChange={(value) => field.onChange(parseInt(value))}
                 value={field.value?.toString()}
               >
                 <FormControl>
-                  <SelectTrigger data-testid="select-employee">
-                    <SelectValue placeholder="Select employee" />
+                  <SelectTrigger 
+                    data-testid="select-employee"
+                    className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus:ring-0 focus:ring-offset-0 px-[15px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]"
+                    style={{ fontFamily: "'Aeonik', sans-serif" }}
+                  >
+                    <SelectValue placeholder="Select Employee" />
                   </SelectTrigger>
                 </FormControl>
-                <SelectContent>
+                <SelectContent className="bg-[rgba(14,22,42,0.95)] border-[rgba(38,52,83,0.5)]">
                   {employees?.map((emp) => (
-                    <SelectItem key={emp.id} value={emp.id.toString()}>
+                    <SelectItem 
+                      key={emp.id} 
+                      value={emp.id.toString()}
+                      className="text-[#c3c8d9] hover:bg-[rgba(38,52,83,0.5)]"
+                      style={{ fontFamily: "'Aeonik', sans-serif" }}
+                    >
                       {emp.firstName} {emp.lastName} - {emp.employeeId}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
-              <FormMessage />
+              <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
             </FormItem>
           )}
         />
 
-        <div className="grid grid-cols-2 gap-4">
+        {/* Clock In and Clock Out Fields */}
+        <div className="grid grid-cols-2 gap-[16px] mt-[16px]">
           <FormField
             control={form.control}
             name="clockIn"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Clock In</FormLabel>
+            render={({ field }) => {
+              const dateValue = field.value ? new Date(field.value) : null;
+              return (
+                <FormItem className="mb-0">
+                  <FormLabel 
+                    className="text-[14px] leading-[20px] text-[#f9faff] mb-2 block"
+                    style={{ fontFamily: "'Aeonik', sans-serif" }}
+                  >
+                    Clock In
+                  </FormLabel>
                 <FormControl>
-                  <Input
-                    type="datetime-local"
-                    {...field}
-                    data-testid="input-clock-in"
-                  />
+                    <div className="relative">
+                      <DatePicker
+                        selected={dateValue}
+                        onChange={(date) => {
+                          if (date) {
+                            field.onChange(date.toISOString().slice(0, 16));
+                          } else {
+                            field.onChange("");
+                          }
+                        }}
+                        showTimeSelect
+                        timeFormat="HH:mm"
+                        timeIntervals={1}
+                        dateFormat="MM/dd/yyyy hh:mm aa"
+                        placeholderText="MM/DD/YYYY hh:mm AM"
+                        wrapperClassName="w-full"
+                        withPortal
+                        data-testid="input-clock-in"
+                      />
+                      <Calendar 
+                        className="absolute right-[15px] top-1/2 -translate-y-1/2 w-6 h-6 text-white pointer-events-none z-10" 
+                      />
+                    </div>
                 </FormControl>
-                <FormMessage />
+                  <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
               </FormItem>
-            )}
+              );
+            }}
           />
 
           <FormField
             control={form.control}
             name="clockOut"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Clock Out (Optional)</FormLabel>
+            render={({ field }) => {
+              const dateValue = field.value ? new Date(field.value) : null;
+              return (
+                <FormItem className="mb-0">
+                  <FormLabel 
+                    className="text-[14px] leading-[20px] text-[#f9faff] mb-2 block"
+                    style={{ fontFamily: "'Aeonik', sans-serif" }}
+                  >
+                    Clock Out (Optional)
+                  </FormLabel>
                 <FormControl>
-                  <Input
-                    type="datetime-local"
-                    {...field}
-                    value={field.value ?? ""}
-                    data-testid="input-clock-out"
-                  />
+                    <div className="relative">
+                      <DatePicker
+                        selected={dateValue}
+                        onChange={(date) => {
+                          if (date) {
+                            field.onChange(date.toISOString().slice(0, 16));
+                          } else {
+                            field.onChange("");
+                          }
+                        }}
+                        showTimeSelect
+                        timeFormat="HH:mm"
+                        timeIntervals={1}
+                        dateFormat="MM/dd/yyyy hh:mm aa"
+                        placeholderText="MM/DD/YYYY hh:mm AM"
+                        wrapperClassName="w-full"
+                        withPortal
+                        data-testid="input-clock-out"
+                      />
+                      <Calendar 
+                        className="absolute right-[15px] top-1/2 -translate-y-1/2 w-6 h-6 text-white pointer-events-none z-10" 
+                      />
+                    </div>
                 </FormControl>
-                <FormMessage />
+                  <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
               </FormItem>
-            )}
+              );
+            }}
           />
         </div>
 
-        <FormField
-          control={form.control}
-          name="notes"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>Notes (Optional)</FormLabel>
-              <FormControl>
-                <Input
-                  placeholder="e.g., Entered manually - device offline"
-                  {...field}
-                  value={field.value ?? ""}
-                  data-testid="input-notes"
-                />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-
-        <div className="flex justify-end gap-3 pt-4 border-t border-border">
-          <Button
+        {/* Create Record Button */}
+        <div className="flex justify-end mt-[16px]">
+          <PurpleLiquidButton
             type="submit"
             disabled={mutation.isPending}
             data-testid="button-submit-manual-attendance"
+            width={122}
+            height={40}
+            borderRadius={14}
           >
-            <Clock className="h-4 w-4 mr-2" />
             {mutation.isPending ? "Saving..." : "Create Record"}
-          </Button>
+          </PurpleLiquidButton>
         </div>
       </form>
       <ConfirmDialog

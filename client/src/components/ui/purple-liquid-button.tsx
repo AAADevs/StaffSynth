@@ -79,9 +79,9 @@ export function PurpleLiquidButton({
       
       {/* Content */}
       <div className="relative flex items-center justify-center gap-2 h-full px-4 z-10">
-        {Icon && <Icon className="flex-shrink-0 text-[#c3c8d9]" style={{ width: iconSize, height: iconSize }} />}
+        {Icon && <Icon className="flex-shrink-0 text-[#f9faff]" style={{ width: iconSize, height: iconSize }} />}
         <span 
-          className="text-[14px] text-[#c3c8d9] leading-5 whitespace-nowrap" 
+          className="text-[14px] text-[#f9faff] leading-5 whitespace-nowrap" 
           style={{ fontFamily: "'Aeonik', sans-serif" }}
         >
           {children}

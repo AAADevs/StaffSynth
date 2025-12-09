@@ -1,11 +1,10 @@
 import { useState, useEffect, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { Calendar, Download, Filter, Clock, User, RefreshCw, ChevronUp, ChevronDown, Pencil, Trash2 } from "lucide-react";
+import { Calendar, Download, Filter, Clock, User, RefreshCw, ChevronUp, ChevronDown, Pencil, Trash2, ArrowRight, ArrowLeft, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import { Link } from "wouter";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import {
@@ -15,19 +14,15 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogClose,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ConfirmDialog } from "@/components/confirm-dialog";
+import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
+import DatePicker from "react-datepicker";
+import "react-datepicker/dist/react-datepicker.css";
+import "@/datepicker-custom.css";
 import { useAuth } from "@/hooks/useAuth";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import {
   Select,
   SelectContent,
@@ -65,7 +60,6 @@ export default function Attendance() {
   const [editFormData, setEditFormData] = useState<{
     clockIn: string;
     clockOut: string;
-    notes: string;
   } | null>(null);
 
   // Parse URL parameters
@@ -169,36 +163,36 @@ export default function Attendance() {
   // Filter attendance records
   const filteredAttendance = useMemo(() => {
     const filtered = (attendance?.filter((record) => {
-      // Filter by employee if specified
-      if (filterEmployeeId && record.employeeId !== filterEmployeeId) {
-        return false;
-      }
+    // Filter by employee if specified
+    if (filterEmployeeId && record.employeeId !== filterEmployeeId) {
+      return false;
+    }
+    
+    // Filter by status
+    if (filterStatus !== "all" && record.biometricStatus !== filterStatus) {
+      return false;
+    }
+    
+    // Filter by period
+    if (filterPeriod !== "all") {
+      const recordDate = new Date(record.clockIn);
+      const now = new Date();
       
-      // Filter by status
-      if (filterStatus !== "all" && record.biometricStatus !== filterStatus) {
-        return false;
+      if (filterPeriod === "today") {
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        if (recordDate < today) return false;
+      } else if (filterPeriod === "week") {
+        const weekAgo = new Date(now);
+        weekAgo.setDate(weekAgo.getDate() - 7);
+        if (recordDate < weekAgo) return false;
+      } else if (filterPeriod === "month") {
+        const monthAgo = new Date(now);
+        monthAgo.setMonth(monthAgo.getMonth() - 1);
+        if (recordDate < monthAgo) return false;
       }
-      
-      // Filter by period
-      if (filterPeriod !== "all") {
-        const recordDate = new Date(record.clockIn);
-        const now = new Date();
-        
-        if (filterPeriod === "today") {
-          const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-          if (recordDate < today) return false;
-        } else if (filterPeriod === "week") {
-          const weekAgo = new Date(now);
-          weekAgo.setDate(weekAgo.getDate() - 7);
-          if (recordDate < weekAgo) return false;
-        } else if (filterPeriod === "month") {
-          const monthAgo = new Date(now);
-          monthAgo.setMonth(monthAgo.getMonth() - 1);
-          if (recordDate < monthAgo) return false;
-        }
-      }
-      
-      return true;
+    }
+    
+    return true;
     }) || []).slice();
     
     // Sort based on selected column and direction
@@ -282,7 +276,7 @@ export default function Attendance() {
 
   // Edit attendance mutation
   const editMutation = useMutation({
-    mutationFn: async ({ id, data }: { id: number; data: { clockIn?: string; clockOut?: string | null; notes?: string } }) => {
+    mutationFn: async ({ id, data }: { id: number; data: { clockIn?: string; clockOut?: string | null } }) => {
       const res = await apiRequest("PUT", `/api/attendance/${id}`, data);
       if (!res.ok) {
         const error = await res.json();
@@ -346,7 +340,6 @@ export default function Attendance() {
     setEditFormData({
       clockIn: clockInDate.toISOString().slice(0, 16), // Format: YYYY-MM-DDTHH:mm
       clockOut: clockOutDate ? clockOutDate.toISOString().slice(0, 16) : "",
-      notes: record.notes || "",
     });
   };
 
@@ -358,7 +351,6 @@ export default function Attendance() {
       data: {
         clockIn: new Date(editFormData.clockIn).toISOString(),
         clockOut: editFormData.clockOut ? new Date(editFormData.clockOut).toISOString() : null,
-        notes: editFormData.notes,
       },
     });
   };
@@ -381,294 +373,500 @@ export default function Attendance() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-end">
-        <div className="flex gap-3">
-          <Link href="/bulk-calendar">
-            <Button variant="default" data-testid="button-bulk-calendar">
-              <Calendar className="w-4 h-4 mr-2" />
-              Add/Edit Bulk Record Calendar
-            </Button>
-          </Link>
-          <Button variant="outline" data-testid="button-export">
-            <Download className="w-4 h-4 mr-2" />
+      {/* Manual Attendance Container */}
+      <div className="relative bg-[rgba(8,13,31,0.6)] rounded-[16px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-x-hidden overflow-y-visible">
+        {/* Blue blur effect */}
+        <div className="absolute bg-[rgba(47,140,255,0.1)] blur-[100px] filter left-[958px] rounded-full w-[256px] h-[256px] top-0 pointer-events-none" />
+        
+        {/* Header Section */}
+        <div className="relative px-[24px] pt-[24px] pb-[24px] flex items-center justify-between">
+          {/* Left side - Icon and Title */}
+          <div className="flex items-center gap-[28px]">
+            {/* Icon Container */}
+            <div className="relative w-[40px] h-[40px] flex-shrink-0">
+              <div className="absolute inset-0 bg-gradient-to-b from-[rgba(47,140,255,0.2)] to-[rgba(178,76,255,0.2)] rounded-[10px] shadow-[0px_10px_15px_-3px_rgba(47,140,255,0.5),0px_4px_6px_-4px_rgba(47,140,255,0.5)] p-[2px]">
+                <div className="w-full h-full bg-[#050814] rounded-[10px] flex items-center justify-center">
+                  <Clock className="w-5 h-5 text-[#c3c8d9]" />
+                </div>
+              </div>
+            </div>
+            
+            {/* Title and Description */}
+            <div className="flex flex-col gap-1">
+              <h2 
+                className="text-[16px] leading-[24px] text-[#f9faff]"
+                style={{ fontFamily: "'Aeonik', sans-serif" }}
+              >
+                Manual Attendance Entry
+              </h2>
+              <p 
+                className="text-[14px] leading-[20px] text-[#c3c8d9]"
+                style={{ fontFamily: "'Aeonik', sans-serif" }}
+              >
+                Create attendance records manually if the biometric device is offline
+              </p>
+            </div>
+          </div>
+          
+          {/* Right side - Action Buttons */}
+          <div className="flex gap-[10px] items-center">
+            <PurpleLiquidButton
+              icon={Calendar}
+              iconSize={16}
+              width={276}
+              height={40}
+              borderRadius={14}
+              data-testid="button-bulk-calendar"
+              onClick={() => setLocation("/bulk-calendar")}
+            >
+              Add/Edit Bulk Attendance Calendar
+            </PurpleLiquidButton>
+            <PurpleLiquidButton
+              icon={Download}
+              iconSize={16}
+              width={97}
+              height={40}
+              borderRadius={14}
+              data-testid="button-export"
+            >
             Export
-          </Button>
+            </PurpleLiquidButton>
+          </div>
+        </div>
+        
+        {/* Form Content */}
+        <div className="relative px-[24px] pb-[16px] overflow-visible">
+          <ManualAttendanceForm />
         </div>
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg font-semibold flex items-center gap-2">
-            <Clock className="w-5 h-5" />
-            Manual Attendance Entry
-          </CardTitle>
-          <CardDescription>
-            Create attendance records manually when the biometric device is offline
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ManualAttendanceForm />
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
+      {/* Attendance Log Container - Figma Design */}
+      <div className="relative bg-[rgba(8,13,31,0.6)] rounded-[16px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-hidden min-h-[372px]">
+        {/* Background blur effect */}
+        <div className="absolute bg-[rgba(178,76,255,0.1)] blur-[100px] filter left-0 rounded-full w-[256px] h-[256px] top-[116px] pointer-events-none" />
+        
+        {/* Content Container */}
+        <div className="relative flex flex-col gap-[24px] px-[24px] pt-[24px] pb-[24px]">
+          {/* Header Section */}
           <div className="flex items-center justify-between gap-4 flex-wrap">
-            <div className="flex items-center gap-3">
-              <CardTitle className="text-lg font-semibold">Attendance Log</CardTitle>
-              <Button
-                variant="outline"
-                size="sm"
+            <h2 
+              className="text-[16px] leading-[24px] text-[#f9faff]"
+              style={{ fontFamily: "'Aeonik', sans-serif" }}
+            >
+              Attendance Log
+            </h2>
+            
+            {/* Filter Buttons */}
+            <div className="flex items-center gap-[10px]">
+              {/* Sync from Device Button */}
+              <PurpleLiquidButton
+                icon={RefreshCw}
+                iconSize={16}
+                width={165}
+                height={36}
+                borderRadius={10}
                 onClick={() => activeDevice && syncAttendanceMutation.mutate(activeDevice.id)}
                 disabled={syncAttendanceMutation.isPending || !activeDevice}
                 data-testid="button-sync-attendance"
               >
-                <RefreshCw className={`w-4 h-4 mr-2 ${syncAttendanceMutation.isPending ? 'animate-spin' : ''}`} />
                 {syncAttendanceMutation.isPending ? "Syncing..." : "Sync from Device"}
-              </Button>
-              {filterEmployeeId && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setFilterEmployeeId(null);
-                    setLocation("/attendance");
-                  }}
-                >
-                  <User className="w-4 h-4 mr-2" />
-                  Clear Employee Filter
-                </Button>
-              )}
+              </PurpleLiquidButton>
+              
+              {/* Today Button */}
+              <div className="relative">
+                <Select value={filterPeriod} onValueChange={setFilterPeriod}>
+                  <SelectTrigger 
+                    className="relative w-[118px] h-[36px] bg-transparent border-0 rounded-[10px] text-[14px] text-[#f9faff] px-[12px] overflow-hidden shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]"
+                    style={{ fontFamily: "'Aeonik', sans-serif" }}
+                    data-testid="select-period"
+                  >
+                    {/* Liquid-button border effect */}
+                    <div 
+                      className="absolute inset-0 z-0 rounded-[10px]"
+                      style={{
+                        padding: '1px',
+                        background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                        WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                        WebkitMaskComposite: 'xor',
+                        mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                        maskComposite: 'exclude',
+                        pointerEvents: 'none'
+                      }}
+                    />
+                    
+                    {/* Background layers */}
+                    <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0 rounded-[10px]" />
+                    <div className="absolute inset-0 bg-gradient-to-b from-[#b24cff] to-[#ff3fbf] opacity-10 z-0 rounded-[10px]" />
+                    
+                    <div className="relative z-10 flex items-center">
+                      <Calendar className="w-4 h-4 mr-2 text-[#f9faff]" />
+                      <SelectValue placeholder="Today" className="text-[#f9faff]" />
             </div>
-            <div className="flex items-center gap-3">
-              <Select value={filterPeriod} onValueChange={setFilterPeriod}>
-                <SelectTrigger className="w-40" data-testid="select-period">
-                  <Calendar className="w-4 h-4 mr-2" />
-                  <SelectValue />
                 </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="today">Today</SelectItem>
-                  <SelectItem value="week">This Week</SelectItem>
-                  <SelectItem value="month">This Month</SelectItem>
-                  <SelectItem value="all">All Time</SelectItem>
+                  <SelectContent className="bg-[rgba(14,22,42,0.95)] border-[rgba(38,52,83,0.5)]">
+                    <SelectItem value="today" className="text-[#c3c8d9]">Today</SelectItem>
+                    <SelectItem value="week" className="text-[#c3c8d9]">This Week</SelectItem>
+                    <SelectItem value="month" className="text-[#c3c8d9]">This Month</SelectItem>
+                    <SelectItem value="all" className="text-[#c3c8d9]">All Time</SelectItem>
                 </SelectContent>
               </Select>
-              <Select value={pageSize.toString()} onValueChange={(value) => {
-                setPageSize(parseInt(value, 10));
-                setCurrentPage(1);
-              }}>
-                <SelectTrigger className="w-32">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="25">25 per page</SelectItem>
-                  <SelectItem value="50">50 per page</SelectItem>
-                  <SelectItem value="100">100 per page</SelectItem>
-                  <SelectItem value="200">200 per page</SelectItem>
-                </SelectContent>
-              </Select>
+              </div>
+              
+              {/* All Status Button */}
+              <div className="relative">
               <Select value={filterStatus} onValueChange={setFilterStatus}>
-                <SelectTrigger className="w-40" data-testid="select-status-filter">
-                  <Filter className="w-4 h-4 mr-2" />
-                  <SelectValue />
+                  <SelectTrigger 
+                    className="relative w-[114px] h-[36px] bg-transparent border-0 rounded-[10px] text-[14px] text-[#f9faff] px-[12px] overflow-hidden shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]"
+                    style={{ fontFamily: "'Aeonik', sans-serif" }}
+                    data-testid="select-status-filter"
+                  >
+                    {/* Liquid-button border effect */}
+                    <div 
+                      className="absolute inset-0 z-0 rounded-[10px]"
+                      style={{
+                        padding: '1px',
+                        background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                        WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                        WebkitMaskComposite: 'xor',
+                        mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                        maskComposite: 'exclude',
+                        pointerEvents: 'none'
+                      }}
+                    />
+                    
+                    {/* Background layers */}
+                    <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0 rounded-[10px]" />
+                    <div className="absolute inset-0 bg-gradient-to-b from-[#b24cff] to-[#ff3fbf] opacity-10 z-0 rounded-[10px]" />
+                    
+                    <div className="relative z-10 flex items-center">
+                      <SelectValue placeholder="All Status" className="text-[#f9faff]" />
+                    </div>
                 </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Status</SelectItem>
-                  <SelectItem value="success">Success</SelectItem>
-                  <SelectItem value="failed">Failed</SelectItem>
-                  <SelectItem value="manual">Manual</SelectItem>
+                  <SelectContent className="bg-[rgba(14,22,42,0.95)] border-[rgba(38,52,83,0.5)]">
+                    <SelectItem value="all" className="text-[#c3c8d9]">All Status</SelectItem>
+                    <SelectItem value="success" className="text-[#c3c8d9]">Success</SelectItem>
+                    <SelectItem value="failed" className="text-[#c3c8d9]">Failed</SelectItem>
+                    <SelectItem value="manual" className="text-[#c3c8d9]">Manual</SelectItem>
                 </SelectContent>
               </Select>
+              </div>
             </div>
           </div>
-        </CardHeader>
-        <CardContent>
+          
+          {/* Table Container */}
+          <div className="relative rounded-[14px] overflow-hidden">
+            {/* Table Header */}
+            <div className="relative bg-[rgba(14,22,42,0.6)] h-[64px] rounded-tl-[14px] rounded-tr-[14px] overflow-hidden">
+              <div className="relative h-full grid grid-cols-[minmax(200px,2fr)_minmax(100px,1fr)_minmax(80px,0.8fr)_minmax(100px,1fr)_minmax(90px,0.9fr)_minmax(100px,1fr)_minmax(250px,2.5fr)] gap-4 px-6 items-center">
+                <button
+                  onClick={() => handleSort('employee')}
+                  className="flex items-center gap-1 text-[#c3c8d9] text-[16px] leading-[24px] hover:text-[#f9faff] transition-colors justify-start"
+                  style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+                >
+                  Employee
+                  <SortArrow field="employee" />
+                </button>
+                <button
+                  onClick={() => handleSort('clockIn')}
+                  className="flex items-center gap-1 text-[#c3c8d9] text-[16px] leading-[24px] hover:text-[#f9faff] transition-colors justify-start"
+                  style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+                >
+                  Clock in
+                  <SortArrow field="clockIn" />
+                </button>
+                <button
+                  onClick={() => handleSort('duration')}
+                  className="flex items-center gap-1 text-[#c3c8d9] text-[16px] leading-[24px] hover:text-[#f9faff] transition-colors justify-start"
+                  style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+                >
+                  Duration
+                  <SortArrow field="duration" />
+                </button>
+                <button
+                  onClick={() => handleSort('clockOut')}
+                  className="flex items-center gap-1 text-[#c3c8d9] text-[16px] leading-[24px] hover:text-[#f9faff] transition-colors justify-start"
+                  style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+                >
+                  Clock out
+                  <SortArrow field="clockOut" />
+                </button>
+                <button
+                  onClick={() => handleSort('status')}
+                  className="flex items-center gap-1 text-[#c3c8d9] text-[16px] leading-[24px] hover:text-[#f9faff] transition-colors justify-start"
+                  style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+                >
+                  Status
+                  <SortArrow field="status" />
+                </button>
+                {canEditDelete && (
+                  <div className="flex items-center gap-6 justify-start">
+                    <p
+                      className="text-[#c3c8d9] text-[16px] leading-[24px]"
+                      style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+                    >
+                      Edit
+                    </p>
+                    <p
+                      className="text-[#c3c8d9] text-[16px] leading-[24px]"
+                      style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+                    >
+                      Delete
+                    </p>
+                  </div>
+                )}
+                {!canEditDelete && <div />}
+                <button
+                  onClick={() => handleSort('device')}
+                  className="flex items-center gap-1 text-[#c3c8d9] text-[16px] leading-[24px] hover:text-[#f9faff] transition-colors justify-start"
+                  style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+                >
+                  Device
+                  <SortArrow field="device" />
+                </button>
+              </div>
+              {/* Blur effects */}
+              <div className="absolute bg-[rgba(178,76,255,0.4)] blur-[100px] filter left-[-19px] rounded-[10px] w-[137px] h-[137px] top-[55.5px] pointer-events-none" />
+              <div className="absolute bg-[rgba(47,140,255,0.4)] blur-[100px] filter h-[92px] left-[806px] rounded-[10px] top-[-74px] w-[376px] pointer-events-none" />
+            </div>
+            
+            {/* Table Body */}
           {isLoading ? (
-            <div className="space-y-3">
+              <div className="space-y-0">
               {[...Array(8)].map((_, i) => (
-                <Skeleton key={i} className="h-16 w-full" />
+                  <div key={i} className="h-[44px] bg-[rgba(38,52,83,0.7)]" />
               ))}
             </div>
           ) : filteredAttendance && filteredAttendance.length > 0 ? (
             <>
-            <div className="rounded-lg border border-border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">
-                      <button
-                        onClick={() => handleSort('employee')}
-                        className="flex items-center gap-1 hover:text-foreground transition-colors"
-                      >
-                        Employee
-                        <SortArrow field="employee" />
-                      </button>
-                    </TableHead>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">
-                      <button
-                        onClick={() => handleSort('clockIn')}
-                        className="flex items-center gap-1 hover:text-foreground transition-colors"
-                      >
-                        Clock In
-                        <SortArrow field="clockIn" />
-                      </button>
-                    </TableHead>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">
-                      <button
-                        onClick={() => handleSort('clockOut')}
-                        className="flex items-center gap-1 hover:text-foreground transition-colors"
-                      >
-                        Clock Out
-                        <SortArrow field="clockOut" />
-                      </button>
-                    </TableHead>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">
-                      <button
-                        onClick={() => handleSort('duration')}
-                        className="flex items-center gap-1 hover:text-foreground transition-colors"
-                      >
-                        Duration
-                        <SortArrow field="duration" />
-                      </button>
-                    </TableHead>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">
-                      <button
-                        onClick={() => handleSort('status')}
-                        className="flex items-center gap-1 hover:text-foreground transition-colors"
-                      >
-                        Status
-                        <SortArrow field="status" />
-                      </button>
-                    </TableHead>
-                    <TableHead className="text-xs font-semibold uppercase tracking-wide">
-                      <button
-                        onClick={() => handleSort('device')}
-                        className="flex items-center gap-1 hover:text-foreground transition-colors"
-                      >
-                        Device
-                        <SortArrow field="device" />
-                      </button>
-                    </TableHead>
-                    {canEditDelete && (
-                      <TableHead className="text-xs font-semibold uppercase tracking-wide w-24">
-                        Actions
-                      </TableHead>
-                    )}
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredAttendance.map((record) => (
-                    <TableRow 
+                <div className="space-y-0">
+                  {filteredAttendance.map((record, index) => {
+                    const isEven = index % 2 === 0;
+                    const duration = record.clockOut 
+                      ? calculateDuration(record.clockIn, record.clockOut)
+                      : "Active";
+                    
+                    return (
+                      <div
                       key={record.id} 
+                        className={`h-[44px] grid grid-cols-[minmax(200px,2fr)_minmax(100px,1fr)_minmax(80px,0.8fr)_minmax(100px,1fr)_minmax(90px,0.9fr)_minmax(100px,1fr)_minmax(250px,2.5fr)] gap-4 px-6 items-center ${
+                          isEven ? "bg-[rgba(38,52,83,0.7)]" : "bg-[rgba(20,27,43,0.7)]"
+                        }`}
                       data-testid={`row-attendance-${record.id}`}
                       data-record-id={record.id}
-                      className="transition-all"
-                    >
-                      <TableCell>
-                        <Link href={`/employees?view=${record.employeeId}`}>
-                          <div className="flex items-center gap-3 hover:opacity-80 transition-opacity cursor-pointer">
-                            <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center">
-                              <span className="text-sm font-semibold text-primary">
-                                {record.employee?.firstName[0]}
-                                {record.employee?.lastName[0]}
+                      >
+                        {/* Employee Column */}
+                        <div className="flex items-center gap-[10px] justify-start">
+                          <div className="relative w-[30px] h-[30px] rounded-full overflow-hidden flex-shrink-0">
+                            {/* Liquid-button border effect */}
+                            <div 
+                              className="absolute inset-0 z-0 rounded-full"
+                              style={{
+                                padding: '1px',
+                                background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                                WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                WebkitMaskComposite: 'xor',
+                                mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                maskComposite: 'exclude',
+                                pointerEvents: 'none'
+                              }}
+                            />
+                            {record.employee?.photoUrl ? (
+                              <img 
+                                src={record.employee.photoUrl} 
+                                alt={`${record.employee.firstName} ${record.employee.lastName}`}
+                                className="w-full h-full object-cover rounded-full relative z-10"
+                              />
+                            ) : (
+                              <div className="w-full h-full bg-[rgba(38,52,83,0.5)] flex items-center justify-center rounded-full relative z-10">
+                                <span className="text-[12px] font-semibold text-[#c3c8d9]">
+                                  {record.employee?.firstName?.[0]}{record.employee?.lastName?.[0]}
                               </span>
                             </div>
-                            <div>
-                              <p className="text-sm font-medium text-foreground hover:text-primary transition-colors">
-                                {record.employee?.firstName} {record.employee?.lastName}
-                              </p>
-                              <p className="text-xs text-muted-foreground font-mono">
-                                {record.employee?.employeeId}
-                              </p>
-                            </div>
+                            )}
                           </div>
+                          <Link href={`/employees?view=${record.employeeId}`}>
+                            <p 
+                              className="text-[14px] leading-[24px] text-[#f9faff] cursor-pointer hover:opacity-80 transition-opacity"
+                              style={{ fontFamily: "'Aeonik', sans-serif" }}
+                            >
+                              {record.employee?.firstName} {record.employee?.lastName}
+                            </p>
                         </Link>
-                      </TableCell>
-                      <TableCell>
-                        <div className="space-y-1">
-                          <p className="text-sm font-mono text-foreground">
-                            {format(new Date(record.clockIn), "MMM dd, yyyy")}
-                          </p>
-                          <p className="text-xs text-muted-foreground font-mono">
+                        </div>
+                        
+                        {/* Clock in Column */}
+                        <div className="flex items-center gap-[8px] justify-start">
+                          <p 
+                            className="text-[14px] leading-[24px] text-[#f9faff]"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          >
                             {format(new Date(record.clockIn), "hh:mm a")}
                           </p>
                         </div>
-                      </TableCell>
-                      <TableCell>
+                        
+                        {/* Duration Column */}
+                        <div className="flex items-center justify-start">
                         {record.clockOut ? (
-                          <div className="space-y-1">
-                            <p className="text-sm font-mono text-foreground">
-                              {format(new Date(record.clockOut), "MMM dd, yyyy")}
+                            <p 
+                              className="text-[14px] leading-[24px] text-[#f9faff]"
+                              style={{ fontFamily: "'Aeonik', sans-serif" }}
+                            >
+                              {duration}
                             </p>
-                            <p className="text-xs text-muted-foreground font-mono">
-                              {format(new Date(record.clockOut), "hh:mm a")}
+                          ) : (
+                            <div className="relative h-[30px] w-[65px] overflow-hidden rounded-full">
+                              {/* Liquid-button border effect */}
+                              <div 
+                                className="absolute inset-0 z-0 rounded-full"
+                                style={{
+                                  padding: '1px',
+                                  background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                  WebkitMaskComposite: 'xor',
+                                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                  maskComposite: 'exclude',
+                                  pointerEvents: 'none'
+                                }}
+                              />
+                              <div className="absolute bg-[rgba(92,255,113,0.3)] blur-lg filter h-[30px] left-0 opacity-[0.857] rounded-full top-0 w-[65px] z-0" />
+                              <div className="absolute bg-[rgba(92,255,113,0.2)] flex items-center justify-center h-[30px] left-0 px-[15px] py-0 rounded-full top-0 z-10">
+                                <p 
+                                  className="text-[12px] leading-[16px] text-[#c4ffd0] relative z-10"
+                                  style={{ fontFamily: "'Aeonik', sans-serif" }}
+                                >
+                                  Active
+                                </p>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                        
+                        {/* Clock out Column */}
+                        <div className="flex items-center gap-[8px] justify-start">
+                          <p 
+                            className="text-[14px] leading-[24px] text-[#f9faff]"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          >
+                            {record.clockOut ? format(new Date(record.clockOut), "hh:mm a") : "—"}
+                          </p>
+                        </div>
+                        
+                        {/* Status Column */}
+                        <div className="flex items-center justify-start">
+                          <div className="relative h-[28px] w-[90px] overflow-hidden rounded-full">
+                            {/* Liquid-button border effect */}
+                            <div 
+                              className="absolute inset-0 z-0 rounded-full"
+                              style={{
+                                padding: '1px',
+                                background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                                WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                WebkitMaskComposite: 'xor',
+                                mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                maskComposite: 'exclude',
+                                pointerEvents: 'none'
+                              }}
+                            />
+                            {record.biometricStatus === "manual" ? (
+                              <>
+                                <div className="absolute bg-[rgba(38,52,83,0.3)] blur filter h-[28px] left-0 rounded-full top-[-1px] w-[90px] z-0" />
+                                <div className="absolute bg-[rgba(38,52,83,0.2)] flex items-center justify-center h-[28px] left-0 px-[13px] py-[7px] rounded-full top-[-1px] w-[90px] z-10">
+                                  <p 
+                                    className="text-[12px] leading-[16px] text-[#c3c8d9] capitalize relative z-10"
+                                    style={{ fontFamily: "'Aeonik', sans-serif" }}
+                                  >
+                                    {record.biometricStatus || "manual"}
                             </p>
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <div className="absolute bg-[rgba(47,140,255,0.3)] blur filter h-[28px] left-0 rounded-full top-[-1px] w-[90px] z-0" />
+                                <div className="absolute bg-[rgba(47,140,255,0.2)] flex items-center justify-center h-[28px] left-0 px-[13px] py-[7px] rounded-full top-[-1px] w-[90px] z-10">
+                                  <p 
+                                    className="text-[12px] leading-[16px] text-[#76b4ff] capitalize relative z-10"
+                                    style={{ fontFamily: "'Aeonik', sans-serif" }}
+                                  >
+                                    {record.biometricStatus || "manual"}
+                                  </p>
+                                </div>
+                              </>
+                            )}
                           </div>
-                        ) : (
-                          <span className="text-sm text-muted-foreground">—</span>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        {record.clockOut ? (
-                          <span className="text-sm font-mono text-foreground">
-                            {calculateDuration(record.clockIn, record.clockOut)}
-                          </span>
-                        ) : (
-                          <Badge variant="secondary" className="text-xs">
-                            Active
-                          </Badge>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={
-                            record.biometricStatus === "success"
-                              ? "default"
-                              : record.biometricStatus === "failed"
-                              ? "destructive"
-                              : "secondary"
-                          }
-                        >
-                          {record.biometricStatus}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <span className="text-xs text-muted-foreground font-mono">
-                          {record.deviceId || "N/A"}
-                        </span>
-                      </TableCell>
-                      {canEditDelete && (
-                        <TableCell>
-                          <div className="flex items-center gap-2">
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8"
+                        </div>
+                        
+                        {/* Actions Column (if canEditDelete) */}
+                        {canEditDelete ? (
+                          <div className="flex items-center gap-4 justify-start">
+                            <button
                               onClick={() => handleEditClick(record)}
+                              className="relative h-8 w-8 flex items-center justify-center rounded-full overflow-hidden hover:opacity-80 transition-opacity bg-transparent"
                               data-testid={`button-edit-${record.id}`}
                             >
-                              <Pencil className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8 text-destructive hover:text-destructive"
+                              {/* Liquid-button border effect */}
+                              <div 
+                                className="absolute inset-0 z-0 rounded-full"
+                                style={{
+                                  padding: '1px',
+                                  background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                  WebkitMaskComposite: 'xor',
+                                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                  maskComposite: 'exclude',
+                                  pointerEvents: 'none'
+                                }}
+                              />
+                              
+                              {/* Background layer */}
+                              <div className="absolute inset-[1px] bg-[rgba(16,23,43,0.8)] z-0 rounded-full" />
+                              
+                              <Pencil className="h-4 w-4 text-[#c3c8d9] relative z-10" />
+                            </button>
+                            <button
                               onClick={() => setDeletingRecordId(record.id)}
+                              className="relative h-8 w-8 flex items-center justify-center rounded-full overflow-hidden hover:opacity-80 transition-opacity bg-transparent"
                               data-testid={`button-delete-${record.id}`}
                             >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
+                              {/* Liquid-button border effect */}
+                              <div 
+                                className="absolute inset-0 z-0 rounded-full"
+                                style={{
+                                  padding: '1px',
+                                  background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                  WebkitMaskComposite: 'xor',
+                                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                  maskComposite: 'exclude',
+                                  pointerEvents: 'none'
+                                }}
+                              />
+                              
+                              {/* Background layer */}
+                              <div className="absolute inset-[1px] bg-[rgba(16,23,43,0.8)] z-0 rounded-full" />
+                              
+                              <Trash2 className="h-4 w-4 text-[#ef4444] relative z-10" />
+                            </button>
                           </div>
-                        </TableCell>
-                      )}
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+                        ) : (
+                          <div />
+                        )}
+                        
+                        {/* Device Column */}
+                        <p 
+                          className="text-[14px] leading-[24px] text-[#f9faff]"
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
+                        >
+                          {record.deviceId || "N/A"}
+                        </p>
             </div>
+                    );
+                  })}
+                </div>
+                
+                {/* Pagination */}
               {attendanceData && attendanceData.totalPages > 1 && (
-              <div className="mt-4 flex items-center justify-between flex-wrap gap-4">
-                <div className="text-sm text-muted-foreground">
+                  <div className="mt-4 flex items-center justify-between flex-wrap gap-4 px-[24px]">
+                    <div className="text-[14px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                   Showing {((currentPage - 1) * pageSize) + 1} to {Math.min(currentPage * pageSize, attendanceData.total)} of {attendanceData.total} records
                 </div>
                 <Pagination>
@@ -739,79 +937,227 @@ export default function Attendance() {
           </>
           ) : (
             <div className="text-center py-12">
-              <div className="w-16 h-16 rounded-full bg-muted mx-auto mb-4 flex items-center justify-center">
-                <Clock className="h-8 w-8 text-muted-foreground" />
+                <div className="w-16 h-16 rounded-full bg-[rgba(38,52,83,0.5)] mx-auto mb-4 flex items-center justify-center">
+                  <Clock className="h-8 w-8 text-[#c3c8d9]" />
+                </div>
+                <p className="text-[14px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  No attendance records found
+                </p>
               </div>
-              <p className="text-sm text-muted-foreground">No attendance records found</p>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+            )}
+          </div>
+        </div>
+      </div>
 
       {/* Edit Attendance Dialog */}
       <Dialog open={!!editingRecord} onOpenChange={(open) => !open && setEditingRecord(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Edit Attendance Record</DialogTitle>
-            <DialogDescription>
-              Update the clock-in, clock-out times, or notes for this attendance record.
-            </DialogDescription>
-          </DialogHeader>
-          {editingRecord && editFormData && (
-            <div className="space-y-4 py-4">
-              <div className="space-y-2">
-                <Label htmlFor="edit-clockIn">Clock In</Label>
-                <Input
-                  id="edit-clockIn"
-                  type="datetime-local"
-                  value={editFormData.clockIn}
-                  onChange={(e) => setEditFormData({ ...editFormData, clockIn: e.target.value })}
-                />
+        <DialogContent className="max-w-[524px] p-0 bg-transparent border-0 shadow-none [&>button]:hidden overflow-hidden">
+          <div className="relative bg-gradient-to-b from-[rgba(5,8,20,0)] to-[#050814] to-[59.679%] w-[524px] min-h-[454px] rounded-[14px] overflow-hidden flex flex-col">
+            {/* Background layers */}
+            <div className="absolute bg-[rgba(8,13,31,0.6)] h-full w-full rounded-[14px]" />
+            
+            {/* Blue blur effect */}
+            <div className="absolute bg-[rgba(47,140,255,0.1)] blur-[100px] filter left-[488px] rounded-full w-[256px] h-[256px] top-[580px] pointer-events-none" />
+            
+            {/* Content */}
+            <div className="relative w-full min-h-[454px] flex flex-col">
+              {/* Header */}
+              <div className="relative px-[32px] pt-[16px]">
+                <div className="flex flex-col gap-1">
+                  <h2 
+                    className="text-[24px] leading-[32px] text-[#f9faff]"
+                    style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+                  >
+                    Edit Attendance Record
+                  </h2>
+                  <p 
+                    className="text-[14px] leading-[24px] text-[#c3c8d9]"
+                    style={{ fontFamily: "'Aeonik', sans-serif" }}
+                  >
+                    Update the clock-in and clock-out times for this attendance record.
+                  </p>
+                </div>
+                
+                {/* Close Button */}
+                <DialogClose className="absolute right-[20px] top-[20px] w-6 h-6 flex items-center justify-center text-[#c3c8d9] hover:text-[#f9faff] transition-colors z-10">
+                  <X className="w-6 h-6" />
+                </DialogClose>
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="edit-clockOut">Clock Out (leave empty if still active)</Label>
-                <Input
-                  id="edit-clockOut"
-                  type="datetime-local"
-                  value={editFormData.clockOut}
-                  onChange={(e) => setEditFormData({ ...editFormData, clockOut: e.target.value })}
-                />
+              
+              {/* Divider */}
+              <div className="absolute left-1/2 top-[92px] -translate-x-1/2 w-[460px]">
+                <div className="bg-[rgba(38,52,83,0.5)] h-px w-full" />
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="edit-notes">Notes</Label>
-                <Input
-                  id="edit-notes"
-                  value={editFormData.notes}
-                  onChange={(e) => setEditFormData({ ...editFormData, notes: e.target.value })}
-                  placeholder="Optional notes"
-                />
-              </div>
+              
+              {/* Form */}
+              {editingRecord && editFormData && (
+                <div className="relative flex-1 flex flex-col px-[32px] pt-[21px] pb-[23px]">
+                  {/* Clock In Field */}
+                  <div className="mb-[15px]">
+                    <Label 
+                      htmlFor="edit-clockIn"
+                      className="text-[12px] leading-[20px] text-[#f9faff] mb-2 block"
+                      style={{ fontFamily: "'Aeonik', sans-serif" }}
+                    >
+                      Clock In
+                    </Label>
+                    <div className="relative">
+                      <DatePicker
+                        selected={editFormData.clockIn ? new Date(editFormData.clockIn) : null}
+                        onChange={(date) => {
+                          if (date) {
+                            setEditFormData({ ...editFormData, clockIn: date.toISOString().slice(0, 16) });
+                          } else {
+                            setEditFormData({ ...editFormData, clockIn: "" });
+                          }
+                        }}
+                        showTimeSelect
+                        timeFormat="HH:mm"
+                        timeIntervals={1}
+                        dateFormat="MM/dd/yyyy hh:mm aa"
+                        placeholderText="MM/DD/YYYY hh:mm AM"
+                        wrapperClassName="w-full"
+                        popperPlacement="bottom-start"
+                        popperModifiers={[
+                          {
+                            name: "offset",
+                            options: {
+                              offset: [0, 8],
+                            },
+                          },
+                          {
+                            name: "preventOverflow",
+                            options: {
+                              rootBoundary: "viewport",
+                              tether: false,
+                              altAxis: true,
+                            },
+                          },
+                        ]}
+                        data-testid="edit-input-clock-in"
+                      />
+                      <Calendar 
+                        className="absolute right-[15px] top-1/2 -translate-y-1/2 w-6 h-6 text-white pointer-events-none z-10" 
+                      />
+                    </div>
+                  </div>
+                  
+                  {/* Clock Out Field */}
+                  <div className="mb-[15px]">
+                    <Label 
+                      htmlFor="edit-clockOut"
+                      className="text-[12px] leading-[20px] text-[#f9faff] mb-2 block"
+                      style={{ fontFamily: "'Aeonik', sans-serif" }}
+                    >
+                      Clock Out (leave empty if still active)
+                    </Label>
+                    <div className="relative">
+                      <DatePicker
+                        selected={editFormData.clockOut ? new Date(editFormData.clockOut) : null}
+                        onChange={(date) => {
+                          if (date) {
+                            setEditFormData({ ...editFormData, clockOut: date.toISOString().slice(0, 16) });
+                          } else {
+                            setEditFormData({ ...editFormData, clockOut: "" });
+                          }
+                        }}
+                        showTimeSelect
+                        timeFormat="HH:mm"
+                        timeIntervals={1}
+                        dateFormat="MM/dd/yyyy hh:mm aa"
+                        placeholderText="MM/DD/YYYY hh:mm AM"
+                        wrapperClassName="w-full"
+                        popperPlacement="bottom-start"
+                        popperModifiers={[
+                          {
+                            name: "offset",
+                            options: {
+                              offset: [0, 8],
+                            },
+                          },
+                          {
+                            name: "preventOverflow",
+                            options: {
+                              rootBoundary: "viewport",
+                              tether: false,
+                              altAxis: true,
+                            },
+                          },
+                        ]}
+                        isClearable
+                        data-testid="edit-input-clock-out"
+                      />
+                      <Calendar 
+                        className="absolute right-[15px] top-1/2 -translate-y-1/2 w-6 h-6 text-white pointer-events-none z-10" 
+                      />
+                    </div>
+                  </div>
+                  
+                  {/* Divider */}
+                  <div className="mb-6">
+                    <div className="bg-[rgba(38,52,83,0.5)] h-px w-full" />
+                  </div>
+                  
+                  {/* Action Buttons */}
+                  <div className="flex gap-[10px] items-center justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setEditingRecord(null)}
+                      className="relative h-[46px] w-[163px] bg-[rgba(14,22,42,0.8)] border-0 rounded-[14px] text-xs text-[#f9faff] hover:opacity-80 transition-opacity overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] disabled:opacity-50 disabled:cursor-not-allowed"
+                      style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+                    >
+                      {/* Liquid-button border effect */}
+                      <div 
+                        className="absolute inset-0 rounded-[14px] z-0"
+                        style={{
+                          padding: '1px',
+                          background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                          WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                          WebkitMaskComposite: 'xor',
+                          mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                          maskComposite: 'exclude',
+                          pointerEvents: 'none'
+                        }}
+                      />
+                      <span className="relative z-10">Cancel</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleEditSubmit}
+                      disabled={editMutation.isPending}
+                      className="relative h-[46px] w-[163px] bg-[rgba(14,22,42,0.8)] border-0 rounded-[14px] text-xs text-[#f9faff] hover:opacity-80 transition-opacity overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] disabled:opacity-50 disabled:cursor-not-allowed"
+                      style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+                    >
+                      {/* Liquid-button border effect */}
+                      <div 
+                        className="absolute inset-0 rounded-[14px] z-0"
+                        style={{
+                          padding: '1px',
+                          background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                          WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                          WebkitMaskComposite: 'xor',
+                          mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                          maskComposite: 'exclude',
+                          pointerEvents: 'none'
+                        }}
+                      />
+                      <span className="relative z-10">{editMutation.isPending ? "Saving..." : "Save Changes"}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
-          )}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setEditingRecord(null)}>
-              Cancel
-            </Button>
-            <Button
-              onClick={handleEditSubmit}
-              disabled={editMutation.isPending}
-            >
-              {editMutation.isPending ? "Saving..." : "Save Changes"}
-            </Button>
-          </DialogFooter>
+          </div>
         </DialogContent>
       </Dialog>
 
       {/* Delete Confirmation Dialog */}
-      <ConfirmDialog
+      <DeleteConfirmDialog
         open={!!deletingRecordId}
         onOpenChange={(open) => !open && setDeletingRecordId(null)}
         onConfirm={handleDeleteConfirm}
         title="Delete Attendance Record"
         description="Are you sure you want to delete this attendance record? This action cannot be undone."
-        confirmText="Delete"
-        cancelText="Cancel"
-        variant="destructive"
       />
     </div>
   );

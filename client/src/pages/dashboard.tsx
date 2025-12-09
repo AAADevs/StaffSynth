@@ -10,8 +10,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { apiRequest } from "@/lib/queryClient";
 
 // Figma asset URLs (exact from Figma design)
-const imgImageStaffSynthLogo = "https://www.figma.com/api/mcp/asset/8e826f92-1a98-4411-8b33-e09a755746a4";
-const imgIcon = "https://www.figma.com/api/mcp/asset/3024d952-62a0-44f5-8862-d52adbfa784d";
 const imgIcon1 = "https://www.figma.com/api/mcp/asset/4bcdbaaa-73c9-437c-97a2-2365b26043f7";
 const imgIcon2 = "https://www.figma.com/api/mcp/asset/101cdbd6-73e8-498b-bdfb-7f8adab4fd5f";
 const imgIcon3 = "https://www.figma.com/api/mcp/asset/28a81487-983b-4967-84c5-43cd9902a058";
@@ -26,8 +24,6 @@ const imgIcon13 = "https://www.figma.com/api/mcp/asset/5d114014-39be-4fd0-afdc-b
 const imgIcon14 = "https://www.figma.com/api/mcp/asset/753e7c3a-9197-422a-9ded-05bed1fde08d";
 const imgVectorWave = "https://www.figma.com/api/mcp/asset/94665959-f839-46be-b463-d979a4501a42";
 const imgIcon15 = "https://www.figma.com/api/mcp/asset/5c34fc2c-fee7-4521-958a-fcf2bf6a305c";
-const imgVector1 = "https://www.figma.com/api/mcp/asset/6df12731-dea2-469d-b5da-e71ba0d6f3c5";
-const imgVector2 = "https://www.figma.com/api/mcp/asset/b4239f6e-d52b-4836-820d-f34dfc345af5";
 const imgVectorClock1 = "https://www.figma.com/api/mcp/asset/8b640df9-3e5b-45a0-a13b-36d0064ff534";
 const imgVectorClock2 = "https://www.figma.com/api/mcp/asset/a1422ae6-e619-4ea7-9baa-29962112bf37";
 const imgIcon18 = "https://www.figma.com/api/mcp/asset/73d68a02-78e9-4f29-b3d5-383fdbb76531";
@@ -292,6 +288,18 @@ export default function Dashboard() {
       bgBlur2: "bg-[rgba(47,140,255,0.4)]",
     },
     {
+      title: "present today",
+      value: stats?.presentToday ?? 0,
+      icon: imgIcon15,
+      trend: stats?.comparison
+        ? calculateTrend(stats.presentToday, stats.comparison.presentToday)
+        : { value: "0%", up: false },
+      gradientFrom: "from-[#b24cff]",
+      gradientTo: "to-[#d08cff]",
+      bgBlur1: "bg-[rgba(178,76,255,0.4)]",
+      bgBlur2: "bg-[rgba(47,140,255,0.4)]",
+    },
+    {
       title: "Absent today",
       value: stats?.absentToday ?? 0,
       icon: imgIcon13,
@@ -310,18 +318,6 @@ export default function Dashboard() {
       trend: { value: "0%", up: false },
       gradientFrom: "from-[#8e31d9]",
       gradientTo: "to-[#b24cff]",
-      bgBlur1: "bg-[rgba(178,76,255,0.4)]",
-      bgBlur2: "bg-[rgba(47,140,255,0.4)]",
-    },
-    {
-      title: "present today",
-      value: stats?.presentToday ?? 0,
-      icon: imgIcon15,
-      trend: stats?.comparison
-        ? calculateTrend(stats.presentToday, stats.comparison.presentToday)
-        : { value: "0%", up: false },
-      gradientFrom: "from-[#b24cff]",
-      gradientTo: "to-[#d08cff]",
       bgBlur1: "bg-[rgba(178,76,255,0.4)]",
       bgBlur2: "bg-[rgba(47,140,255,0.4)]",
     },
@@ -468,7 +464,7 @@ export default function Dashboard() {
               {statsCards.map((stat, index) => (
                 <div
                   key={index}
-                  className="relative h-[185px] w-[190px] rounded-2xl overflow-hidden shadow-lg bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]"
+                  className="relative h-[185px] w-[190px] rounded-2xl overflow-hidden bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]"
                 >
                   {/* -45 degree static light sweep on border only */}
                   <div
@@ -492,7 +488,7 @@ export default function Dashboard() {
                   <div className="relative p-6 flex flex-col gap-2 z-10">
                     {/* Icon */}
                     <div className="relative w-12 h-12 rounded-[14px] flex items-center justify-center">
-                      {index === 2 ? (
+                      {index === 3 ? (
                         <img src={imgVectorWave} alt="" className="block" style={{ width: '16.667px', height: '16.667px' }} />
                       ) : (
                         <img src={stat.icon} alt="" className="w-12 h-12" />
@@ -535,7 +531,7 @@ export default function Dashboard() {
             {/* Right: Subscription Status and Employee Overview */}
             <div className="absolute left-[976px] top-8 w-[380px] flex flex-col gap-4">
               {/* Subscription Status */}
-              <div className="relative h-[336px] rounded-2xl overflow-hidden shadow-lg bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
+              <div className="relative h-[336px] rounded-2xl overflow-hidden bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
                 {/* -45 degree static light sweep on border only */}
                 <div
                   className="absolute inset-0 rounded-2xl"
@@ -561,7 +557,7 @@ export default function Dashboard() {
               </div>
 
               {/* Employee Overview */}
-              <div className="relative h-[441px] rounded-2xl overflow-hidden shadow-lg bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
+              <div className="relative h-[441px] rounded-2xl overflow-hidden bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
                 {/* -45 degree static light sweep on border only */}
                 <div
                   className="absolute inset-0 rounded-2xl"
@@ -704,7 +700,7 @@ export default function Dashboard() {
               {/* Left: Recent Clock-Ins Table */}
               <div className="relative h-[592px] w-[920px] rounded-[16px] overflow-hidden bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]" style={{ fontFamily: "'Aeonik'" }}>
                 <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0" />
-                <div className="absolute inset-0 z-0">
+                <div className="absolute inset-0">
                   <div className="absolute bg-[rgba(178,76,255,0.4)] blur-[100px] w-[137px] h-[137px] rounded-lg -left-[19px] top-[55.5px]" />
                   <div className="absolute bg-[rgba(47,140,255,0.4)] blur-[100px] w-[295px] h-[92px] rounded-lg left-[507px] -top-[54px]" />
                 </div>

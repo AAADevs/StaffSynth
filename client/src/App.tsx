@@ -179,7 +179,7 @@ function AuthenticatedLayout() {
           </main>
         ) : (
           <>
-            <header className="relative h-[88px] border-b border-[rgba(38,52,83,0.3)] bg-[rgba(8,13,31,0.9)] backdrop-blur-sm flex-shrink-0">
+            <header className="relative h-[88px] border-b border-[rgba(38,52,83,0.3)] bg-[rgba(8,13,31,0.9)] backdrop-blur-sm flex-shrink-0 z-30">
               <div className="absolute inset-0 bg-gradient-to-r from-[rgba(47,140,255,0.05)] to-[rgba(178,76,255,0.05)]" />
               <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-[#2f8cff] to-transparent opacity-60" />
               <div className="relative flex items-center justify-between h-full px-8">
@@ -277,7 +277,7 @@ function AuthenticatedLayout() {
                       <div className="relative">
                         <Avatar className="relative w-10 h-10 border-2 border-[rgba(47,140,255,0.3)]">
                           {profileImageUrl ? (
-                            <AvatarImage
+                          <AvatarImage
                               src={profileImageUrl.startsWith("data:") || profileImageUrl.startsWith("http") 
                                 ? profileImageUrl 
                                 : profileImageUrl.startsWith("/uploads/") 
@@ -286,19 +286,19 @@ function AuthenticatedLayout() {
                                     ? profileImageUrl 
                                     : `/uploads/${profileImageUrl}`}
                               alt={isSuperAdmin && companyLogoUrl ? "Company logo" : `${user.firstName} ${user.lastName}`}
-                              className="object-cover"
-                              onError={(e) => {
-                                const target = e.target as HTMLImageElement;
-                                target.style.display = 'none';
-                              }}
-                            />
-                          ) : (
+                            className="object-cover"
+                            onError={(e) => {
+                              const target = e.target as HTMLImageElement;
+                              target.style.display = 'none';
+                            }}
+                          />
+                        ) : (
                             <AvatarFallback className="bg-gradient-to-b from-[#2f8cff] to-[#b24cff] text-white text-xs font-medium" style={{ fontFamily: "'Aeonik'" }}>
-                              {user.firstName?.[0]?.toUpperCase() || ""}
-                              {user.lastName?.[0]?.toUpperCase() || ""}
-                            </AvatarFallback>
-                          )}
-                        </Avatar>
+                            {user.firstName?.[0]?.toUpperCase() || ""}
+                            {user.lastName?.[0]?.toUpperCase() || ""}
+                          </AvatarFallback>
+                        )}
+                      </Avatar>
                       </div>
                     </div>
                   )}

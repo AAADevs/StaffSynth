@@ -46,17 +46,17 @@ export function NewSidebar() {
   const sidebarWidth = isCollapsed ? 80 : 256;
 
   return (
-    <div className="relative h-screen flex-shrink-0 transition-all duration-300 overflow-hidden" style={{ width: `${sidebarWidth}px` }}>
+    <div className="relative h-screen flex-shrink-0 transition-all duration-300 overflow-hidden z-30" style={{ width: `${sidebarWidth}px` }}>
       <div className="absolute bg-[rgba(8,13,31,0.8)] h-full left-0 top-0 transition-all duration-300" style={{ width: `${sidebarWidth}px` }} />
       <div className="absolute bg-gradient-to-b from-[rgba(47,140,255,0.05)] h-full left-0 to-transparent top-0 transition-all duration-300" style={{ width: `${sidebarWidth}px` }} />
       <div className="absolute bg-[rgba(38,52,83,0.5)] h-full top-0 w-px transition-all duration-300" style={{ left: `${sidebarWidth - 1}px` }} />
       
       <div className="absolute h-full left-0 top-0 transition-all duration-300" style={{ width: `${sidebarWidth}px` }}>
         {/* Logo Section */}
-        <div className="absolute border-b border-[rgba(38,52,83,0.3)] border-l-0 border-r-0 border-solid border-t-0 left-0 pb-px pt-8 top-0 transition-all duration-300" style={{ paddingLeft: isCollapsed ? '20px' : '24px', paddingRight: isCollapsed ? '20px' : '24px' }}>
-          <div className="relative h-[69px] transition-all duration-300" style={{ width: isCollapsed ? '40px' : '208px' }}>
+        <div className="absolute border-b border-[rgba(38,52,83,0.3)] border-l-0 border-r-0 border-solid border-t-0 left-0 pb-px pt-8 top-0 transition-all duration-300" style={{ paddingLeft: isCollapsed ? '20px' : '16px', paddingRight: isCollapsed ? '20px' : '16px' }}>
+          <div className="relative h-[69px] transition-all duration-300" style={{ width: isCollapsed ? '40px' : '224px' }}>
             {!isCollapsed && (
-              <div className="absolute left-0 w-20 h-20 top-[-25px]">
+              <div className="absolute left-3 w-24 h-24 top-[-30px]">
                 <img 
                   src={imgImageStaffSynthLogo} 
                   alt="StaffSynth Logo" 
@@ -67,7 +67,7 @@ export function NewSidebar() {
             <button 
               onClick={toggleCollapse}
               className={`absolute bg-transparent rounded-[10px] transition-all duration-300 hover:opacity-80 cursor-pointer overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] flex items-center justify-center ${isCollapsed ? 'h-10 w-10' : 'w-8 h-8'} top-0`}
-              style={{ left: isCollapsed ? '0px' : '176px' }}
+              style={{ left: isCollapsed ? '0px' : '192px' }}
             >
               {/* -45 degree static light sweep on border only */}
               <div 
@@ -185,7 +185,7 @@ export function NewSidebar() {
         </div>
 
         {/* Footer */}
-        <div className={`absolute ${isCollapsed ? 'left-4' : 'left-4'} px-3 py-4 bottom-0 ${isCollapsed ? 'w-[40px]' : 'w-[224px]'} flex flex-col gap-3`}>
+        <div className={`absolute left-0 py-4 bottom-0 transition-all duration-300 flex flex-col gap-3`} style={{ width: `${sidebarWidth}px`, paddingLeft: isCollapsed ? '0px' : '16px', paddingRight: isCollapsed ? '0px' : '16px' }}>
           <button
             onClick={() => {
               window.location.href = "/api/logout";
@@ -193,7 +193,7 @@ export function NewSidebar() {
             className={`relative rounded-[10px] h-10 transition-all duration-300 hover:opacity-80 ${isCollapsed ? 'w-10 mx-auto' : 'w-full'}`}
             data-testid="button-logout"
           >
-            <div className={`absolute bg-transparent rounded-[10px] top-0 h-10 ${isCollapsed ? 'left-0 w-10' : 'left-0 w-[224px]'}`} />
+            <div className={`absolute bg-transparent rounded-[10px] top-0 h-10 ${isCollapsed ? 'left-0 w-10' : 'left-0 w-full'}`} />
             <div className={`absolute flex items-center justify-center ${isCollapsed ? 'inset-0' : 'left-3 top-3 w-4 h-4'}`}>
               <LogOut
                 className="w-4 h-4"
@@ -214,7 +214,7 @@ export function NewSidebar() {
             )}
           </button>
           {isCollapsed ? (
-            <div className="relative w-10 h-10 mx-auto">
+            <div className="relative w-12 h-12 mx-auto">
               <img 
                 src={imgImageStaffSynthLogo} 
                 alt="StaffSynth Logo" 

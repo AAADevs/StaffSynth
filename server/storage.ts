@@ -1065,7 +1065,10 @@ export class DatabaseStorage implements IStorage {
   async getActiveAttendance(employeeId: number, companyId?: string): Promise<AttendanceRecord | undefined> {
     const filter: any = {
       employeeId,
-      clockOut: null
+      $or: [
+        { clockOut: null },
+        { clockOut: { $exists: false } }
+      ]
     };
     if (companyId) {
       filter.companyId = companyId;
