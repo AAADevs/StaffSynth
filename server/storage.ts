@@ -73,7 +73,10 @@ interface Shift {
   name: string;
   startTime: string;
   endTime: string;
+  daysOfWeek: string[];
   description?: string | null;
+  clockInLateMargin?: number;
+  clockOutEarlyMargin?: number;
   companyId: string; // Multi-tenant: company association
   createdAt: Date;
   updatedAt: Date;
@@ -216,7 +219,10 @@ const ShiftSchema = new mongoose.Schema({
   name: { type: String, required: true },
   startTime: { type: String, required: true },
   endTime: { type: String, required: true },
+  daysOfWeek: { type: [String], required: true }, // Array of day strings
   description: { type: String },
+  clockInLateMargin: { type: Number, default: 0 },
+  clockOutEarlyMargin: { type: Number, default: 0 },
   companyId: { type: String, required: true }, // Multi-tenant: company association
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now }
@@ -1448,7 +1454,7 @@ export class DatabaseStorage implements IStorage {
 
     // Group records by employee and day
     records.forEach(record => {
-      const attendanceStatus = record.attendanceStatus || "present";
+      const attendanceStatus = (record as any).attendanceStatus || "present";
       // Only count hours for present records (not absent)
       if (record.clockOut && attendanceStatus !== "absent") {
         const clockIn = new Date(record.clockIn);
@@ -1506,7 +1512,7 @@ export class DatabaseStorage implements IStorage {
     // Only count employees with present records (not absent)
     const employeesWithPresentRecords = new Set(
       records
-        .filter(r => (r.attendanceStatus || "present") !== "absent")
+        .filter(r => ((r as any).attendanceStatus || "present") !== "absent")
         .map(r => r.employeeId)
     );
     const attendanceRate = totalEmployees > 0 
@@ -1516,7 +1522,7 @@ export class DatabaseStorage implements IStorage {
     // Calculate late arrivals (assuming 9 AM as standard start time)
     // Only count present records, not absent
     const lateArrivals = records.filter(record => {
-      const attendanceStatus = record.attendanceStatus || "present";
+      const attendanceStatus = (record as any).attendanceStatus || "present";
       if (attendanceStatus === "absent") return false;
       const clockIn = new Date(record.clockIn);
       return clockIn.getHours() > 9 || (clockIn.getHours() === 9 && clockIn.getMinutes() > 0);
@@ -1541,7 +1547,7 @@ export class DatabaseStorage implements IStorage {
     // Process records: count present and explicitly absent employees per day
     records.forEach(record => {
       const dateKey = new Date(record.clockIn).toISOString().split('T')[0];
-      const attendanceStatus = record.attendanceStatus || "present"; // Default to present if not set
+      const attendanceStatus = (record as any).attendanceStatus || "present"; // Default to present if not set
       
       if (attendanceStatus === "absent") {
         // Explicitly marked as absent
@@ -1581,7 +1587,7 @@ export class DatabaseStorage implements IStorage {
     const monthlyHours = new Map<string, number>();
 
     records.forEach(record => {
-      const attendanceStatus = record.attendanceStatus || "present";
+      const attendanceStatus = (record as any).attendanceStatus || "present";
       // Only count hours for present records (not absent)
       if (record.clockOut && attendanceStatus !== "absent") {
         const date = new Date(record.clockIn);
@@ -2679,11 +2685,11 @@ export class DatabaseStorage implements IStorage {
     }
     
     // Copy all other fields
-    Object.keys(device).forEach(key => {
-      if (key !== 'adminPassword' && device[key as keyof typeof device] !== undefined) {
-        updateData[key] = device[key as keyof typeof device];
+    for (const key in device) {
+      if (typeof key === 'string' && key !== 'adminPassword' && (device as any)[key] !== undefined) {
+        (updateData as any)[key] = (device as any)[key];
       }
-    });
+    }
     
     const updated = await BiometricDeviceModel.findOneAndUpdate(
       { id },

@@ -14,6 +14,7 @@ const imgIcon6 = "https://www.figma.com/api/mcp/asset/b1a30b40-3c1c-4e2e-8403-de
 const imgIcon7 = "https://www.figma.com/api/mcp/asset/188d02b3-ed41-4bf4-b060-4b8d26ac8b8f";
 const imgIcon8 = "https://www.figma.com/api/mcp/asset/e8bef659-43ee-4a6d-a60a-b4148b47fa21";
 const imgIcon9 = "https://www.figma.com/api/mcp/asset/ddf41df8-6f75-4ba8-996e-7c96c8a67b98";
+const imgIcon10 = "https://www.figma.com/api/mcp/asset/8b640df9-3e5b-45a0-a13b-36d0064ff534"; // Clock icon for Shifts
 
 // Navigation menu items
 const menuItems = [
@@ -21,6 +22,7 @@ const menuItems = [
   { title: "Employees", url: "/employees", icon: imgIcon2 },
   { title: "Departments", url: "/departments", icon: imgIcon3 },
   { title: "Attendance", url: "/attendance", icon: imgIcon4 },
+  { title: "Shifts", url: "/shifts", icon: imgIcon10 },
   { title: "Payroll", url: "/payroll", icon: imgIcon6 },
   { title: "Reports", url: "/reports", icon: imgIcon5 },
   { title: "Integrations", url: "/integrations", icon: imgIcon7 },
@@ -109,6 +111,7 @@ export function NewSidebar() {
                 "Employees": "w-[68.125px]",
                 "Departments": "w-[81.063px]",
                 "Attendance": "w-[72.031px]",
+                "Shifts": "w-[40px]",
                 "Stats": "w-[31.875px]",
                 "Payroll": "w-[40px]",
                 "Reports": "w-[48.188px]",
@@ -121,6 +124,7 @@ export function NewSidebar() {
                 "Employees": "left-[34.5px]",
                 "Departments": "left-[41px]",
                 "Attendance": "left-[36px]",
+                "Shifts": "left-[20.5px]",
                 "Stats": "left-[16px]",
                 "Payroll": "left-[20.5px]",
                 "Reports": "left-[24.5px]",
