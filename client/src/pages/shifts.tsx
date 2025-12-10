@@ -3,7 +3,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
-import { Plus, Pencil, Trash2, Clock, X } from "lucide-react";
+import { Plus, Pencil, Trash2, Clock, X, Check } from "lucide-react";
 import { DialogClose } from "@/components/ui/dialog";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import {
@@ -198,7 +198,7 @@ export default function Shifts() {
     <div className="relative w-full" style={{ fontFamily: "'Aeonik', sans-serif" }}>
       {/* Header Section */}
       <div className="relative flex items-center justify-between mb-6">
-        <h2 className="text-[16px] leading-[24px] text-[#f9faff]">All Shifts</h2>
+        <h2 className="text-[16px] leading-[24px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>All Shifts</h2>
         {isAdmin && (
           <PurpleLiquidButton
             onClick={() => setIsCreateDialogOpen(true)}
@@ -221,38 +221,96 @@ export default function Shifts() {
       ) : shifts && shifts.length > 0 ? (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {shifts.map((shift) => (
-            <Card key={shift.id} className="hover-elevate">
-              <CardHeader>
+            <div
+              key={shift.id}
+              className="relative overflow-hidden rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] bg-transparent hover:opacity-90 transition-opacity"
+            >
+              {/* Liquid-button border effect */}
+              <div
+                className="absolute inset-0 rounded-[14px] z-0"
+                style={{
+                  padding: '1px',
+                  background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                  WebkitMaskComposite: 'xor',
+                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                  maskComposite: 'exclude',
+                  pointerEvents: 'none'
+                }}
+              />
+              {/* Background blur effects */}
+              <div className="absolute bg-[rgba(178,76,255,0.1)] blur-[100px] filter left-[-50px] rounded-full w-[137px] h-[137px] top-[-50px] pointer-events-none" />
+              <div className="absolute bg-[rgba(47,140,255,0.1)] blur-[100px] filter right-[-50px] rounded-full w-[93px] h-[93px] bottom-[-30px] pointer-events-none" />
+              
+              {/* Inner container */}
+              <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)] rounded-[14px] z-0" />
+              
+              {/* Content */}
+              <div className="relative p-6 flex flex-col gap-4 z-10">
+                {/* Header */}
                 <div className="flex items-start justify-between">
                   <div className="space-y-1 flex-1">
-                    <CardTitle className="text-lg">{shift.name}</CardTitle>
-                    <CardDescription className="flex items-center gap-2">
+                    <h3 className="text-lg text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>{shift.name}</h3>
+                    <div className="flex items-center gap-2 text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       <Clock className="w-3 h-3" />
-                      {shift.startTime?.substring(0, 5)} - {shift.endTime?.substring(0, 5)}
-                    </CardDescription>
+                      <span className="text-sm">{shift.startTime?.substring(0, 5)} - {shift.endTime?.substring(0, 5)}</span>
+                    </div>
                   </div>
                   {isAdmin && (
                     <div className="flex gap-1">
                       <button
                         onClick={() => setEditingShift(shift)}
-                        className="w-[30px] h-[30px] rounded-full bg-[rgba(255,255,255,0.06)] border border-[rgba(255,255,255,0.1)] flex items-center justify-center hover:opacity-80 transition-opacity"
+                        className="relative w-[30px] h-[30px] rounded-full bg-transparent overflow-hidden hover:opacity-80 transition-opacity shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] flex items-center justify-center"
                       >
-                        <Pencil className="w-4 h-4 text-[#c3c8d9]" />
+                        {/* Liquid-button border effect */}
+                        <div
+                          className="absolute inset-0 z-0"
+                          style={{
+                            padding: '1px',
+                            borderRadius: '50%',
+                            background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                            WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                            WebkitMaskComposite: 'xor',
+                            mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                            maskComposite: 'exclude',
+                            pointerEvents: 'none'
+                          }}
+                        />
+                        {/* Background layer */}
+                        <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0 rounded-full" />
+                        <Pencil className="w-4 h-4 text-[#c3c8d9] relative z-10" />
                       </button>
                       <button
                         onClick={() => setDeletingShift(shift)}
-                        className="w-[30px] h-[30px] rounded-full bg-[rgba(255,62,122,0.06)] border border-[rgba(255,62,122,0.1)] flex items-center justify-center hover:opacity-80 transition-opacity"
+                        className="relative w-[30px] h-[30px] rounded-full bg-transparent overflow-hidden hover:opacity-80 transition-opacity shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] flex items-center justify-center"
                       >
-                        <Trash2 className="w-4 h-4 text-[#ff3e7a]" />
+                        {/* Liquid-button border effect */}
+                        <div
+                          className="absolute inset-0 z-0"
+                          style={{
+                            padding: '1px',
+                            borderRadius: '50%',
+                            background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                            WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                            WebkitMaskComposite: 'xor',
+                            mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                            maskComposite: 'exclude',
+                            pointerEvents: 'none'
+                          }}
+                        />
+                        {/* Background layer */}
+                        <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0 rounded-full" />
+                        <div className="absolute inset-0 bg-[rgba(255,62,122,0.1)] z-0 rounded-full" />
+                        <Trash2 className="w-4 h-4 text-[#ff3e7a] relative z-10" />
                       </button>
                     </div>
                   )}
                 </div>
-              </CardHeader>
-              <CardContent>
+                
+                {/* Content */}
                 <div className="space-y-3">
                   <div>
-                    <p className="text-xs font-semibold text-muted-foreground mb-2">Working Days</p>
+                    <p className="text-xs font-semibold text-[#c3c8d9] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>Working Days</p>
                     <div className="flex flex-wrap gap-1">
                       {Array.isArray((shift as any).workingDays) && (shift as any).workingDays.length > 0 ? (
                         (shift as any).workingDays.map((day: string) => {
@@ -266,26 +324,47 @@ export default function Shifts() {
                             sunday: "Sun",
                           };
                           return (
-                            <Badge key={day} variant="secondary" className="text-xs">
-                              {dayLabels[day.toLowerCase()] || day.charAt(0).toUpperCase() + day.slice(1, 3)}
-                            </Badge>
+                            <div
+                              key={day}
+                              className="relative bg-transparent overflow-hidden rounded-[6px] shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] px-2.5 py-0.5 inline-flex items-center"
+                            >
+                              {/* Liquid-button border effect */}
+                              <div
+                                className="absolute inset-0 z-0"
+                                style={{
+                                  padding: '1px',
+                                  borderRadius: '6px',
+                                  background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                  WebkitMaskComposite: 'xor',
+                                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                  maskComposite: 'exclude',
+                                  pointerEvents: 'none'
+                                }}
+                              />
+                              {/* Background layer */}
+                              <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0 rounded-[6px]" />
+                              <span className="text-xs text-[#f9faff] relative z-10 whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                                {dayLabels[day.toLowerCase()] || day.charAt(0).toUpperCase() + day.slice(1, 3)}
+                              </span>
+                            </div>
                           );
                         })
                       ) : (
-                        <span className="text-xs text-muted-foreground">No days selected</span>
+                        <span className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>No days selected</span>
                       )}
                     </div>
                   </div>
                   {shift.description && (
                     <div>
-                      <p className="text-xs font-semibold text-muted-foreground mb-1">Description</p>
-                      <p className="text-sm text-foreground">{shift.description}</p>
+                      <p className="text-xs font-semibold text-[#c3c8d9] mb-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>Description</p>
+                      <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{shift.description}</p>
                     </div>
                   )}
-                  <div className="grid grid-cols-2 gap-3 pt-2 border-t border-border">
+                  <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[rgba(38,52,83,0.5)]">
                     <div>
-                      <p className="text-xs font-semibold text-muted-foreground mb-1">Clock In Late Margin</p>
-                      <p className="text-sm text-foreground">
+                      <p className="text-xs font-semibold text-[#c3c8d9] mb-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>Clock In Late Margin</p>
+                      <p className="text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                         {(() => {
                           const margin = (shift as any).clockInLateMargin;
                           const num = typeof margin === 'number' ? margin : (typeof margin === 'string' ? Number(margin) : 0);
@@ -294,8 +373,8 @@ export default function Shifts() {
                       </p>
                     </div>
                     <div>
-                      <p className="text-xs font-semibold text-muted-foreground mb-1">Clock Out Early Margin</p>
-                      <p className="text-sm text-foreground">
+                      <p className="text-xs font-semibold text-[#c3c8d9] mb-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>Clock Out Early Margin</p>
+                      <p className="text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                         {(() => {
                           const margin = (shift as any).clockOutEarlyMargin;
                           const num = typeof margin === 'number' ? margin : (typeof margin === 'string' ? Number(margin) : 0);
@@ -305,16 +384,37 @@ export default function Shifts() {
                     </div>
                   </div>
                 </div>
-              </CardContent>
-            </Card>
+              </div>
+            </div>
           ))}
         </div>
       ) : (
-        <Card>
-          <CardContent className="flex flex-col items-center justify-center py-16">
-            <Clock className="w-16 h-16 text-muted-foreground mb-4" />
-            <h3 className="text-lg font-semibold text-foreground mb-2">No shifts configured</h3>
-            <p className="text-muted-foreground text-center max-w-md mb-6">
+        <div className="relative overflow-hidden rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] bg-transparent">
+          {/* Liquid-button border effect */}
+          <div
+            className="absolute inset-0 rounded-[14px] z-0"
+            style={{
+              padding: '1px',
+              background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+              WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+              WebkitMaskComposite: 'xor',
+              mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+              maskComposite: 'exclude',
+              pointerEvents: 'none'
+            }}
+          />
+          {/* Background blur effects */}
+          <div className="absolute bg-[rgba(178,76,255,0.1)] blur-[100px] filter left-[-50px] rounded-full w-[137px] h-[137px] top-[-50px] pointer-events-none" />
+          <div className="absolute bg-[rgba(47,140,255,0.1)] blur-[100px] filter right-[-50px] rounded-full w-[93px] h-[93px] bottom-[-30px] pointer-events-none" />
+          
+          {/* Inner container */}
+          <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)] rounded-[14px] z-0" />
+          
+          {/* Content */}
+          <div className="relative flex flex-col items-center justify-center py-16 z-10">
+            <Clock className="w-16 h-16 text-[#c3c8d9] mb-4" />
+            <h3 className="text-lg font-semibold text-[#f9faff] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>No shifts configured</h3>
+            <p className="text-[#c3c8d9] text-center max-w-md mb-6" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               Create your first shift schedule to organize employee work hours and improve attendance management.
             </p>
             {isAdmin && (
@@ -322,8 +422,8 @@ export default function Shifts() {
                 Create First Shift
               </PurpleLiquidButton>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </div>
       )}
 
       {/* Create Dialog - Always mounted */}
@@ -498,10 +598,10 @@ function ShiftFormDialog({
           <div className="relative w-full min-h-[454px] flex flex-col">
             <div className="relative px-[32px] pt-[16px]">
               <div className="flex flex-col gap-1">
-                <h2 className="text-[24px] leading-[32px] text-[#f9faff]" style={{ fontWeight: 500 }}>
+                <h2 className="text-[24px] leading-[32px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
                   {shift ? "Edit Shift" : "Add New Shift"}
                 </h2>
-                <p className="text-[14px] leading-[24px] text-[#c3c8d9]">
+                <p className="text-[14px] leading-[24px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                   {shift ? "Update shift information" : "Create a new shift schedule for employees"}
                 </p>
               </div>
@@ -522,9 +622,27 @@ function ShiftFormDialog({
                 {/* Name */}
                 <FormField control={form.control} name="name" render={({ field }) => (
                   <FormItem className="mb-[15px]">
-                    <FormLabel className="text-[12px] leading-[20px] text-[#f9faff] mb-2 block">Shift Name</FormLabel>
+                    <FormLabel className="text-[12px] leading-[20px] text-[#f9faff] mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>Shift Name</FormLabel>
                     <FormControl>
-                      <Input placeholder="e.g., Morning Shift" {...field} className="h-[50px]" />
+                      <div className="relative overflow-hidden rounded-[10px] shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
+                        {/* Liquid-button border effect */}
+                        <div 
+                          className="absolute inset-0 z-0"
+                          style={{
+                            padding: '1px',
+                            borderRadius: '10px',
+                            background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                            WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                            WebkitMaskComposite: 'xor',
+                            mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                            maskComposite: 'exclude',
+                            pointerEvents: 'none'
+                          }}
+                        />
+                        {/* Background layer */}
+                        <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0 rounded-[10px]" />
+                        <Input placeholder="e.g., Morning Shift" {...field} className="h-[50px] relative z-10 bg-transparent border-0" style={{ fontFamily: "'Aeonik', sans-serif" }} />
+                      </div>
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -534,24 +652,60 @@ function ShiftFormDialog({
                 <div className="grid grid-cols-2 gap-4 mb-[15px]">
                   <FormField control={form.control} name="startTime" render={({ field }) => (
                     <FormItem>
-                      <FormLabel className="text-[12px] leading-[20px] text-[#f9faff] mb-2 block">Start Time</FormLabel>
+                      <FormLabel className="text-[12px] leading-[20px] text-[#f9faff] mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>Start Time</FormLabel>
                       <FormControl>
-                        <Input type="time" {...field} value={field.value ? field.value.substring(0,5) : ""} onChange={(e) => {
-                          const t = e.target.value;
-                          field.onChange(t ? `${t}:00` : "");
-                        }} className="h-[50px]" />
+                        <div className="relative overflow-hidden rounded-[10px] shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
+                          {/* Liquid-button border effect */}
+                          <div 
+                            className="absolute inset-0 z-0"
+                            style={{
+                              padding: '1px',
+                              borderRadius: '10px',
+                              background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                              WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                              WebkitMaskComposite: 'xor',
+                              mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                              maskComposite: 'exclude',
+                              pointerEvents: 'none'
+                            }}
+                          />
+                          {/* Background layer */}
+                          <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0 rounded-[10px]" />
+                          <Input type="time" {...field} value={field.value ? field.value.substring(0,5) : ""} onChange={(e) => {
+                            const t = e.target.value;
+                            field.onChange(t ? `${t}:00` : "");
+                          }} className="h-[50px] relative z-10 bg-transparent border-0" />
+                        </div>
                       </FormControl>
                       <FormMessage />
                     </FormItem>
                   )} />
                   <FormField control={form.control} name="endTime" render={({ field }) => (
                     <FormItem>
-                      <FormLabel className="text-[12px] leading-[20px] text-[#f9faff] mb-2 block">End Time</FormLabel>
+                      <FormLabel className="text-[12px] leading-[20px] text-[#f9faff] mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>End Time</FormLabel>
                       <FormControl>
-                        <Input type="time" {...field} value={field.value ? field.value.substring(0,5) : ""} onChange={(e) => {
-                          const t = e.target.value;
-                          field.onChange(t ? `${t}:00` : "");
-                        }} className="h-[50px]" />
+                        <div className="relative overflow-hidden rounded-[10px] shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
+                          {/* Liquid-button border effect */}
+                          <div 
+                            className="absolute inset-0 z-0"
+                            style={{
+                              padding: '1px',
+                              borderRadius: '10px',
+                              background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                              WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                              WebkitMaskComposite: 'xor',
+                              mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                              maskComposite: 'exclude',
+                              pointerEvents: 'none'
+                            }}
+                          />
+                          {/* Background layer */}
+                          <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0 rounded-[10px]" />
+                          <Input type="time" {...field} value={field.value ? field.value.substring(0,5) : ""} onChange={(e) => {
+                            const t = e.target.value;
+                            field.onChange(t ? `${t}:00` : "");
+                          }} className="h-[50px] relative z-10 bg-transparent border-0" style={{ fontFamily: "'Aeonik', sans-serif" }} />
+                        </div>
                       </FormControl>
                       <FormMessage />
                     </FormItem>
@@ -561,24 +715,65 @@ function ShiftFormDialog({
                 {/* Working Days */}
                 <FormField control={form.control} name={"workingDays" as any} render={({ field }) => (
                   <FormItem className="mb-[15px]">
-                    <FormLabel className="text-[12px] leading-[20px] text-[#f9faff] mb-2 block">Working Days</FormLabel>
-                    <div className="grid grid-cols-2 gap-2">
+                    <FormLabel className="text-[12px] leading-[20px] text-[#f9faff] mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>Working Days</FormLabel>
+                    <div className="grid grid-cols-2 gap-[10px]">
                       {daysOfWeek.map((day) => {
                         const isChecked = Array.isArray(field.value) && field.value.includes(day.value);
                         return (
-                          <FormItem key={day.value} className="flex flex-row items-center space-x-2 space-y-0">
-                            <FormControl>
-                              <Checkbox checked={isChecked} onCheckedChange={(checked) => {
+                          <div key={day.value} className="flex gap-[10px] items-center">
+                            <button
+                              type="button"
+                              onClick={() => {
                                 const currentValue = Array.isArray(field.value) ? [...field.value] : [];
-                                if (checked) {
-                                  if (!currentValue.includes(day.value)) field.onChange([...currentValue, day.value]);
-                                } else {
+                                if (isChecked) {
                                   field.onChange(currentValue.filter((v) => v !== day.value));
+                                } else {
+                                  field.onChange([...currentValue, day.value]);
                                 }
-                              }} />
-                            </FormControl>
-                            <FormLabel className="text-sm font-normal text-[#c3c8d9]">{day.label}</FormLabel>
-                          </FormItem>
+                              }}
+                              className="relative bg-transparent overflow-hidden rounded-[10px] shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] w-[36px] h-[36px] flex-shrink-0 hover:opacity-80 transition-opacity"
+                            >
+                              {/* Liquid-button border effect */}
+                              <div 
+                                className="absolute inset-0 z-0"
+                                style={{
+                                  padding: '1px',
+                                  borderRadius: '10px',
+                                  background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                  WebkitMaskComposite: 'xor',
+                                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                  maskComposite: 'exclude',
+                                  pointerEvents: 'none'
+                                }}
+                              />
+                              {/* Background layers */}
+                              <div className={`absolute inset-0 rounded-[10px] z-0 ${isChecked ? 'bg-[rgba(8,13,31,0.6)]' : 'bg-[rgba(8,13,31,0.6)]'}`} />
+                              {isChecked && (
+                                <div className="absolute inset-0 bg-gradient-to-b from-[#b24cff] to-[#ff3fbf] opacity-10 z-0 rounded-[10px]" />
+                              )}
+                              {/* Checkmark icon */}
+                              {isChecked && (
+                                <div className="absolute flex items-center justify-center h-[24px] left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10">
+                                  <Check className="w-5 h-5 text-[#f9faff]" />
+                                </div>
+                              )}
+                            </button>
+                            <label 
+                              className="text-[16px] leading-[20px] text-[#f9faff] cursor-pointer" 
+                              style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+                              onClick={() => {
+                                const currentValue = Array.isArray(field.value) ? [...field.value] : [];
+                                if (isChecked) {
+                                  field.onChange(currentValue.filter((v) => v !== day.value));
+                                } else {
+                                  field.onChange([...currentValue, day.value]);
+                                }
+                              }}
+                            >
+                              {day.label}
+                            </label>
+                          </div>
                         );
                       })}
                     </div>
@@ -590,40 +785,78 @@ function ShiftFormDialog({
                 <div className="grid grid-cols-2 gap-4 mb-[15px]">
                   <FormField control={form.control} name="clockInLateMargin" render={({ field }) => (
                     <FormItem>
-                      <FormLabel className="text-[12px] leading-[20px] text-[#f9faff] mb-2 block">Clock In Late Margin (minutes)</FormLabel>
+                      <FormLabel className="text-[12px] leading-[20px] text-[#f9faff] mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>Clock In Late Margin (minutes)</FormLabel>
                       <FormControl>
-                        <Input 
-                          type="number" 
-                          min="0" 
-                          placeholder="0" 
-                          {...field} 
-                          value={field.value ?? 0} 
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            field.onChange(val === "" ? 0 : Number(val) || 0);
-                          }} 
-                          className="h-[50px]" 
-                        />
+                        <div className="relative overflow-hidden rounded-[10px] shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
+                          {/* Liquid-button border effect */}
+                          <div 
+                            className="absolute inset-0 z-0"
+                            style={{
+                              padding: '1px',
+                              borderRadius: '10px',
+                              background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                              WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                              WebkitMaskComposite: 'xor',
+                              mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                              maskComposite: 'exclude',
+                              pointerEvents: 'none'
+                            }}
+                          />
+                          {/* Background layer */}
+                          <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0 rounded-[10px]" />
+                          <Input 
+                            type="number" 
+                            min="0" 
+                            placeholder="0" 
+                            {...field} 
+                            value={field.value ?? 0} 
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              field.onChange(val === "" ? 0 : Number(val) || 0);
+                            }} 
+                            className="h-[50px] relative z-10 bg-transparent border-0" 
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          />
+                        </div>
                       </FormControl>
                       <FormMessage />
                     </FormItem>
                   )} />
                   <FormField control={form.control} name="clockOutEarlyMargin" render={({ field }) => (
                     <FormItem>
-                      <FormLabel className="text-[12px] leading-[20px] text-[#f9faff] mb-2 block">Clock Out Early Margin (minutes)</FormLabel>
+                      <FormLabel className="text-[12px] leading-[20px] text-[#f9faff] mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>Clock Out Early Margin (minutes)</FormLabel>
                       <FormControl>
-                        <Input 
-                          type="number" 
-                          min="0" 
-                          placeholder="0" 
-                          {...field} 
-                          value={field.value ?? 0} 
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            field.onChange(val === "" ? 0 : Number(val) || 0);
-                          }} 
-                          className="h-[50px]" 
-                        />
+                        <div className="relative overflow-hidden rounded-[10px] shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
+                          {/* Liquid-button border effect */}
+                          <div 
+                            className="absolute inset-0 z-0"
+                            style={{
+                              padding: '1px',
+                              borderRadius: '10px',
+                              background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                              WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                              WebkitMaskComposite: 'xor',
+                              mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                              maskComposite: 'exclude',
+                              pointerEvents: 'none'
+                            }}
+                          />
+                          {/* Background layer */}
+                          <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0 rounded-[10px]" />
+                          <Input 
+                            type="number" 
+                            min="0" 
+                            placeholder="0" 
+                            {...field} 
+                            value={field.value ?? 0} 
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              field.onChange(val === "" ? 0 : Number(val) || 0);
+                            }} 
+                            className="h-[50px] relative z-10 bg-transparent border-0" 
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          />
+                        </div>
                       </FormControl>
                       <FormMessage />
                     </FormItem>
@@ -633,9 +866,27 @@ function ShiftFormDialog({
                 {/* Description */}
                 <FormField control={form.control} name="description" render={({ field }) => (
                   <FormItem className="mb-6">
-                    <FormLabel className="text-[12px] leading-[20px] text-[#f9faff] mb-2 block">Description (optional)</FormLabel>
+                    <FormLabel className="text-[12px] leading-[20px] text-[#f9faff] mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>Description (optional)</FormLabel>
                     <FormControl>
-                      <Textarea rows={4} {...field} value={field.value || ""} className="min-h-[110px]" />
+                      <div className="relative overflow-hidden rounded-[10px] shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
+                        {/* Liquid-button border effect */}
+                        <div 
+                          className="absolute inset-0 z-0"
+                          style={{
+                            padding: '1px',
+                            borderRadius: '10px',
+                            background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                            WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                            WebkitMaskComposite: 'xor',
+                            mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                            maskComposite: 'exclude',
+                            pointerEvents: 'none'
+                          }}
+                        />
+                        {/* Background layer */}
+                        <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0 rounded-[10px]" />
+                        <Textarea rows={4} {...field} value={field.value || ""} className="min-h-[110px] relative z-10 bg-transparent border-0" style={{ fontFamily: "'Aeonik', sans-serif" }} />
+                      </div>
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -647,14 +898,16 @@ function ShiftFormDialog({
                   <button 
                     type="button" 
                     onClick={() => onOpenChange(false)} 
-                    className="relative h-[46px] w-[163px] bg-[rgba(14,22,42,0.8)] border-0 rounded-[14px] text-xs text-[#ff3e7a] hover:opacity-80 transition-opacity overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]"
+                    className="relative bg-transparent h-[46px] w-[163px] border-0 rounded-[14px] hover:opacity-80 transition-opacity overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]"
                     style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
                   >
+                    {/* Liquid-button border effect */}
                     <div 
-                      className="absolute inset-0 rounded-[14px] z-0"
+                      className="absolute inset-0 z-0"
                       style={{
                         padding: '1px',
-                        background: 'linear-gradient(-45deg, rgba(255,62,122,0.4) 0%, rgba(255,62,122,0.15) 25%, rgba(255,62,122,0.05) 50%, rgba(255,62,122,0.15) 75%, rgba(255,62,122,0.4) 100%)',
+                        borderRadius: '14px',
+                        background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
                         WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
                         WebkitMaskComposite: 'xor',
                         mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
@@ -662,20 +915,46 @@ function ShiftFormDialog({
                         pointerEvents: 'none'
                       }}
                     />
-                    <span className="relative z-10">Cancel</span>
+                    {/* Background layers */}
+                    <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0 rounded-[14px]" />
+                    <div className="absolute inset-0 bg-[rgba(255,62,122,0.1)] z-0 rounded-[14px]" />
+                    <div className="absolute flex items-center justify-center h-[24px] left-[calc(50%+0.5px)] top-1/2 -translate-x-1/2 -translate-y-1/2 z-10">
+                      <span className="text-[#ff3e7a] text-[12px] leading-[24px]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>Cancel</span>
+                    </div>
                   </button>
-                  <PurpleLiquidButton 
+                  <button 
                     type="submit" 
-                    disabled={isPending} 
-                    icon={Plus} 
-                    iconSize={20} 
-                    width={163} 
-                    height={46} 
-                    borderRadius={14} 
-                    className="text-xs disabled:opacity-50 disabled:cursor-not-allowed"
+                    disabled={isPending}
+                    className="relative bg-transparent h-[46px] w-[163px] border-0 rounded-[14px] hover:opacity-80 transition-opacity overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] disabled:opacity-50 disabled:cursor-not-allowed"
+                    style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
                   >
-                    {shift ? "Update" : "Add"} Shift
-                  </PurpleLiquidButton>
+                    {/* Liquid-button border effect */}
+                    <div 
+                      className="absolute inset-0 z-0"
+                      style={{
+                        padding: '1px',
+                        borderRadius: '14px',
+                        background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                        WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                        WebkitMaskComposite: 'xor',
+                        mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                        maskComposite: 'exclude',
+                        pointerEvents: 'none'
+                      }}
+                    />
+                    {/* Background layers */}
+                    <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0 rounded-[14px]" />
+                    <div 
+                      className="absolute inset-0 z-0 rounded-[14px]"
+                      style={{
+                        backgroundImage: "linear-gradient(164.24047783310715deg, rgba(178, 76, 255, 0.1) 0%, rgba(255, 63, 191, 0.1) 50%, rgba(47, 140, 255, 0.1) 100%)"
+                      }}
+                    />
+                    <div className="absolute flex gap-[8px] items-center justify-center h-[24px] left-[calc(50%+0.5px)] top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 whitespace-nowrap">
+                      <Plus className="w-5 h-5 text-[#f9faff] shrink-0" />
+                      <span className="text-[#f9faff] text-[12px] leading-[24px] text-center whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>{shift ? "Update Shift" : "Create Shift"}</span>
+                    </div>
+                  </button>
                 </div>
               </form>
             </Form>
