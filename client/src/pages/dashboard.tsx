@@ -748,7 +748,7 @@ export default function Dashboard() {
                     <SortArrow field="clockIn" />
                   </button>
                   <p className="absolute left-[420px] top-5 text-base font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
-                    Activity Hours
+                    Work Hours
                   </p>
                   <button
                     onClick={() => handleSort('clockOut')}
@@ -763,7 +763,7 @@ export default function Dashboard() {
                     className="absolute left-[720px] top-5 flex items-center gap-1 text-base font-medium text-[#c3c8d9] hover:text-[#f9faff] transition-colors cursor-pointer"
                     style={{ fontFamily: "'Aeonik'" }}
                   >
-                    <span style={{ fontFamily: "'Aeonik'" }}>Type</span>
+                    <span style={{ fontFamily: "'Aeonik'" }}>Status</span>
                     <SortArrow field="type" />
                   </button>
                 </div>
@@ -805,7 +805,7 @@ export default function Dashboard() {
                           <p className="absolute left-[300px] top-1/2 -translate-y-1/2 text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
                             {formatInCompanyTimezone(new Date(record.clockIn), "hh:mm a", companyTimezone)}
                           </p>
-                          {/* Activity Hours (Duration) */}
+                          {/* Work Hours (Duration) */}
                           <div className="absolute left-[420px] top-1/2 -translate-y-1/2 flex items-center gap-[5px]">
                             {duration ? (
                               <>
@@ -839,7 +839,6 @@ export default function Dashboard() {
                           <div className="absolute left-[720px] top-1/2 -translate-y-1/2 flex items-center">
                             {isClockedIn ? (
                               <div className="relative h-[28px] inline-flex items-center justify-center">
-                                <div className="absolute inset-0 bg-[rgba(92,255,113,0.3)] blur rounded-full" />
                                 <div className="relative bg-[rgba(92,255,113,0.2)] border border-[rgba(92,255,113,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full whitespace-nowrap h-full">
                                   <p className="text-xs text-[#c4ffd0]" style={{ fontFamily: "'Aeonik'" }}>
                                     Clocked-in
@@ -848,7 +847,6 @@ export default function Dashboard() {
                               </div>
                             ) : record.clockOut ? (
                               <div className="relative h-[28px] inline-flex items-center justify-center">
-                                <div className="absolute inset-0 bg-[rgba(47,140,255,0.3)] blur rounded-full" />
                                 <div className="relative bg-[rgba(47,140,255,0.2)] border border-[rgba(47,140,255,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full whitespace-nowrap h-full">
                                   <p className="text-xs text-[#76b4ff]" style={{ fontFamily: "'Aeonik'" }}>
                                     Clocked-out

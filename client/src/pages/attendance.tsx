@@ -56,7 +56,7 @@ export default function Attendance() {
   const [filterEmployeeId, setFilterEmployeeId] = useState<number | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(50);
-  const [sortField, setSortField] = useState<'employee' | 'clockIn' | 'clockOut' | 'duration' | 'status' | 'device' | null>('clockIn');
+  const [sortField, setSortField] = useState<'employee' | 'clockIn' | 'clockOut' | 'duration' | 'status' | 'date' | 'device' | null>('clockIn');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
   const [editingRecord, setEditingRecord] = useState<AttendanceWithEmployee | null>(null);
   const [deletingRecordId, setDeletingRecordId] = useState<number | null>(null);
@@ -139,6 +139,17 @@ export default function Attendance() {
   });
 
   const activeDevice = devices.find(d => d.isActive) || devices[0];
+
+  // Create a map of deviceId to deviceName for quick lookup
+  const deviceMap = useMemo(() => {
+    const map = new Map<string, string>();
+    devices.forEach((device: any) => {
+      if (device.deviceId && device.deviceName) {
+        map.set(device.deviceId, device.deviceName);
+      }
+    });
+    return map;
+  }, [devices]);
 
   // Sync attendance mutation
   const syncAttendanceMutation = useMutation({
@@ -241,6 +252,12 @@ export default function Attendance() {
           const statusA = (a.biometricStatus || 'manual').toLowerCase();
           const statusB = (b.biometricStatus || 'manual').toLowerCase();
           comparison = statusA.localeCompare(statusB);
+          break;
+          
+        case 'date':
+          const dateTimeA = a.clockIn ? new Date(a.clockIn).getTime() : 0;
+          const dateTimeB = b.clockIn ? new Date(b.clockIn).getTime() : 0;
+          comparison = dateTimeA - dateTimeB;
           break;
           
         case 'device':
@@ -560,7 +577,7 @@ export default function Attendance() {
           <div className="relative rounded-[14px] overflow-hidden">
             {/* Table Header */}
             <div className="relative bg-[rgba(14,22,42,0.6)] h-[64px] rounded-tl-[14px] rounded-tr-[14px] overflow-hidden">
-              <div className="relative h-full grid grid-cols-[minmax(200px,2fr)_minmax(100px,1fr)_minmax(80px,0.8fr)_minmax(100px,1fr)_minmax(90px,0.9fr)_minmax(100px,1fr)_minmax(250px,2.5fr)] gap-4 px-6 items-center">
+              <div className="relative h-full grid grid-cols-[minmax(200px,2fr)_minmax(100px,1fr)_minmax(120px,1.2fr)_minmax(100px,1fr)_minmax(90px,0.9fr)_minmax(120px,1.2fr)_minmax(100px,1fr)_minmax(250px,2.5fr)] gap-4 px-6 items-center">
                 <button
                   onClick={() => handleSort('employee')}
                   className="flex items-center gap-1 text-[#c3c8d9] text-[16px] leading-[24px] hover:text-[#f9faff] transition-colors justify-start"
@@ -579,10 +596,10 @@ export default function Attendance() {
                 </button>
                 <button
                   onClick={() => handleSort('duration')}
-                  className="flex items-center gap-1 text-[#c3c8d9] text-[16px] leading-[24px] hover:text-[#f9faff] transition-colors justify-start"
+                  className="flex items-center gap-1 text-[#c3c8d9] text-[16px] leading-[24px] hover:text-[#f9faff] transition-colors justify-start whitespace-nowrap"
                   style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
                 >
-                  Duration
+                  Work Hours
                   <SortArrow field="duration" />
                 </button>
                 <button
@@ -601,6 +618,14 @@ export default function Attendance() {
                   Status
                   <SortArrow field="status" />
                 </button>
+                <button
+                  onClick={() => handleSort('date')}
+                  className="flex items-center gap-1 text-[#c3c8d9] text-[16px] leading-[24px] hover:text-[#f9faff] transition-colors justify-start"
+                  style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+                >
+                  Date
+                  <SortArrow field="date" />
+                </button>
                 {canEditDelete && (
                   <div className="flex items-center gap-6 justify-start">
                     <p
@@ -618,14 +643,16 @@ export default function Attendance() {
                   </div>
                 )}
                 {!canEditDelete && <div />}
-                <button
-                  onClick={() => handleSort('device')}
-                  className="flex items-center gap-1 text-[#c3c8d9] text-[16px] leading-[24px] hover:text-[#f9faff] transition-colors justify-start"
-                  style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
-                >
-                  Device
-                  <SortArrow field="device" />
-                </button>
+                <div className="pr-8">
+                  <button
+                    onClick={() => handleSort('device')}
+                    className="flex items-center gap-1 text-[#c3c8d9] text-[16px] leading-[24px] hover:text-[#f9faff] transition-colors justify-start"
+                    style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+                  >
+                    Device
+                    <SortArrow field="device" />
+                  </button>
+                </div>
               </div>
               {/* Blur effects */}
               <div className="absolute bg-[rgba(178,76,255,0.4)] blur-[100px] filter left-[-19px] rounded-[10px] w-[137px] h-[137px] top-[55.5px] pointer-events-none" />
@@ -651,7 +678,7 @@ export default function Attendance() {
                     return (
                       <div
                       key={record.id} 
-                        className={`h-[44px] grid grid-cols-[minmax(200px,2fr)_minmax(100px,1fr)_minmax(80px,0.8fr)_minmax(100px,1fr)_minmax(90px,0.9fr)_minmax(100px,1fr)_minmax(250px,2.5fr)] gap-4 px-6 items-center ${
+                        className={`h-[44px] grid grid-cols-[minmax(200px,2fr)_minmax(100px,1fr)_minmax(120px,1.2fr)_minmax(100px,1fr)_minmax(90px,0.9fr)_minmax(120px,1.2fr)_minmax(100px,1fr)_minmax(250px,2.5fr)] gap-4 px-6 items-center ${
                           isEven ? "bg-[rgba(38,52,83,0.7)]" : "bg-[rgba(20,27,43,0.7)]"
                         }`}
                       data-testid={`row-attendance-${record.id}`}
@@ -717,10 +744,10 @@ export default function Attendance() {
                               {duration}
                             </p>
                           ) : (
-                            <div className="relative h-[30px] w-[65px] overflow-hidden rounded-full">
+                            <div className="relative h-[20px] px-2 overflow-hidden rounded-md">
                               {/* Liquid-button border effect */}
                               <div 
-                                className="absolute inset-0 z-0 rounded-full"
+                                className="absolute inset-0 z-0 rounded-md"
                                 style={{
                                   padding: '1px',
                                   background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
@@ -731,10 +758,11 @@ export default function Attendance() {
                                   pointerEvents: 'none'
                                 }}
                               />
-                              <div className="absolute bg-[rgba(92,255,113,0.3)] blur-lg filter h-[30px] left-0 opacity-[0.857] rounded-full top-0 w-[65px] z-0" />
-                              <div className="absolute bg-[rgba(92,255,113,0.2)] flex items-center justify-center h-[30px] left-0 px-[15px] py-0 rounded-full top-0 z-10">
+                              {/* Transparent background */}
+                              <div className="absolute inset-0 bg-transparent z-0 rounded-md" />
+                              <div className="relative flex items-center justify-center h-[20px] px-2 z-10">
                                 <p 
-                                  className="text-[12px] leading-[16px] text-[#c4ffd0] relative z-10"
+                                  className="text-[12px] leading-[16px] text-[#f9faff] relative z-10"
                                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                                 >
                                   Active
@@ -756,46 +784,66 @@ export default function Attendance() {
                         
                         {/* Status Column */}
                         <div className="flex items-center justify-start">
-                          <div className="relative h-[28px] w-[90px] overflow-hidden rounded-full">
-                            {/* Liquid-button border effect */}
-                            <div 
-                              className="absolute inset-0 z-0 rounded-full"
-                              style={{
-                                padding: '1px',
-                                background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                                WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                WebkitMaskComposite: 'xor',
-                                mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                maskComposite: 'exclude',
-                                pointerEvents: 'none'
-                              }}
-                            />
-                            {record.biometricStatus === "manual" ? (
-                              <>
-                                <div className="absolute bg-[rgba(38,52,83,0.3)] blur filter h-[28px] left-0 rounded-full top-[-1px] w-[90px] z-0" />
-                                <div className="absolute bg-[rgba(38,52,83,0.2)] flex items-center justify-center h-[28px] left-0 px-[13px] py-[7px] rounded-full top-[-1px] w-[90px] z-10">
-                                  <p 
-                                    className="text-[12px] leading-[16px] text-[#c3c8d9] capitalize relative z-10"
-                                    style={{ fontFamily: "'Aeonik', sans-serif" }}
-                                  >
-                                    {record.biometricStatus || "manual"}
-                            </p>
+                          {(() => {
+                            const isClockedIn = record.biometricStatus === "success" && !record.clockOut;
+                            const isClockedOut = record.clockOut !== null && record.clockOut !== undefined;
+                            
+                            if (isClockedIn) {
+                              // Clocked In - Green badge
+                              return (
+                                <div className="relative h-[28px] inline-flex items-center justify-center">
+                                  <div className="relative bg-[rgba(92,255,113,0.2)] border border-[rgba(92,255,113,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full whitespace-nowrap h-full">
+                                    <p className="text-xs text-[#c4ffd0]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                                      Clocked In
+                                    </p>
+                                  </div>
                                 </div>
-                              </>
-                            ) : (
-                              <>
-                                <div className="absolute bg-[rgba(47,140,255,0.3)] blur filter h-[28px] left-0 rounded-full top-[-1px] w-[90px] z-0" />
-                                <div className="absolute bg-[rgba(47,140,255,0.2)] flex items-center justify-center h-[28px] left-0 px-[13px] py-[7px] rounded-full top-[-1px] w-[90px] z-10">
-                                  <p 
-                                    className="text-[12px] leading-[16px] text-[#76b4ff] capitalize relative z-10"
-                                    style={{ fontFamily: "'Aeonik', sans-serif" }}
-                                  >
+                              );
+                            } else if (isClockedOut) {
+                              // Clocked Out - Blue badge
+                              return (
+                                <div className="relative h-[28px] inline-flex items-center justify-center">
+                                  <div className="relative bg-[rgba(47,140,255,0.2)] border border-[rgba(47,140,255,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full whitespace-nowrap h-full">
+                                    <p className="text-xs text-[#76b4ff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                                      Clocked Out
+                                    </p>
+                                  </div>
+                                </div>
+                              );
+                            } else {
+                              // Manual - Plain liquid-button style
+                              return (
+                                <div className="relative bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] flex items-center justify-center px-[13px] py-[7px] rounded-full h-[28px] overflow-hidden">
+                                  {/* Liquid-button border effect */}
+                                  <div
+                                    className="absolute inset-0 rounded-full"
+                                    style={{
+                                      padding: '1px',
+                                      background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                                      WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                      WebkitMaskComposite: 'xor',
+                                      mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                      maskComposite: 'exclude',
+                                      pointerEvents: 'none'
+                                    }}
+                                  />
+                                  <p className="text-xs text-[#c3c8d9] relative z-10 capitalize" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                                     {record.biometricStatus || "manual"}
                                   </p>
                                 </div>
-                              </>
-                            )}
-                          </div>
+                              );
+                            }
+                          })()}
+                        </div>
+                        
+                        {/* Date Column */}
+                        <div className="flex items-center justify-start">
+                          <p 
+                            className="text-[14px] leading-[24px] text-[#f9faff]"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          >
+                            {formatInCompanyTimezone(new Date(record.clockIn), "MM/dd/yyyy", companyTimezone)}
+                          </p>
                         </div>
                         
                         {/* Actions Column (if canEditDelete) */}
@@ -855,12 +903,14 @@ export default function Attendance() {
                         )}
                         
                         {/* Device Column */}
-                        <p 
-                          className="text-[14px] leading-[24px] text-[#f9faff]"
-                          style={{ fontFamily: "'Aeonik', sans-serif" }}
-                        >
-                          {record.deviceId || "N/A"}
-                        </p>
+                        <div className="pr-8 overflow-hidden">
+                          <p 
+                            className="text-[14px] leading-[24px] text-[#f9faff] break-words"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          >
+                            {record.deviceId ? (deviceMap.get(record.deviceId) || record.deviceId) : "N/A"}
+                          </p>
+                        </div>
             </div>
                     );
                   })}
