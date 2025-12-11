@@ -36,6 +36,7 @@ import { format } from "date-fns";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 
 export default function PayrollPage() {
   const { toast } = useToast();
@@ -312,52 +313,82 @@ export default function PayrollPage() {
   };
 
   return (
-    <div className="space-y-6">
-      <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="grid w-full grid-cols-2">
-          <TabsTrigger value="payroll">Payroll</TabsTrigger>
-          <TabsTrigger value="loans">Loans & Advances</TabsTrigger>
-        </TabsList>
+    <div className="relative w-full -mx-[44px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+      {/* Main Container */}
+      <div className="relative bg-[rgba(8,13,31,0.6)] rounded-[16px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-hidden px-[25px] py-[25px]">
+        {/* Background blur effects */}
+        <div className="absolute bg-[rgba(178,76,255,0.1)] blur-[100px] filter left-[-179px] rounded-full w-[461px] h-[461px] top-[116px]" />
+        
+        {/* Header Section */}
+        <div className="relative mb-6">
+          <h2 className="text-[16px] leading-[24px] text-[#f9faff] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            Payroll Management
+          </h2>
+        </div>
+
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="relative">
+          <TabsList className="grid w-full grid-cols-2 bg-[rgba(14,22,42,0.6)] mb-6">
+            <TabsTrigger 
+              value="payroll"
+              className="text-[#c3c8d9] data-[state=active]:text-[#f9faff] data-[state=active]:bg-[rgba(178,76,255,0.1)]"
+              style={{ fontFamily: "'Aeonik', sans-serif" }}
+            >
+              Payroll
+            </TabsTrigger>
+            <TabsTrigger 
+              value="loans"
+              className="text-[#c3c8d9] data-[state=active]:text-[#f9faff] data-[state=active]:bg-[rgba(178,76,255,0.1)]"
+              style={{ fontFamily: "'Aeonik', sans-serif" }}
+            >
+              Loans & Advances
+            </TabsTrigger>
+          </TabsList>
 
         <TabsContent value="payroll" className="space-y-6">
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
+      <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+        <div className="relative">
+          <h3 className="text-[14px] leading-[20px] text-[#f9faff] mb-4 flex items-center gap-2" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
             <Calculator className="h-5 w-5" />
             Calculate Payroll
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
+          </h3>
           <div className="grid grid-cols-3 gap-4">
             <div>
-              <Label htmlFor="start-date">Pay Period Start</Label>
+              <Label htmlFor="start-date" className="text-[14px] text-[#c3c8d9] mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Pay Period Start
+              </Label>
               <Input
                 id="start-date"
                 type="date"
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
                 data-testid="input-start-date"
+                className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                style={{ fontFamily: "'Aeonik', sans-serif" }}
               />
             </div>
             <div>
-              <Label htmlFor="end-date">Pay Period End</Label>
+              <Label htmlFor="end-date" className="text-[14px] text-[#c3c8d9] mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Pay Period End
+              </Label>
               <Input
                 id="end-date"
                 type="date"
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
                 data-testid="input-end-date"
+                className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                style={{ fontFamily: "'Aeonik', sans-serif" }}
               />
             </div>
             <div className="flex items-end">
-              <Button
+              <PurpleLiquidButton
                 onClick={() => calculateMutation.mutate()}
                 disabled={calculateMutation.isPending || !startDate || !endDate}
                 className="w-full"
                 data-testid="button-calculate"
               >
                 {calculateMutation.isPending ? "Calculating..." : "Calculate Payroll"}
-              </Button>
+              </PurpleLiquidButton>
             </div>
           </div>
 
@@ -467,89 +498,87 @@ export default function PayrollPage() {
               </div>
             </div>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Payroll Records</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {isLoading ? (
-            <div className="text-center py-8 text-muted-foreground">Loading payroll records...</div>
-          ) : payrollRecords && payrollRecords.length > 0 ? (
-            <div className="border border-border rounded-md overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Employee</TableHead>
-                    <TableHead>Period</TableHead>
-                    <TableHead className="text-right">Hours</TableHead>
-                    <TableHead className="text-right">Basic</TableHead>
-                    <TableHead className="text-right">Medical</TableHead>
-                    <TableHead className="text-right">Transport</TableHead>
-                    <TableHead className="text-right">Gross</TableHead>
-                    <TableHead className="text-right">Tax</TableHead>
-                    <TableHead className="text-right">Loan</TableHead>
-                    <TableHead className="text-right">Advance</TableHead>
-                    <TableHead className="text-right">Net Salary</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Created</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {payrollRecords.map((record) => {
-                    const currency = record.currency || "USD";
-                    return (
-                      <TableRow key={record.id}>
-                        <TableCell className="font-medium">
-                          {record.employee ? (
-                            <>
-                              {`${record.employee.firstName} ${record.employee.lastName}`}
-                              <div className="text-xs text-muted-foreground">{currency}</div>
-                            </>
-                          ) : (
-                            <span className="text-muted-foreground">Unknown</span>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          {format(new Date(record.payPeriodStart), "MMM d")} -{" "}
-                          {format(new Date(record.payPeriodEnd), "MMM d, yyyy")}
-                        </TableCell>
-                        <TableCell className="text-right">{formatHours(record.totalHours)}</TableCell>
-                        <TableCell className="text-right">{formatCurrency(record.basicSalary || "0", currency)}</TableCell>
-                        <TableCell className="text-right">{formatCurrency(record.medicalAllowance || "0", currency)}</TableCell>
-                        <TableCell className="text-right">{formatCurrency(record.transportationAllowance || "0", currency)}</TableCell>
-                        <TableCell className="text-right">{formatCurrency(record.grossSalary, currency)}</TableCell>
-                        <TableCell className="text-right text-destructive">{formatCurrency(record.taxDeduction || "0", currency)}</TableCell>
-                        <TableCell className="text-right text-destructive">{formatCurrency(record.loanDeduction || "0", currency)}</TableCell>
-                        <TableCell className="text-right text-destructive">{formatCurrency(record.advanceDeduction || "0", currency)}</TableCell>
-                        <TableCell className="text-right font-semibold">
-                          {formatCurrency(record.netSalary, currency)}
-                        </TableCell>
-                        <TableCell>
-                          <Badge className={getStatusColor(record.status)}>{record.status}</Badge>
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {format(new Date(record.createdAt), "MMM d, yyyy")}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
-          ) : (
-            <div className="text-center py-8">
-              <DollarSign className="h-12 w-12 mx-auto text-muted-foreground mb-3" />
-              <p className="text-muted-foreground">No payroll records found</p>
-              <p className="text-sm text-muted-foreground mt-1">
-                Calculate payroll for a period to create new records
-              </p>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6 mt-6">
+        <h3 className="text-[14px] leading-[20px] text-[#f9faff] mb-4" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+          Payroll Records
+        </h3>
+        {isLoading ? (
+          <div className="text-center py-8 text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Loading payroll records...</div>
+        ) : payrollRecords && payrollRecords.length > 0 ? (
+          <div className="border border-[rgba(38,52,83,0.5)] rounded-[10px] overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow className="border-[rgba(38,52,83,0.5)]">
+                  <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Employee</TableHead>
+                  <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Period</TableHead>
+                  <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Hours</TableHead>
+                  <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Basic</TableHead>
+                  <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Medical</TableHead>
+                  <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Transport</TableHead>
+                  <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Gross</TableHead>
+                  <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Tax</TableHead>
+                  <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Loan</TableHead>
+                  <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Advance</TableHead>
+                  <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Net Salary</TableHead>
+                  <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Status</TableHead>
+                  <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Created</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {payrollRecords.map((record, index) => {
+                  const currency = record.currency || "USD";
+                  return (
+                    <TableRow key={record.id} className={`border-[rgba(38,52,83,0.5)] ${index % 2 === 0 ? 'bg-[rgba(38,52,83,0.3)]' : 'bg-[rgba(20,27,43,0.3)]'}`}>
+                      <TableCell className="font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        {record.employee ? (
+                          <>
+                            {`${record.employee.firstName} ${record.employee.lastName}`}
+                            <div className="text-xs text-[#c3c8d9]">{currency}</div>
+                          </>
+                        ) : (
+                          <span className="text-[#c3c8d9]">Unknown</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        {format(new Date(record.payPeriodStart), "MMM d")} -{" "}
+                        {format(new Date(record.payPeriodEnd), "MMM d, yyyy")}
+                      </TableCell>
+                      <TableCell className="text-right text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{formatHours(record.totalHours)}</TableCell>
+                      <TableCell className="text-right text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{formatCurrency(record.basicSalary || "0", currency)}</TableCell>
+                      <TableCell className="text-right text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{formatCurrency(record.medicalAllowance || "0", currency)}</TableCell>
+                      <TableCell className="text-right text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{formatCurrency(record.transportationAllowance || "0", currency)}</TableCell>
+                      <TableCell className="text-right text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{formatCurrency(record.grossSalary, currency)}</TableCell>
+                      <TableCell className="text-right text-[#ff3e7a]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{formatCurrency(record.taxDeduction || "0", currency)}</TableCell>
+                      <TableCell className="text-right text-[#ff3e7a]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{formatCurrency(record.loanDeduction || "0", currency)}</TableCell>
+                      <TableCell className="text-right text-[#ff3e7a]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{formatCurrency(record.advanceDeduction || "0", currency)}</TableCell>
+                      <TableCell className="text-right font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        {formatCurrency(record.netSalary, currency)}
+                      </TableCell>
+                      <TableCell>
+                        <Badge className={`${getStatusColor(record.status)} text-[12px]`} style={{ fontFamily: "'Aeonik', sans-serif" }}>{record.status}</Badge>
+                      </TableCell>
+                      <TableCell className="text-right text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        {format(new Date(record.createdAt), "MMM d, yyyy")}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+        ) : (
+          <div className="text-center py-8">
+            <DollarSign className="h-12 w-12 mx-auto text-[#c3c8d9] mb-3" />
+            <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>No payroll records found</p>
+            <p className="text-sm text-[#c3c8d9] mt-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              Calculate payroll for a period to create new records
+            </p>
+          </div>
+        )}
+      </div>
       
       <ConfirmDialog
         open={showSaveConfirm}
@@ -566,69 +595,66 @@ export default function PayrollPage() {
         </TabsContent>
 
         <TabsContent value="loans" className="space-y-6">
-          <Card>
-            <CardHeader>
-              <div className="flex items-center justify-between">
-                <div>
-                  <CardTitle className="flex items-center gap-2">
-                    <CreditCard className="h-5 w-5" />
-                    Loans & Advances Management
-                  </CardTitle>
-                  <CardDescription>
-                    Manage employee loans and salary advances. These will be automatically deducted from payroll.
-                  </CardDescription>
-                </div>
-                <Button onClick={() => openLoanDialog()}>
-                  <Plus className="h-4 w-4 mr-2" />
-                  Add Loan/Advance
-                </Button>
+          <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+            <div className="flex items-center justify-between mb-6">
+              <div>
+                <h3 className="text-[14px] leading-[20px] text-[#f9faff] mb-2 flex items-center gap-2" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+                  <CreditCard className="h-5 w-5" />
+                  Loans & Advances Management
+                </h3>
+                <p className="text-[12px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  Manage employee loans and salary advances. These will be automatically deducted from payroll.
+                </p>
               </div>
-            </CardHeader>
-            <CardContent>
+              <PurpleLiquidButton onClick={() => openLoanDialog()} icon={Plus}>
+                Add Loan/Advance
+              </PurpleLiquidButton>
+            </div>
+            <div>
               {loansLoading ? (
-                <div className="text-center py-8 text-muted-foreground">Loading loans and advances...</div>
+                <div className="text-center py-8 text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Loading loans and advances...</div>
               ) : loans.length > 0 ? (
-                <div className="border border-border rounded-md overflow-x-auto">
+                <div className="border border-[rgba(38,52,83,0.5)] rounded-[10px] overflow-x-auto">
                   <Table>
                     <TableHeader>
-                      <TableRow>
-                        <TableHead>Employee</TableHead>
-                        <TableHead>Type</TableHead>
-                        <TableHead className="text-right">Total Amount</TableHead>
-                        <TableHead className="text-right">Monthly Deduction</TableHead>
-                        <TableHead className="text-right">Remaining Balance</TableHead>
-                        <TableHead>Start Date</TableHead>
-                        <TableHead>Expected End</TableHead>
-                        <TableHead>Status</TableHead>
-                        <TableHead>Actions</TableHead>
+                      <TableRow className="border-[rgba(38,52,83,0.5)]">
+                        <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Employee</TableHead>
+                        <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Type</TableHead>
+                        <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Total Amount</TableHead>
+                        <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Monthly Deduction</TableHead>
+                        <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Remaining Balance</TableHead>
+                        <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Start Date</TableHead>
+                        <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Expected End</TableHead>
+                        <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Status</TableHead>
+                        <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Actions</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {loans.map((loan) => {
+                      {loans.map((loan, index) => {
                         const employee = employees.find(emp => emp.id === loan.employeeId);
                         return (
-                          <TableRow key={loan.id}>
-                            <TableCell className="font-medium">
+                          <TableRow key={loan.id} className={`border-[rgba(38,52,83,0.5)] ${index % 2 === 0 ? 'bg-[rgba(38,52,83,0.3)]' : 'bg-[rgba(20,27,43,0.3)]'}`}>
+                            <TableCell className="font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                               {employee ? `${employee.firstName} ${employee.lastName}` : `Employee #${loan.employeeId}`}
                             </TableCell>
                             <TableCell>
-                              <Badge variant={loan.loanType === "loan" ? "default" : "secondary"}>
+                              <Badge variant={loan.loanType === "loan" ? "default" : "secondary"} className="text-[12px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                                 {loan.loanType === "loan" ? "Loan" : "Advance"}
                               </Badge>
                             </TableCell>
-                            <TableCell className="text-right font-mono">
+                            <TableCell className="text-right font-mono text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                               {formatCurrency(loan.totalAmount, employee?.currency || defaultCurrency)}
                             </TableCell>
-                            <TableCell className="text-right font-mono">
+                            <TableCell className="text-right font-mono text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                               {formatCurrency(loan.monthlyDeduction, employee?.currency || defaultCurrency)}
                             </TableCell>
-                            <TableCell className="text-right font-mono">
+                            <TableCell className="text-right font-mono text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                               {formatCurrency(loan.remainingBalance, employee?.currency || defaultCurrency)}
                             </TableCell>
-                            <TableCell>
+                            <TableCell className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                               {format(new Date(loan.startDate), "MMM dd, yyyy")}
                             </TableCell>
-                            <TableCell>
+                            <TableCell className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                               {loan.expectedEndDate ? format(new Date(loan.expectedEndDate), "MMM dd, yyyy") : "N/A"}
                             </TableCell>
                             <TableCell>
@@ -637,30 +663,30 @@ export default function PayrollPage() {
                                   loan.status === "active" ? "default" :
                                   loan.status === "completed" ? "secondary" : "destructive"
                                 }
+                                className="text-[12px]"
+                                style={{ fontFamily: "'Aeonik', sans-serif" }}
                               >
                                 {loan.status}
                               </Badge>
                             </TableCell>
                             <TableCell>
                               <div className="flex items-center gap-2">
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
+                                <button
+                                  className="w-8 h-8 rounded-full bg-[rgba(14,22,42,0.8)] border border-[rgba(38,52,83,0.5)] flex items-center justify-center hover:bg-[rgba(178,76,255,0.1)] transition-colors"
                                   onClick={() => openLoanDialog(loan)}
                                 >
-                                  <Edit className="h-4 w-4" />
-                                </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
+                                  <Edit className="h-4 w-4 text-[#f9faff]" />
+                                </button>
+                                <button
+                                  className="w-8 h-8 rounded-full bg-[rgba(14,22,42,0.8)] border border-[rgba(38,52,83,0.5)] flex items-center justify-center hover:bg-[rgba(255,62,122,0.1)] transition-colors"
                                   onClick={() => {
                                     if (confirm("Are you sure you want to delete this loan/advance?")) {
                                       deleteLoanMutation.mutate(loan.id);
                                     }
                                   }}
                                 >
-                                  <Trash2 className="h-4 w-4 text-destructive" />
-                                </Button>
+                                  <Trash2 className="h-4 w-4 text-[#ff3e7a]" />
+                                </button>
                               </div>
                             </TableCell>
                           </TableRow>
@@ -671,26 +697,26 @@ export default function PayrollPage() {
                 </div>
               ) : (
                 <div className="text-center py-8">
-                  <CreditCard className="h-12 w-12 mx-auto text-muted-foreground mb-3" />
-                  <p className="text-muted-foreground">No loans or advances found</p>
-                  <p className="text-sm text-muted-foreground mt-1">
+                  <CreditCard className="h-12 w-12 mx-auto text-[#c3c8d9] mb-3" />
+                  <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>No loans or advances found</p>
+                  <p className="text-sm text-[#c3c8d9] mt-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                     Add a loan or advance to get started
                   </p>
                 </div>
               )}
-            </CardContent>
-          </Card>
+            </div>
+          </div>
         </TabsContent>
       </Tabs>
 
       {/* Loan/Advance Dialog */}
       <Dialog open={showLoanDialog} onOpenChange={setShowLoanDialog}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="max-w-2xl bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
           <DialogHeader>
-            <DialogTitle>
+            <DialogTitle className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               {editingLoan ? "Edit" : "Add"} {loanForm.loanType === "loan" ? "Loan" : "Advance"}
             </DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               {editingLoan 
                 ? "Update the loan/advance details below."
                 : "Enter the loan/advance details. The system will automatically calculate monthly deductions and remaining balance."}
@@ -810,6 +836,7 @@ export default function PayrollPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      </div>
     </div>
   );
 }

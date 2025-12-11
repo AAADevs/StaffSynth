@@ -60,6 +60,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { RoleManagement } from "@/components/role-management";
 import { UserRoleAssignment } from "@/components/user-role-assignment";
+import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 
 // Role definitions with permissions
 const ROLES = [
@@ -543,124 +544,148 @@ export default function Users() {
   const showAdminContent = currentUser && hasAdminAccess;
 
   return (
-    <div className="space-y-6">
+    <div className="relative w-full -mx-[44px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+      {/* Main Container */}
+      <div className="relative bg-[rgba(8,13,31,0.6)] rounded-[16px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-hidden px-[25px] py-[25px]">
+        {/* Background blur effects */}
+        <div className="absolute bg-[rgba(178,76,255,0.1)] blur-[100px] filter left-[-179px] rounded-full w-[461px] h-[461px] top-[116px]" />
+        
+        {/* Header Section */}
+        <div className="relative mb-6">
+          <h2 className="text-[16px] leading-[24px] text-[#f9faff] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            User Management
+          </h2>
+        </div>
+
+    <div className="space-y-6 relative">
       <div className="flex items-start justify-end">
         {currentUser && (
-          <Card className="w-auto">
-            <CardContent className="py-3 px-4">
-              <div className="flex items-center gap-3">
-                <div className="text-right">
-                  <p className="text-xs text-muted-foreground">Current User</p>
-                  <p className="text-sm font-medium">{currentUser.firstName} {currentUser.lastName}</p>
-                </div>
-                <div className="h-8 w-px bg-border" />
-                <div>
-                  <p className="text-xs text-muted-foreground">User ID</p>
-                  <p className="text-sm font-mono text-xs">{currentUser.id}</p>
-                </div>
-                <div className="h-8 w-px bg-border" />
-                <div>
-                  <p className="text-xs text-muted-foreground mb-1">Role</p>
-                  <div>{getRoleBadge(currentUser.role)}</div>
-                </div>
+          <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-4">
+            <div className="flex items-center gap-3">
+              <div className="text-right">
+                <p className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Current User</p>
+                <p className="text-sm font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{currentUser.firstName} {currentUser.lastName}</p>
               </div>
-            </CardContent>
-          </Card>
+              <div className="h-8 w-px bg-[rgba(38,52,83,0.5)]" />
+              <div>
+                <p className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>User ID</p>
+                <p className="text-sm font-mono text-xs text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{currentUser.id}</p>
+              </div>
+              <div className="h-8 w-px bg-[rgba(38,52,83,0.5)]" />
+              <div>
+                <p className="text-xs text-[#c3c8d9] mb-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>Role</p>
+                <div>{getRoleBadge(currentUser.role)}</div>
+              </div>
+            </div>
+          </div>
         )}
       </div>
 
       {!showAdminContent ? (
-        <Card>
-          <CardContent className="py-8">
-            <div className="text-center text-muted-foreground">
-              <Shield className="w-12 h-12 mx-auto mb-4 opacity-50" />
-              <p>You don't have permission to access this page.</p>
-              <p className="text-sm mt-2">Admin access is required.</p>
-            </div>
-          </CardContent>
-        </Card>
+        <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-8">
+          <div className="text-center">
+            <Shield className="w-12 h-12 mx-auto mb-4 text-[#c3c8d9] opacity-50" />
+            <p className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>You don't have permission to access this page.</p>
+            <p className="text-sm mt-2 text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Admin access is required.</p>
+          </div>
+        </div>
       ) : (
 
       <Tabs defaultValue="users" className="space-y-6">
-        <TabsList>
-          <TabsTrigger value="users">Users</TabsTrigger>
-          {isSuperAdmin && <TabsTrigger value="roles">Roles & Permissions</TabsTrigger>}
+        <TabsList className="bg-[rgba(14,22,42,0.6)]">
+          <TabsTrigger 
+            value="users"
+            className="text-[#c3c8d9] data-[state=active]:text-[#f9faff] data-[state=active]:bg-[rgba(178,76,255,0.1)]"
+            style={{ fontFamily: "'Aeonik', sans-serif" }}
+          >
+            Users
+          </TabsTrigger>
+          {isSuperAdmin && (
+            <TabsTrigger 
+              value="roles"
+              className="text-[#c3c8d9] data-[state=active]:text-[#f9faff] data-[state=active]:bg-[rgba(178,76,255,0.1)]"
+              style={{ fontFamily: "'Aeonik', sans-serif" }}
+            >
+              Roles & Permissions
+            </TabsTrigger>
+          )}
         </TabsList>
 
         <TabsContent value="users" className="space-y-6">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-lg font-semibold">System Users</h2>
-              <p className="text-sm text-muted-foreground">
+              <h2 className="text-lg font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>System Users</h2>
+              <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Manage user accounts and their access
               </p>
             </div>
-            <Button 
+            <PurpleLiquidButton 
               type="button"
               onClick={(e) => handleAddUser(e)}
+              icon={Plus}
             >
-              <Plus className="w-4 h-4 mr-2" />
               Add User
-            </Button>
+            </PurpleLiquidButton>
           </div>
 
       {/* Users Table */}
-      <Card>
-        <CardHeader>
-          <CardDescription>
+      <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+        <div className="mb-4">
+          <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
             {users.length} user(s) in the system
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
+          </p>
+        </div>
+        <div>
           {users.length === 0 ? (
-            <div className="text-center py-8 text-muted-foreground">
-              No users found. Click "Add User" to create one.
+            <div className="text-center py-8">
+              <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>No users found. Click "Add User" to create one.</p>
             </div>
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Email</TableHead>
-                  <TableHead>Role</TableHead>
-                  <TableHead>Employee ID</TableHead>
-                  <TableHead>Invitation</TableHead>
-                  <TableHead>Invitation Status</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Created</TableHead>
-                  <TableHead>Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {users.map((user) => (
-                  <TableRow key={user.id}>
-                    <TableCell className="font-medium">
-                      <div className="flex items-center gap-2">
-                        <User className="w-4 h-4" />
-                        {user.firstName} {user.lastName}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        <Mail className="w-4 h-4 text-muted-foreground" />
-                        {user.email}
-                      </div>
-                    </TableCell>
-                    <TableCell>{getRoleBadge(user.role)}</TableCell>
-                    <TableCell>
-                      {user.employeeId ? (
-                        (() => {
-                          const linkedEmployee = employees?.find(emp => emp.id === user.employeeId);
-                          return (
-                            <span className="text-sm font-mono text-foreground">
-                              {linkedEmployee?.employeeId || `#${user.employeeId}`}
-                            </span>
-                          );
-                        })()
-                      ) : (
-                        <span className="text-sm text-muted-foreground">—</span>
-                      )}
-                    </TableCell>
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow className="border-[rgba(38,52,83,0.5)] hover:bg-[rgba(14,22,42,0.8)]">
+                    <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Name</TableHead>
+                    <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Email</TableHead>
+                    <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Role</TableHead>
+                    <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Employee ID</TableHead>
+                    <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Invitation</TableHead>
+                    <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Invitation Status</TableHead>
+                    <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Status</TableHead>
+                    <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Created</TableHead>
+                    <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {users.map((user, index) => (
+                    <TableRow key={user.id} className={`border-[rgba(38,52,83,0.5)] ${index % 2 === 1 ? 'bg-[rgba(8,13,31,0.3)]' : ''} hover:bg-[rgba(14,22,42,0.8)]`}>
+                      <TableCell className="font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        <div className="flex items-center gap-2">
+                          <User className="w-4 h-4 text-[#b24cff]" />
+                          {user.firstName} {user.lastName}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        <div className="flex items-center gap-2">
+                          <Mail className="w-4 h-4 text-[#c3c8d9]" />
+                          {user.email}
+                        </div>
+                      </TableCell>
+                      <TableCell>{getRoleBadge(user.role)}</TableCell>
+                      <TableCell className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        {user.employeeId ? (
+                          (() => {
+                            const linkedEmployee = employees?.find(emp => emp.id === user.employeeId);
+                            return (
+                              <span className="text-sm font-mono">
+                                {linkedEmployee?.employeeId || `#${user.employeeId}`}
+                              </span>
+                            );
+                          })()
+                        ) : (
+                          <span className="text-sm text-[#c3c8d9]">—</span>
+                        )}
+                      </TableCell>
                     <TableCell>
                       {(() => {
                         const userRole = user.role?.toLowerCase().replace(/[\s-]/g, "_");
@@ -693,7 +718,7 @@ export default function Users() {
                               <Button
                                 size="icon"
                                 variant="outline"
-                                className="h-7 w-7"
+                                className="h-7 w-7 bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
                                 onClick={async () => {
                                   try {
                                     await navigator.clipboard.writeText(user.invitationLink || "");
@@ -721,6 +746,8 @@ export default function Users() {
                             <Button
                               size="sm"
                               variant="outline"
+                              className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
+                              style={{ fontFamily: "'Aeonik', sans-serif" }}
                               onClick={async () => {
                                 try {
                                   const res = await apiRequest("POST", `/api/users/${user.id}/invite`);
@@ -807,6 +834,10 @@ export default function Users() {
                           size="sm"
                           variant={user.isActive === false ? "outline" : "secondary"}
                           disabled={togglingUserId === user.id}
+                          className={user.isActive === false 
+                            ? "bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
+                            : "bg-[rgba(178,76,255,0.2)] border-[rgba(178,76,255,0.3)] text-[#f9faff] hover:bg-[rgba(178,76,255,0.3)]"}
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
                           onClick={() =>
                             toggleStatusMutation.mutate({
                               id: user.id,
@@ -822,8 +853,8 @@ export default function Users() {
                         </Button>
                       )}
                     </TableCell>
-                    <TableCell>
-                      <span className="text-sm text-muted-foreground">
+                    <TableCell className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      <span className="text-sm">
                         {new Date(user.createdAt).toLocaleDateString()}
                       </span>
                     </TableCell>
@@ -835,6 +866,7 @@ export default function Users() {
                             <Button
                               size="sm"
                               variant="outline"
+                              className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
                               onClick={() => handleEdit(user)}
                             >
                               <Edit className="w-4 h-4" />
@@ -843,6 +875,7 @@ export default function Users() {
                               <Button
                                 size="sm"
                                 variant="outline"
+                                className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(239,68,68,0.2)] hover:border-[rgba(239,68,68,0.5)]"
                                 onClick={() => handleDelete(user.id)}
                                 disabled={
                                   // Disable if: (1) deleting self and super admin exists, OR (2) deleting super admin as non-super-admin
@@ -861,36 +894,35 @@ export default function Users() {
                 ))}
               </TableBody>
             </Table>
+            </div>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </div>
 
           {/* Role Information */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Legacy Role Information</CardTitle>
-              <CardDescription>
+          <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+            <div className="mb-4">
+              <h3 className="text-lg font-semibold text-[#f9faff] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>Legacy Role Information</h3>
+              <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Understanding legacy user roles and their access levels. For custom roles, see the Roles & Permissions tab.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-4">
-                {ROLES.map((role) => (
-                  <div key={role.value} className="flex items-start gap-4 p-4 border rounded-lg">
-                    <div className="flex-shrink-0">
-                      <UserCog className="w-5 h-5 text-muted-foreground" />
-                    </div>
-                    <div className="flex-1">
-                      <div className="flex items-center gap-2 mb-1">
-                        <Badge variant={role.color as any}>{role.label}</Badge>
-                      </div>
-                      <p className="text-sm text-muted-foreground">{role.description}</p>
-                    </div>
+              </p>
+            </div>
+            <div className="space-y-4">
+              {ROLES.map((role) => (
+                <div key={role.value} className="flex items-start gap-4 p-4 border border-[rgba(38,52,83,0.5)] rounded-lg bg-[rgba(8,13,31,0.3)]">
+                  <div className="flex-shrink-0">
+                    <UserCog className="w-5 h-5 text-[#c3c8d9]" />
                   </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
+                  <div className="flex-1">
+                    <div className="flex items-center gap-2 mb-1">
+                      <Badge variant={role.color as any}>{role.label}</Badge>
+                    </div>
+                    <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{role.description}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
         </TabsContent>
 
         {isSuperAdmin && (
@@ -922,12 +954,12 @@ export default function Users() {
           }
         }}
       >
-        <DialogContent className="max-w-2xl" onOpenAutoFocus={(e) => e.preventDefault()}>
+        <DialogContent className="max-w-2xl bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]" onOpenAutoFocus={(e) => e.preventDefault()}>
           <DialogHeader>
-            <DialogTitle>
+            <DialogTitle className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               {editingUser ? "Edit User" : "Add New User"}
             </DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               {editingUser
                 ? "Update user information and role"
                 : "Create a new user account with role-based access"}
@@ -941,9 +973,9 @@ export default function Users() {
                   name="firstName"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>First Name *</FormLabel>
+                      <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>First Name *</FormLabel>
                       <FormControl>
-                        <Input placeholder="John" {...field} />
+                        <Input placeholder="John" {...field} className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]" style={{ fontFamily: "'Aeonik', sans-serif" }} />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
@@ -954,9 +986,9 @@ export default function Users() {
                   name="lastName"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Last Name *</FormLabel>
+                      <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Last Name *</FormLabel>
                       <FormControl>
-                        <Input placeholder="Doe" {...field} />
+                        <Input placeholder="Doe" {...field} className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]" style={{ fontFamily: "'Aeonik', sans-serif" }} />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
@@ -969,9 +1001,9 @@ export default function Users() {
                 name="email"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Email *</FormLabel>
+                    <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Email *</FormLabel>
                     <FormControl>
-                      <Input type="email" placeholder="john.doe@example.com" {...field} />
+                      <Input type="email" placeholder="john.doe@example.com" {...field} className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]" style={{ fontFamily: "'Aeonik', sans-serif" }} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -984,14 +1016,14 @@ export default function Users() {
                   name="role"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Role *</FormLabel>
+                      <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Role *</FormLabel>
                       <Select onValueChange={field.onChange} value={field.value || "user"}>
                         <FormControl>
-                          <SelectTrigger>
+                          <SelectTrigger className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                             <SelectValue placeholder="Select a role" />
                           </SelectTrigger>
                         </FormControl>
-                        <SelectContent>
+                        <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
                           {/* System Roles */}
                           {ROLES.map((role) => {
                             // Only show super_admin and admin roles if user has admin access
@@ -1003,10 +1035,10 @@ export default function Users() {
                               return null;
                             }
                             return (
-                              <SelectItem key={role.value} value={role.value}>
+                              <SelectItem key={role.value} value={role.value} className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                                 <div className="text-left">
                                   <div className="font-medium">{role.label}</div>
-                                  <div className="text-xs text-muted-foreground">
+                                  <div className="text-xs text-[#c3c8d9]">
                                     {role.description}
                                   </div>
                                 </div>
@@ -1016,18 +1048,20 @@ export default function Users() {
                           {/* Custom Roles */}
                           {customRoles.length > 0 && (
                             <>
-                              <div className="px-2 py-1.5 text-xs font-semibold text-muted-foreground">
+                              <div className="px-2 py-1.5 text-xs font-semibold text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                                 Custom Roles
                               </div>
                               {customRoles.map((customRole) => (
                                 <SelectItem
                                   key={`custom_role_${customRole.id}`}
                                   value={`custom_role_${customRole.id}`}
+                                  className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
+                                  style={{ fontFamily: "'Aeonik', sans-serif" }}
                                 >
                                   <div className="text-left">
                                     <div className="font-medium">{customRole.name}</div>
                                     {customRole.description && (
-                                      <div className="text-xs text-muted-foreground">
+                                      <div className="text-xs text-[#c3c8d9]">
                                         {customRole.description}
                                       </div>
                                     )}
@@ -1048,7 +1082,7 @@ export default function Users() {
                   name="employeeId"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Link to Employee (Optional)</FormLabel>
+                      <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Link to Employee (Optional)</FormLabel>
                       <Select
                         onValueChange={(value) => {
                           if (value === "none") {
@@ -1060,20 +1094,20 @@ export default function Users() {
                         value={field.value?.toString() || "none"}
                       >
                         <FormControl>
-                          <SelectTrigger>
+                          <SelectTrigger className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                             <SelectValue placeholder="Select employee" />
                           </SelectTrigger>
                         </FormControl>
-                        <SelectContent>
-                          <SelectItem value="none">None</SelectItem>
+                        <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
+                          <SelectItem value="none" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>None</SelectItem>
                           {(employees || []).map((emp) => (
-                            <SelectItem key={emp.id} value={emp.id.toString()}>
+                            <SelectItem key={emp.id} value={emp.id.toString()} className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                               {emp.firstName} {emp.lastName} ({emp.employeeId})
                             </SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
-                      <FormDescription>
+                      <FormDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                         Link this user account to an employee record
                       </FormDescription>
                       <FormMessage />
@@ -1083,7 +1117,7 @@ export default function Users() {
               </div>
 
               {editingUser && isSuperAdmin && (
-                <div className="border-t pt-4">
+                <div className="border-t border-[rgba(38,52,83,0.5)] pt-4">
                   <UserRoleAssignment userId={editingUser.id} />
                 </div>
               )}
@@ -1092,6 +1126,8 @@ export default function Users() {
                 <Button
                   type="button"
                   variant="outline"
+                  className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
                   onClick={() => {
                     setIsDialogOpen(false);
                     setEditingUser(null);
@@ -1100,9 +1136,9 @@ export default function Users() {
                 >
                   Cancel
                 </Button>
-                <Button type="submit" disabled={saveMutation.isPending}>
+                <PurpleLiquidButton type="submit" disabled={saveMutation.isPending}>
                   {saveMutation.isPending ? "Saving..." : editingUser ? "Update User" : "Create User"}
-                </Button>
+                </PurpleLiquidButton>
               </div>
             </form>
           </Form>
@@ -1129,6 +1165,8 @@ export default function Users() {
         initialSeconds={cooldownDialog.remainingSeconds}
         expiresAt={cooldownDialog.expiresAt}
       />
+    </div>
+      </div>
     </div>
   );
 }

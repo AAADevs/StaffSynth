@@ -302,7 +302,19 @@ export function SystemSettings() {
   // The form will work with default values
 
   return (
-    <>
+    <div className="relative w-full -mx-[44px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+      {/* Main Container */}
+      <div className="relative bg-[rgba(8,13,31,0.6)] rounded-[16px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-hidden px-[25px] py-[25px]">
+        {/* Background blur effects */}
+        <div className="absolute bg-[rgba(178,76,255,0.1)] blur-[100px] filter left-[-179px] rounded-full w-[461px] h-[461px] top-[116px]" />
+        
+        {/* Header Section */}
+        <div className="relative mb-6">
+          <h2 className="text-[16px] leading-[24px] text-[#f9faff] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            System Settings
+          </h2>
+        </div>
+
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
           {/* Default Currency */}
@@ -658,7 +670,8 @@ export function SystemSettings() {
           />
         </>
       )}
-    </>
+      </div>
+    </div>
   );
 }
 
