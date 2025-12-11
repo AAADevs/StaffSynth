@@ -11,7 +11,7 @@ import { queryClient } from "@/lib/queryClient";
 import { insertCompanySettingsSchema, type CompanySettings } from "@shared/schema";
 import { ConfirmDialog } from "./confirm-dialog";
 import { ObjectUploader } from "./ObjectUploader";
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 
 const formSchema = insertCompanySettingsSchema.extend({
@@ -35,6 +35,8 @@ export function CompanyInfoForm() {
   const [showConfirm, setShowConfirm] = useState(false);
   const [pendingData, setPendingData] = useState<FormData | null>(null);
   const [uploadedLogoUrl, setUploadedLogoUrl] = useState<string | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { data: settings, isLoading } = useQuery<CompanySettings | null>({
     queryKey: ["/api/settings/company"],
@@ -155,6 +157,75 @@ export function CompanyInfoForm() {
     }
   };
 
+  const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    // Reset input
+    event.target.value = "";
+
+    // Validate file type
+    const acceptedFileTypes = ["image/jpeg", "image/png", "image/svg+xml", "image/webp"];
+    if (!acceptedFileTypes.includes(file.type)) {
+      toast({
+        title: "Invalid file type",
+        description: `Please select an image file (JPG, PNG, SVG, WEBP)`,
+        variant: "destructive",
+      });
+      return;
+    }
+
+    // Validate file size (5MB)
+    const maxFileSize = 5242880;
+    if (file.size > maxFileSize) {
+      toast({
+        title: "File too large",
+        description: `File size must be less than ${Math.round(maxFileSize / 1024 / 1024)}MB`,
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setIsUploading(true);
+
+    try {
+      // Upload file directly using FormData
+      const formData = new FormData();
+      formData.append("file", file);
+
+      const uploadResponse = await fetch("/api/objects/upload", {
+        method: "POST",
+        body: formData,
+      });
+
+      if (!uploadResponse.ok) {
+        const errorData = await uploadResponse.json().catch(() => ({ error: "Upload failed" }));
+        throw new Error(errorData.error || `Upload failed: ${uploadResponse.statusText}`);
+      }
+
+      const result = await uploadResponse.json();
+      
+      // Update logo URL
+      queryClient.invalidateQueries({ queryKey: ["/api/settings/company"] });
+      setUploadedLogoUrl(result.objectPath);
+      form.setValue("logoUrl", result.objectPath);
+      
+      toast({
+        title: "Success",
+        description: "Logo uploaded successfully",
+      });
+    } catch (error: any) {
+      console.error("Upload error:", error);
+      toast({
+        title: "Upload failed",
+        description: error.message || "Failed to upload file. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
   const handleRemoveLogo = () => {
     form.setValue("logoUrl", "");
     setUploadedLogoUrl(null);
@@ -243,30 +314,79 @@ export function CompanyInfoForm() {
                         </div>
                         
                         <div className="flex flex-col sm:flex-row flex-wrap items-center gap-2 sm:gap-3">
-                          <ObjectUploader
-                            maxNumberOfFiles={1}
-                            maxFileSize={5242880}
-                            onGetUploadParameters={handleGetUploadParameters}
-                            onComplete={handleUploadComplete}
-                            variant={logoDisplayUrl ? "outline" : "default"}
+                          <input
+                            ref={fileInputRef}
+                            type="file"
+                            accept="image/jpeg,image/png,image/svg+xml,image/webp"
+                            onChange={handleFileSelect}
+                            className="hidden"
+                            disabled={isUploading}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => fileInputRef.current?.click()}
+                            disabled={isUploading}
+                            className="relative bg-transparent overflow-hidden hover:opacity-80 transition-opacity shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] whitespace-nowrap h-[36px] px-4 rounded-[10px] disabled:opacity-50 disabled:cursor-not-allowed"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
                           >
-                            <Upload className="w-4 h-4 mr-2" />
-                            {logoDisplayUrl ? "Change Logo" : "Upload Logo"}
-                          </ObjectUploader>
+                            {/* Plain liquid-button border effect */}
+                            <div 
+                              className="absolute inset-0 z-0"
+                              style={{
+                                padding: '1px',
+                                borderRadius: '10px',
+                                background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                                WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                WebkitMaskComposite: 'xor',
+                                mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                maskComposite: 'exclude',
+                                pointerEvents: 'none'
+                              }}
+                            />
+                            {/* Background layers - plain/neutral */}
+                            <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0" style={{ borderRadius: '10px' }} />
+                            {/* Content */}
+                            <div className="relative flex items-center justify-center gap-2 h-full z-10">
+                              <Upload className="w-4 h-4 text-[#f9faff]" />
+                              <span className="text-[14px] text-[#f9faff] leading-5 whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                                {isUploading ? "Uploading..." : (logoDisplayUrl ? "Change Logo" : "Upload Logo")}
+                              </span>
+                            </div>
+                          </button>
                           
                           {logoDisplayUrl && (
-                            <Button
+                            <button
                               type="button"
-                              variant="ghost"
-                              size="sm"
                               onClick={handleRemoveLogo}
-                              className="text-[#ff3e7a] hover:text-[#ff5c8f] hover:bg-[rgba(255,62,122,0.1)]"
+                              className="relative bg-transparent overflow-hidden hover:opacity-80 transition-opacity shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] whitespace-nowrap h-[36px] px-4 rounded-[10px]"
                               style={{ fontFamily: "'Aeonik', sans-serif" }}
                               data-testid="button-remove-logo"
                             >
-                              <Trash2 className="w-4 h-4 mr-2" />
-                              Remove
-                            </Button>
+                              {/* Red liquid-button border effect */}
+                              <div 
+                                className="absolute inset-0 z-0"
+                                style={{
+                                  padding: '1px',
+                                  borderRadius: '10px',
+                                  background: 'linear-gradient(-45deg, rgba(255,62,122,0.4) 0%, rgba(255,62,122,0.15) 25%, rgba(255,62,122,0.05) 50%, rgba(255,62,122,0.15) 75%, rgba(255,62,122,0.4) 100%)',
+                                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                  WebkitMaskComposite: 'xor',
+                                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                  maskComposite: 'exclude',
+                                  pointerEvents: 'none'
+                                }}
+                              />
+                              {/* Background layers */}
+                              <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0" style={{ borderRadius: '10px' }} />
+                              <div className="absolute inset-0 bg-gradient-to-b from-[rgba(255,62,122,0.2)] to-[rgba(255,62,122,0.1)] opacity-20 z-0" style={{ borderRadius: '10px' }} />
+                              {/* Content */}
+                              <div className="relative flex items-center justify-center gap-2 h-full z-10">
+                                <Trash2 className="w-4 h-4 text-[#ff3e7a]" />
+                                <span className="text-[14px] text-[#ff3e7a] leading-5 whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                                  Remove
+                                </span>
+                              </div>
+                            </button>
                           )}
                         </div>
                         
