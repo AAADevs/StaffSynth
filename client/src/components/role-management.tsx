@@ -334,11 +334,11 @@ export function RoleManagement() {
                 )}
               />
 
-              <div className="flex justify-end gap-2">
+              <div className="flex justify-end gap-2 items-center">
                 <Button
                   type="button"
                   variant="outline"
-                  className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
+                  className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] h-[36px]"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                   onClick={() => {
                     setIsDialogOpen(false);
@@ -348,7 +348,11 @@ export function RoleManagement() {
                 >
                   Cancel
                 </Button>
-                <PurpleLiquidButton type="submit" disabled={saveMutation.isPending}>
+                <PurpleLiquidButton 
+                  type="submit" 
+                  disabled={saveMutation.isPending}
+                  height={36}
+                >
                   {saveMutation.isPending
                     ? "Saving..."
                     : editingRole
