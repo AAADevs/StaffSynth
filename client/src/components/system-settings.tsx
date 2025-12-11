@@ -25,7 +25,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { DollarSign, Trash2, AlertTriangle, BarChart3, UserX, Shield } from "lucide-react";
+import { DollarSign, Trash2, AlertTriangle, BarChart3, UserX, Shield, Clock } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 
 type CurrentUser = {
@@ -36,6 +36,7 @@ type CurrentUser = {
 const formSchema = z.object({
   defaultCurrency: z.string().min(1, "Currency is required"),
   dashboardComparisonPeriod: z.enum(["today", "yesterday", "past_week", "past_month"]).default("yesterday"),
+  timezone: z.string().min(1, "Timezone is required"),
 });
 
 type FormData = z.infer<typeof formSchema>;
@@ -104,6 +105,7 @@ export function SystemSettings() {
     defaultValues: {
       defaultCurrency: "PKR",
       dashboardComparisonPeriod: "yesterday",
+      timezone: "UTC",
     },
   });
 
@@ -113,12 +115,14 @@ export function SystemSettings() {
       form.reset({
         defaultCurrency: settings.defaultCurrency || "PKR",
         dashboardComparisonPeriod: settings.dashboardComparisonPeriod || "yesterday",
+        timezone: settings.timezone || "UTC",
       });
     } else if (settings === null && !isLoading) {
       // Settings don't exist yet, reset to defaults
       form.reset({
         defaultCurrency: "PKR",
         dashboardComparisonPeriod: "yesterday",
+        timezone: "UTC",
       });
     }
   }, [settings, isLoading, form]);
@@ -384,6 +388,75 @@ export function SystemSettings() {
             </CardContent>
           </Card>
 
+          {/* Company Timezone */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Clock className="w-5 h-5" />
+                Company Timezone
+              </CardTitle>
+              <CardDescription>
+                Set the timezone for your company. All clock in/out times will be displayed and synchronized with this timezone.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <FormField
+                control={form.control}
+                name="timezone"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Timezone</FormLabel>
+                    <Select onValueChange={field.onChange} value={field.value}>
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select timezone" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent className="max-h-[300px]">
+                        <SelectItem value="UTC">UTC - Coordinated Universal Time</SelectItem>
+                        <SelectItem value="America/New_York">America/New_York - Eastern Time (US & Canada)</SelectItem>
+                        <SelectItem value="America/Chicago">America/Chicago - Central Time (US & Canada)</SelectItem>
+                        <SelectItem value="America/Denver">America/Denver - Mountain Time (US & Canada)</SelectItem>
+                        <SelectItem value="America/Los_Angeles">America/Los_Angeles - Pacific Time (US & Canada)</SelectItem>
+                        <SelectItem value="America/Toronto">America/Toronto - Eastern Time (Canada)</SelectItem>
+                        <SelectItem value="America/Vancouver">America/Vancouver - Pacific Time (Canada)</SelectItem>
+                        <SelectItem value="Europe/London">Europe/London - Greenwich Mean Time</SelectItem>
+                        <SelectItem value="Europe/Paris">Europe/Paris - Central European Time</SelectItem>
+                        <SelectItem value="Europe/Berlin">Europe/Berlin - Central European Time</SelectItem>
+                        <SelectItem value="Europe/Madrid">Europe/Madrid - Central European Time</SelectItem>
+                        <SelectItem value="Europe/Rome">Europe/Rome - Central European Time</SelectItem>
+                        <SelectItem value="Asia/Dubai">Asia/Dubai - Gulf Standard Time</SelectItem>
+                        <SelectItem value="Asia/Karachi">Asia/Karachi - Pakistan Standard Time</SelectItem>
+                        <SelectItem value="Asia/Kolkata">Asia/Kolkata - India Standard Time</SelectItem>
+                        <SelectItem value="Asia/Dhaka">Asia/Dhaka - Bangladesh Standard Time</SelectItem>
+                        <SelectItem value="Asia/Bangkok">Asia/Bangkok - Indochina Time</SelectItem>
+                        <SelectItem value="Asia/Singapore">Asia/Singapore - Singapore Standard Time</SelectItem>
+                        <SelectItem value="Asia/Hong_Kong">Asia/Hong_Kong - Hong Kong Time</SelectItem>
+                        <SelectItem value="Asia/Tokyo">Asia/Tokyo - Japan Standard Time</SelectItem>
+                        <SelectItem value="Asia/Shanghai">Asia/Shanghai - China Standard Time</SelectItem>
+                        <SelectItem value="Asia/Seoul">Asia/Seoul - Korea Standard Time</SelectItem>
+                        <SelectItem value="Australia/Sydney">Australia/Sydney - Australian Eastern Time</SelectItem>
+                        <SelectItem value="Australia/Melbourne">Australia/Melbourne - Australian Eastern Time</SelectItem>
+                        <SelectItem value="Australia/Brisbane">Australia/Brisbane - Australian Eastern Time</SelectItem>
+                        <SelectItem value="Pacific/Auckland">Pacific/Auckland - New Zealand Time</SelectItem>
+                        <SelectItem value="Africa/Cairo">Africa/Cairo - Eastern European Time</SelectItem>
+                        <SelectItem value="Africa/Johannesburg">Africa/Johannesburg - South Africa Standard Time</SelectItem>
+                        <SelectItem value="Africa/Lagos">Africa/Lagos - West Africa Time</SelectItem>
+                        <SelectItem value="America/Mexico_City">America/Mexico_City - Central Time (Mexico)</SelectItem>
+                        <SelectItem value="America/Sao_Paulo">America/Sao_Paulo - Brasilia Time</SelectItem>
+                        <SelectItem value="America/Buenos_Aires">America/Buenos_Aires - Argentina Time</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <FormDescription>
+                      All clock in/out entries will be displayed and synchronized with the selected timezone. This affects all attendance records across the system.
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </CardContent>
+          </Card>
+
           {/* Super Admin Account Management (Super Admin only) */}
           {isSuperAdmin && (
             <Card className="border-destructive/50">
@@ -560,7 +633,7 @@ export function SystemSettings() {
         onOpenChange={setShowConfirm}
         onConfirm={handleConfirm}
         title="Save System Settings"
-        description="Are you sure you want to save these system settings? This will update the default currency and dashboard comparison period."
+        description="Are you sure you want to save these system settings? This will update the default currency, dashboard comparison period, and company timezone."
       />
 
       {isSuperAdmin && (

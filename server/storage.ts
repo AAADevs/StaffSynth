@@ -335,6 +335,7 @@ const CompanySettingsSchema = new mongoose.Schema({
   // System settings
   defaultCurrency: { type: String, default: "PKR" },
   dashboardComparisonPeriod: { type: String, default: "yesterday" }, // today, yesterday, past_week, past_month
+  timezone: { type: String, default: "UTC" }, // Company timezone (e.g., "America/New_York", "Asia/Karachi", "UTC")
   zktecoDeviceType: { type: String },
   zktecoDeviceIp: { type: String },
   zktecoDevicePort: { type: Number, default: 4370 },

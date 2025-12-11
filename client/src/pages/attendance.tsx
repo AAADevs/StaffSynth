@@ -41,6 +41,8 @@ import {
 } from "@/components/ui/pagination";
 import { Skeleton } from "@/components/ui/skeleton";
 import { format } from "date-fns";
+import { formatInCompanyTimezone } from "@/lib/timezone";
+import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import type { AttendanceWithEmployee } from "@shared/schema";
 import { ManualAttendanceForm } from "@/components/manual-attendance-form";
 
@@ -48,6 +50,7 @@ export default function Attendance() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [location, setLocation] = useLocation();
+  const companyTimezone = useCompanyTimezone();
   const [filterStatus, setFilterStatus] = useState<string>("all");
   const [filterPeriod, setFilterPeriod] = useState<string>("all");
   const [filterEmployeeId, setFilterEmployeeId] = useState<number | null>(null);
@@ -700,7 +703,7 @@ export default function Attendance() {
                             className="text-[14px] leading-[24px] text-[#f9faff]"
                             style={{ fontFamily: "'Aeonik', sans-serif" }}
                           >
-                            {format(new Date(record.clockIn), "hh:mm a")}
+                            {formatInCompanyTimezone(new Date(record.clockIn), "hh:mm a", companyTimezone)}
                           </p>
                         </div>
                         
@@ -747,7 +750,7 @@ export default function Attendance() {
                             className="text-[14px] leading-[24px] text-[#f9faff]"
                             style={{ fontFamily: "'Aeonik', sans-serif" }}
                           >
-                            {record.clockOut ? format(new Date(record.clockOut), "hh:mm a") : "—"}
+                            {record.clockOut ? formatInCompanyTimezone(new Date(record.clockOut), "hh:mm a", companyTimezone) : "—"}
                           </p>
                         </div>
                         

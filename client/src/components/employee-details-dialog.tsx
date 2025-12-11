@@ -29,6 +29,8 @@ import {
 } from "lucide-react";
 import type { EmployeeWithDepartment, AttendanceRecord } from "@shared/schema";
 import { format, startOfMonth, startOfYear, differenceInDays, differenceInHours, differenceInMinutes } from "date-fns";
+import { formatInCompanyTimezone } from "@/lib/timezone";
+import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { Link } from "wouter";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 
@@ -53,6 +55,7 @@ export function EmployeeDetailsDialog({
   open,
   onOpenChange,
 }: EmployeeDetailsDialogProps) {
+  const companyTimezone = useCompanyTimezone();
   const [activeTab, setActiveTab] = useState<"month" | "year" | "joining">("month");
 
   // Get current date info
@@ -137,7 +140,7 @@ export function EmployeeDetailsDialog({
     // Group records by date
     const recordsByDate = new Map<string, AttendanceRecord[]>();
     attendanceRecords.forEach((record) => {
-      const dateKey = format(new Date(record.clockIn), "yyyy-MM-dd");
+      const dateKey = formatInCompanyTimezone(new Date(record.clockIn), "yyyy-MM-dd", companyTimezone);
       if (!recordsByDate.has(dateKey)) {
         recordsByDate.set(dateKey, []);
       }
@@ -491,10 +494,10 @@ export function EmployeeDetailsDialog({
                                 <Calendar className="h-4 w-4 text-muted-foreground" />
                                 <div>
                                   <p className="text-sm font-medium">
-                                    {format(clockIn, "MMM dd, yyyy")}
+                                    {formatInCompanyTimezone(clockIn, "MMM dd, yyyy", companyTimezone)}
                                   </p>
                                   <p className="text-xs text-muted-foreground">
-                                    {format(clockIn, "hh:mm a")} - {clockOut ? format(clockOut, "hh:mm a") : "Active"}
+                                    {formatInCompanyTimezone(clockIn, "hh:mm a", companyTimezone)} - {clockOut ? formatInCompanyTimezone(clockOut, "hh:mm a", companyTimezone) : "Active"}
                                   </p>
                                 </div>
                               </div>

@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { Bell, ChevronUp, ChevronDown } from "lucide-react";
 import { format } from "date-fns";
+import { formatInCompanyTimezone } from "@/lib/timezone";
+import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { useState, useMemo } from "react";
 import type { Employee, AttendanceWithEmployee } from "@shared/schema";
 import { SubscriptionStatus } from "@/components/subscription-status";
@@ -64,6 +66,7 @@ type SortDirection = 'asc' | 'desc';
 
 export default function Dashboard() {
   const { user } = useAuth();
+  const companyTimezone = useCompanyTimezone();
   const [sortField, setSortField] = useState<SortField>('date');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
   
@@ -796,11 +799,11 @@ export default function Dashboard() {
                           </p>
                           {/* Date */}
                           <p className="absolute left-[200px] top-1/2 -translate-y-1/2 text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
-                            {format(new Date(record.clockIn), "MM/dd/yyyy")}
+                            {formatInCompanyTimezone(new Date(record.clockIn), "MM/dd/yyyy", companyTimezone)}
                           </p>
                           {/* Clock in */}
                           <p className="absolute left-[300px] top-1/2 -translate-y-1/2 text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
-                            {format(new Date(record.clockIn), "hh:mm a")}
+                            {formatInCompanyTimezone(new Date(record.clockIn), "hh:mm a", companyTimezone)}
                           </p>
                           {/* Activity Hours (Duration) */}
                           <div className="absolute left-[420px] top-1/2 -translate-y-1/2 flex items-center gap-[5px]">
@@ -827,7 +830,7 @@ export default function Dashboard() {
                           {/* Clock out */}
                           <p className="absolute left-[580px] top-1/2 -translate-y-1/2 text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
                             {record.clockOut ? (
-                              format(new Date(record.clockOut), "hh:mm a")
+                              formatInCompanyTimezone(new Date(record.clockOut), "hh:mm a", companyTimezone)
                             ) : (
                               <span className="text-[#8a90a3]">-</span>
                             )}

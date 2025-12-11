@@ -20,6 +20,8 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
+import { fromCompanyTimezone } from "@/lib/timezone";
+import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import type { Employee } from "@shared/schema";
 import { z } from "zod";
 import { ChevronDown, Calendar } from "lucide-react";
@@ -41,6 +43,7 @@ type ManualAttendanceFormProps = {
 
 export function ManualAttendanceForm({ onSuccess }: ManualAttendanceFormProps) {
   const { toast } = useToast();
+  const companyTimezone = useCompanyTimezone();
   const [showConfirm, setShowConfirm] = useState(false);
   const [pendingData, setPendingData] = useState<z.infer<typeof manualAttendanceSchema> | null>(null);
 
@@ -57,10 +60,22 @@ export function ManualAttendanceForm({ onSuccess }: ManualAttendanceFormProps) {
 
   const mutation = useMutation({
     mutationFn: async (data: z.infer<typeof manualAttendanceSchema>) => {
+      // Convert from company timezone to UTC for storage
+      const clockInDate = new Date(data.clockIn);
+      const clockOutDate = data.clockOut ? new Date(data.clockOut) : null;
+      
+      // Convert to UTC if timezone is not UTC
+      const clockInUTC = companyTimezone !== "UTC" 
+        ? fromCompanyTimezone(clockInDate, companyTimezone)
+        : clockInDate;
+      const clockOutUTC = clockOutDate && companyTimezone !== "UTC"
+        ? fromCompanyTimezone(clockOutDate, companyTimezone)
+        : clockOutDate;
+      
       return await apiRequest("POST", "/api/attendance", {
         ...data,
-        clockIn: new Date(data.clockIn).toISOString(),
-        clockOut: data.clockOut ? new Date(data.clockOut).toISOString() : null,
+        clockIn: clockInUTC.toISOString(),
+        clockOut: clockOutUTC ? clockOutUTC.toISOString() : null,
       });
     },
     onSuccess: () => {
