@@ -506,29 +506,29 @@ export default function Employees() {
       {/* Add Employee to Device Dialog */}
       {addingToDeviceEmployee && (
         <Dialog open={!!addingToDeviceEmployee} onOpenChange={(open) => !open && setAddingToDeviceEmployee(null)}>
-          <DialogContent>
+          <DialogContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
             <DialogHeader>
-              <DialogTitle>Add Employee to Device</DialogTitle>
-              <DialogDescription>
+              <DialogTitle className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Add Employee to Device</DialogTitle>
+              <DialogDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Select a device to add {addingToDeviceEmployee.firstName} {addingToDeviceEmployee.lastName} to
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-4 py-4">
               {availableDevices.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
+                <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                   No active devices available for direct connection. Please configure a device first.
                 </p>
               ) : (
                 <>
                   <div className="space-y-2">
-                    <label className="text-sm font-medium">Select Device *</label>
+                    <label className="text-sm font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Select Device *</label>
                     <Select value={selectedDeviceId} onValueChange={setSelectedDeviceId}>
-                      <SelectTrigger>
+                      <SelectTrigger className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]">
                         <SelectValue placeholder="Choose a device" />
                       </SelectTrigger>
-                      <SelectContent>
+                      <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
                         {availableDevices.map((device) => (
-                          <SelectItem key={device.id} value={device.id.toString()}>
+                          <SelectItem key={device.id} value={device.id.toString()} className="text-[#f9faff] hover:bg-[rgba(38,52,83,0.3)]">
                             {device.deviceName} ({device.ipAddress}:{device.port})
                           </SelectItem>
                         ))}
@@ -542,10 +542,12 @@ export default function Employees() {
                         setAddingToDeviceEmployee(null);
                         setSelectedDeviceId("");
                       }}
+                      className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] h-[36px]"
+                      style={{ fontFamily: "'Aeonik', sans-serif" }}
                     >
                       Cancel
                     </Button>
-                    <Button
+                    <PurpleLiquidButton
                       onClick={() => {
                         if (!selectedDeviceId) {
                           toast({
@@ -561,9 +563,10 @@ export default function Employees() {
                         });
                       }}
                       disabled={addToDeviceMutation.isPending || !selectedDeviceId}
+                      height={36}
                     >
                       {addToDeviceMutation.isPending ? "Adding..." : "Add to Device"}
-                    </Button>
+                    </PurpleLiquidButton>
                   </div>
                 </>
               )}

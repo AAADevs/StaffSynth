@@ -256,7 +256,7 @@ export function SubscriptionStatus() {
       )}
 
       {isExpired && (
-        <div className="bg-[rgba(239,68,68,0.1)] border border-[rgba(239,68,68,0.3)] rounded-lg p-4">
+        <div className="bg-[rgba(239,68,68,0.1)] border border-[rgba(239,68,68,0.3)] rounded-lg w-[340px] px-4 py-4">
           <p className="text-sm font-medium text-[#ef4444]" style={{ fontFamily: "'Aeonik'" }}>
             Your {isPaid ? "subscription" : "trial"} has expired
           </p>

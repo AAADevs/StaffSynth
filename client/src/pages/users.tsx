@@ -896,7 +896,7 @@ export default function Users() {
                         // Super Admin only shows Owner badge, no invitation status
                         if (isTargetSuperAdmin) {
                           return (
-                            <Badge variant="outline" className="text-xs font-semibold">
+                            <Badge className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] text-xs font-medium h-[20px] px-2.5 py-0.5" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
                               Owner
                             </Badge>
                           );
@@ -904,41 +904,42 @@ export default function Users() {
                         
                         // Regular users show invitation status
                         if (user.invitationStatus) {
-                          return (
-                            <Badge
-                              variant={
-                                user.invitationStatus === "accepted"
-                                  ? "default"
-                                  : user.invitationStatus === "declined"
-                                  ? "destructive"
-                                  : "secondary"
-                              }
-                              className="text-xs capitalize"
-                            >
-                              {user.invitationStatus === "requested"
-                                ? "Pending"
-                                : user.invitationStatus}
-                            </Badge>
-                          );
+                          if (user.invitationStatus === "accepted") {
+                            return (
+                              <Badge className="bg-[rgba(34,197,94,0.2)] text-[#22c55e] border border-[rgba(34,197,94,0.3)] text-xs capitalize h-[20px] px-2.5 py-0.5" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+                                Accepted
+                              </Badge>
+                            );
+                          } else if (user.invitationStatus === "declined") {
+                            return (
+                              <Badge className="bg-[rgba(255,62,122,0.2)] text-[#ff3e7a] border border-[rgba(255,62,122,0.3)] text-xs capitalize h-[20px] px-2.5 py-0.5" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+                                Declined
+                              </Badge>
+                            );
+                          } else {
+                            return (
+                              <Badge className="bg-[rgba(255,62,122,0.2)] text-[#ff3e7a] border border-[rgba(255,62,122,0.3)] text-xs capitalize h-[20px] px-2.5 py-0.5 leading-none" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500, lineHeight: '1' }}>
+                                Pending
+                              </Badge>
+                            );
+                          }
                         } else {
-                          return <span className="text-xs text-muted-foreground">—</span>;
+                          return <span className="text-xs text-[#c3c8d9]">—</span>;
                         }
                       })()}
                     </TableCell>
                     <TableCell>
                       {user.role === "super_admin" ? (
-                        <Badge variant="outline" className="text-xs">
+                        <Badge className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] text-xs h-[20px] px-2.5 py-0.5" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
                           Active
                         </Badge>
                       ) : (
                         <Button
                           size="sm"
-                          variant={user.isActive === false ? "outline" : "secondary"}
+                          variant="outline"
                           disabled={togglingUserId === user.id}
-                          className={user.isActive === false 
-                            ? "bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
-                            : "bg-[rgba(178,76,255,0.2)] border-[rgba(178,76,255,0.3)] text-[#f9faff] hover:bg-[rgba(178,76,255,0.3)]"}
-                          style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] text-xs h-[20px] min-h-[20px] max-h-[20px] px-2.5 py-0.5 rounded-md leading-none"
+                          style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500, lineHeight: '1', height: '20px', minHeight: '20px', maxHeight: '20px' }}
                           onClick={() =>
                             toggleStatusMutation.mutate({
                               id: user.id,
@@ -1227,7 +1228,7 @@ export default function Users() {
                 <Button
                   type="button"
                   variant="outline"
-                  className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
+                  className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] h-[36px]"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                   onClick={() => {
                     setIsDialogOpen(false);
@@ -1237,7 +1238,7 @@ export default function Users() {
                 >
                   Cancel
                 </Button>
-                <PurpleLiquidButton type="submit" disabled={saveMutation.isPending}>
+                <PurpleLiquidButton type="submit" disabled={saveMutation.isPending} height={36}>
                   {saveMutation.isPending ? "Saving..." : editingUser ? "Update User" : "Create User"}
                 </PurpleLiquidButton>
               </div>

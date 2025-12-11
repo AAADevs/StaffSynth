@@ -155,11 +155,11 @@ export default function Integrations() {
             </div>
           </div>
         </div>
-      </div>
+          </div>
 
       {/* Manual Integration Tools */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <ManualBitrixSync />
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <ManualBitrixSync />
         
         {/* Syncing History Container */}
         <div className="relative overflow-hidden rounded-[16px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] bg-transparent min-h-[549px]">
@@ -180,51 +180,51 @@ export default function Integrations() {
               Syncing History
             </p>
             
-            {logsLoading ? (
+          {logsLoading ? (
               <div className="space-y-3 mt-6">
-                {[...Array(5)].map((_, i) => (
-                  <Skeleton key={i} className="h-16 w-full" />
-                ))}
-              </div>
-            ) : syncLogs && syncLogs.length > 0 ? (
+              {[...Array(5)].map((_, i) => (
+                <Skeleton key={i} className="h-16 w-full" />
+              ))}
+            </div>
+          ) : syncLogs && syncLogs.length > 0 ? (
               <div className="space-y-3 mt-6" data-testid="list-sync-logs">
-                {syncLogs.slice(0, 10).map((log) => (
-                  <div
-                    key={log.id}
+              {syncLogs.slice(0, 10).map((log) => (
+                <div
+                  key={log.id}
                     className="flex items-center justify-between p-4 rounded-lg border border-[rgba(38,52,83,0.5)] hover:opacity-80 transition-opacity"
-                  >
-                    <div className="flex items-center gap-3">
-                      {log.status === "success" ? (
-                        <CheckCircle className="w-5 h-5 text-green-600" />
-                      ) : log.status === "failed" ? (
-                        <XCircle className="w-5 h-5 text-destructive" />
-                      ) : (
+                >
+                  <div className="flex items-center gap-3">
+                    {log.status === "success" ? (
+                      <CheckCircle className="w-5 h-5 text-green-600" />
+                    ) : log.status === "failed" ? (
+                      <XCircle className="w-5 h-5 text-destructive" />
+                    ) : (
                         <RefreshCw className="w-5 h-5 text-[#c3c8d9] animate-spin" />
-                      )}
-                      <div>
+                    )}
+                    <div>
                         <p className="text-sm font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                          {log.syncType.replace(/_/g, " ").replace(/\b\w/g, (l) => l.toUpperCase())}
-                        </p>
+                        {log.syncType.replace(/_/g, " ").replace(/\b\w/g, (l) => l.toUpperCase())}
+                      </p>
                         <p className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                          {log.recordsProcessed} records • {format(new Date(log.createdAt), "MMM dd, hh:mm a")}
-                        </p>
-                      </div>
+                        {log.recordsProcessed} records • {format(new Date(log.createdAt), "MMM dd, hh:mm a")}
+                      </p>
                     </div>
-                    <Badge
-                      variant={
-                        log.status === "success"
-                          ? "default"
-                          : log.status === "failed"
-                          ? "destructive"
-                          : "secondary"
-                      }
-                    >
-                      {log.status}
-                    </Badge>
                   </div>
-                ))}
-              </div>
-            ) : (
+                  <Badge
+                    variant={
+                      log.status === "success"
+                        ? "default"
+                        : log.status === "failed"
+                        ? "destructive"
+                        : "secondary"
+                    }
+                  >
+                    {log.status}
+                  </Badge>
+                </div>
+              ))}
+            </div>
+          ) : (
               <div className="flex-1 flex items-center justify-center">
                 <div className="flex flex-col items-center justify-center">
                   <div className="relative size-[64px] mb-4 flex items-center justify-center">
@@ -235,8 +235,8 @@ export default function Integrations() {
                     No sync history yet
                   </p>
                 </div>
-              </div>
-            )}
+            </div>
+          )}
           </div>
         </div>
       </div>

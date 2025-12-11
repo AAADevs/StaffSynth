@@ -103,7 +103,7 @@ export function ManualBitrixSync() {
               </div>
             </div>
             <h2 className="text-[16px] leading-[24px] text-[#f9faff] m-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Manual Bitrix24 Employee Sync
+            Manual Bitrix24 Employee Sync
             </h2>
           </div>
         </div>
@@ -116,7 +116,7 @@ export function ManualBitrixSync() {
                 type="button"
                 onClick={handleSelectAll}
                 className="relative bg-transparent overflow-hidden rounded-[10px] shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] w-[36px] h-[36px] flex-shrink-0 hover:opacity-80 transition-opacity flex items-center justify-center"
-                data-testid="checkbox-select-all"
+              data-testid="checkbox-select-all"
               >
                 {/* Liquid-button border effect */}
                 <div
@@ -147,21 +147,21 @@ export function ManualBitrixSync() {
                 style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
                 onClick={handleSelectAll}
               >
-                Select All
-              </label>
-            </div>
+              Select All
+            </label>
+          </div>
             <div className="shrink-0">
               <PurpleLiquidButton
-                onClick={handleSyncSelected}
+            onClick={handleSyncSelected}
                 disabled={selectedEmployeeIds.size === 0 || syncMutation.isPending}
                 icon={syncMutation.isPending ? RefreshCw : RefreshCw}
                 iconSize={16}
                 width={165}
                 height={36}
                 borderRadius={10}
-                data-testid="button-sync-selected"
+            data-testid="button-sync-selected"
                 className={syncMutation.isPending ? "opacity-50" : ""}
-              >
+          >
                 {syncMutation.isPending ? "Syncing..." : "Sync Selected"}
               </PurpleLiquidButton>
             </div>
@@ -175,19 +175,19 @@ export function ManualBitrixSync() {
 
         {/* Employee List or Empty State */}
         {employees && employees.length > 0 ? (
-          <div className="space-y-2 max-h-[400px] overflow-y-auto">
+        <div className="space-y-2 max-h-[400px] overflow-y-auto">
             {employees.map((employee) => (
-              <div
-                key={employee.id}
+            <div
+              key={employee.id}
                 className="flex items-center justify-between p-3 rounded-md bg-[rgba(14,22,42,0.3)] hover:opacity-80 transition-opacity"
-                data-testid={`employee-item-${employee.id}`}
-              >
-                <div className="flex items-center gap-3 flex-1">
+              data-testid={`employee-item-${employee.id}`}
+            >
+              <div className="flex items-center gap-3 flex-1">
                   <button
                     type="button"
                     onClick={() => handleToggleEmployee(employee.id)}
                     className="relative bg-transparent overflow-hidden rounded-[10px] shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] w-[36px] h-[36px] flex-shrink-0 hover:opacity-80 transition-opacity flex items-center justify-center"
-                    data-testid={`checkbox-employee-${employee.id}`}
+                  data-testid={`checkbox-employee-${employee.id}`}
                   >
                     {/* Liquid-button border effect */}
                     <div
@@ -213,24 +213,24 @@ export function ManualBitrixSync() {
                       <Check className="w-5 h-5 text-[#f9faff] relative z-10" />
                     ) : null}
                   </button>
-                  <div className="flex-1">
+                <div className="flex-1">
                     <div className="font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                      {employee.firstName} {employee.lastName}
-                    </div>
+                    {employee.firstName} {employee.lastName}
+                  </div>
                     <div className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                      ID: {employee.employeeId}
-                    </div>
+                    ID: {employee.employeeId}
                   </div>
                 </div>
-                {employee.bitrix24Id && (
-                  <Badge variant="outline" className="gap-1">
-                    <CheckCircle className="h-3 w-3" />
-                    Synced
-                  </Badge>
-                )}
               </div>
-            ))}
-          </div>
+              {employee.bitrix24Id && (
+                <Badge variant="outline" className="gap-1">
+                  <CheckCircle className="h-3 w-3" />
+                  Synced
+                </Badge>
+              )}
+            </div>
+          ))}
+        </div>
         ) : (
           <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-full">
             <div className="flex flex-col items-center">
@@ -241,7 +241,7 @@ export function ManualBitrixSync() {
                 </div>
               </div>
               <p className="text-[16px] leading-[24px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                No employees found. Add employees first.
+            No employees found. Add employees first.
               </p>
             </div>
           </div>
