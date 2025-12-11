@@ -33,13 +33,20 @@ type CurrentUser = {
   role: string;
 };
 
-const formSchema = z.object({
+// Base schema without timezone (for non-Super Admin users)
+const baseFormSchema = z.object({
   defaultCurrency: z.string().min(1, "Currency is required"),
   dashboardComparisonPeriod: z.enum(["today", "yesterday", "past_week", "past_month"]).default("yesterday"),
+});
+
+// Full schema with timezone (for Super Admin only)
+const formSchemaWithTimezone = baseFormSchema.extend({
   timezone: z.string().min(1, "Timezone is required"),
 });
 
-type FormData = z.infer<typeof formSchema>;
+type FormSchema = typeof baseFormSchema | typeof formSchemaWithTimezone;
+
+type FormData = z.infer<typeof baseFormSchema> | z.infer<typeof formSchemaWithTimezone>;
 
 const CURRENCIES = [
   { value: "PKR", label: "PKR - Pakistani Rupee" },
@@ -79,6 +86,9 @@ export function SystemSettings() {
   const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
   const isSuperAdmin = normalizedRole === "super_admin";
 
+  // Use schema with timezone only for Super Admin
+  const formSchema = isSuperAdmin ? formSchemaWithTimezone : baseFormSchema;
+
   const { data: settings, isLoading, error } = useQuery<CompanySettings | null>({
     queryKey: ["/api/settings/company"],
     queryFn: async () => {
@@ -102,41 +112,58 @@ export function SystemSettings() {
 
   const form = useForm<FormData>({
     resolver: zodResolver(formSchema),
-    defaultValues: {
+    defaultValues: isSuperAdmin ? {
       defaultCurrency: "PKR",
       dashboardComparisonPeriod: "yesterday",
       timezone: "UTC",
+    } : {
+      defaultCurrency: "PKR",
+      dashboardComparisonPeriod: "yesterday",
     },
   });
 
   // Update form values when settings load
   useEffect(() => {
     if (settings) {
-      form.reset({
+      const formData: any = {
         defaultCurrency: settings.defaultCurrency || "PKR",
         dashboardComparisonPeriod: settings.dashboardComparisonPeriod || "yesterday",
-        timezone: settings.timezone || "UTC",
-      });
+      };
+      // Only include timezone for Super Admin
+      if (isSuperAdmin) {
+        formData.timezone = settings.timezone || "UTC";
+      }
+      form.reset(formData);
     } else if (settings === null && !isLoading) {
       // Settings don't exist yet, reset to defaults
-      form.reset({
+      const formData: any = {
         defaultCurrency: "PKR",
         dashboardComparisonPeriod: "yesterday",
-        timezone: "UTC",
-      });
+      };
+      // Only include timezone for Super Admin
+      if (isSuperAdmin) {
+        formData.timezone = "UTC";
+      }
+      form.reset(formData);
     }
-  }, [settings, isLoading, form]);
+  }, [settings, isLoading, form, isSuperAdmin]);
 
   const saveMutation = useMutation({
     mutationFn: async (data: FormData) => {
       // Get existing settings and merge with new system settings
       const existingSettings = settings || {};
-      const updatedSettings = {
+      const updatedSettings: any = {
         ...existingSettings,
-        ...data,
+        defaultCurrency: data.defaultCurrency,
+        dashboardComparisonPeriod: data.dashboardComparisonPeriod,
         // Ensure companyName exists (required field)
         companyName: existingSettings.companyName || "My Company",
       };
+      
+      // Only include timezone if user is Super Admin
+      if (isSuperAdmin && 'timezone' in data) {
+        updatedSettings.timezone = data.timezone;
+      }
       
       const res = await apiRequest("PUT", "/api/settings/company", updatedSettings);
       return await res.json();
@@ -388,74 +415,76 @@ export function SystemSettings() {
             </div>
           </div>
 
-          {/* Company Timezone */}
-          <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-            <div className="flex items-center gap-2 mb-2">
-              <Clock className="w-5 h-5 text-[#b24cff]" />
-              <h3 className="text-[14px] leading-[20px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
-                Company Timezone
-              </h3>
+          {/* Company Timezone (Super Admin only) */}
+          {isSuperAdmin && (
+            <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+              <div className="flex items-center gap-2 mb-2">
+                <Clock className="w-5 h-5 text-[#b24cff]" />
+                <h3 className="text-[14px] leading-[20px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+                  Company Timezone
+                </h3>
+              </div>
+              <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Set the timezone for your company. All clock in/out times will be displayed and synchronized with this timezone. Only Super Admin can change this setting.
+              </p>
+              <div className="pt-4">
+                <FormField
+                  control={form.control}
+                  name="timezone"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Timezone</FormLabel>
+                      <Select onValueChange={field.onChange} value={field.value}>
+                        <FormControl>
+                          <SelectTrigger className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                            <SelectValue placeholder="Select timezone" />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent className="max-h-[300px] bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
+                          <SelectItem value="UTC" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>UTC - Coordinated Universal Time</SelectItem>
+                          <SelectItem value="America/New_York" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/New_York - Eastern Time (US & Canada)</SelectItem>
+                          <SelectItem value="America/Chicago" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Chicago - Central Time (US & Canada)</SelectItem>
+                          <SelectItem value="America/Denver" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Denver - Mountain Time (US & Canada)</SelectItem>
+                          <SelectItem value="America/Los_Angeles" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Los_Angeles - Pacific Time (US & Canada)</SelectItem>
+                          <SelectItem value="America/Toronto" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Toronto - Eastern Time (Canada)</SelectItem>
+                          <SelectItem value="America/Vancouver" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Vancouver - Pacific Time (Canada)</SelectItem>
+                          <SelectItem value="Europe/London" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Europe/London - Greenwich Mean Time</SelectItem>
+                          <SelectItem value="Europe/Paris" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Europe/Paris - Central European Time</SelectItem>
+                          <SelectItem value="Europe/Berlin" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Europe/Berlin - Central European Time</SelectItem>
+                          <SelectItem value="Europe/Madrid" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Europe/Madrid - Central European Time</SelectItem>
+                          <SelectItem value="Europe/Rome" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Europe/Rome - Central European Time</SelectItem>
+                          <SelectItem value="Asia/Dubai" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Dubai - Gulf Standard Time</SelectItem>
+                          <SelectItem value="Asia/Karachi" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Karachi - Pakistan Standard Time</SelectItem>
+                          <SelectItem value="Asia/Kolkata" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Kolkata - India Standard Time</SelectItem>
+                          <SelectItem value="Asia/Dhaka" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Dhaka - Bangladesh Standard Time</SelectItem>
+                          <SelectItem value="Asia/Bangkok" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Bangkok - Indochina Time</SelectItem>
+                          <SelectItem value="Asia/Singapore" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Singapore - Singapore Standard Time</SelectItem>
+                          <SelectItem value="Asia/Hong_Kong" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Hong_Kong - Hong Kong Time</SelectItem>
+                          <SelectItem value="Asia/Tokyo" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Tokyo - Japan Standard Time</SelectItem>
+                          <SelectItem value="Asia/Shanghai" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Shanghai - China Standard Time</SelectItem>
+                          <SelectItem value="Asia/Seoul" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Seoul - Korea Standard Time</SelectItem>
+                          <SelectItem value="Australia/Sydney" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Australia/Sydney - Australian Eastern Time</SelectItem>
+                          <SelectItem value="Australia/Melbourne" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Australia/Melbourne - Australian Eastern Time</SelectItem>
+                          <SelectItem value="Australia/Brisbane" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Australia/Brisbane - Australian Eastern Time</SelectItem>
+                          <SelectItem value="Pacific/Auckland" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Pacific/Auckland - New Zealand Time</SelectItem>
+                          <SelectItem value="Africa/Cairo" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Africa/Cairo - Eastern European Time</SelectItem>
+                          <SelectItem value="Africa/Johannesburg" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Africa/Johannesburg - South Africa Standard Time</SelectItem>
+                          <SelectItem value="Africa/Lagos" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Africa/Lagos - West Africa Time</SelectItem>
+                          <SelectItem value="America/Mexico_City" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Mexico_City - Central Time (Mexico)</SelectItem>
+                          <SelectItem value="America/Sao_Paulo" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Sao_Paulo - Brasilia Time</SelectItem>
+                          <SelectItem value="America/Buenos_Aires" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Buenos_Aires - Argentina Time</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <FormDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        All clock in/out entries will be displayed and synchronized with the selected timezone. This affects all attendance records across the system. Only Super Admin can modify this setting.
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
             </div>
-            <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Set the timezone for your company. All clock in/out times will be displayed and synchronized with this timezone.
-            </p>
-            <div className="pt-4">
-              <FormField
-                control={form.control}
-                name="timezone"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Timezone</FormLabel>
-                    <Select onValueChange={field.onChange} value={field.value}>
-                      <FormControl>
-                        <SelectTrigger className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                          <SelectValue placeholder="Select timezone" />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent className="max-h-[300px] bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
-                        <SelectItem value="UTC" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>UTC - Coordinated Universal Time</SelectItem>
-                        <SelectItem value="America/New_York" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/New_York - Eastern Time (US & Canada)</SelectItem>
-                        <SelectItem value="America/Chicago" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Chicago - Central Time (US & Canada)</SelectItem>
-                        <SelectItem value="America/Denver" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Denver - Mountain Time (US & Canada)</SelectItem>
-                        <SelectItem value="America/Los_Angeles" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Los_Angeles - Pacific Time (US & Canada)</SelectItem>
-                        <SelectItem value="America/Toronto" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Toronto - Eastern Time (Canada)</SelectItem>
-                        <SelectItem value="America/Vancouver" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Vancouver - Pacific Time (Canada)</SelectItem>
-                        <SelectItem value="Europe/London" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Europe/London - Greenwich Mean Time</SelectItem>
-                        <SelectItem value="Europe/Paris" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Europe/Paris - Central European Time</SelectItem>
-                        <SelectItem value="Europe/Berlin" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Europe/Berlin - Central European Time</SelectItem>
-                        <SelectItem value="Europe/Madrid" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Europe/Madrid - Central European Time</SelectItem>
-                        <SelectItem value="Europe/Rome" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Europe/Rome - Central European Time</SelectItem>
-                        <SelectItem value="Asia/Dubai" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Dubai - Gulf Standard Time</SelectItem>
-                        <SelectItem value="Asia/Karachi" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Karachi - Pakistan Standard Time</SelectItem>
-                        <SelectItem value="Asia/Kolkata" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Kolkata - India Standard Time</SelectItem>
-                        <SelectItem value="Asia/Dhaka" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Dhaka - Bangladesh Standard Time</SelectItem>
-                        <SelectItem value="Asia/Bangkok" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Bangkok - Indochina Time</SelectItem>
-                        <SelectItem value="Asia/Singapore" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Singapore - Singapore Standard Time</SelectItem>
-                        <SelectItem value="Asia/Hong_Kong" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Hong_Kong - Hong Kong Time</SelectItem>
-                        <SelectItem value="Asia/Tokyo" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Tokyo - Japan Standard Time</SelectItem>
-                        <SelectItem value="Asia/Shanghai" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Shanghai - China Standard Time</SelectItem>
-                        <SelectItem value="Asia/Seoul" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Seoul - Korea Standard Time</SelectItem>
-                        <SelectItem value="Australia/Sydney" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Australia/Sydney - Australian Eastern Time</SelectItem>
-                        <SelectItem value="Australia/Melbourne" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Australia/Melbourne - Australian Eastern Time</SelectItem>
-                        <SelectItem value="Australia/Brisbane" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Australia/Brisbane - Australian Eastern Time</SelectItem>
-                        <SelectItem value="Pacific/Auckland" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Pacific/Auckland - New Zealand Time</SelectItem>
-                        <SelectItem value="Africa/Cairo" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Africa/Cairo - Eastern European Time</SelectItem>
-                        <SelectItem value="Africa/Johannesburg" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Africa/Johannesburg - South Africa Standard Time</SelectItem>
-                        <SelectItem value="Africa/Lagos" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Africa/Lagos - West Africa Time</SelectItem>
-                        <SelectItem value="America/Mexico_City" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Mexico_City - Central Time (Mexico)</SelectItem>
-                        <SelectItem value="America/Sao_Paulo" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Sao_Paulo - Brasilia Time</SelectItem>
-                        <SelectItem value="America/Buenos_Aires" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Buenos_Aires - Argentina Time</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <FormDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                      All clock in/out entries will be displayed and synchronized with the selected timezone. This affects all attendance records across the system.
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-            </div>
-          </div>
+          )}
 
           {/* Super Admin Account Management (Super Admin only) */}
           {isSuperAdmin && (
@@ -637,7 +666,9 @@ export function SystemSettings() {
         onOpenChange={setShowConfirm}
         onConfirm={handleConfirm}
         title="Save System Settings"
-        description="Are you sure you want to save these system settings? This will update the default currency, dashboard comparison period, and company timezone."
+        description={isSuperAdmin 
+          ? "Are you sure you want to save these system settings? This will update the default currency, dashboard comparison period, and company timezone."
+          : "Are you sure you want to save these system settings? This will update the default currency and dashboard comparison period."}
       />
 
       {isSuperAdmin && (

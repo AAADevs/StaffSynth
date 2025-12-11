@@ -3156,10 +3156,10 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
     try {
       // Get companyId from session first, then fallback to database
       let companyId = req.user.companyId;
+      const userId = req.user.claims.sub;
+      const currentUser = await storage.getUser(userId);
       
       if (!companyId) {
-        const userId = req.user.claims.sub;
-        const currentUser = await storage.getUser(userId);
         companyId = currentUser?.companyId || undefined;
       }
       
@@ -3167,7 +3167,48 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(403).json({ error: "User not associated with a company" });
       }
       
-      const validated = insertCompanySettingsSchema.parse(req.body);
+      // Check if user is trying to update timezone
+      if (req.body.timezone !== undefined) {
+        // Only Super Admin can update timezone
+        if (!currentUser) {
+          return res.status(403).json({ error: "Forbidden: User not found" });
+        }
+        
+        const role = currentUser.role || "";
+        const normalizedRole = role.toLowerCase().replace(/[\s-]/g, "_");
+        const isSuperAdmin = normalizedRole === "super_admin" || 
+                            role.toLowerCase() === "super admin" ||
+                            role.toLowerCase() === "super-admin" ||
+                            /super.*admin/i.test(role);
+        
+        if (!isSuperAdmin) {
+          return res.status(403).json({ error: "Forbidden: Only Super Admin can update company timezone" });
+        }
+      }
+      
+      // Get existing settings to preserve timezone if user is not Super Admin
+      const existingSettings = await storage.getCompanySettings(companyId);
+      const updateData = { ...req.body };
+      
+      // If user is not Super Admin and trying to update timezone, remove it from update
+      if (req.body.timezone !== undefined) {
+        const role = currentUser?.role || "";
+        const normalizedRole = role.toLowerCase().replace(/[\s-]/g, "_");
+        const isSuperAdmin = normalizedRole === "super_admin" || 
+                            role.toLowerCase() === "super admin" ||
+                            role.toLowerCase() === "super-admin" ||
+                            /super.*admin/i.test(role);
+        
+        if (!isSuperAdmin) {
+          // Remove timezone from update data, keep existing timezone
+          delete updateData.timezone;
+          if (existingSettings?.timezone) {
+            updateData.timezone = existingSettings.timezone;
+          }
+        }
+      }
+      
+      const validated = insertCompanySettingsSchema.parse(updateData);
       const settings = await storage.upsertCompanySettings(validated, companyId);
       
       // Update ZKTeco service configuration if device settings are provided
