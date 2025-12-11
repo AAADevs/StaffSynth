@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Shield, Lock, Key, CheckCircle2, XCircle, User, Upload, UserX, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
@@ -13,6 +12,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { apiRequest } from "@/lib/queryClient";
+import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 
 export function SecuritySettings({ isBasicUser = false }: { isBasicUser?: boolean }) {
   const { toast } = useToast();
@@ -157,83 +157,85 @@ export function SecuritySettings({ isBasicUser = false }: { isBasicUser?: boolea
   return (
     <>
       {!isBasicUser && (
-        <Card className="shadow-md mb-6">
-          <CardHeader className="border-b p-4 sm:p-6">
-            <CardTitle className="flex items-center gap-2 text-lg sm:text-xl font-bold">
-              <User className="w-4 h-4 sm:w-5 sm:h-5 text-primary flex-shrink-0" />
+        <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6 mb-6">
+          <div className="flex items-center gap-2 mb-2">
+            <User className="w-5 h-5 text-[#b24cff]" />
+            <h3 className="text-[14px] leading-[20px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
               Profile Photo
-            </CardTitle>
-            <CardDescription className="text-xs sm:text-sm">
-              Update your profile photo displayed in the header and across the application
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="p-4 sm:p-6 pt-4 sm:pt-6">
+            </h3>
+          </div>
+          <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            Update your profile photo displayed in the header and across the application
+          </p>
+          <div className="pt-4">
             <EmployeePhotoUploader
               value={profileImageUrl}
               onChange={handleProfileImageChange}
               fallbackLabel={`${user?.firstName?.[0]?.toUpperCase() || ""}${user?.lastName?.[0]?.toUpperCase() || ""}`}
             />
-          </CardContent>
-        </Card>
+          </div>
+        </div>
       )}
 
-      <Card className="shadow-md">
-        <CardHeader className="border-b p-4 sm:p-6">
-          <CardTitle className="flex items-center gap-2 text-lg sm:text-xl font-bold">
-            <Lock className="w-4 h-4 sm:w-5 sm:h-5 text-primary flex-shrink-0" />
+      <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+        <div className="flex items-center gap-2 mb-2">
+          <Lock className="w-5 h-5 text-[#b24cff]" />
+          <h3 className="text-[14px] leading-[20px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
             Change Password
-          </CardTitle>
-          <CardDescription className="text-xs sm:text-sm">
-            Update your password to keep your account secure
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="p-4 sm:p-6 pt-4 sm:pt-6">
+          </h3>
+        </div>
+        <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+          Update your password to keep your account secure
+        </p>
+        <div className="pt-4">
           <form onSubmit={handlePasswordReset} className="space-y-4 sm:space-y-5">
             <div className="space-y-2">
-              <Label htmlFor="current-password" className="text-xs sm:text-sm font-medium">
+              <Label htmlFor="current-password" className="text-xs sm:text-sm font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Current Password
               </Label>
               <div className="relative">
-                <Key className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 sm:w-4 sm:h-4 text-muted-foreground z-10 pointer-events-none" />
+                <Key className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#c3c8d9] z-10 pointer-events-none" />
                 <PasswordInput
                   id="current-password"
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
                   placeholder="Enter current password"
-                  className="pl-9 sm:pl-10 text-sm sm:text-base"
+                  className="pl-9 sm:pl-10 text-sm sm:text-base bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
                   data-testid="input-current-password"
                 />
               </div>
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="new-password" className="text-xs sm:text-sm font-medium">
+              <Label htmlFor="new-password" className="text-xs sm:text-sm font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 New Password
               </Label>
               <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 sm:w-4 sm:h-4 text-muted-foreground z-10 pointer-events-none" />
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#c3c8d9] z-10 pointer-events-none" />
                 <PasswordInput
                   id="new-password"
                   value={newPassword}
                   onChange={(e) => handleNewPasswordChange(e.target.value)}
                   placeholder="Enter new password"
-                  className="pl-9 sm:pl-10 text-sm sm:text-base"
+                  className="pl-9 sm:pl-10 text-sm sm:text-base bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
                   data-testid="input-new-password"
                 />
               </div>
               {newPassword && (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-muted-foreground">Password strength:</span>
+                    <span className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Password strength:</span>
                     <span className={`font-medium ${
-                      passwordStrength < 40 ? "text-red-600" :
-                      passwordStrength < 70 ? "text-amber-600" :
-                      "text-green-600"
-                    }`}>
+                      passwordStrength < 40 ? "text-[#ff3e7a]" :
+                      passwordStrength < 70 ? "text-[#f59e0b]" :
+                      "text-[#10b981]"
+                    }`} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       {getStrengthText(passwordStrength)}
                     </span>
                   </div>
-                  <div className="h-2 w-full bg-secondary rounded-full overflow-hidden">
+                  <div className="h-2 w-full bg-[rgba(8,13,31,0.6)] rounded-full overflow-hidden">
                     <div
                       className={`h-full transition-all duration-300 ${getStrengthColor(passwordStrength)}`}
                       style={{ width: `${passwordStrength}%` }}
@@ -244,17 +246,18 @@ export function SecuritySettings({ isBasicUser = false }: { isBasicUser?: boolea
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="confirm-password" className="text-xs sm:text-sm font-medium">
+              <Label htmlFor="confirm-password" className="text-xs sm:text-sm font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Confirm New Password
               </Label>
               <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 sm:w-4 sm:h-4 text-muted-foreground z-10 pointer-events-none" />
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#c3c8d9] z-10 pointer-events-none" />
                 <PasswordInput
                   id="confirm-password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Confirm new password"
-                  className="pl-9 sm:pl-10 text-sm sm:text-base"
+                  className="pl-9 sm:pl-10 text-sm sm:text-base bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
                   data-testid="input-confirm-password"
                 />
               </div>
@@ -262,55 +265,56 @@ export function SecuritySettings({ isBasicUser = false }: { isBasicUser?: boolea
                 <div className="flex items-center gap-1.5 text-xs">
                   {newPassword === confirmPassword ? (
                     <>
-                      <CheckCircle2 className="w-3.5 h-3.5 text-green-600" />
-                      <span className="text-green-600">Passwords match</span>
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[#10b981]" />
+                      <span className="text-[#10b981]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Passwords match</span>
                     </>
                   ) : (
                     <>
-                      <XCircle className="w-3.5 h-3.5 text-red-600" />
-                      <span className="text-red-600">Passwords do not match</span>
+                      <XCircle className="w-3.5 h-3.5 text-[#ff3e7a]" />
+                      <span className="text-[#ff3e7a]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Passwords do not match</span>
                     </>
                   )}
                 </div>
               )}
             </div>
 
-            <div className="bg-muted/50 rounded-lg p-3 sm:p-4 space-y-1.5">
-              <p className="text-xs font-medium text-foreground">Password Requirements:</p>
-              <ul className="text-xs text-muted-foreground space-y-1">
+            <div className="bg-[rgba(8,13,31,0.3)] rounded-lg p-3 sm:p-4 space-y-1.5 border border-[rgba(38,52,83,0.5)]">
+              <p className="text-xs font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Password Requirements:</p>
+              <ul className="text-xs text-[#c3c8d9] space-y-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 <li className="flex items-start gap-2">
-                  <div className={`w-1.5 h-1.5 rounded-full mt-0.5 flex-shrink-0 ${newPassword.length >= 8 ? "bg-green-500" : "bg-muted-foreground"}`} />
+                  <div className={`w-1.5 h-1.5 rounded-full mt-0.5 flex-shrink-0 ${newPassword.length >= 8 ? "bg-[#10b981]" : "bg-[#c3c8d9]"}`} />
                   <span>At least 8 characters long</span>
                 </li>
                 <li className="flex items-start gap-2">
-                  <div className={`w-1.5 h-1.5 rounded-full mt-0.5 flex-shrink-0 ${/[A-Z]/.test(newPassword) && /[a-z]/.test(newPassword) ? "bg-green-500" : "bg-muted-foreground"}`} />
+                  <div className={`w-1.5 h-1.5 rounded-full mt-0.5 flex-shrink-0 ${/[A-Z]/.test(newPassword) && /[a-z]/.test(newPassword) ? "bg-[#10b981]" : "bg-[#c3c8d9]"}`} />
                   <span>Contains uppercase and lowercase letters</span>
                 </li>
                 <li className="flex items-start gap-2">
-                  <div className={`w-1.5 h-1.5 rounded-full mt-0.5 flex-shrink-0 ${/[0-9]/.test(newPassword) ? "bg-green-500" : "bg-muted-foreground"}`} />
+                  <div className={`w-1.5 h-1.5 rounded-full mt-0.5 flex-shrink-0 ${/[0-9]/.test(newPassword) ? "bg-[#10b981]" : "bg-[#c3c8d9]"}`} />
                   <span>Contains at least one number</span>
                 </li>
                 <li className="flex items-start gap-2">
-                  <div className={`w-1.5 h-1.5 rounded-full mt-0.5 flex-shrink-0 ${/[^A-Za-z0-9]/.test(newPassword) ? "bg-green-500" : "bg-muted-foreground"}`} />
+                  <div className={`w-1.5 h-1.5 rounded-full mt-0.5 flex-shrink-0 ${/[^A-Za-z0-9]/.test(newPassword) ? "bg-[#10b981]" : "bg-[#c3c8d9]"}`} />
                   <span>Contains at least one special character</span>
                 </li>
               </ul>
             </div>
 
             <div className="flex justify-end pt-2">
-              <Button
+              <PurpleLiquidButton
                 type="submit"
                 disabled={passwordResetMutation.isPending}
                 className="w-full sm:w-auto"
+                icon={Shield}
+                iconSize={16}
                 data-testid="button-change-password"
               >
-                <Shield className="w-4 h-4 mr-2" />
                 {passwordResetMutation.isPending ? "Changing..." : "Change Password"}
-              </Button>
+              </PurpleLiquidButton>
             </div>
           </form>
-        </CardContent>
-      </Card>
+        </div>
+      </div>
 
       {/* Delete Account Section (only if super admin is removed) */}
       <DeleteAccountSection />
@@ -370,41 +374,37 @@ function DeleteAccountSection() {
 
   if (loadingCanDelete) {
     return (
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-destructive">
-            <UserX className="w-5 h-5" />
+      <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(255,62,122,0.3)] p-6 mt-6">
+        <div className="flex items-center gap-2 mb-2">
+          <UserX className="w-5 h-5 text-[#ff3e7a]" />
+          <h3 className="text-[14px] leading-[20px] text-[#ff3e7a]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
             Delete My Account
-          </CardTitle>
-          <CardDescription>
-            Permanently delete your account and all associated data
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="text-sm text-muted-foreground">Checking account status...</div>
-        </CardContent>
-      </Card>
+          </h3>
+        </div>
+        <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+          Permanently delete your account and all associated data
+        </p>
+        <div className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Checking account status...</div>
+      </div>
     );
   }
 
   if (!canDeleteData?.canDelete) {
     return (
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <UserX className="w-5 h-5" />
+      <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6 mt-6">
+        <div className="flex items-center gap-2 mb-2">
+          <UserX className="w-5 h-5 text-[#c3c8d9]" />
+          <h3 className="text-[14px] leading-[20px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
             Delete My Account
-          </CardTitle>
-          <CardDescription>
-            Permanently delete your account and all associated data
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="text-sm text-muted-foreground">
-            {canDeleteData?.reason || "Account deletion is not available at this time."}
-          </div>
-        </CardContent>
-      </Card>
+          </h3>
+        </div>
+        <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+          Permanently delete your account and all associated data
+        </p>
+        <div className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+          {canDeleteData?.reason || "Account deletion is not available at this time."}
+        </div>
+      </div>
     );
   }
 
@@ -413,21 +413,21 @@ function DeleteAccountSection() {
 
   return (
     <>
-      <Card className="border-destructive/50">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-destructive">
-            <UserX className="w-5 h-5" />
+      <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(255,62,122,0.3)] p-6 mt-6">
+        <div className="flex items-center gap-2 mb-2">
+          <UserX className="w-5 h-5 text-[#ff3e7a]" />
+          <h3 className="text-[14px] leading-[20px] text-[#ff3e7a]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
             Delete My Account
-          </CardTitle>
-          <CardDescription>
-            Permanently delete your account and all associated data
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <Alert variant="destructive">
-            <AlertTriangle className="h-4 w-4" />
-            <AlertDescription>
-              <strong>Warning:</strong> {displayMessage} Deleting your account will permanently remove your account, your employee record (if linked), attendance records, and all related data. This action cannot be undone. You will be logged out immediately after deletion.
+          </h3>
+        </div>
+        <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+          Permanently delete your account and all associated data
+        </p>
+        <div className="space-y-4 pt-4">
+          <Alert variant="destructive" className="bg-[rgba(255,62,122,0.1)] border-[rgba(255,62,122,0.3)]">
+            <AlertTriangle className="h-4 w-4 text-[#ff3e7a]" />
+            <AlertDescription className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              <strong className="text-[#ff3e7a]">Warning:</strong> {displayMessage} Deleting your account will permanently remove your account, your employee record (if linked), attendance records, and all related data. This action cannot be undone. You will be logged out immediately after deletion.
             </AlertDescription>
           </Alert>
           <Button
@@ -435,7 +435,8 @@ function DeleteAccountSection() {
             variant="destructive"
             onClick={() => setShowDeleteAccountConfirm(true)}
             disabled={deleteAccountMutation.isPending}
-            className="w-full"
+            className="w-full bg-[rgba(255,62,122,0.2)] hover:bg-[rgba(255,62,122,0.3)] text-[#ff3e7a] border border-[rgba(255,62,122,0.3)]"
+            style={{ fontFamily: "'Aeonik', sans-serif" }}
           >
             {deleteAccountMutation.isPending ? (
               <>
@@ -449,8 +450,8 @@ function DeleteAccountSection() {
               </>
             )}
           </Button>
-        </CardContent>
-      </Card>
+        </div>
+      </div>
 
       <ConfirmDialog
         open={showDeleteAccountConfirm}

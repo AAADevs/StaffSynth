@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import {
   Select,
   SelectContent,
@@ -245,37 +245,36 @@ export function UnifiedBiometricManager() {
   return (
     <div className="space-y-6">
       {/* Device Status Overview */}
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle className="flex items-center gap-2">
-                <Network className="h-5 w-5" />
-                Device Connection Status
-              </CardTitle>
-              <CardDescription className="mt-1">
-                Monitor and manage your biometric device connectivity
-              </CardDescription>
-            </div>
-            <Badge
-              variant={primaryDevice?.isOnline ? "default" : "secondary"}
-              className="gap-2"
-            >
-              {primaryDevice?.isOnline ? (
-                <>
-                  <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
-                  Online
-                </>
-              ) : (
-                <>
-                  <div className="w-2 h-2 rounded-full bg-gray-500" />
-                  Offline
-                </>
-              )}
-            </Badge>
+      <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <h3 className="text-[14px] leading-[20px] text-[#f9faff] flex items-center gap-2 mb-2" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+              <Network className="h-5 w-5 text-[#b24cff]" />
+              Device Connection Status
+            </h3>
+            <p className="text-[12px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              Monitor and manage your biometric device connectivity
+            </p>
           </div>
-        </CardHeader>
-        <CardContent className="space-y-4">
+          <Badge
+            variant={primaryDevice?.isOnline ? "default" : "secondary"}
+            className={`gap-2 ${primaryDevice?.isOnline ? 'bg-[rgba(34,197,94,0.2)] text-[#22c55e] border-[rgba(34,197,94,0.3)]' : 'bg-[rgba(38,52,83,0.5)] text-[#c3c8d9] border-[rgba(38,52,83,0.5)]'}`}
+            style={{ fontFamily: "'Aeonik', sans-serif" }}
+          >
+            {primaryDevice?.isOnline ? (
+              <>
+                <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
+                Online
+              </>
+            ) : (
+              <>
+                <div className="w-2 h-2 rounded-full bg-gray-500" />
+                Offline
+              </>
+            )}
+          </Badge>
+        </div>
+        <div className="space-y-4 pt-4">
           {deviceLoading ? (
             <div className="text-center py-4">
               <RefreshCw className="h-6 w-6 animate-spin text-muted-foreground mx-auto" />
@@ -310,43 +309,43 @@ export function UnifiedBiometricManager() {
               </div>
 
               <div className="flex gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
+                <PurpleLiquidButton
                   onClick={() => runDiagnosticsMutation.mutate()}
                   disabled={runDiagnosticsMutation.isPending}
+                  icon={Activity}
+                  iconSize={16}
+                  height={32}
+                  borderRadius={8}
                 >
-                  <Activity className="h-4 w-4 mr-2" />
                   {runDiagnosticsMutation.isPending ? "Running..." : "Run Diagnostics"}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="default"
+                </PurpleLiquidButton>
+                <PurpleLiquidButton
                   onClick={() => primaryDevice && deviceSyncMutation.mutate(primaryDevice.id)}
                   disabled={deviceSyncMutation.isPending || !primaryDevice}
+                  icon={Download}
+                  iconSize={16}
+                  height={32}
+                  borderRadius={8}
                 >
-                  <Download className="h-4 w-4 mr-2" />
                   {deviceSyncMutation.isPending ? "Syncing..." : "Sync Now"}
-                </Button>
+                </PurpleLiquidButton>
               </div>
-              <div className="text-xs text-muted-foreground">
+              <div className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Automatic sync runs every 30 seconds. Click "Sync Now" for immediate sync.
               </div>
             </>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </div>
 
       {/* Diagnostics */}
       {diagnostics && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Activity className="h-5 w-5" />
-              Device Diagnostics
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
+        <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+          <h3 className="text-[14px] leading-[20px] text-[#f9faff] flex items-center gap-2 mb-4" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+            <Activity className="h-5 w-5 text-[#b24cff]" />
+            Device Diagnostics
+          </h3>
+          <div className="space-y-4 pt-4">
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="flex items-center gap-3 p-4 border border-border rounded-md">
                 <div className={`p-2 rounded-full ${diagnostics.configured ? 'bg-green-500/10' : 'bg-red-500/10'}`}>
@@ -436,104 +435,114 @@ export function UnifiedBiometricManager() {
                 </div>
               </div>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </div>
       )}
 
       {/* Employee Management Tabs */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <UserPlus className="h-5 w-5" />
+      <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+        <div className="mb-4">
+          <h3 className="text-[14px] leading-[20px] text-[#f9faff] flex items-center gap-2 mb-2" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+            <UserPlus className="h-5 w-5 text-[#b24cff]" />
             Employee & Device Management
-          </CardTitle>
-          <CardDescription>
+          </h3>
+          <p className="text-[12px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
             Manage employee sync status and device user management
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
+          </p>
+        </div>
+        <div className="pt-4">
           <Tabs value={activeTab} onValueChange={setActiveTab}>
-            <TabsList className="grid w-full grid-cols-2">
-              <TabsTrigger value="status">Sync Status</TabsTrigger>
-              <TabsTrigger value="manage">Manage Users</TabsTrigger>
+            <TabsList className="grid w-full grid-cols-2 bg-[rgba(8,13,31,0.6)] border border-[rgba(38,52,83,0.5)] rounded-[10px] p-1">
+              <TabsTrigger 
+                value="status"
+                className="data-[state=active]:bg-[rgba(178,76,255,0.2)] data-[state=active]:text-[#b24cff] text-[#c3c8d9] data-[state=active]:border-[rgba(178,76,255,0.3)] rounded-[8px]"
+                style={{ fontFamily: "'Aeonik', sans-serif" }}
+              >
+                Sync Status
+              </TabsTrigger>
+              <TabsTrigger 
+                value="manage"
+                className="data-[state=active]:bg-[rgba(178,76,255,0.2)] data-[state=active]:text-[#b24cff] text-[#c3c8d9] data-[state=active]:border-[rgba(178,76,255,0.3)] rounded-[8px]"
+                style={{ fontFamily: "'Aeonik', sans-serif" }}
+              >
+                Manage Users
+              </TabsTrigger>
             </TabsList>
 
             <TabsContent value="status" className="space-y-4 mt-4">
               <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold">Employee Sync Status</h3>
+                <h3 className="text-sm font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Employee Sync Status</h3>
                 <div className="flex items-center gap-3">
-                  <div className="flex gap-2 text-xs text-muted-foreground">
-                    <span className="flex items-center gap-1">
-                      <CheckCircle2 className="h-3 w-3 text-green-600" />
+                  <div className="flex gap-2 text-xs">
+                    <span className="flex items-center gap-1 text-[#22c55e]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      <CheckCircle2 className="h-3 w-3" />
                       Synced ({syncedEmployees.length})
                     </span>
-                    <span className="flex items-center gap-1">
-                      <XCircle className="h-3 w-3 text-red-600" />
+                    <span className="flex items-center gap-1 text-[#ff3e7a]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      <XCircle className="h-3 w-3" />
                       Not Synced ({notSyncedEmployees.length})
                     </span>
                   </div>
-                  <Button
-                    size="sm"
-                    variant="outline"
+                  <PurpleLiquidButton
                     onClick={() => syncUsersFromDeviceMutation.mutate()}
                     disabled={syncUsersFromDeviceMutation.isPending}
+                    icon={syncUsersFromDeviceMutation.isPending ? RefreshCw : RefreshCw}
+                    iconSize={14}
+                    height={32}
+                    borderRadius={8}
+                    className={syncUsersFromDeviceMutation.isPending ? "opacity-50 cursor-not-allowed" : ""}
                   >
-                    {syncUsersFromDeviceMutation.isPending ? (
-                      <RefreshCw className="h-3 w-3 mr-1 animate-spin" />
-                    ) : (
-                      <RefreshCw className="h-3 w-3 mr-1" />
-                    )}
-                    Sync from Device
-                  </Button>
+                    {syncUsersFromDeviceMutation.isPending ? "Syncing..." : "Sync from Device"}
+                  </PurpleLiquidButton>
                 </div>
               </div>
 
               {syncStatusLoading ? (
-                <div className="text-center py-4 text-sm text-muted-foreground">
+                <div className="text-center py-4 text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                   Loading sync status...
                 </div>
               ) : syncStatus.length === 0 ? (
-                <div className="text-center py-4 text-sm text-muted-foreground">
+                <div className="text-center py-4 text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                   No employees found
                 </div>
               ) : (
-                <div className="border rounded-md max-h-96 overflow-y-auto">
+                <div className="border border-[rgba(38,52,83,0.5)] rounded-md max-h-96 overflow-y-auto">
                   <Table>
                     <TableHeader>
-                      <TableRow>
-                        <TableHead>Employee</TableHead>
-                        <TableHead>Employee ID</TableHead>
-                        <TableHead>Biometric ID</TableHead>
-                        <TableHead>Status</TableHead>
-                        <TableHead>Last Attendance</TableHead>
+                      <TableRow className="border-[rgba(38,52,83,0.5)]">
+                        <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Employee</TableHead>
+                        <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Employee ID</TableHead>
+                        <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Biometric ID</TableHead>
+                        <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Status</TableHead>
+                        <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Last Attendance</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {syncStatus.map((emp) => (
-                        <TableRow key={emp.id}>
-                          <TableCell className="font-medium">
+                      {syncStatus.map((emp, index) => (
+                        <TableRow key={emp.id} className={`border-[rgba(38,52,83,0.5)] ${index % 2 === 0 ? 'bg-[rgba(38,52,83,0.3)]' : 'bg-[rgba(20,27,43,0.3)]'}`}>
+                          <TableCell className="font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                             {emp.firstName} {emp.lastName}
                           </TableCell>
-                          <TableCell className="font-mono text-sm">{emp.employeeId}</TableCell>
-                          <TableCell className="font-mono text-sm">
+                          <TableCell className="font-mono text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{emp.employeeId}</TableCell>
+                          <TableCell className="font-mono text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                             {emp.biometricId || (
-                              <span className="text-muted-foreground">Not set</span>
+                              <span className="text-[#c3c8d9]">Not set</span>
                             )}
                           </TableCell>
                           <TableCell>
                             {emp.isSynced ? (
-                              <Badge className="bg-green-600">
+                              <Badge className="bg-[rgba(34,197,94,0.2)] text-[#22c55e] border border-[rgba(34,197,94,0.3)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                                 <CheckCircle2 className="h-3 w-3 mr-1" />
                                 Synced
                               </Badge>
                             ) : (
-                              <Badge variant="destructive">
+                              <Badge className="bg-[rgba(255,62,122,0.2)] text-[#ff3e7a] border border-[rgba(255,62,122,0.3)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                                 <XCircle className="h-3 w-3 mr-1" />
                                 Not Synced
                               </Badge>
                             )}
                           </TableCell>
-                          <TableCell className="text-sm text-muted-foreground">
+                          <TableCell className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                             {emp.lastAttendanceDate ? (
                               <div className="flex items-center gap-1">
                                 <Clock className="h-3 w-3" />
@@ -553,17 +562,17 @@ export function UnifiedBiometricManager() {
 
             <TabsContent value="manage" className="space-y-4 mt-4">
               <div>
-                <label className="text-sm font-medium mb-2 block">Select Employee</label>
+                <label className="text-sm font-medium mb-2 block text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Select Employee</label>
                 <Select value={selectedEmployeeId} onValueChange={setSelectedEmployeeId}>
-                  <SelectTrigger>
+                  <SelectTrigger className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                     <SelectValue placeholder="Choose employee" />
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
                     {employees?.map((emp) => (
-                      <SelectItem key={emp.id} value={emp.id.toString()}>
+                      <SelectItem key={emp.id} value={emp.id.toString()} className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                         {emp.firstName} {emp.lastName}
                         {emp.biometricId && (
-                          <Badge variant="secondary" className="ml-2">
+                          <Badge className="ml-2 bg-[rgba(178,76,255,0.2)] text-[#b24cff] border border-[rgba(178,76,255,0.3)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                             ID: {emp.biometricId}
                           </Badge>
                         )}
@@ -574,57 +583,62 @@ export function UnifiedBiometricManager() {
               </div>
 
               {selectedEmployee && (
-                <div className="p-4 bg-muted/50 rounded-md space-y-2">
+                <div className="p-4 bg-[rgba(8,13,31,0.6)] border border-[rgba(38,52,83,0.5)] rounded-md space-y-2">
                   <div className="flex justify-between text-sm">
-                    <span className="text-muted-foreground">Name:</span>
-                    <span className="font-medium">
+                    <span className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Name:</span>
+                    <span className="font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       {selectedEmployee.firstName} {selectedEmployee.lastName}
                     </span>
                   </div>
                   <div className="flex justify-between text-sm">
-                    <span className="text-muted-foreground">Employee ID:</span>
-                    <span className="font-mono">{selectedEmployee.employeeId}</span>
+                    <span className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Employee ID:</span>
+                    <span className="font-mono text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{selectedEmployee.employeeId}</span>
                   </div>
                   <div className="flex justify-between text-sm">
-                    <span className="text-muted-foreground">Biometric ID:</span>
-                    <span className="font-mono">
+                    <span className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Biometric ID:</span>
+                    <span className="font-mono text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       {selectedEmployee.biometricId || "Not set"}
                     </span>
                   </div>
                 </div>
               )}
 
-              <div className="flex gap-3 pt-4 border-t border-border">
-                <Button
+              <div className="flex gap-3 pt-4 border-t border-[rgba(38,52,83,0.5)]">
+                <PurpleLiquidButton
                   onClick={() => setShowAddConfirm(true)}
                   disabled={!selectedEmployeeId || addUserMutation.isPending || removeUserMutation.isPending}
+                  icon={addUserMutation.isPending ? RefreshCw : UserPlus}
+                  iconSize={16}
+                  height={36}
+                  borderRadius={10}
                   className="flex-1"
                 >
-                  {addUserMutation.isPending ? (
-                    <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
-                  ) : (
-                    <UserPlus className="h-4 w-4 mr-2" />
-                  )}
-                  Add to Device
-                </Button>
+                  {addUserMutation.isPending ? "Adding..." : "Add to Device"}
+                </PurpleLiquidButton>
                 <Button
                   onClick={() => setShowRemoveConfirm(true)}
                   disabled={!selectedEmployeeId || addUserMutation.isPending || removeUserMutation.isPending}
                   variant="destructive"
-                  className="flex-1"
+                  className="flex-1 bg-[rgba(255,62,122,0.2)] hover:bg-[rgba(255,62,122,0.3)] text-[#ff3e7a] border border-[rgba(255,62,122,0.3)] h-[36px]"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
                 >
                   {removeUserMutation.isPending ? (
-                    <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+                    <>
+                      <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+                      Removing...
+                    </>
                   ) : (
-                    <UserMinus className="h-4 w-4 mr-2" />
+                    <>
+                      <UserMinus className="h-4 w-4 mr-2" />
+                      Remove from Device
+                    </>
                   )}
-                  Remove from Device
                 </Button>
               </div>
             </TabsContent>
           </Tabs>
-        </CardContent>
-      </Card>
+        </div>
+      </div>
 
       <ConfirmDialog
         open={showAddConfirm}

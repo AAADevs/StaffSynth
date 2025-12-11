@@ -21,12 +21,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DollarSign, Trash2, AlertTriangle, BarChart3, UserX, Shield, Clock } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 
 type CurrentUser = {
   id: string;
@@ -318,183 +318,183 @@ export function SystemSettings() {
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
           {/* Default Currency */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <DollarSign className="w-5 h-5" />
+          <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+            <div className="flex items-center gap-2 mb-2">
+              <DollarSign className="w-5 h-5 text-[#b24cff]" />
+              <h3 className="text-[14px] leading-[20px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
                 Default Currency
-              </CardTitle>
-              <CardDescription>
-                Set the default currency for new employees and payroll calculations
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
+              </h3>
+            </div>
+            <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              Set the default currency for new employees and payroll calculations
+            </p>
+            <div className="pt-4">
               <FormField
                 control={form.control}
                 name="defaultCurrency"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Default Currency</FormLabel>
+                    <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Default Currency</FormLabel>
                     <Select onValueChange={field.onChange} value={field.value}>
                       <FormControl>
-                        <SelectTrigger>
+                        <SelectTrigger className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                           <SelectValue placeholder="Select default currency" />
                         </SelectTrigger>
                       </FormControl>
-                      <SelectContent>
+                      <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
                         {CURRENCIES.map((currency) => (
-                          <SelectItem key={currency.value} value={currency.value}>
+                          <SelectItem key={currency.value} value={currency.value} className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                             {currency.label}
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
-                    <FormDescription>
+                    <FormDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       This currency will be used as the default for all new employees
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}
               />
-            </CardContent>
-          </Card>
+            </div>
+          </div>
 
           {/* Dashboard Comparison Period */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <BarChart3 className="w-5 h-5" />
+          <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+            <div className="flex items-center gap-2 mb-2">
+              <BarChart3 className="w-5 h-5 text-[#b24cff]" />
+              <h3 className="text-[14px] leading-[20px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
                 Dashboard Comparison Period
-              </CardTitle>
-              <CardDescription>
-                Choose the comparison period for dashboard statistics and reports
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
+              </h3>
+            </div>
+            <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              Choose the comparison period for dashboard statistics and reports
+            </p>
+            <div className="pt-4">
               <FormField
                 control={form.control}
                 name="dashboardComparisonPeriod"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Comparison Period</FormLabel>
+                    <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Comparison Period</FormLabel>
                     <Select onValueChange={field.onChange} value={field.value}>
                       <FormControl>
-                        <SelectTrigger>
+                        <SelectTrigger className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                           <SelectValue placeholder="Select comparison period" />
                         </SelectTrigger>
                       </FormControl>
-                      <SelectContent>
-                        <SelectItem value="today">Today</SelectItem>
-                        <SelectItem value="yesterday">Yesterday</SelectItem>
-                        <SelectItem value="past_week">Past Week</SelectItem>
-                        <SelectItem value="past_month">Past Month</SelectItem>
+                      <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
+                        <SelectItem value="today" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Today</SelectItem>
+                        <SelectItem value="yesterday" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Yesterday</SelectItem>
+                        <SelectItem value="past_week" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Past Week</SelectItem>
+                        <SelectItem value="past_month" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Past Month</SelectItem>
                       </SelectContent>
                     </Select>
-                    <FormDescription>
+                    <FormDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       Dashboard cards will show percentage changes compared to the selected period
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}
               />
-            </CardContent>
-          </Card>
+            </div>
+          </div>
 
           {/* Company Timezone */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Clock className="w-5 h-5" />
+          <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+            <div className="flex items-center gap-2 mb-2">
+              <Clock className="w-5 h-5 text-[#b24cff]" />
+              <h3 className="text-[14px] leading-[20px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
                 Company Timezone
-              </CardTitle>
-              <CardDescription>
-                Set the timezone for your company. All clock in/out times will be displayed and synchronized with this timezone.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
+              </h3>
+            </div>
+            <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              Set the timezone for your company. All clock in/out times will be displayed and synchronized with this timezone.
+            </p>
+            <div className="pt-4">
               <FormField
                 control={form.control}
                 name="timezone"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Timezone</FormLabel>
+                    <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Timezone</FormLabel>
                     <Select onValueChange={field.onChange} value={field.value}>
                       <FormControl>
-                        <SelectTrigger>
+                        <SelectTrigger className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                           <SelectValue placeholder="Select timezone" />
                         </SelectTrigger>
                       </FormControl>
-                      <SelectContent className="max-h-[300px]">
-                        <SelectItem value="UTC">UTC - Coordinated Universal Time</SelectItem>
-                        <SelectItem value="America/New_York">America/New_York - Eastern Time (US & Canada)</SelectItem>
-                        <SelectItem value="America/Chicago">America/Chicago - Central Time (US & Canada)</SelectItem>
-                        <SelectItem value="America/Denver">America/Denver - Mountain Time (US & Canada)</SelectItem>
-                        <SelectItem value="America/Los_Angeles">America/Los_Angeles - Pacific Time (US & Canada)</SelectItem>
-                        <SelectItem value="America/Toronto">America/Toronto - Eastern Time (Canada)</SelectItem>
-                        <SelectItem value="America/Vancouver">America/Vancouver - Pacific Time (Canada)</SelectItem>
-                        <SelectItem value="Europe/London">Europe/London - Greenwich Mean Time</SelectItem>
-                        <SelectItem value="Europe/Paris">Europe/Paris - Central European Time</SelectItem>
-                        <SelectItem value="Europe/Berlin">Europe/Berlin - Central European Time</SelectItem>
-                        <SelectItem value="Europe/Madrid">Europe/Madrid - Central European Time</SelectItem>
-                        <SelectItem value="Europe/Rome">Europe/Rome - Central European Time</SelectItem>
-                        <SelectItem value="Asia/Dubai">Asia/Dubai - Gulf Standard Time</SelectItem>
-                        <SelectItem value="Asia/Karachi">Asia/Karachi - Pakistan Standard Time</SelectItem>
-                        <SelectItem value="Asia/Kolkata">Asia/Kolkata - India Standard Time</SelectItem>
-                        <SelectItem value="Asia/Dhaka">Asia/Dhaka - Bangladesh Standard Time</SelectItem>
-                        <SelectItem value="Asia/Bangkok">Asia/Bangkok - Indochina Time</SelectItem>
-                        <SelectItem value="Asia/Singapore">Asia/Singapore - Singapore Standard Time</SelectItem>
-                        <SelectItem value="Asia/Hong_Kong">Asia/Hong_Kong - Hong Kong Time</SelectItem>
-                        <SelectItem value="Asia/Tokyo">Asia/Tokyo - Japan Standard Time</SelectItem>
-                        <SelectItem value="Asia/Shanghai">Asia/Shanghai - China Standard Time</SelectItem>
-                        <SelectItem value="Asia/Seoul">Asia/Seoul - Korea Standard Time</SelectItem>
-                        <SelectItem value="Australia/Sydney">Australia/Sydney - Australian Eastern Time</SelectItem>
-                        <SelectItem value="Australia/Melbourne">Australia/Melbourne - Australian Eastern Time</SelectItem>
-                        <SelectItem value="Australia/Brisbane">Australia/Brisbane - Australian Eastern Time</SelectItem>
-                        <SelectItem value="Pacific/Auckland">Pacific/Auckland - New Zealand Time</SelectItem>
-                        <SelectItem value="Africa/Cairo">Africa/Cairo - Eastern European Time</SelectItem>
-                        <SelectItem value="Africa/Johannesburg">Africa/Johannesburg - South Africa Standard Time</SelectItem>
-                        <SelectItem value="Africa/Lagos">Africa/Lagos - West Africa Time</SelectItem>
-                        <SelectItem value="America/Mexico_City">America/Mexico_City - Central Time (Mexico)</SelectItem>
-                        <SelectItem value="America/Sao_Paulo">America/Sao_Paulo - Brasilia Time</SelectItem>
-                        <SelectItem value="America/Buenos_Aires">America/Buenos_Aires - Argentina Time</SelectItem>
+                      <SelectContent className="max-h-[300px] bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
+                        <SelectItem value="UTC" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>UTC - Coordinated Universal Time</SelectItem>
+                        <SelectItem value="America/New_York" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/New_York - Eastern Time (US & Canada)</SelectItem>
+                        <SelectItem value="America/Chicago" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Chicago - Central Time (US & Canada)</SelectItem>
+                        <SelectItem value="America/Denver" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Denver - Mountain Time (US & Canada)</SelectItem>
+                        <SelectItem value="America/Los_Angeles" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Los_Angeles - Pacific Time (US & Canada)</SelectItem>
+                        <SelectItem value="America/Toronto" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Toronto - Eastern Time (Canada)</SelectItem>
+                        <SelectItem value="America/Vancouver" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Vancouver - Pacific Time (Canada)</SelectItem>
+                        <SelectItem value="Europe/London" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Europe/London - Greenwich Mean Time</SelectItem>
+                        <SelectItem value="Europe/Paris" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Europe/Paris - Central European Time</SelectItem>
+                        <SelectItem value="Europe/Berlin" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Europe/Berlin - Central European Time</SelectItem>
+                        <SelectItem value="Europe/Madrid" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Europe/Madrid - Central European Time</SelectItem>
+                        <SelectItem value="Europe/Rome" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Europe/Rome - Central European Time</SelectItem>
+                        <SelectItem value="Asia/Dubai" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Dubai - Gulf Standard Time</SelectItem>
+                        <SelectItem value="Asia/Karachi" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Karachi - Pakistan Standard Time</SelectItem>
+                        <SelectItem value="Asia/Kolkata" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Kolkata - India Standard Time</SelectItem>
+                        <SelectItem value="Asia/Dhaka" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Dhaka - Bangladesh Standard Time</SelectItem>
+                        <SelectItem value="Asia/Bangkok" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Bangkok - Indochina Time</SelectItem>
+                        <SelectItem value="Asia/Singapore" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Singapore - Singapore Standard Time</SelectItem>
+                        <SelectItem value="Asia/Hong_Kong" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Hong_Kong - Hong Kong Time</SelectItem>
+                        <SelectItem value="Asia/Tokyo" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Tokyo - Japan Standard Time</SelectItem>
+                        <SelectItem value="Asia/Shanghai" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Shanghai - China Standard Time</SelectItem>
+                        <SelectItem value="Asia/Seoul" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Asia/Seoul - Korea Standard Time</SelectItem>
+                        <SelectItem value="Australia/Sydney" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Australia/Sydney - Australian Eastern Time</SelectItem>
+                        <SelectItem value="Australia/Melbourne" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Australia/Melbourne - Australian Eastern Time</SelectItem>
+                        <SelectItem value="Australia/Brisbane" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Australia/Brisbane - Australian Eastern Time</SelectItem>
+                        <SelectItem value="Pacific/Auckland" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Pacific/Auckland - New Zealand Time</SelectItem>
+                        <SelectItem value="Africa/Cairo" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Africa/Cairo - Eastern European Time</SelectItem>
+                        <SelectItem value="Africa/Johannesburg" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Africa/Johannesburg - South Africa Standard Time</SelectItem>
+                        <SelectItem value="Africa/Lagos" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Africa/Lagos - West Africa Time</SelectItem>
+                        <SelectItem value="America/Mexico_City" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Mexico_City - Central Time (Mexico)</SelectItem>
+                        <SelectItem value="America/Sao_Paulo" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Sao_Paulo - Brasilia Time</SelectItem>
+                        <SelectItem value="America/Buenos_Aires" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>America/Buenos_Aires - Argentina Time</SelectItem>
                       </SelectContent>
                     </Select>
-                    <FormDescription>
+                    <FormDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       All clock in/out entries will be displayed and synchronized with the selected timezone. This affects all attendance records across the system.
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}
               />
-            </CardContent>
-          </Card>
+            </div>
+          </div>
 
           {/* Super Admin Account Management (Super Admin only) */}
           {isSuperAdmin && (
-            <Card className="border-destructive/50">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-destructive">
-                  <Shield className="w-5 h-5" />
+            <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(255,62,122,0.3)] p-6">
+              <div className="flex items-center gap-2 mb-2">
+                <Shield className="w-5 h-5 text-[#ff3e7a]" />
+                <h3 className="text-[14px] leading-[20px] text-[#ff3e7a]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
                   Super Admin Account Management
-                </CardTitle>
-                <CardDescription>
-                  Manage and remove super admin accounts from the system
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <Alert variant="destructive">
-                  <AlertTriangle className="h-4 w-4" />
-                  <AlertDescription>
-                    <strong>Warning:</strong> Deleting your super admin account will permanently remove your account, your company, all users created by your invitation links, employees, attendance records, and all related data. This action cannot be undone. You will be logged out immediately after deletion.
+                </h3>
+              </div>
+              <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Manage and remove super admin accounts from the system
+              </p>
+              <div className="space-y-4 pt-4">
+                <Alert variant="destructive" className="bg-[rgba(255,62,122,0.1)] border-[rgba(255,62,122,0.3)]">
+                  <AlertTriangle className="h-4 w-4 text-[#ff3e7a]" />
+                  <AlertDescription className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    <strong className="text-[#ff3e7a]">Warning:</strong> Deleting your super admin account will permanently remove your account, your company, all users created by your invitation links, employees, attendance records, and all related data. This action cannot be undone. You will be logged out immediately after deletion.
                   </AlertDescription>
                 </Alert>
                 
                 {loadingSuperAdmins ? (
-                  <div className="text-sm text-muted-foreground">Loading account information...</div>
+                  <div className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Loading account information...</div>
                 ) : superAdminsError ? (
-                  <Alert variant="destructive">
-                    <AlertTriangle className="h-4 w-4" />
-                    <AlertDescription>
+                  <Alert variant="destructive" className="bg-[rgba(255,62,122,0.1)] border-[rgba(255,62,122,0.3)]">
+                    <AlertTriangle className="h-4 w-4 text-[#ff3e7a]" />
+                    <AlertDescription className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       Error loading account information: {superAdminsError instanceof Error ? superAdminsError.message : "Unknown error"}
                     </AlertDescription>
                   </Alert>
@@ -502,16 +502,16 @@ export function SystemSettings() {
                   // Fallback: Show current user if API fails but user is super admin
                   currentUser && isSuperAdmin ? (
                     <div className="space-y-4">
-                      <div className="p-4 border rounded-lg bg-card space-y-3">
+                      <div className="p-4 border border-[rgba(38,52,83,0.5)] rounded-lg bg-[rgba(8,13,31,0.6)] space-y-3">
                         <div>
-                          <div className="font-medium text-lg">
+                          <div className="font-medium text-lg text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                             {currentUser.firstName} {currentUser.lastName}
                           </div>
-                          <div className="text-sm text-muted-foreground">
+                          <div className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                             {currentUser.email}
                           </div>
-                          <div className="text-sm text-muted-foreground mt-1">
-                            Company: <span className="font-medium">Your Company</span>
+                          <div className="text-sm text-[#c3c8d9] mt-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                            Company: <span className="font-medium text-[#f9faff]">Your Company</span>
                           </div>
                         </div>
                         <Button
@@ -519,7 +519,8 @@ export function SystemSettings() {
                           variant="destructive"
                           onClick={handleDeleteSuperAdmin}
                           disabled={deleteSuperAdminMutation.isPending}
-                          className="w-full"
+                          className="w-full bg-[rgba(255,62,122,0.2)] hover:bg-[rgba(255,62,122,0.3)] text-[#ff3e7a] border border-[rgba(255,62,122,0.3)]"
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
                         >
                           {deleteSuperAdminMutation.isPending ? (
                             <>
@@ -536,7 +537,7 @@ export function SystemSettings() {
                       </div>
                     </div>
                   ) : (
-                    <div className="text-sm text-muted-foreground">
+                    <div className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       Unable to load account information.
                     </div>
                   )
@@ -545,18 +546,18 @@ export function SystemSettings() {
                     {superAdmins.map((admin) => (
                       <div
                         key={admin.id}
-                        className="p-4 border rounded-lg bg-card space-y-3"
+                        className="p-4 border border-[rgba(38,52,83,0.5)] rounded-lg bg-[rgba(8,13,31,0.6)] space-y-3"
                       >
                         <div>
-                          <div className="font-medium text-lg">
+                          <div className="font-medium text-lg text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                             {admin.firstName} {admin.lastName}
                           </div>
-                          <div className="text-sm text-muted-foreground">
+                          <div className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                             {admin.email}
                           </div>
                           {admin.companyName && (
-                            <div className="text-sm text-muted-foreground mt-1">
-                              Company: <span className="font-medium">{admin.companyName}</span>
+                            <div className="text-sm text-[#c3c8d9] mt-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                              Company: <span className="font-medium text-[#f9faff]">{admin.companyName}</span>
                             </div>
                           )}
                         </div>
@@ -565,7 +566,8 @@ export function SystemSettings() {
                           variant="destructive"
                           onClick={handleDeleteSuperAdmin}
                           disabled={deleteSuperAdminMutation.isPending}
-                          className="w-full"
+                          className="w-full bg-[rgba(255,62,122,0.2)] hover:bg-[rgba(255,62,122,0.3)] text-[#ff3e7a] border border-[rgba(255,62,122,0.3)] h-[36px]"
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
                         >
                           {deleteSuperAdminMutation.isPending ? (
                             <>
@@ -583,31 +585,31 @@ export function SystemSettings() {
                     ))}
                   </div>
                 ) : (
-                  <div className="text-sm text-muted-foreground">
+                  <div className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                     Unable to load account information.
                   </div>
                 )}
-              </CardContent>
-            </Card>
+              </div>
+            </div>
           )}
 
           {/* Clear Attendance Data (Super Admin only) */}
           {isSuperAdmin && (
-            <Card className="border-destructive/50">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-destructive">
-                  <Trash2 className="w-5 h-5" />
+            <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(255,62,122,0.3)] p-6">
+              <div className="flex items-center gap-2 mb-2">
+                <Trash2 className="w-5 h-5 text-[#ff3e7a]" />
+                <h3 className="text-[14px] leading-[20px] text-[#ff3e7a]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
                   Clear Attendance Data
-                </CardTitle>
-                <CardDescription>
-                  Permanently delete all attendance records from the database
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <Alert variant="destructive">
-                  <AlertTriangle className="h-4 w-4" />
-                  <AlertDescription>
-                    <strong>Warning:</strong> This action cannot be undone. All attendance records will be permanently deleted from the database. This will not affect data on your biometric device.
+                </h3>
+              </div>
+              <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Permanently delete all attendance records from the database
+              </p>
+              <div className="space-y-4 pt-4">
+                <Alert variant="destructive" className="bg-[rgba(255,62,122,0.1)] border-[rgba(255,62,122,0.3)]">
+                  <AlertTriangle className="h-4 w-4 text-[#ff3e7a]" />
+                  <AlertDescription className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    <strong className="text-[#ff3e7a]">Warning:</strong> This action cannot be undone. All attendance records will be permanently deleted from the database. This will not affect data on your biometric device.
                   </AlertDescription>
                 </Alert>
                 <Button
@@ -615,6 +617,8 @@ export function SystemSettings() {
                   variant="destructive"
                   onClick={() => setShowClearConfirm(true)}
                   disabled={clearAttendanceMutation.isPending}
+                  className="bg-[rgba(255,62,122,0.2)] hover:bg-[rgba(255,62,122,0.3)] text-[#ff3e7a] border border-[rgba(255,62,122,0.3)] h-[36px]"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
                 >
                   {clearAttendanceMutation.isPending ? (
                     <>
@@ -628,14 +632,14 @@ export function SystemSettings() {
                     </>
                   )}
                 </Button>
-              </CardContent>
-            </Card>
+              </div>
+            </div>
           )}
 
           <div className="flex justify-end">
-            <Button type="submit" disabled={saveMutation.isPending}>
+            <PurpleLiquidButton type="submit" disabled={saveMutation.isPending}>
               {saveMutation.isPending ? "Saving..." : "Save Settings"}
-            </Button>
+            </PurpleLiquidButton>
           </div>
         </form>
       </Form>

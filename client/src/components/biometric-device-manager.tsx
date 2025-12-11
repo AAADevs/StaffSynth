@@ -4,6 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
+import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import {
   Form,
   FormControl,
@@ -24,13 +25,6 @@ import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import {
   Table,
   TableBody,
@@ -392,124 +386,154 @@ export function BiometricDeviceManager() {
 
   const getStatusBadge = (device: BiometricDevice) => {
     if (!device.isActive) {
-      return <Badge variant="secondary">Inactive</Badge>;
+      return (
+        <Badge className="bg-[rgba(38,52,83,0.5)] text-[#c3c8d9] border border-[rgba(38,52,83,0.5)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+          Inactive
+        </Badge>
+      );
     }
     if (device.isOnline) {
-      return <Badge className="bg-green-500">Online</Badge>;
+      return (
+        <Badge className="bg-[rgba(34,197,94,0.2)] text-[#22c55e] border border-[rgba(34,197,94,0.3)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+          Online
+        </Badge>
+      );
     }
-    return <Badge variant="destructive">Offline</Badge>;
+    return (
+      <Badge className="bg-[rgba(255,62,122,0.2)] text-[#ff3e7a] border border-[rgba(255,62,122,0.3)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+        Offline
+      </Badge>
+    );
   };
 
   if (isLoading) {
-    return <div>Loading devices...</div>;
+    return (
+      <div className="text-center py-8">
+        <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Loading devices...</p>
+      </div>
+    );
   }
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-2xl font-semibold">Biometric Devices</h2>
-          <p className="text-sm text-muted-foreground">
+          <h2 className="text-[14px] leading-[20px] text-[#f9faff] mb-2" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+            Biometric Devices
+          </h2>
+          <p className="text-[12px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
             Manage and configure your biometric attendance devices
           </p>
         </div>
-        <Button onClick={() => setIsDialogOpen(true)}>
-          <Plus className="w-4 h-4 mr-2" />
+        <PurpleLiquidButton 
+          onClick={() => setIsDialogOpen(true)}
+          icon={Plus}
+        >
           Add Device
-        </Button>
+        </PurpleLiquidButton>
       </div>
 
       {/* Devices Table */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Configured Devices</CardTitle>
-          <CardDescription>
-            {devices.length} device(s) configured
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
+      <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+        <div className="flex items-center gap-2 mb-2">
+          <h3 className="text-[14px] leading-[20px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+            Configured Devices
+          </h3>
+        </div>
+        <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+          {devices.length} device(s) configured
+        </p>
+        <div className="pt-4">
           {devices.length === 0 ? (
-            <div className="text-center py-8 text-muted-foreground">
+            <div className="text-center py-8 text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               No devices configured. Click "Add Device" to get started.
             </div>
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Device Name</TableHead>
-                  <TableHead>Model</TableHead>
-                  <TableHead>IP Address</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Last Sync</TableHead>
-                  <TableHead>Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {devices.map((device) => (
-                  <TableRow key={device.id}>
-                    <TableCell className="font-medium">
-                      {device.deviceName}
-                    </TableCell>
-                    <TableCell>{device.deviceModel}</TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        <Network className="w-4 h-4" />
-                        {device.ipAddress}:{device.port}
-                      </div>
-                    </TableCell>
-                    <TableCell>{getStatusBadge(device)}</TableCell>
-                    <TableCell>
-                      {device.lastSyncAt ? (
-                        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                          <Clock className="w-4 h-4" />
-                          {new Date(device.lastSyncAt).toLocaleString()}
-                        </div>
-                      ) : (
-                        <span className="text-muted-foreground">Never</span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        {/* Test Connection - Device-specific action */}
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleTestConnection(device.id)}
-                          disabled={testingDeviceId === device.id}
-                          title="Test Connection"
-                        >
-                          {testingDeviceId === device.id ? (
-                            <RefreshCw className="w-4 h-4 animate-spin" />
-                          ) : (
-                            <Wifi className="w-4 h-4" />
-                          )}
-                        </Button>
-                        {/* Edit and Delete - Device management actions */}
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleEdit(device)}
-                          title="Edit Device"
-                        >
-                          <Edit className="w-4 h-4" />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleDelete(device.id)}
-                          title="Delete Device"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </Button>
-                      </div>
-                    </TableCell>
+            <div className="border border-[rgba(38,52,83,0.5)] rounded-[10px] overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow className="border-[rgba(38,52,83,0.5)]">
+                    <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Device Name</TableHead>
+                    <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Model</TableHead>
+                    <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>IP Address</TableHead>
+                    <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Status</TableHead>
+                    <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Last Sync</TableHead>
+                    <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Actions</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {devices.map((device, index) => (
+                    <TableRow key={device.id} className={`border-[rgba(38,52,83,0.5)] ${index % 2 === 0 ? 'bg-[rgba(38,52,83,0.3)]' : 'bg-[rgba(20,27,43,0.3)]'}`}>
+                      <TableCell className="font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        {device.deviceName}
+                      </TableCell>
+                      <TableCell className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{device.deviceModel}</TableCell>
+                      <TableCell className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        <div className="flex items-center gap-2">
+                          <Network className="w-4 h-4 text-[#b24cff]" />
+                          {device.ipAddress}:{device.port}
+                        </div>
+                      </TableCell>
+                      <TableCell>{getStatusBadge(device)}</TableCell>
+                      <TableCell className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        {device.lastSyncAt ? (
+                          <div className="flex items-center gap-2 text-sm">
+                            <Clock className="w-4 h-4 text-[#c3c8d9]" />
+                            {new Date(device.lastSyncAt).toLocaleString()}
+                          </div>
+                        ) : (
+                          <span className="text-[#c3c8d9]">Never</span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-2">
+                          {/* Test Connection - Device-specific action */}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handleTestConnection(device.id)}
+                            disabled={testingDeviceId === device.id}
+                            title="Test Connection"
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] h-[32px] w-[32px] p-0"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          >
+                            {testingDeviceId === device.id ? (
+                              <RefreshCw className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <Wifi className="w-4 h-4" />
+                            )}
+                          </Button>
+                          {/* Edit and Delete - Device management actions */}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handleEdit(device)}
+                            title="Edit Device"
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] h-[32px] w-[32px] p-0"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          >
+                            <Edit className="w-4 h-4" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handleDelete(device.id)}
+                            title="Delete Device"
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(255,62,122,0.3)] text-[#ff3e7a] hover:bg-[rgba(255,62,122,0.1)] hover:border-[rgba(255,62,122,0.5)] h-[32px]"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </div>
 
       {/* Add/Edit Device Dialog */}
       {isDialogOpen && (
@@ -558,32 +582,37 @@ function DeviceFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
         <DialogHeader>
-          <DialogTitle>
+          <DialogTitle className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
             {editingDevice ? "Edit Device" : "Add New Device"}
           </DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
             Configure your biometric device settings
           </DialogDescription>
         </DialogHeader>
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
             {/* Device Identification */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-lg">Device Identification</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
+            <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+              <h3 className="text-[14px] leading-[20px] text-[#f9faff] mb-4" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+                Device Identification
+              </h3>
+              <div className="space-y-4">
                 <div className="grid grid-cols-2 gap-4">
                   <FormField
                     control={form.control}
                     name="deviceName"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Device Name *</FormLabel>
+                        <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Device Name *</FormLabel>
                         <FormControl>
-                          <Input placeholder="Main Entrance Device" {...field} />
+                          <Input 
+                            placeholder="Main Entrance Device" 
+                            {...field}
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          />
                         </FormControl>
                         <FormMessage />
                       </FormItem>
@@ -594,9 +623,14 @@ function DeviceFormDialog({
                     name="branch"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Branch</FormLabel>
+                        <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Branch</FormLabel>
                         <FormControl>
-                          <Input placeholder="Branch name (optional)" {...field} />
+                          <Input 
+                            placeholder="Branch name (optional)" 
+                            {...field}
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          />
                         </FormControl>
                         <FormMessage />
                       </FormItem>
@@ -609,7 +643,7 @@ function DeviceFormDialog({
                     name="departmentId"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Department</FormLabel>
+                        <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Department</FormLabel>
                         <Select
                           onValueChange={(value) => {
                             if (value === "none") {
@@ -621,15 +655,15 @@ function DeviceFormDialog({
                           value={field.value ? field.value.toString() : "none"}
                         >
                           <FormControl>
-                            <SelectTrigger>
+                            <SelectTrigger className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                               <SelectValue placeholder="Select department (optional)" />
                             </SelectTrigger>
                           </FormControl>
-                          <SelectContent>
-                            <SelectItem value="none">None</SelectItem>
+                          <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
+                            <SelectItem value="none" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>None</SelectItem>
                             {departments && departments.length > 0 ? (
                               departments.map((dept) => (
-                                <SelectItem key={dept.id} value={dept.id.toString()}>
+                                <SelectItem key={dept.id} value={dept.id.toString()} className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                                   {dept.name}
                                 </SelectItem>
                               ))
@@ -645,16 +679,16 @@ function DeviceFormDialog({
                     name="deviceModel"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Device Model *</FormLabel>
+                        <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Device Model *</FormLabel>
                         <Select onValueChange={field.onChange} value={field.value}>
                           <FormControl>
-                            <SelectTrigger>
+                            <SelectTrigger className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                               <SelectValue placeholder="Select model" />
                             </SelectTrigger>
                           </FormControl>
-                          <SelectContent>
+                          <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
                             {DEVICE_MODELS.map((model) => (
-                              <SelectItem key={model} value={model}>
+                              <SelectItem key={model} value={model} className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                                 {model}
                               </SelectItem>
                             ))}
@@ -671,16 +705,16 @@ function DeviceFormDialog({
                     name="deviceType"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Device Type</FormLabel>
+                        <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Device Type</FormLabel>
                         <Select onValueChange={field.onChange} value={field.value}>
                           <FormControl>
-                            <SelectTrigger>
+                            <SelectTrigger className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                               <SelectValue />
                             </SelectTrigger>
                           </FormControl>
-                          <SelectContent>
+                          <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
                             {DEVICE_TYPES.map((type) => (
-                              <SelectItem key={type} value={type}>
+                              <SelectItem key={type} value={type} className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                                 {type}
                               </SelectItem>
                             ))}
@@ -695,40 +729,45 @@ function DeviceFormDialog({
                     name="location"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Location</FormLabel>
+                        <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Location</FormLabel>
                         <FormControl>
-                          <Input placeholder="Building A, Floor 1" {...field} />
+                          <Input 
+                            placeholder="Building A, Floor 1" 
+                            {...field}
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          />
                         </FormControl>
                         <FormMessage />
                       </FormItem>
                     )}
                   />
                 </div>
-              </CardContent>
-            </Card>
+              </div>
+            </div>
 
             {/* Connectivity */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-lg">Connectivity Settings</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
+            <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+              <h3 className="text-[14px] leading-[20px] text-[#f9faff] mb-4" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+                Connectivity Settings
+              </h3>
+              <div className="space-y-4">
                 <div className="grid grid-cols-2 gap-4">
                   <FormField
                     control={form.control}
                     name="connectionType"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Connection Type *</FormLabel>
+                        <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Connection Type *</FormLabel>
                         <Select onValueChange={field.onChange} value={field.value}>
                           <FormControl>
-                            <SelectTrigger>
+                            <SelectTrigger className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                               <SelectValue />
                             </SelectTrigger>
                           </FormControl>
-                          <SelectContent>
+                          <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
                             {CONNECTION_TYPES.map((type) => (
-                              <SelectItem key={type.value} value={type.value}>
+                              <SelectItem key={type.value} value={type.value} className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                                 {type.label}
                               </SelectItem>
                             ))}
@@ -743,9 +782,14 @@ function DeviceFormDialog({
                     name="port"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Port *</FormLabel>
+                        <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Port *</FormLabel>
                         <FormControl>
-                          <Input type="number" {...field} />
+                          <Input 
+                            type="number" 
+                            {...field}
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          />
                         </FormControl>
                         <FormMessage />
                       </FormItem>
@@ -758,14 +802,16 @@ function DeviceFormDialog({
                     name="ipAddress"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>IP Address</FormLabel>
+                        <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>IP Address</FormLabel>
                         <FormControl>
                           <Input 
                             placeholder="192.168.1.201" 
-                            {...field} 
+                            {...field}
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
                           />
                         </FormControl>
-                        <FormDescription>Static IP address</FormDescription>
+                        <FormDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Static IP address</FormDescription>
                         <FormMessage />
                       </FormItem>
                     )}
@@ -775,28 +821,30 @@ function DeviceFormDialog({
                     name="domainName"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Domain Name</FormLabel>
+                        <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Domain Name</FormLabel>
                         <FormControl>
                           <Input 
                             placeholder="device.example.com" 
-                            {...field} 
+                            {...field}
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
                           />
                         </FormControl>
-                        <FormDescription>Domain name for device connection</FormDescription>
+                        <FormDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Domain name for device connection</FormDescription>
                         <FormMessage />
                       </FormItem>
                     )}
                   />
                 </div>
-              </CardContent>
-            </Card>
+              </div>
+            </div>
 
             {/* Authentication */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-lg">Authentication & Security</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
+            <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+              <h3 className="text-[14px] leading-[20px] text-[#f9faff] mb-4" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+                Authentication & Security
+              </h3>
+              <div className="space-y-4">
                 <FormField
                   control={form.control}
                   name="passcodeEnabled"
@@ -809,8 +857,8 @@ function DeviceFormDialog({
                         />
                       </FormControl>
                       <div className="space-y-1 leading-none">
-                        <FormLabel>Enable Passcode</FormLabel>
-                        <FormDescription>
+                        <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Enable Passcode</FormLabel>
+                        <FormDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                           Enable passcode authentication for device
                         </FormDescription>
                       </div>
@@ -823,14 +871,16 @@ function DeviceFormDialog({
                     name="passcode"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Passcode</FormLabel>
+                        <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Passcode</FormLabel>
                         <FormControl>
                           <PasswordInput 
                             placeholder={editingDevice ? "Leave empty to keep current" : "Enter passcode"} 
-                            {...field} 
+                            {...field}
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
                           />
                         </FormControl>
-                        <FormDescription>
+                        <FormDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                           {editingDevice ? "Leave empty to keep current passcode" : "Device passcode for authentication"}
                         </FormDescription>
                         <FormMessage />
@@ -850,39 +900,39 @@ function DeviceFormDialog({
                         />
                       </FormControl>
                       <div className="space-y-1 leading-none">
-                        <FormLabel>Enable Encryption</FormLabel>
-                        <FormDescription>
+                        <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Enable Encryption</FormLabel>
+                        <FormDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                           Enable encrypted communication with device
                         </FormDescription>
                       </div>
                     </FormItem>
                   )}
                 />
-              </CardContent>
-            </Card>
+              </div>
+            </div>
 
             {/* Synchronization */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-lg">Data Synchronization</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
+            <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+              <h3 className="text-[14px] leading-[20px] text-[#f9faff] mb-4" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+                Data Synchronization
+              </h3>
+              <div className="space-y-4">
                 <div className="grid grid-cols-2 gap-4">
                   <FormField
                     control={form.control}
                     name="syncMode"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Sync Mode</FormLabel>
+                        <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Sync Mode</FormLabel>
                         <Select onValueChange={field.onChange} value={field.value}>
                           <FormControl>
-                            <SelectTrigger>
+                            <SelectTrigger className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                               <SelectValue />
                             </SelectTrigger>
                           </FormControl>
-                          <SelectContent>
+                          <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
                             {SYNC_MODES.map((mode) => (
-                              <SelectItem key={mode.value} value={mode.value}>
+                              <SelectItem key={mode.value} value={mode.value} className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                                 {mode.label}
                               </SelectItem>
                             ))}
@@ -897,18 +947,23 @@ function DeviceFormDialog({
                     name="syncInterval"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Sync Interval (seconds)</FormLabel>
+                        <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Sync Interval (seconds)</FormLabel>
                         <FormControl>
-                          <Input type="number" {...field} />
+                          <Input 
+                            type="number" 
+                            {...field}
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          />
                         </FormControl>
-                        <FormDescription>For scheduled sync mode</FormDescription>
+                        <FormDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>For scheduled sync mode</FormDescription>
                         <FormMessage />
                       </FormItem>
                     )}
                   />
                 </div>
                 <div className="space-y-2">
-                  <FormLabel>Sync Options</FormLabel>
+                  <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Sync Options</FormLabel>
                   <FormField
                     control={form.control}
                     name="syncFingerprints"
@@ -920,9 +975,9 @@ function DeviceFormDialog({
                             onCheckedChange={field.onChange}
                           />
                         </FormControl>
-                        <div className="space-y-1 leading-none">
-                          <FormLabel>Sync Fingerprints</FormLabel>
-                        </div>
+                  <div className="space-y-1 leading-none">
+                    <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Sync Fingerprints</FormLabel>
+                  </div>
                       </FormItem>
                     )}
                   />
@@ -937,9 +992,9 @@ function DeviceFormDialog({
                             onCheckedChange={field.onChange}
                           />
                         </FormControl>
-                        <div className="space-y-1 leading-none">
-                          <FormLabel>Sync Attendance Logs</FormLabel>
-                        </div>
+                  <div className="space-y-1 leading-none">
+                    <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Sync Attendance Logs</FormLabel>
+                  </div>
                       </FormItem>
                     )}
                   />
@@ -954,9 +1009,9 @@ function DeviceFormDialog({
                             onCheckedChange={field.onChange}
                           />
                         </FormControl>
-                        <div className="space-y-1 leading-none">
-                          <FormLabel>Sync Face Templates</FormLabel>
-                        </div>
+                  <div className="space-y-1 leading-none">
+                    <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Sync Face Templates</FormLabel>
+                  </div>
                       </FormItem>
                     )}
                   />
@@ -971,31 +1026,36 @@ function DeviceFormDialog({
                             onCheckedChange={field.onChange}
                           />
                         </FormControl>
-                        <div className="space-y-1 leading-none">
-                          <FormLabel>Sync Card Templates</FormLabel>
-                        </div>
+                  <div className="space-y-1 leading-none">
+                    <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Sync Card Templates</FormLabel>
+                  </div>
                       </FormItem>
                     )}
                   />
                 </div>
-              </CardContent>
-            </Card>
+              </div>
+            </div>
 
             {/* Additional Settings */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-lg">Additional Settings</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
+            <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+              <h3 className="text-[14px] leading-[20px] text-[#f9faff] mb-4" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+                Additional Settings
+              </h3>
+              <div className="space-y-4">
                 <div className="grid grid-cols-2 gap-4">
                   <FormField
                     control={form.control}
                     name="timezone"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Timezone</FormLabel>
+                        <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Timezone</FormLabel>
                         <FormControl>
-                          <Input placeholder="UTC" {...field} />
+                          <Input 
+                            placeholder="UTC" 
+                            {...field}
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          />
                         </FormControl>
                         <FormMessage />
                       </FormItem>
@@ -1013,8 +1073,8 @@ function DeviceFormDialog({
                           />
                         </FormControl>
                         <div className="space-y-1 leading-none">
-                          <FormLabel>Device Active</FormLabel>
-                          <FormDescription>
+                          <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Device Active</FormLabel>
+                          <FormDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                             Enable or disable this device
                           </FormDescription>
                         </div>
@@ -1027,25 +1087,38 @@ function DeviceFormDialog({
                   name="notes"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Notes</FormLabel>
-                      <FormControl>
-                        <Textarea
-                          placeholder="Additional notes about this device..."
-                          {...field}
-                        />
-                      </FormControl>
+                        <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Notes</FormLabel>
+                        <FormControl>
+                          <Textarea
+                            placeholder="Additional notes about this device..."
+                            {...field}
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          />
+                        </FormControl>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
-              </CardContent>
-            </Card>
+              </div>
+            </div>
 
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={onCancel}>
+              <Button 
+                type="button" 
+                variant="outline" 
+                onClick={onCancel}
+                className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] h-[36px]"
+                style={{ fontFamily: "'Aeonik', sans-serif" }}
+              >
                 Cancel
               </Button>
-              <Button type="submit">Save Device</Button>
+              <PurpleLiquidButton 
+                type="submit"
+                height={36}
+              >
+                Save Device
+              </PurpleLiquidButton>
             </div>
           </form>
         </Form>

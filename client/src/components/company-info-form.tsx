@@ -4,7 +4,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Building, Save, Upload, X, ImageIcon, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
@@ -13,6 +12,7 @@ import { insertCompanySettingsSchema, type CompanySettings } from "@shared/schem
 import { ConfirmDialog } from "./confirm-dialog";
 import { ObjectUploader } from "./ObjectUploader";
 import { useState } from "react";
+import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 
 const formSchema = insertCompanySettingsSchema.extend({
   companyName: z.string().min(1, "Company name is required"),
@@ -176,43 +176,40 @@ export function CompanyInfoForm() {
 
   if (isLoading) {
     return (
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Building className="w-5 h-5" />
+      <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+        <div className="flex items-center gap-2 mb-2">
+          <Building className="w-5 h-5 text-[#b24cff]" />
+          <h3 className="text-[14px] leading-[20px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
             Company Information
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <p className="text-sm text-muted-foreground">Loading...</p>
-        </CardContent>
-      </Card>
+          </h3>
+        </div>
+        <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Loading...</p>
+      </div>
     );
   }
 
   return (
     <>
-      <Card>
-        <CardHeader className="p-4 sm:p-6">
-          <CardTitle className="flex items-center gap-2 text-lg sm:text-xl">
-            <Building className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0" />
-            Company Information
-          </CardTitle>
-          <CardDescription className="text-xs sm:text-sm">
+      <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+        <div className="relative">
+          <div className="flex items-center gap-2 mb-2">
+            <Building className="w-5 h-5 text-[#b24cff]" />
+            <h3 className="text-[14px] leading-[20px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+              Company Information
+            </h3>
+          </div>
+          <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
             Update your organization's details and contact information
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="p-4 sm:p-6">
+          </p>
           <Form {...form}>
             <form onSubmit={form.handleSubmit(handleSubmit)} className="space-y-4 sm:space-y-6">
               <div className="space-y-4">
-                <Card className="border-2 border-dashed bg-secondary/20">
-                  <CardContent className="p-4 sm:p-6 pt-4 sm:pt-6">
+                <div className="border-2 border-dashed border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.3)] rounded-[10px] p-4 sm:p-6">
                     <div className="flex flex-col sm:flex-row items-start gap-4 sm:gap-6">
                       <div className="flex-shrink-0 mx-auto sm:mx-0">
                         {logoDisplayUrl ? (
                           <div className="relative group">
-                            <div className="w-24 h-24 sm:w-32 sm:h-32 rounded-xl border-2 bg-background flex items-center justify-center overflow-hidden shadow-sm">
+                            <div className="w-24 h-24 sm:w-32 sm:h-32 rounded-xl border-2 border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)] flex items-center justify-center overflow-hidden shadow-sm">
                               <img
                                 src={logoDisplayUrl}
                                 alt="Company logo"
@@ -231,16 +228,16 @@ export function CompanyInfoForm() {
                             </div>
                           </div>
                         ) : (
-                          <div className="w-24 h-24 sm:w-32 sm:h-32 rounded-xl border-2 border-dashed bg-muted/50 flex items-center justify-center">
-                            <ImageIcon className="w-10 h-10 sm:w-12 sm:h-12 text-muted-foreground/50" />
+                          <div className="w-24 h-24 sm:w-32 sm:h-32 rounded-xl border-2 border-dashed border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.3)] flex items-center justify-center">
+                            <ImageIcon className="w-10 h-10 sm:w-12 sm:h-12 text-[#c3c8d9]" />
                           </div>
                         )}
                       </div>
                       
                       <div className="flex-1 space-y-3 sm:space-y-4 w-full">
                         <div className="text-center sm:text-left">
-                          <h4 className="font-semibold text-sm sm:text-base mb-1">Company Logo</h4>
-                          <p className="text-xs sm:text-sm text-muted-foreground">
+                          <h4 className="font-semibold text-sm sm:text-base mb-1 text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Company Logo</h4>
+                          <p className="text-xs sm:text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                             Upload your company logo for branding across the application
                           </p>
                         </div>
@@ -263,7 +260,8 @@ export function CompanyInfoForm() {
                               variant="ghost"
                               size="sm"
                               onClick={handleRemoveLogo}
-                              className="text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950"
+                              className="text-[#ff3e7a] hover:text-[#ff5c8f] hover:bg-[rgba(255,62,122,0.1)]"
+                              style={{ fontFamily: "'Aeonik', sans-serif" }}
                               data-testid="button-remove-logo"
                             >
                               <Trash2 className="w-4 h-4 mr-2" />
@@ -272,15 +270,14 @@ export function CompanyInfoForm() {
                           )}
                         </div>
                         
-                        <div className="text-xs text-muted-foreground space-y-0.5 sm:space-y-1">
+                        <div className="text-xs text-[#c3c8d9] space-y-0.5 sm:space-y-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                           <p>• Recommended: Square image (512x512px or larger)</p>
                           <p>• Maximum file size: 5MB</p>
                           <p>• Supported formats: JPG, PNG, SVG</p>
                         </div>
                       </div>
                     </div>
-                  </CardContent>
-                </Card>
+                  </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -289,11 +286,13 @@ export function CompanyInfoForm() {
                   name="companyName"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Company Name*</FormLabel>
+                      <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Company Name*</FormLabel>
                       <FormControl>
                         <Input 
                           placeholder="Acme Corporation" 
                           data-testid="input-company-name"
+                          className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
                           {...field} 
                         />
                       </FormControl>
@@ -307,11 +306,13 @@ export function CompanyInfoForm() {
                   name="taxId"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Tax ID / Registration Number</FormLabel>
+                      <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Tax ID / Registration Number</FormLabel>
                       <FormControl>
                         <Input 
                           placeholder="123-45-6789" 
                           data-testid="input-tax-id"
+                          className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
                           {...field} 
                         />
                       </FormControl>
@@ -325,12 +326,14 @@ export function CompanyInfoForm() {
                   name="email"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Email</FormLabel>
+                      <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Email</FormLabel>
                       <FormControl>
                         <Input 
                           type="email" 
                           placeholder="info@company.com" 
                           data-testid="input-email"
+                          className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
                           {...field} 
                         />
                       </FormControl>
@@ -344,11 +347,13 @@ export function CompanyInfoForm() {
                   name="phone"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Phone</FormLabel>
+                      <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Phone</FormLabel>
                       <FormControl>
                         <Input 
                           placeholder="+1 (555) 123-4567" 
                           data-testid="input-phone"
+                          className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
                           {...field} 
                         />
                       </FormControl>
@@ -362,12 +367,14 @@ export function CompanyInfoForm() {
                   name="website"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Website</FormLabel>
+                      <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Website</FormLabel>
                       <FormControl>
                         <Input 
                           type="url" 
                           placeholder="https://www.company.com" 
                           data-testid="input-website"
+                          className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
                           {...field} 
                         />
                       </FormControl>
@@ -381,11 +388,13 @@ export function CompanyInfoForm() {
                   name="address"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Street Address</FormLabel>
+                      <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Street Address</FormLabel>
                       <FormControl>
                         <Input 
                           placeholder="123 Main Street" 
                           data-testid="input-address"
+                          className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
                           {...field} 
                         />
                       </FormControl>
@@ -399,11 +408,13 @@ export function CompanyInfoForm() {
                   name="city"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>City</FormLabel>
+                      <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>City</FormLabel>
                       <FormControl>
                         <Input 
                           placeholder="New York" 
                           data-testid="input-city"
+                          className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
                           {...field} 
                         />
                       </FormControl>
@@ -417,11 +428,13 @@ export function CompanyInfoForm() {
                   name="state"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>State / Province</FormLabel>
+                      <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>State / Province</FormLabel>
                       <FormControl>
                         <Input 
                           placeholder="NY" 
                           data-testid="input-state"
+                          className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
                           {...field} 
                         />
                       </FormControl>
@@ -435,11 +448,13 @@ export function CompanyInfoForm() {
                   name="zipCode"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Zip / Postal Code</FormLabel>
+                      <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Zip / Postal Code</FormLabel>
                       <FormControl>
                         <Input 
                           placeholder="10001" 
                           data-testid="input-zip"
+                          className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
                           {...field} 
                         />
                       </FormControl>
@@ -453,11 +468,13 @@ export function CompanyInfoForm() {
                   name="country"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Country</FormLabel>
+                      <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Country</FormLabel>
                       <FormControl>
                         <Input 
                           placeholder="United States" 
                           data-testid="input-country"
+                          className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
                           {...field} 
                         />
                       </FormControl>
@@ -468,19 +485,20 @@ export function CompanyInfoForm() {
               </div>
 
               <div className="flex justify-end">
-                <Button 
+                <PurpleLiquidButton 
                   type="submit" 
                   disabled={saveMutation.isPending}
+                  icon={Save}
+                  iconSize={16}
                   data-testid="button-save-company-info"
                 >
-                  <Save className="w-4 h-4 mr-2" />
                   {saveMutation.isPending ? "Saving..." : "Save Changes"}
-                </Button>
+                </PurpleLiquidButton>
               </div>
             </form>
           </Form>
-        </CardContent>
-      </Card>
+        </div>
+      </div>
 
       <ConfirmDialog
         open={showConfirm}
