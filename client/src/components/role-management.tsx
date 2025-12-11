@@ -36,6 +36,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { Plus, Edit, Trash2, Shield, Settings } from "lucide-react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { PermissionAssignment } from "./permission-assignment";
+import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 
 const roleFormSchema = z.object({
   name: z.string().min(1, "Role name is required"),
@@ -153,21 +154,27 @@ export function RoleManagement() {
   };
 
   if (isLoading) {
-    return <div>Loading roles...</div>;
+    return (
+      <div className="text-center py-8">
+        <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Loading roles...</p>
+      </div>
+    );
   }
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-xl font-semibold">Roles Management</h2>
-          <p className="text-sm text-muted-foreground mt-1">
+          <h2 className="text-xl font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Roles Management</h2>
+          <p className="text-sm text-[#c3c8d9] mt-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
             Create and manage custom roles with specific permissions
           </p>
         </div>
         <div className="flex items-center gap-2">
           <Button
             variant="outline"
+            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
+            style={{ fontFamily: "'Aeonik', sans-serif" }}
             onClick={async () => {
               try {
                 const res = await apiRequest("POST", "/api/permissions/initialize");
@@ -191,94 +198,99 @@ export function RoleManagement() {
           >
             Initialize Permissions
           </Button>
-          <Button onClick={() => setIsDialogOpen(true)}>
-            <Plus className="w-4 h-4 mr-2" />
+          <PurpleLiquidButton onClick={() => setIsDialogOpen(true)} icon={Plus}>
             Create Role
-          </Button>
+          </PurpleLiquidButton>
         </div>
       </div>
 
-      <div className="border rounded-lg">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Name</TableHead>
-              <TableHead>Description</TableHead>
-              <TableHead>Type</TableHead>
-              <TableHead>Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {roles.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={4} className="text-center text-muted-foreground py-8">
-                  No roles found. Create your first role to get started.
-                </TableCell>
+      <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+        <div className="overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow className="border-[rgba(38,52,83,0.5)] hover:bg-[rgba(14,22,42,0.8)]">
+                <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Name</TableHead>
+                <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Description</TableHead>
+                <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Type</TableHead>
+                <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Actions</TableHead>
               </TableRow>
-            ) : (
-              roles.map((role) => (
-                <TableRow key={role.id}>
-                  <TableCell className="font-medium">
-                    <div className="flex items-center gap-2">
-                      <Shield className="w-4 h-4" />
-                      {role.name}
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <span className="text-sm text-muted-foreground">
-                      {role.description || "—"}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    {role.isSystem ? (
-                      <Badge variant="secondary">System</Badge>
-                    ) : (
-                      <Badge variant="outline">Custom</Badge>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex items-center gap-2">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setPermissionRoleId(role.id)}
-                      >
-                        <Settings className="w-4 h-4 mr-1" />
-                        Permissions
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => handleEdit(role)}
-                        disabled={role.isSystem}
-                      >
-                        <Edit className="w-4 h-4" />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => handleDelete(role.id)}
-                        disabled={role.isSystem}
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </Button>
-                    </div>
+            </TableHeader>
+            <TableBody>
+              {roles.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={4} className="text-center py-8">
+                    <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>No roles found. Create your first role to get started.</p>
                   </TableCell>
                 </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
+              ) : (
+                roles.map((role, index) => (
+                  <TableRow key={role.id} className={`border-[rgba(38,52,83,0.5)] ${index % 2 === 1 ? 'bg-[rgba(8,13,31,0.3)]' : ''} hover:bg-[rgba(14,22,42,0.8)]`}>
+                    <TableCell className="font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      <div className="flex items-center gap-2">
+                        <Shield className="w-5 h-5 text-[#b24cff]" />
+                        {role.name}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      <span className="text-sm">
+                        {role.description || "—"}
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      {role.isSystem ? (
+                        <Badge variant="secondary">System</Badge>
+                      ) : (
+                        <Badge variant="outline">Custom</Badge>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          onClick={() => setPermissionRoleId(role.id)}
+                        >
+                          <Settings className="w-4 h-4 mr-1" />
+                          Permissions
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
+                          onClick={() => handleEdit(role)}
+                          disabled={role.isSystem}
+                        >
+                          <Edit className="w-4 h-4" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(239,68,68,0.2)] hover:border-[rgba(239,68,68,0.5)]"
+                          onClick={() => handleDelete(role.id)}
+                          disabled={role.isSystem}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </div>
       </div>
 
       {/* Add/Edit Role Dialog */}
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-        <DialogContent>
+        <DialogContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
           <DialogHeader>
-            <DialogTitle>
+            <DialogTitle className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               {editingRole ? "Edit Role" : "Create New Role"}
             </DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               {editingRole
                 ? "Update role information"
                 : "Create a new role that can be assigned to users"}
@@ -291,9 +303,9 @@ export function RoleManagement() {
                 name="name"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Role Name *</FormLabel>
+                    <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Role Name *</FormLabel>
                     <FormControl>
-                      <Input placeholder="e.g., HR Manager" {...field} />
+                      <Input placeholder="e.g., HR Manager" {...field} className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]" style={{ fontFamily: "'Aeonik', sans-serif" }} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -305,14 +317,16 @@ export function RoleManagement() {
                 name="description"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Description</FormLabel>
+                    <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Description</FormLabel>
                     <FormControl>
                       <Textarea
                         placeholder="Describe what this role can do..."
                         {...field}
+                        className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                        style={{ fontFamily: "'Aeonik', sans-serif" }}
                       />
                     </FormControl>
-                    <FormDescription>
+                    <FormDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       Optional description of the role's purpose
                     </FormDescription>
                     <FormMessage />
@@ -324,6 +338,8 @@ export function RoleManagement() {
                 <Button
                   type="button"
                   variant="outline"
+                  className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
                   onClick={() => {
                     setIsDialogOpen(false);
                     setEditingRole(null);
@@ -332,13 +348,13 @@ export function RoleManagement() {
                 >
                   Cancel
                 </Button>
-                <Button type="submit" disabled={saveMutation.isPending}>
+                <PurpleLiquidButton type="submit" disabled={saveMutation.isPending}>
                   {saveMutation.isPending
                     ? "Saving..."
                     : editingRole
                     ? "Update Role"
                     : "Create Role"}
-                </Button>
+                </PurpleLiquidButton>
               </div>
             </form>
           </Form>

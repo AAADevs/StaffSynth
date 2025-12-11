@@ -529,6 +529,107 @@ export default function Users() {
 
   const getRoleBadge = (role: string) => {
     const roleDef = ROLES.find(r => r.value === role) || ROLES[2];
+    
+    // Liquid-button styles for each role
+    if (role === "super_admin") {
+      // Red liquid-button style for Super Admin
+      return (
+        <div className="relative h-[28px] overflow-hidden rounded-full bg-transparent shadow-[inset_0_0_10px_rgba(239,68,68,0.1)]">
+          <div 
+            className="absolute inset-0 rounded-full"
+            style={{
+              padding: '1px',
+              background: 'linear-gradient(-45deg, rgba(239,68,68,0.4) 0%, rgba(239,68,68,0.15) 25%, rgba(239,68,68,0.05) 50%, rgba(239,68,68,0.15) 75%, rgba(239,68,68,0.4) 100%)',
+              WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+              WebkitMaskComposite: 'xor',
+              mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+              maskComposite: 'exclude',
+              pointerEvents: 'none'
+            }}
+          />
+          <div className="absolute inset-0 bg-[rgba(239,68,68,0.2)] blur-lg opacity-[0.857] rounded-full" />
+          <div className="relative bg-[rgba(239,68,68,0.15)] flex items-center justify-center px-[15px] h-full rounded-full whitespace-nowrap z-10">
+            <p className="text-[12px] leading-[16px] text-[#fca5a5]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              {roleDef.label}
+            </p>
+          </div>
+        </div>
+      );
+    } else if (role === "admin") {
+      // Blue liquid-button style for Admin
+      return (
+        <div className="relative h-[28px] overflow-hidden rounded-full bg-transparent shadow-[inset_0_0_10px_rgba(47,140,255,0.1)]">
+          <div 
+            className="absolute inset-0 rounded-full"
+            style={{
+              padding: '1px',
+              background: 'linear-gradient(-45deg, rgba(47,140,255,0.4) 0%, rgba(47,140,255,0.15) 25%, rgba(47,140,255,0.05) 50%, rgba(47,140,255,0.15) 75%, rgba(47,140,255,0.4) 100%)',
+              WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+              WebkitMaskComposite: 'xor',
+              mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+              maskComposite: 'exclude',
+              pointerEvents: 'none'
+            }}
+          />
+          <div className="absolute inset-0 bg-[rgba(47,140,255,0.2)] blur-lg opacity-[0.857] rounded-full" />
+          <div className="relative bg-[rgba(47,140,255,0.15)] flex items-center justify-center px-[15px] h-full rounded-full whitespace-nowrap z-10">
+            <p className="text-[12px] leading-[16px] text-[#76b4ff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              {roleDef.label}
+            </p>
+          </div>
+        </div>
+      );
+    } else if (role === "manager") {
+      // Green liquid-button style for Manager
+      return (
+        <div className="relative h-[28px] overflow-hidden rounded-full bg-transparent shadow-[inset_0_0_10px_rgba(34,197,94,0.1)]">
+          <div 
+            className="absolute inset-0 rounded-full"
+            style={{
+              padding: '1px',
+              background: 'linear-gradient(-45deg, rgba(34,197,94,0.4) 0%, rgba(34,197,94,0.15) 25%, rgba(34,197,94,0.05) 50%, rgba(34,197,94,0.15) 75%, rgba(34,197,94,0.4) 100%)',
+              WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+              WebkitMaskComposite: 'xor',
+              mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+              maskComposite: 'exclude',
+              pointerEvents: 'none'
+            }}
+          />
+          <div className="absolute inset-0 bg-[rgba(34,197,94,0.2)] blur-lg opacity-[0.857] rounded-full" />
+          <div className="relative bg-[rgba(34,197,94,0.15)] flex items-center justify-center px-[15px] h-full rounded-full whitespace-nowrap z-10">
+            <p className="text-[12px] leading-[16px] text-[#86efac]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              {roleDef.label}
+            </p>
+          </div>
+        </div>
+      );
+    } else if (role === "user") {
+      // Grey liquid-button style for User
+      return (
+        <div className="relative h-[28px] overflow-hidden rounded-full bg-transparent shadow-[inset_0_0_10px_rgba(156,163,175,0.1)]">
+          <div 
+            className="absolute inset-0 rounded-full"
+            style={{
+              padding: '1px',
+              background: 'linear-gradient(-45deg, rgba(156,163,175,0.4) 0%, rgba(156,163,175,0.15) 25%, rgba(156,163,175,0.05) 50%, rgba(156,163,175,0.15) 75%, rgba(156,163,175,0.4) 100%)',
+              WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+              WebkitMaskComposite: 'xor',
+              mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+              maskComposite: 'exclude',
+              pointerEvents: 'none'
+            }}
+          />
+          <div className="absolute inset-0 bg-[rgba(156,163,175,0.2)] blur-lg opacity-[0.857] rounded-full" />
+          <div className="relative bg-[rgba(156,163,175,0.15)] flex items-center justify-center px-[15px] h-full rounded-full whitespace-nowrap z-10">
+            <p className="text-[12px] leading-[16px] text-[#d1d5db]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              {roleDef.label}
+            </p>
+          </div>
+        </div>
+      );
+    }
+    
+    // Fallback to default badge
     return (
       <Badge variant={roleDef.color as any}>
         {roleDef.label}
@@ -561,22 +662,22 @@ export default function Users() {
       <div className="flex items-start justify-end">
         {currentUser && (
           <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-4">
-            <div className="flex items-center gap-3">
-              <div className="text-right">
+              <div className="flex items-center gap-3">
+                <div className="text-right">
                 <p className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Current User</p>
                 <p className="text-sm font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{currentUser.firstName} {currentUser.lastName}</p>
-              </div>
+                </div>
               <div className="h-8 w-px bg-[rgba(38,52,83,0.5)]" />
-              <div>
+                <div>
                 <p className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>User ID</p>
                 <p className="text-sm font-mono text-xs text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{currentUser.id}</p>
-              </div>
+                </div>
               <div className="h-8 w-px bg-[rgba(38,52,83,0.5)]" />
-              <div>
+                <div>
                 <p className="text-xs text-[#c3c8d9] mb-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>Role</p>
-                <div>{getRoleBadge(currentUser.role)}</div>
+                  <div>{getRoleBadge(currentUser.role)}</div>
+                </div>
               </div>
-            </div>
           </div>
         )}
       </div>
@@ -587,7 +688,7 @@ export default function Users() {
             <Shield className="w-12 h-12 mx-auto mb-4 text-[#c3c8d9] opacity-50" />
             <p className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>You don't have permission to access this page.</p>
             <p className="text-sm mt-2 text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Admin access is required.</p>
-          </div>
+            </div>
         </div>
       ) : (
 
@@ -642,8 +743,8 @@ export default function Users() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
+            <Table>
+              <TableHeader>
                   <TableRow className="border-[rgba(38,52,83,0.5)] hover:bg-[rgba(14,22,42,0.8)]">
                     <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Name</TableHead>
                     <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Email</TableHead>
@@ -654,38 +755,38 @@ export default function Users() {
                     <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Status</TableHead>
                     <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Created</TableHead>
                     <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                   {users.map((user, index) => (
                     <TableRow key={user.id} className={`border-[rgba(38,52,83,0.5)] ${index % 2 === 1 ? 'bg-[rgba(8,13,31,0.3)]' : ''} hover:bg-[rgba(14,22,42,0.8)]`}>
                       <TableCell className="font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                         <div className="flex items-center gap-2">
-                          <User className="w-4 h-4 text-[#b24cff]" />
+                          <User className="w-7 h-7 text-[#b24cff]" />
                           {user.firstName} {user.lastName}
                         </div>
                       </TableCell>
                       <TableCell className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                        <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2">
                           <Mail className="w-4 h-4 text-[#c3c8d9]" />
-                          {user.email}
-                        </div>
-                      </TableCell>
-                      <TableCell>{getRoleBadge(user.role)}</TableCell>
+                        {user.email}
+                      </div>
+                    </TableCell>
+                    <TableCell>{getRoleBadge(user.role)}</TableCell>
                       <TableCell className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                        {user.employeeId ? (
-                          (() => {
-                            const linkedEmployee = employees?.find(emp => emp.id === user.employeeId);
-                            return (
+                      {user.employeeId ? (
+                        (() => {
+                          const linkedEmployee = employees?.find(emp => emp.id === user.employeeId);
+                          return (
                               <span className="text-sm font-mono">
-                                {linkedEmployee?.employeeId || `#${user.employeeId}`}
-                              </span>
-                            );
-                          })()
-                        ) : (
+                              {linkedEmployee?.employeeId || `#${user.employeeId}`}
+                            </span>
+                          );
+                        })()
+                      ) : (
                           <span className="text-sm text-[#c3c8d9]">—</span>
-                        )}
-                      </TableCell>
+                      )}
+                    </TableCell>
                     <TableCell>
                       {(() => {
                         const userRole = user.role?.toLowerCase().replace(/[\s-]/g, "_");
@@ -907,21 +1008,21 @@ export default function Users() {
                 Understanding legacy user roles and their access levels. For custom roles, see the Roles & Permissions tab.
               </p>
             </div>
-            <div className="space-y-4">
-              {ROLES.map((role) => (
+              <div className="space-y-4">
+                {ROLES.map((role) => (
                 <div key={role.value} className="flex items-start gap-4 p-4 border border-[rgba(38,52,83,0.5)] rounded-lg bg-[rgba(8,13,31,0.3)]">
-                  <div className="flex-shrink-0">
+                    <div className="flex-shrink-0">
                     <UserCog className="w-5 h-5 text-[#c3c8d9]" />
-                  </div>
-                  <div className="flex-1">
-                    <div className="flex items-center gap-2 mb-1">
-                      <Badge variant={role.color as any}>{role.label}</Badge>
                     </div>
+                    <div className="flex-1">
+                      <div className="flex items-center gap-2 mb-1">
+                      {getRoleBadge(role.value)}
+                      </div>
                     <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{role.description}</p>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
           </div>
         </TabsContent>
 

@@ -8,6 +8,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Separator } from "@/components/ui/separator";
+import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 
 type Role = {
   id: number;
@@ -106,8 +107,8 @@ export function UserRoleAssignment({ userId }: UserRoleAssignmentProps) {
   if (rolesLoading || userRolesLoading) {
     return (
       <div className="space-y-2">
-        <Label>Custom Roles</Label>
-        <Skeleton className="h-32 w-full" />
+        <Label className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Custom Roles</Label>
+        <Skeleton className="h-32 w-full bg-[rgba(8,13,31,0.6)]" />
       </div>
     );
   }
@@ -116,23 +117,23 @@ export function UserRoleAssignment({ userId }: UserRoleAssignmentProps) {
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <div>
-          <Label className="text-base font-semibold">Custom Roles</Label>
-          <p className="text-xs text-muted-foreground mt-1">
+          <Label className="text-base font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Custom Roles</Label>
+          <p className="text-xs text-[#c3c8d9] mt-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
             Assign custom roles to this user. Roles define what permissions the user has.
           </p>
         </div>
-        <Button
+        <PurpleLiquidButton
           size="sm"
           onClick={handleSave}
           disabled={saveMutation.isPending}
         >
           {saveMutation.isPending ? "Saving..." : "Save Roles"}
-        </Button>
+        </PurpleLiquidButton>
       </div>
 
-      <ScrollArea className="h-48 border rounded-md p-3">
+      <ScrollArea className="h-48 border border-[rgba(38,52,83,0.5)] rounded-md p-3 bg-[rgba(14,22,42,0.6)]">
         {allRoles.length === 0 ? (
-          <p className="text-sm text-muted-foreground text-center py-4">
+          <p className="text-sm text-[#c3c8d9] text-center py-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
             No custom roles available. Create roles in the Roles & Permissions tab.
           </p>
         ) : (
@@ -143,19 +144,21 @@ export function UserRoleAssignment({ userId }: UserRoleAssignmentProps) {
                   id={`role-${role.id}`}
                   checked={selectedRoleIds.has(role.id)}
                   onCheckedChange={() => toggleRole(role.id)}
+                  className="border-[rgba(38,52,83,0.5)] data-[state=checked]:bg-[rgba(178,76,255,0.3)] data-[state=checked]:border-[rgba(178,76,255,0.5)]"
                 />
                 <Label
                   htmlFor={`role-${role.id}`}
-                  className="text-sm font-normal cursor-pointer flex-1"
+                  className="text-sm font-normal cursor-pointer flex-1 text-[#c3c8d9]"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
                 >
                   <div className="flex items-center justify-between">
-                    <span>{role.name}</span>
+                    <span className="text-[#f9faff]">{role.name}</span>
                     {role.isSystem && (
-                      <span className="text-xs text-muted-foreground">(System)</span>
+                      <span className="text-xs text-[#c3c8d9]">(System)</span>
                     )}
                   </div>
                   {role.description && (
-                    <p className="text-xs text-muted-foreground mt-0.5">
+                    <p className="text-xs text-[#c3c8d9] mt-0.5">
                       {role.description}
                     </p>
                   )}

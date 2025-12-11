@@ -22,7 +22,7 @@ const PasswordInput = React.forwardRef<HTMLInputElement, PasswordInputProps>(
         />
         <button
           type="button"
-          className="absolute right-2 top-1/2 -translate-y-1/2 h-8 w-8 flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors rounded-md hover:bg-accent focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 z-20"
+          className="absolute right-2 top-1/2 -translate-y-1/2 h-8 w-8 flex items-center justify-center text-[#c3c8d9] hover:text-[#f9faff] transition-colors rounded-md hover:bg-[rgba(14,22,42,0.8)] focus:outline-none focus:ring-2 focus:ring-[rgba(178,76,255,0.5)] focus:ring-offset-2 focus:ring-offset-[rgba(8,13,31,0.95)] z-20"
           onClick={() => setShowPassword(!showPassword)}
           aria-label={showPassword ? "Hide password" : "Show password"}
         >

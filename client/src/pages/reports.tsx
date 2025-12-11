@@ -249,8 +249,7 @@ export default function Reports() {
               Clear
             </Button>
           )}
-          <PurpleLiquidButton data-testid="button-download-report">
-            <Download className="w-4 h-4 mr-2" />
+          <PurpleLiquidButton data-testid="button-download-report" icon={Download} iconSize={16}>
             Export
           </PurpleLiquidButton>
         </div>

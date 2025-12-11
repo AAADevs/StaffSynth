@@ -4,10 +4,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import { Mail, Lock, User, ArrowRight, Sparkles, Building2 } from "lucide-react";
+import { Mail, Lock, User, ArrowRight, Building2 } from "lucide-react";
 import { SiGoogle } from "react-icons/si";
 import { useToast } from "@/hooks/use-toast";
 import { PasswordInput } from "@/components/ui/password-input";
+import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
+
+// StaffSynth Logo from Figma
+const imgImageStaffSynthLogo = "https://www.figma.com/api/mcp/asset/8e826f92-1a98-4411-8b33-e09a755746a4";
 
 interface AuthDialogProps {
   open: boolean;
@@ -291,19 +295,23 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md" data-testid="dialog-auth">
+      <DialogContent className="sm:max-w-md bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]" data-testid="dialog-auth">
         <DialogHeader>
           <div className="flex items-center justify-center mb-2">
-            <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-primary to-primary/80 flex items-center justify-center">
-              <Sparkles className="w-6 h-6 text-primary-foreground" />
+            <div className="w-16 h-16 flex items-center justify-center">
+              <img 
+                src={imgImageStaffSynthLogo} 
+                alt="StaffSynth Logo" 
+                className="w-full h-full object-contain drop-shadow-[0px_0px_16px_rgba(47,140,255,0.3)]" 
+              />
             </div>
           </div>
-          <DialogTitle className="text-center text-2xl" data-testid="text-dialog-title">
+          <DialogTitle className="text-center text-2xl text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }} data-testid="text-dialog-title">
             {mode === "signin" && "Welcome Back"}
             {mode === "signup" && "Get Started"}
             {mode === "forgot" && "Reset Password"}
           </DialogTitle>
-          <DialogDescription className="text-center" data-testid="text-dialog-description">
+          <DialogDescription className="text-center text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }} data-testid="text-dialog-description">
             {mode === "signin" && "Sign in to access your StaffSynth workspace"}
             {mode === "signup" && invitationToken 
               ? "You've been invited! Create your account to join the team."
@@ -311,18 +319,18 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
             {mode === "forgot" && "Enter your email to receive reset instructions"}
           </DialogDescription>
           {invitationToken && mode === "signup" && (
-            <div className="bg-primary/10 border border-primary/20 rounded-md p-3 text-sm text-center">
-              <p className="text-primary font-medium">You're joining via invitation</p>
-              <p className="text-muted-foreground text-xs mt-1">Your account will be automatically linked to your employee profile</p>
+            <div className="bg-[rgba(178,76,255,0.1)] border border-[rgba(178,76,255,0.2)] rounded-md p-3 text-sm text-center">
+              <p className="text-[#b24cff] font-medium" style={{ fontFamily: "'Aeonik', sans-serif" }}>You're joining via invitation</p>
+              <p className="text-[#c3c8d9] text-xs mt-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>Your account will be automatically linked to your employee profile</p>
             </div>
           )}
           {!invitationToken && mode === "signup" && (
-            <div className="bg-blue-50 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-800 rounded-md p-3 text-sm">
-              <p className="text-blue-900 dark:text-blue-100 font-medium flex items-center gap-2">
+            <div className="bg-[rgba(14,22,42,0.6)] border border-[rgba(38,52,83,0.5)] rounded-md p-3 text-sm">
+              <p className="text-[#76b4ff] font-medium flex items-center gap-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 <Building2 className="w-4 h-4" />
                 Creating Your Workspace
               </p>
-              <p className="text-blue-700 dark:text-blue-300 text-xs mt-1">
+              <p className="text-[#c3c8d9] text-xs mt-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 You'll become the admin of your company workspace with full access to all features.
               </p>
             </div>
@@ -334,18 +342,19 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
             <>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-2">
-                  <Label htmlFor="firstName" className="text-sm font-medium">
+                  <Label htmlFor="firstName" className="text-sm font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                     First Name
                   </Label>
                   <div className="relative">
-                    <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                    <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#c3c8d9]" />
                     <Input
                       id="firstName"
                       type="text"
                       value={firstName}
                       onChange={(e) => setFirstName(e.target.value)}
                       placeholder="John"
-                      className="pl-10"
+                      className="pl-10 bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                      style={{ fontFamily: "'Aeonik', sans-serif" }}
                       disabled={!!invitationToken || isLoadingInvitation}
                       readOnly={!!invitationToken}
                       data-testid="input-firstname"
@@ -353,18 +362,19 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
                   </div>
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="lastName" className="text-sm font-medium">
+                  <Label htmlFor="lastName" className="text-sm font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                     Last Name
                   </Label>
                   <div className="relative">
-                    <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                    <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#c3c8d9]" />
                     <Input
                       id="lastName"
                       type="text"
                       value={lastName}
                       onChange={(e) => setLastName(e.target.value)}
                       placeholder="Doe"
-                      className="pl-10"
+                      className="pl-10 bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                      style={{ fontFamily: "'Aeonik', sans-serif" }}
                       disabled={!!invitationToken || isLoadingInvitation}
                       readOnly={!!invitationToken}
                       data-testid="input-lastname"
@@ -374,23 +384,24 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
               </div>
               {!invitationToken && (
                 <div className="space-y-2">
-                  <Label htmlFor="companyName" className="text-sm font-medium">
-                    Company Name <span className="text-destructive">*</span>
+                  <Label htmlFor="companyName" className="text-sm font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Company Name <span className="text-[#ff3e7a]">*</span>
                   </Label>
                   <div className="relative">
-                    <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                    <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#c3c8d9]" />
                     <Input
                       id="companyName"
                       type="text"
                       value={companyName}
                       onChange={(e) => setCompanyName(e.target.value)}
                       placeholder="Acme Corporation"
-                      className="pl-10"
+                      className="pl-10 bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                      style={{ fontFamily: "'Aeonik', sans-serif" }}
                       disabled={isLoading}
                       data-testid="input-company-name"
                     />
                   </div>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                     This will be your workspace name. You'll be the admin.
                   </p>
                 </div>
@@ -399,18 +410,19 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
           )}
 
           <div className="space-y-2">
-            <Label htmlFor="email" className="text-sm font-medium">
+            <Label htmlFor="email" className="text-sm font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               Email
             </Label>
             <div className="relative">
-              <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+              <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#c3c8d9]" />
               <Input
                 id="email"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="pl-10"
+                className="pl-10 bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                style={{ fontFamily: "'Aeonik', sans-serif" }}
                 disabled={!!invitationToken || isLoadingInvitation}
                 readOnly={!!invitationToken}
                 data-testid="input-email"
@@ -420,17 +432,18 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
 
           {mode !== "forgot" && (
             <div className="space-y-2">
-              <Label htmlFor="password" className="text-sm font-medium">
+              <Label htmlFor="password" className="text-sm font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Password
               </Label>
               <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground z-10 pointer-events-none" />
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#c3c8d9] z-10 pointer-events-none" />
                 <PasswordInput
                   id="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="pl-10"
+                  className="pl-10 bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
                   data-testid="input-password"
                 />
               </div>
@@ -439,17 +452,18 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
 
           {mode === "signup" && (
             <div className="space-y-2">
-              <Label htmlFor="confirmPassword" className="text-sm font-medium">
+              <Label htmlFor="confirmPassword" className="text-sm font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Confirm Password
               </Label>
               <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground z-10 pointer-events-none" />
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#c3c8d9] z-10 pointer-events-none" />
                 <PasswordInput
                   id="confirmPassword"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="pl-10"
+                  className="pl-10 bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
                   data-testid="input-confirm-password"
                 />
               </div>
@@ -461,7 +475,8 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
               <button
                 type="button"
                 onClick={() => switchMode("forgot")}
-                className="text-sm text-primary hover:underline"
+                className="text-sm text-[#b24cff] hover:text-[#d08cff] hover:underline"
+                style={{ fontFamily: "'Aeonik', sans-serif" }}
                 data-testid="link-forgot-password"
               >
                 Forgot password?
@@ -469,30 +484,32 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
             </div>
           )}
 
-          <Button
+          <PurpleLiquidButton
             type="submit"
             className="w-full"
             disabled={isLoading || isLoadingInvitation}
             data-testid="button-submit"
           >
-            {isLoading || isLoadingInvitation ? (
-              "Please wait..."
-            ) : (
-              <>
-                {mode === "signin" && "Sign In"}
-                {mode === "signup" && (invitationToken ? "Join Team" : "Create Account")}
-                {mode === "forgot" && "Send Reset Link"}
-                <ArrowRight className="w-4 h-4 ml-2" />
-              </>
-            )}
-          </Button>
+            <span className="flex items-center justify-center gap-2 whitespace-nowrap">
+              {isLoading || isLoadingInvitation ? (
+                "Please wait..."
+              ) : (
+                <>
+                  {mode === "signin" && "Sign In"}
+                  {mode === "signup" && (invitationToken ? "Join Team" : "Create Account")}
+                  {mode === "forgot" && "Send Reset Link"}
+                  <ArrowRight className="w-4 h-4 flex-shrink-0" />
+                </>
+              )}
+            </span>
+          </PurpleLiquidButton>
 
           {mode !== "forgot" && (
             <>
               <div className="relative">
-                <Separator />
+                <Separator className="bg-[rgba(38,52,83,0.5)]" />
                 <div className="absolute inset-0 flex items-center justify-center">
-                  <span className="bg-background px-2 text-xs text-muted-foreground">
+                  <span className="bg-[rgba(8,13,31,0.95)] px-2 text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                     OR
                   </span>
                 </div>
@@ -501,7 +518,8 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
               <Button
                 type="button"
                 variant="outline"
-                className="w-full"
+                className="w-full bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
+                style={{ fontFamily: "'Aeonik', sans-serif" }}
                 onClick={handleGoogleSignIn}
                 data-testid="button-google-signin"
               >
@@ -513,36 +531,39 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
 
           <div className="text-center text-sm">
             {mode === "signin" ? (
-              <p className="text-muted-foreground">
+              <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Don't have an account?{" "}
                 <button
                   type="button"
                   onClick={() => switchMode("signup")}
-                  className="text-primary hover:underline font-medium"
+                  className="text-[#b24cff] hover:text-[#d08cff] hover:underline font-medium"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
                   data-testid="link-switch-signup"
                 >
                   Sign up
                 </button>
               </p>
             ) : mode === "signup" ? (
-              <p className="text-muted-foreground">
+              <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Already have an account?{" "}
                 <button
                   type="button"
                   onClick={() => switchMode("signin")}
-                  className="text-primary hover:underline font-medium"
+                  className="text-[#b24cff] hover:text-[#d08cff] hover:underline font-medium"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
                   data-testid="link-switch-signin"
                 >
                   Sign in
                 </button>
               </p>
             ) : (
-              <p className="text-muted-foreground">
+              <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Remember your password?{" "}
                 <button
                   type="button"
                   onClick={() => switchMode("signin")}
-                  className="text-primary hover:underline font-medium"
+                  className="text-[#b24cff] hover:text-[#d08cff] hover:underline font-medium"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
                   data-testid="link-back-signin"
                 >
                   Sign in

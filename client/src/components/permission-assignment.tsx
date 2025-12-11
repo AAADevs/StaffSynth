@@ -16,6 +16,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { RESOURCES, ACTIONS } from "@/lib/permissions";
 import type { Resource, Action } from "@/lib/permissions";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 
 type Permission = {
   id: number;
@@ -147,10 +148,10 @@ export function PermissionAssignment({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-4xl max-h-[90vh]">
+      <DialogContent className="max-w-4xl max-h-[90vh] bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
         <DialogHeader>
-          <DialogTitle>Assign Permissions</DialogTitle>
-          <DialogDescription>
+          <DialogTitle className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Assign Permissions</DialogTitle>
+          <DialogDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
             Select which permissions this role should have. Permissions control what users with this role can do.
           </DialogDescription>
         </DialogHeader>
@@ -158,14 +159,14 @@ export function PermissionAssignment({
         {permissionsLoading || rolePermissionsLoading ? (
           <div className="space-y-4">
             {[...Array(5)].map((_, i) => (
-              <Skeleton key={i} className="h-32 w-full" />
+              <Skeleton key={i} className="h-32 w-full bg-[rgba(8,13,31,0.6)]" />
             ))}
           </div>
         ) : (
           <ScrollArea className="h-[60vh] pr-4">
             <div className="space-y-6">
               {permissionsByResource.map(({ resource, permissions, allSelected, someSelected }) => (
-                <div key={resource} className="border rounded-lg p-4">
+                <div key={resource} className="border border-[rgba(38,52,83,0.5)] rounded-lg p-4 bg-[rgba(14,22,42,0.6)]">
                   <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-2">
                       <Checkbox
@@ -173,8 +174,9 @@ export function PermissionAssignment({
                         onCheckedChange={(checked) =>
                           toggleResource(resource, checked === true)
                         }
+                        className="border-[rgba(38,52,83,0.5)] data-[state=checked]:bg-[rgba(178,76,255,0.3)] data-[state=checked]:border-[rgba(178,76,255,0.5)]"
                       />
-                      <Label className="text-base font-semibold capitalize">
+                      <Label className="text-base font-semibold capitalize text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                         {resource.replace("_", " ")}
                       </Label>
                     </div>
@@ -190,10 +192,12 @@ export function PermissionAssignment({
                             id={`perm-${permission.id}`}
                             checked={selectedPermissions.has(permission.id)}
                             onCheckedChange={() => togglePermission(permission.id)}
+                            className="border-[rgba(38,52,83,0.5)] data-[state=checked]:bg-[rgba(178,76,255,0.3)] data-[state=checked]:border-[rgba(178,76,255,0.5)]"
                           />
                           <Label
                             htmlFor={`perm-${permission.id}`}
-                            className="text-sm font-normal capitalize cursor-pointer"
+                            className="text-sm font-normal capitalize cursor-pointer text-[#c3c8d9] hover:text-[#f9faff]"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
                           >
                             {action}
                           </Label>
@@ -207,13 +211,18 @@ export function PermissionAssignment({
           </ScrollArea>
         )}
 
-        <div className="flex justify-end gap-2 pt-4 border-t">
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+        <div className="flex justify-end gap-2 pt-4 border-t border-[rgba(38,52,83,0.5)]">
+          <Button 
+            variant="outline" 
+            onClick={() => onOpenChange(false)}
+            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
+            style={{ fontFamily: "'Aeonik', sans-serif" }}
+          >
             Cancel
           </Button>
-          <Button onClick={handleSave} disabled={saveMutation.isPending}>
+          <PurpleLiquidButton onClick={handleSave} disabled={saveMutation.isPending}>
             {saveMutation.isPending ? "Saving..." : "Save Permissions"}
-          </Button>
+          </PurpleLiquidButton>
         </div>
       </DialogContent>
     </Dialog>

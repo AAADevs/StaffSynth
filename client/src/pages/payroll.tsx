@@ -725,18 +725,18 @@ export default function PayrollPage() {
           <div className="grid gap-4 py-4">
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label htmlFor="employee">Employee *</Label>
+                <Label htmlFor="employee" className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Employee *</Label>
                 <Select
                   value={loanForm.employeeId}
                   onValueChange={(value) => setLoanForm({ ...loanForm, employeeId: value })}
                   disabled={!!editingLoan}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                     <SelectValue placeholder="Select employee" />
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
                     {employees.map((emp) => (
-                      <SelectItem key={emp.id} value={emp.id.toString()}>
+                      <SelectItem key={emp.id} value={emp.id.toString()} className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                         {emp.firstName} {emp.lastName}
                       </SelectItem>
                     ))}
@@ -744,24 +744,24 @@ export default function PayrollPage() {
                 </Select>
               </div>
               <div className="space-y-2">
-                <Label htmlFor="loanType">Type *</Label>
+                <Label htmlFor="loanType" className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Type *</Label>
                 <Select
                   value={loanForm.loanType}
                   onValueChange={(value: "loan" | "advance") => setLoanForm({ ...loanForm, loanType: value })}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="loan">Loan</SelectItem>
-                    <SelectItem value="advance">Advance</SelectItem>
+                  <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
+                    <SelectItem value="loan" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Loan</SelectItem>
+                    <SelectItem value="advance" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Advance</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label htmlFor="totalAmount">Total Amount *</Label>
+                <Label htmlFor="totalAmount" className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Total Amount *</Label>
                 <Input
                   id="totalAmount"
                   type="number"
@@ -770,10 +770,12 @@ export default function PayrollPage() {
                   value={loanForm.totalAmount}
                   onChange={(e) => setLoanForm({ ...loanForm, totalAmount: e.target.value })}
                   placeholder="0.00"
+                  className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="monthlyDeduction">Monthly Deduction *</Label>
+                <Label htmlFor="monthlyDeduction" className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Monthly Deduction *</Label>
                 <Input
                   id="monthlyDeduction"
                   type="number"
@@ -782,46 +784,58 @@ export default function PayrollPage() {
                   value={loanForm.monthlyDeduction}
                   onChange={(e) => setLoanForm({ ...loanForm, monthlyDeduction: e.target.value })}
                   placeholder="0.00"
+                  className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
               </div>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="startDate">Start Date *</Label>
+              <Label htmlFor="startDate" className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Start Date *</Label>
               <Input
                 id="startDate"
                 type="date"
                 value={loanForm.startDate}
                 onChange={(e) => setLoanForm({ ...loanForm, startDate: e.target.value })}
+                className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                style={{ fontFamily: "'Aeonik', sans-serif" }}
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="notes">Notes</Label>
+              <Label htmlFor="notes" className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Notes</Label>
               <Textarea
                 id="notes"
                 value={loanForm.notes}
                 onChange={(e) => setLoanForm({ ...loanForm, notes: e.target.value })}
                 placeholder="Optional notes about this loan/advance..."
                 rows={3}
+                className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
+                style={{ fontFamily: "'Aeonik', sans-serif" }}
               />
             </div>
             {loanForm.totalAmount && loanForm.monthlyDeduction && parseFloat(loanForm.monthlyDeduction) > 0 && (
-              <div className="p-3 bg-muted rounded-md text-sm">
-                <p className="font-medium">Estimated Completion:</p>
-                <p className="text-muted-foreground">
+              <div className="p-3 bg-[rgba(14,22,42,0.6)] border border-[rgba(38,52,83,0.5)] rounded-md">
+                <p className="font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Estimated Completion:</p>
+                <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                   {Math.ceil(parseFloat(loanForm.totalAmount) / parseFloat(loanForm.monthlyDeduction))} months
                 </p>
               </div>
             )}
           </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => {
-              setShowLoanDialog(false);
-              resetLoanForm();
-            }}>
+          <DialogFooter className="flex items-center gap-2">
+            <Button 
+              variant="outline" 
+              onClick={() => {
+                setShowLoanDialog(false);
+                resetLoanForm();
+              }}
+              className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] h-[36px]"
+              style={{ fontFamily: "'Aeonik', sans-serif" }}
+            >
               Cancel
             </Button>
-            <Button
+            <PurpleLiquidButton
               onClick={handleLoanSubmit}
+              height={36}
               disabled={
                 !loanForm.employeeId ||
                 !loanForm.totalAmount ||
@@ -832,7 +846,7 @@ export default function PayrollPage() {
               }
             >
               {editingLoan ? "Update" : "Create"} {loanForm.loanType === "loan" ? "Loan" : "Advance"}
-            </Button>
+            </PurpleLiquidButton>
           </DialogFooter>
         </DialogContent>
       </Dialog>
