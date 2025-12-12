@@ -239,6 +239,7 @@ const AttendanceRecordSchema = new mongoose.Schema({
   clockIn: { type: Date, required: true },
   clockOut: { type: Date },
   biometricStatus: { type: String },
+  attendanceStatus: { type: String, default: "present" }, // present, absent, half_day, paid_leave
   deviceId: { type: String },
   deviceLogHash: { type: String }, // Unique hash for device log to prevent duplicates
   notes: { type: String },
@@ -998,8 +999,9 @@ export class DatabaseStorage implements IStorage {
     const skip = (pageNum - 1) * limitNum;
     const totalPages = Math.ceil(total / limitNum);
     
-    // Get paginated records
+    // Get paginated records - explicitly select attendanceStatus to ensure it's included
     const records = await AttendanceRecordModel.find(filter)
+      .select('+attendanceStatus') // Explicitly include attendanceStatus
       .sort({ clockIn: -1 })
       .skip(skip)
       .limit(limitNum);
@@ -1009,11 +1011,21 @@ export class DatabaseStorage implements IStorage {
     const employeeMap = new Map();
     employees.forEach(emp => employeeMap.set(emp.id, toPlainObject<Employee>(emp)));
 
-    return {
-      records: records.map(record => ({
-        ...toPlainObject<AttendanceRecord>(record),
+    const mappedRecords = records.map(record => {
+      const plain = toPlainObject<AttendanceRecord>(record);
+      const attendanceStatus = (plain as any).attendanceStatus;
+      // Log if attendanceStatus is missing or unexpected
+      if (!attendanceStatus || attendanceStatus === undefined) {
+        console.log(`[GET RECORDS] WARNING: Record ${plain.id} missing attendanceStatus. Full record:`, JSON.stringify(plain, null, 2));
+      }
+      return {
+        ...plain,
         employee: employeeMap.get(record.employeeId) || null
-      })),
+      };
+    });
+    
+    return {
+      records: mappedRecords,
       total,
       page: pageNum,
       limit: limitNum,
@@ -1023,17 +1035,28 @@ export class DatabaseStorage implements IStorage {
 
   async getAllAttendanceRecords(companyId?: string): Promise<AttendanceWithEmployee[]> {
     const filter = companyId ? { companyId } : {};
-    const records = await AttendanceRecordModel.find(filter).sort({ clockIn: -1 });
+    // Explicitly select attendanceStatus to ensure it's included
+    const records = await AttendanceRecordModel.find(filter)
+      .select('+attendanceStatus')
+      .sort({ clockIn: -1 });
     
     const employeeFilter = companyId ? { companyId } : {};
     const employees = await EmployeeModel.find(employeeFilter);
     const employeeMap = new Map();
     employees.forEach(emp => employeeMap.set(emp.id, toPlainObject<Employee>(emp)));
 
-    return records.map(record => ({
-      ...toPlainObject<AttendanceRecord>(record),
-      employee: employeeMap.get(record.employeeId) || null
-    }));
+    return records.map(record => {
+      const plain = toPlainObject<AttendanceRecord>(record);
+      const attendanceStatus = (plain as any).attendanceStatus;
+      // Log if attendanceStatus is missing or unexpected
+      if (!attendanceStatus || attendanceStatus === undefined) {
+        console.log(`[GET ALL RECORDS] WARNING: Record ${plain.id} missing attendanceStatus. Full record:`, JSON.stringify(plain, null, 2));
+      }
+      return {
+        ...plain,
+        employee: employeeMap.get(record.employeeId) || null
+      };
+    });
   }
 
   async getRecentAttendance(limit: number, companyId?: string): Promise<AttendanceWithEmployee[]> {
@@ -1068,9 +1091,28 @@ export class DatabaseStorage implements IStorage {
 
   async createAttendanceRecord(record: InsertAttendanceRecord): Promise<AttendanceRecord> {
     const id = await this.getNextId(AttendanceRecordModel);
-    const newRecord = new AttendanceRecordModel({ ...record, id });
+    
+    // Ensure attendanceStatus is explicitly set (don't rely on schema default)
+    const recordData: any = { ...record, id };
+    if (!('attendanceStatus' in recordData) || recordData.attendanceStatus === undefined || recordData.attendanceStatus === null) {
+      recordData.attendanceStatus = "present";
+    }
+    
+    console.log(`[STORAGE CREATE] Creating record with data:`, JSON.stringify(recordData, null, 2));
+    
+    const newRecord = new AttendanceRecordModel(recordData);
     const saved = await newRecord.save();
-    return toPlainObject<AttendanceRecord>(saved);
+    
+    const result = toPlainObject<AttendanceRecord>(saved);
+    const savedStatus = (result as any).attendanceStatus;
+    console.log(`[STORAGE CREATE] Created record ${id}: attendanceStatus=${savedStatus || 'NOT SET'}`);
+    
+    // Verify the status was actually saved
+    if (!savedStatus || (savedStatus === "present" && recordData.attendanceStatus !== "present")) {
+      console.error(`[STORAGE CREATE] WARNING: attendanceStatus mismatch! Expected: ${recordData.attendanceStatus}, Got: ${savedStatus}`);
+    }
+    
+    return result;
   }
 
   async getActiveAttendance(employeeId: number, companyId?: string): Promise<AttendanceRecord | undefined> {
@@ -1114,20 +1156,41 @@ export class DatabaseStorage implements IStorage {
       updateData.biometricStatus = existing.biometricStatus;
     }
     
+    // Explicitly set attendanceStatus - ALWAYS include it in the update
+    // Mongoose defaults only apply on insert, not on update, so we must explicitly set it
+    if ('attendanceStatus' in updates && updates.attendanceStatus !== undefined && updates.attendanceStatus !== null) {
+      updateData.attendanceStatus = updates.attendanceStatus;
+      console.log(`[STORAGE UPDATE] Setting attendanceStatus=${updateData.attendanceStatus} for record ${id}`);
+    } else {
+      // Preserve existing attendanceStatus if not provided in updates
+      const existingStatus = (existing as any).attendanceStatus;
+      updateData.attendanceStatus = existingStatus !== undefined && existingStatus !== null ? existingStatus : "present";
+      console.log(`[STORAGE UPDATE] Preserving existing attendanceStatus=${updateData.attendanceStatus} for record ${id}`);
+    }
+    
     // Preserve companyId if not explicitly provided
     if (!('companyId' in updates) && existing.companyId) {
       updateData.companyId = existing.companyId;
     }
     
+    console.log(`[STORAGE UPDATE] Full updateData for record ${id}:`, JSON.stringify(updateData, null, 2));
+    
     const updated = await AttendanceRecordModel.findOneAndUpdate(
       { id },
       updateData,
-      { new: true }
+      { new: true, runValidators: false } // runValidators: false to avoid schema default interference
     );
     if (!updated) throw new Error(`Attendance record with id ${id} not found`);
     
     const result = toPlainObject<AttendanceRecord>(updated);
-    console.log(`Updated attendance record ${id}: clockOut=${result.clockOut?.toISOString() || 'null'}, biometricStatus=${result.biometricStatus}`);
+    const savedStatus = (result as any).attendanceStatus;
+    console.log(`[STORAGE UPDATE] Updated record ${id}: clockOut=${result.clockOut?.toISOString() || 'null'}, biometricStatus=${result.biometricStatus}, attendanceStatus=${savedStatus || 'NOT SET'}`);
+    
+    // Verify the status was actually saved
+    if (!savedStatus || savedStatus === "present" && updateData.attendanceStatus !== "present") {
+      console.error(`[STORAGE UPDATE] WARNING: attendanceStatus mismatch! Expected: ${updateData.attendanceStatus}, Got: ${savedStatus}`);
+    }
+    
     return result;
   }
 

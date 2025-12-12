@@ -671,9 +671,12 @@ export default function Attendance() {
                 <div className="space-y-0">
                   {filteredAttendance.map((record, index) => {
                     const isEven = index % 2 === 0;
+                    const attendanceStatus = (record as any).attendanceStatus || "present";
                     const duration = record.clockOut 
                       ? calculateDuration(record.clockIn, record.clockOut)
-                      : "Active";
+                      : attendanceStatus === "absent" || attendanceStatus === "paid_leave"
+                        ? attendanceStatus
+                        : "Active";
                     
                     return (
                       <div
@@ -736,40 +739,101 @@ export default function Attendance() {
                         
                         {/* Duration Column */}
                         <div className="flex items-center justify-start">
-                        {record.clockOut ? (
-                            <p 
-                              className="text-[14px] leading-[24px] text-[#f9faff]"
-                              style={{ fontFamily: "'Aeonik', sans-serif" }}
-                            >
-                              {duration}
-                            </p>
-                          ) : (
-                            <div className="relative h-[20px] px-2 overflow-hidden rounded-md">
-                              {/* Liquid-button border effect */}
-                              <div 
-                                className="absolute inset-0 z-0 rounded-md"
-                                style={{
-                                  padding: '1px',
-                                  background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                  WebkitMaskComposite: 'xor',
-                                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                  maskComposite: 'exclude',
-                                  pointerEvents: 'none'
-                                }}
-                              />
-                              {/* Transparent background */}
-                              <div className="absolute inset-0 bg-transparent z-0 rounded-md" />
-                              <div className="relative flex items-center justify-center h-[20px] px-2 z-10">
+                        {(() => {
+                            const attendanceStatus = (record as any).attendanceStatus || "present";
+                            
+                            // Show Absent or Paid Leave badge if status is absent or paid_leave (regardless of clockOut)
+                            if (attendanceStatus === "absent") {
+                              return (
+                                <div className="relative h-[20px] px-2 overflow-hidden rounded-md">
+                                  <div 
+                                    className="absolute inset-0 z-0 rounded-md"
+                                    style={{
+                                      padding: '1px',
+                                      background: 'linear-gradient(-45deg, rgba(255,62,122,0.4) 0%, rgba(255,62,122,0.15) 25%, rgba(255,62,122,0.05) 50%, rgba(255,62,122,0.15) 75%, rgba(255,62,122,0.4) 100%)',
+                                      WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                      WebkitMaskComposite: 'xor',
+                                      mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                      maskComposite: 'exclude',
+                                      pointerEvents: 'none'
+                                    }}
+                                  />
+                                  <div className="absolute inset-0 bg-transparent z-0 rounded-md" />
+                                  <div className="relative flex items-center justify-center h-[20px] px-2 z-10">
+                                    <p 
+                                      className="text-[12px] leading-[16px] text-[#ff3e7a] relative z-10 capitalize"
+                                      style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+                                    >
+                                      Absent
+                                    </p>
+                                  </div>
+                                </div>
+                              );
+                            } else if (attendanceStatus === "paid_leave") {
+                              return (
+                                <div className="relative h-[20px] px-2 overflow-hidden rounded-md">
+                                  <div 
+                                    className="absolute inset-0 z-0 rounded-md"
+                                    style={{
+                                      padding: '1px',
+                                      background: 'linear-gradient(-45deg, rgba(168,85,247,0.4) 0%, rgba(168,85,247,0.15) 25%, rgba(168,85,247,0.05) 50%, rgba(168,85,247,0.15) 75%, rgba(168,85,247,0.4) 100%)',
+                                      WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                      WebkitMaskComposite: 'xor',
+                                      mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                      maskComposite: 'exclude',
+                                      pointerEvents: 'none'
+                                    }}
+                                  />
+                                  <div className="absolute inset-0 bg-transparent z-0 rounded-md" />
+                                  <div className="relative flex items-center justify-center h-[20px] px-2 z-10">
+                                    <p 
+                                      className="text-[12px] leading-[16px] text-[#a855f7] relative z-10 capitalize"
+                                      style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+                                    >
+                                      Paid Leave
+                                    </p>
+                                  </div>
+                                </div>
+                              );
+                            } else if (record.clockOut) {
+                              // Show duration for present/half_day with clockOut
+                              return (
                                 <p 
-                                  className="text-[12px] leading-[16px] text-[#f9faff] relative z-10"
+                                  className="text-[14px] leading-[24px] text-[#f9faff]"
                                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                                 >
-                                  Active
+                                  {duration}
                                 </p>
-                              </div>
-                            </div>
-                          )}
+                              );
+                            } else {
+                              // Default "Active" badge for present/half_day without clockOut
+                              return (
+                                <div className="relative h-[20px] px-2 overflow-hidden rounded-md">
+                                  <div 
+                                    className="absolute inset-0 z-0 rounded-md"
+                                    style={{
+                                      padding: '1px',
+                                      background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                                      WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                      WebkitMaskComposite: 'xor',
+                                      mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                      maskComposite: 'exclude',
+                                      pointerEvents: 'none'
+                                    }}
+                                  />
+                                  <div className="absolute inset-0 bg-transparent z-0 rounded-md" />
+                                  <div className="relative flex items-center justify-center h-[20px] px-2 z-10">
+                                    <p 
+                                      className="text-[12px] leading-[16px] text-[#f9faff] relative z-10"
+                                      style={{ fontFamily: "'Aeonik', sans-serif" }}
+                                    >
+                                      Active
+                                    </p>
+                                  </div>
+                                </div>
+                              );
+                            }
+                          })()}
                         </div>
                         
                         {/* Clock out Column */}

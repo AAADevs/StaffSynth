@@ -7,6 +7,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
+import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
+import { fromCompanyTimezone, toCompanyTimezone } from "@/lib/timezone";
 import type { EmployeeWithDepartment, AttendanceRecord } from "@shared/schema";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 
@@ -31,9 +33,18 @@ interface DayAttendance {
   recordId?: number;
 }
 
+// Helper function to generate consistent date keys (avoid timezone issues)
+function getDateKey(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export default function BulkCalendar() {
   const { toast } = useToast();
   const { user } = useAuth();
+  const companyTimezone = useCompanyTimezone();
   const today = new Date();
   
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
@@ -108,27 +119,87 @@ export default function BulkCalendar() {
   useMemo(() => {
     if (!existingAttendance || !Array.isArray(existingAttendance) || !selectedEmployeeId) return;
     
-    const newData = new Map<string, DayAttendance>();
+    // First, group records by date to handle duplicates
+    const recordsByDate = new Map<string, AttendanceRecord[]>();
     
     existingAttendance.forEach((record) => {
-      const clockInDate = new Date(record.clockIn);
-      const dateKey = clockInDate.toISOString().split('T')[0];
+      // Convert UTC date back to company timezone to get the correct local date
+      const clockInUTC = new Date(record.clockIn);
+      const clockInLocal = companyTimezone !== "UTC" 
+        ? toCompanyTimezone(clockInUTC, companyTimezone)
+        : clockInUTC;
       
-      // Map attendanceStatus from record, default to "present" for backward compatibility
+      const dateKey = getDateKey(clockInLocal);
+      
+      if (!recordsByDate.has(dateKey)) {
+        recordsByDate.set(dateKey, []);
+      }
+      recordsByDate.get(dateKey)!.push(record);
+    });
+    
+    // Process each date, keeping only one record (prefer the one with the most recent clockIn or has recordId)
+    const newData = new Map<string, DayAttendance>();
+    
+    recordsByDate.forEach((records, dateKey) => {
+      // If multiple records for same date, keep the most recent one (by clockIn time)
+      // Prefer records with recordId (saved records) over unsaved ones
+      const sortedRecords = records.sort((a, b) => {
+        // First, prefer records with IDs
+        if (a.id && !b.id) return -1;
+        if (!a.id && b.id) return 1;
+        // Then, prefer most recent clockIn
+        const timeA = new Date(a.clockIn).getTime();
+        const timeB = new Date(b.clockIn).getTime();
+        return timeB - timeA;
+      });
+      
+      const record = sortedRecords[0]; // Keep only the first (best) record
+      
+      // Convert UTC date back to company timezone
+      const clockInUTC = new Date(record.clockIn);
+      const clockInLocal = companyTimezone !== "UTC" 
+        ? toCompanyTimezone(clockInUTC, companyTimezone)
+        : clockInUTC;
+      
+      // Map attendanceStatus from record - check multiple possible field names
       const status: AttendanceStatus = (record as any).attendanceStatus || 
-        (record.clockOut ? "present" : "present");
+                                       (record as any).attendance_status || 
+                                       "present";
+      
+      // For absent/paid_leave, they might have clockIn at 00:00, so handle time display
+      let timeIn = "";
+      let timeOut = "";
+      
+      if (status === "absent" || status === "paid_leave") {
+        // For absent/paid_leave, times are not meaningful, but we need to show something
+        // Use empty strings to match the UI behavior
+        timeIn = "";
+        timeOut = "";
+      } else {
+        // For present/half_day, show actual times in company timezone
+        timeIn = clockInLocal.toTimeString().substring(0, 5);
+        if (record.clockOut) {
+          const clockOutUTC = new Date(record.clockOut);
+          const clockOutLocal = companyTimezone !== "UTC"
+            ? toCompanyTimezone(clockOutUTC, companyTimezone)
+            : clockOutUTC;
+          timeOut = clockOutLocal.toTimeString().substring(0, 5);
+        } else {
+          timeOut = "";
+        }
+      }
       
       newData.set(dateKey, {
-        date: clockInDate,
+        date: clockInLocal,
         status,
-        timeIn: clockInDate.toTimeString().substring(0, 5),
-        timeOut: record.clockOut ? new Date(record.clockOut).toTimeString().substring(0, 5) : "",
+        timeIn,
+        timeOut,
         recordId: record.id,
       });
     });
     
     setAttendanceData(newData);
-  }, [existingAttendance, selectedEmployeeId]);
+  }, [existingAttendance, selectedEmployeeId, companyTimezone]);
 
   const handlePrevMonth = () => {
     if (currentMonth === 0) {
@@ -165,7 +236,7 @@ export default function BulkCalendar() {
       return;
     }
 
-    const dateKey = date.toISOString().split('T')[0];
+    const dateKey = getDateKey(date);
     const currentData = attendanceData.get(dateKey);
     const currentStatus = currentData?.status || null;
     
@@ -213,7 +284,7 @@ export default function BulkCalendar() {
   };
 
   const handleTimeChange = (date: Date, field: 'timeIn' | 'timeOut', value: string) => {
-    const dateKey = date.toISOString().split('T')[0];
+    const dateKey = getDateKey(date);
     const currentData = attendanceData.get(dateKey) || {
       date,
       isPresent: null,
@@ -266,52 +337,148 @@ export default function BulkCalendar() {
     mutationFn: async () => {
       if (!selectedEmployeeId) throw new Error("No employee selected");
       
-      const bulkData = Array.from(attendanceData.values())
-        .filter((data) => {
-          // Only save records with status that require time tracking
-          // Exclude absent/paid_leave as they don't have meaningful clock times
-          if (!data.status || data.status === "absent" || data.status === "paid_leave") return false;
-          // For present/half_day, require timeIn
-          if ((data.status === "present" || data.status === "half_day") && !data.timeIn) return false;
-          return true;
-        })
-        .map((data) => {
-          // Ensure we have valid times (should already be set from cycleStatus, but add safety defaults)
-          const timeIn = data.timeIn || (data.status === "half_day" ? "09:00" : "09:00");
-          const timeOut = data.timeOut || (data.status === "half_day" ? "13:30" : "17:00");
+      const allData = Array.from(attendanceData.values());
+      
+      // Filter and deduplicate by date to prevent multiple entries for the same day
+      const dataByDate = new Map<string, DayAttendance>();
+      allData.forEach((data) => {
+        if (!data.status) return; // Skip entries without status
+        
+        const dateKey = getDateKey(data.date);
+        
+        // Only keep the most recent entry for each date (in case of duplicates)
+        if (!dataByDate.has(dateKey) || (dataByDate.get(dateKey)?.recordId && !data.recordId)) {
+          dataByDate.set(dateKey, data);
+        }
+      });
+      
+      const recordsToSave = Array.from(dataByDate.values());
+      
+      if (recordsToSave.length === 0) {
+        throw new Error("No attendance records to save. Please mark days with any status.");
+      }
+      
+      // Save each record individually using the single record endpoint
+      const results = {
+        created: 0,
+        updated: 0,
+        failed: 0,
+        errors: [] as string[],
+      };
+      
+      // Sort by date for consistent processing
+      recordsToSave.sort((a, b) => a.date.getTime() - b.date.getTime());
+      
+      for (const data of recordsToSave) {
+        try {
+          // Prepare time values
+          let timeIn: string;
+          let timeOut: string | null = null;
           
-          return {
+          if (data.status === "absent" || data.status === "paid_leave") {
+            timeIn = "00:00";
+            timeOut = null;
+          } else if (data.status === "half_day") {
+            timeIn = data.timeIn || "09:00";
+            timeOut = data.timeOut || "13:30";
+          } else {
+            // present
+            timeIn = data.timeIn || "09:00";
+            timeOut = data.timeOut || "17:00";
+          }
+          
+          // Use local date components to create date in company timezone
+          const date = data.date;
+          const year = date.getFullYear();
+          const month = date.getMonth();
+          const day = date.getDate();
+          
+          // Parse time components
+          const [hours, minutes] = timeIn.split(':');
+          
+          // Create date in company timezone
+          const clockInDate = new Date(year, month, day, parseInt(hours), parseInt(minutes), 0);
+          const clockOutDate = timeOut 
+            ? (() => {
+                const [outHours, outMinutes] = timeOut.split(':');
+                return new Date(year, month, day, parseInt(outHours), parseInt(outMinutes), 0);
+              })()
+            : null;
+          
+          // Convert from company timezone to UTC for storage
+          const clockInUTC = companyTimezone !== "UTC" 
+            ? fromCompanyTimezone(clockInDate, companyTimezone)
+            : clockInDate;
+          const clockOutUTC = clockOutDate && companyTimezone !== "UTC"
+            ? fromCompanyTimezone(clockOutDate, companyTimezone)
+            : clockOutDate;
+          
+          const recordData = {
             employeeId: selectedEmployeeId,
-            clockIn: new Date(`${data.date.toISOString().split('T')[0]}T${timeIn}:00`),
-            clockOut: timeOut
-              ? new Date(`${data.date.toISOString().split('T')[0]}T${timeOut}:00`)
-              : null,
+            clockIn: clockInUTC.toISOString(),
+            clockOut: clockOutUTC ? clockOutUTC.toISOString() : null,
             biometricStatus: "manual",
             attendanceStatus: data.status || "present",
           };
-        });
-      
-      if (bulkData.length === 0) {
-        throw new Error("No attendance records to save");
+          
+          // If recordId exists, update the record; otherwise create new
+          if (data.recordId) {
+            const response = await apiRequest("PUT", `/api/attendance/${data.recordId}`, recordData);
+            if (response.ok) {
+              results.updated++;
+            } else {
+              const error = await response.json();
+              results.failed++;
+              results.errors.push(`Failed to update record ${data.recordId}: ${error.error || "Unknown error"}`);
+            }
+          } else {
+            const response = await apiRequest("POST", "/api/attendance", recordData);
+            if (response.ok) {
+              results.created++;
+            } else {
+              const error = await response.json();
+              results.failed++;
+              results.errors.push(`Failed to create record for ${getDateKey(data.date)}: ${error.error || "Unknown error"}`);
+            }
+          }
+        } catch (error: any) {
+          results.failed++;
+          results.errors.push(`Error saving ${getDateKey(data.date)}: ${error.message || "Unknown error"}`);
+        }
       }
       
-      const response = await apiRequest("POST", `/api/attendance/bulk`, { records: bulkData });
-      
-      if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error || "Failed to save attendance records");
+      if (results.failed > 0) {
+        throw new Error(`Failed to save ${results.failed} record(s). ${results.errors.join("; ")}`);
       }
       
-      return response.json();
+      return results;
     },
-    onSuccess: (response: any) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/attendance", selectedEmployeeId, currentMonth, currentYear] });
+    onSuccess: async (response: any) => {
+      // Invalidate all attendance-related queries to ensure sync across the system
+      await queryClient.invalidateQueries({ 
+        queryKey: ["/api/attendance"],
+        exact: false, // Match all queries that start with this key
+      });
+      await queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      await queryClient.invalidateQueries({ queryKey: ["/api/attendance/recent"] });
+      await queryClient.invalidateQueries({ 
+        queryKey: ["/api/attendance", selectedEmployeeId, currentMonth, currentYear] 
+      });
+      
+      // Force refetch of the calendar's own query to show updated data immediately
+      await queryClient.refetchQueries({ 
+        queryKey: ["/api/attendance", selectedEmployeeId, currentMonth, currentYear],
+        exact: true,
+      });
+      
+      // Force refetch of all attendance queries
+      await queryClient.refetchQueries({ 
+        queryKey: ["/api/attendance"],
+        exact: false,
+      });
       
       const createdCount = response?.created || 0;
       const updatedCount = response?.updated || 0;
-      const failedCount = response?.failed || 0;
       
       let description = "";
       if (createdCount > 0 && updatedCount > 0) {
@@ -322,10 +489,6 @@ export default function BulkCalendar() {
         description = `${updatedCount} record(s) updated successfully`;
       } else {
         description = "Records processed";
-      }
-      
-      if (failedCount > 0) {
-        description += `, ${failedCount} failed`;
       }
       
       toast({
@@ -435,7 +598,7 @@ export default function BulkCalendar() {
                         const newMap = new Map(attendanceData);
                         calendarDays.forEach((day) => {
                           if (day && (!isWeekend(day) || isSuperAdmin)) {
-                            const dateKey = day.toISOString().split('T')[0];
+                            const dateKey = getDateKey(day);
                             const currentData = attendanceData.get(dateKey);
                             newMap.set(dateKey, {
                               date: day,
@@ -555,7 +718,7 @@ export default function BulkCalendar() {
                         const newMap = new Map(attendanceData);
                         calendarDays.forEach((day) => {
                           if (day && (!isWeekend(day) || isSuperAdmin)) {
-                            const dateKey = day.toISOString().split('T')[0];
+                            const dateKey = getDateKey(day);
                             const currentData = attendanceData.get(dateKey);
                             newMap.set(dateKey, {
                               date: day,
@@ -660,7 +823,7 @@ export default function BulkCalendar() {
                       return <div key={`empty-${index}`} className="aspect-square" />;
                     }
 
-                    const dateKey = day.toISOString().split('T')[0];
+                    const dateKey = getDateKey(day);
                     const dayData = attendanceData.get(dateKey);
                     const isWeekendDay = isWeekend(day);
                     const canEdit = !isWeekendDay || isSuperAdmin;
@@ -776,7 +939,7 @@ export default function BulkCalendar() {
         onOpenChange={setShowSaveConfirm}
         onConfirm={() => saveMutation.mutate()}
         title="Save Bulk Attendance"
-        description={`Are you sure you want to save ${Array.from(attendanceData.values()).filter(d => d.status && d.status !== "absent" && d.timeIn).length} attendance records for ${employees?.find(e => e.id === selectedEmployeeId)?.firstName} ${employees?.find(e => e.id === selectedEmployeeId)?.lastName}? This will create or update multiple attendance records.`}
+        description={`Are you sure you want to save ${Array.from(attendanceData.values()).filter(d => d.status).length} attendance records for ${employees?.find(e => e.id === selectedEmployeeId)?.firstName} ${employees?.find(e => e.id === selectedEmployeeId)?.lastName}? This will create or update multiple attendance records.`}
         confirmText="Save Records"
       />
     </div>

@@ -562,13 +562,27 @@ export class BiometricDeviceService {
               try {
                 console.log(`  → UPDATING clock out for record ${activeSession.id}...`);
                 
-                // Use transaction-like approach: update with deviceLogHash check
-                // Only update if not already clocked out
-                const updateResult = await storage.updateAttendanceRecord(activeSession.id, {
+                // Preserve manual attendanceStatus - don't overwrite manual entries
+                const existingStatus = (activeSession as any).attendanceStatus;
+                const isManualEntry = activeSession.biometricStatus === "manual";
+                
+                // Only set attendanceStatus if it's a biometric entry (not manual)
+                // For manual entries, preserve the existing status
+                const updateData: any = {
                   clockOut: logTime,
                   deviceLogHash: deviceLogHash, // Mark this log as processed
-                  attendanceStatus: timeDiff >= 4.5 * 60 * 60 * 1000 && timeDiff <= 5.5 * 60 * 60 * 1000 ? "half_day" : "present",
-                } as any);
+                };
+                
+                if (!isManualEntry) {
+                  // Only auto-set status for biometric entries
+                  updateData.attendanceStatus = timeDiff >= 4.5 * 60 * 60 * 1000 && timeDiff <= 5.5 * 60 * 60 * 1000 ? "half_day" : "present";
+                } else {
+                  // Preserve manual status
+                  updateData.attendanceStatus = existingStatus || "present";
+                  console.log(`  → Preserving manual attendanceStatus=${updateData.attendanceStatus} (not overwriting manual entry)`);
+                }
+                
+                const updateResult = await storage.updateAttendanceRecord(activeSession.id, updateData);
                 
                 recordsUpdated++;
                 const hoursWorked = timeDiff / (1000 * 60 * 60);
@@ -594,10 +608,24 @@ export class BiometricDeviceService {
                 const endOfPreviousDay = new Date(clockInDate);
                 endOfPreviousDay.setHours(23, 59, 59, 999);
                 
-                await storage.updateAttendanceRecord(activeSession.id, {
+                // Preserve manual attendanceStatus - don't overwrite manual entries
+                const existingStatus = (activeSession as any).attendanceStatus;
+                const isManualEntry = activeSession.biometricStatus === "manual";
+                
+                const closeData: any = {
                   clockOut: endOfPreviousDay,
-                  attendanceStatus: "present",
-                } as any);
+                };
+                
+                if (!isManualEntry) {
+                  // Only set status for biometric entries
+                  closeData.attendanceStatus = "present";
+                } else {
+                  // Preserve manual status
+                  closeData.attendanceStatus = existingStatus || "present";
+                  console.log(`  → Preserving manual attendanceStatus=${closeData.attendanceStatus} when closing previous day's session`);
+                }
+                
+                await storage.updateAttendanceRecord(activeSession.id, closeData);
                 console.log(`  → Closed previous day's session`);
               } catch (e) {
                 console.error(`  → Failed to close previous session: ${e}`);
@@ -621,6 +649,35 @@ export class BiometricDeviceService {
           if (duplicateCheck) {
             console.log(`  → Duplicate log detected (hash: ${deviceLogHash}), skipping`);
             continue;
+          }
+          
+          // Check if there's already a manual record for this date/employee
+          // Don't create biometric record if manual entry exists (manual takes precedence)
+          const logDate = new Date(logTime);
+          const logDateStart = new Date(Date.UTC(
+            logDate.getUTCFullYear(),
+            logDate.getUTCMonth(),
+            logDate.getUTCDate(),
+            0, 0, 0, 0
+          ));
+          const logDateEnd = new Date(Date.UTC(
+            logDate.getUTCFullYear(),
+            logDate.getUTCMonth(),
+            logDate.getUTCDate(),
+            23, 59, 59, 999
+          ));
+          
+          const existingManualRecord = existingRecords.find((rec: any) => {
+            if (rec.employeeId !== employee.id) return false;
+            if (rec.biometricStatus !== "manual") return false; // Only check manual records
+            const recClockIn = new Date(rec.clockIn);
+            const recClockInUTC = new Date(recClockIn.toISOString());
+            return recClockInUTC >= logDateStart && recClockInUTC <= logDateEnd;
+          });
+          
+          if (existingManualRecord) {
+            console.log(`  → Manual record exists for this date (ID: ${existingManualRecord.id}, status: ${(existingManualRecord as any).attendanceStatus}), skipping biometric record creation to preserve manual entry`);
+            continue; // Skip creating biometric record - manual entry takes precedence
           }
           
           // Create new clock in record

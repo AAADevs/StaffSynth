@@ -1640,7 +1640,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
       
       // Validate and update the record
-      const { clockIn, clockOut, notes } = req.body;
+      const { clockIn, clockOut, notes, attendanceStatus, biometricStatus } = req.body;
       const updates: any = {};
       
       if (clockIn) {
@@ -1651,6 +1651,12 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
       if (notes !== undefined) {
         updates.notes = notes;
+      }
+      if (attendanceStatus !== undefined) {
+        updates.attendanceStatus = attendanceStatus;
+      }
+      if (biometricStatus !== undefined) {
+        updates.biometricStatus = biometricStatus;
       }
       
       const updated = await storage.updateAttendanceRecord(id, updates);
@@ -1707,13 +1713,24 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(400).json({ error: "Records array is required" });
       }
 
+      // Sort records by date (oldest first) to ensure consistent processing order
+      const sortedRecords = [...records].sort((a: any, b: any) => {
+        const dateA = new Date(a.clockIn || a.date || 0).getTime();
+        const dateB = new Date(b.clockIn || b.date || 0).getTime();
+        return dateA - dateB; // Oldest first
+      });
+
       const createdRecords: any[] = [];
       const updatedRecords: any[] = [];
       const errors: any[] = [];
 
-      for (const record of records) {
+      console.log(`[BULK SAVE] Processing ${sortedRecords.length} records in date order`);
+
+      for (const record of sortedRecords) {
         try {
+          console.log(`Processing record:`, JSON.stringify(record, null, 2));
           const validated = insertAttendanceRecordSchema.parse(record);
+          console.log(`Validated record:`, JSON.stringify(validated, null, 2));
           // Verify employee belongs to company
           const employee = await storage.getEmployee(validated.employeeId, companyId);
           if (!employee) {
@@ -1722,32 +1739,93 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           }
 
           // Check if a record already exists for this employee on the same date
+          // Use UTC dates for comparison to avoid timezone issues
           const clockInDate = new Date(validated.clockIn);
-          const dateStart = new Date(clockInDate);
-          dateStart.setHours(0, 0, 0, 0);
-          const dateEnd = new Date(clockInDate);
-          dateEnd.setHours(23, 59, 59, 999);
+          const clockInUTC = new Date(clockInDate.toISOString());
+          
+          // Get the date in UTC (start and end of day in UTC)
+          const dateStart = new Date(Date.UTC(
+            clockInUTC.getUTCFullYear(),
+            clockInUTC.getUTCMonth(),
+            clockInUTC.getUTCDate(),
+            0, 0, 0, 0
+          ));
+          const dateEnd = new Date(Date.UTC(
+            clockInUTC.getUTCFullYear(),
+            clockInUTC.getUTCMonth(),
+            clockInUTC.getUTCDate(),
+            23, 59, 59, 999
+          ));
 
           const allRecords = await storage.getAllAttendanceRecords(companyId);
-          const existingRecord = allRecords.find((rec: any) => {
+          // Find all records for this employee on this date
+          const matchingRecords = allRecords.filter((rec: any) => {
             if (rec.employeeId !== validated.employeeId) return false;
             const recClockIn = new Date(rec.clockIn);
-            // Check if the record is on the same day
-            return recClockIn >= dateStart && recClockIn <= dateEnd;
+            const recClockInUTC = new Date(recClockIn.toISOString());
+            // Check if the record is on the same day in UTC
+            return recClockInUTC >= dateStart && recClockInUTC <= dateEnd;
           });
+          
+          // Prefer manual records over biometric records when updating
+          // Sort: manual first, then by most recent clockIn
+          matchingRecords.sort((a: any, b: any) => {
+            const aIsManual = a.biometricStatus === "manual";
+            const bIsManual = b.biometricStatus === "manual";
+            if (aIsManual && !bIsManual) return -1; // Manual first
+            if (!aIsManual && bIsManual) return 1;
+            // If both same type, prefer most recent
+            const timeA = new Date(a.clockIn).getTime();
+            const timeB = new Date(b.clockIn).getTime();
+            return timeB - timeA; // Most recent first
+          });
+          
+          const existingRecord = matchingRecords[0]; // Take the first (preferred) record
+          
+          if (matchingRecords.length > 1) {
+            console.log(`[BULK SAVE] Found ${matchingRecords.length} records for this date, using: ID=${existingRecord.id}, biometricStatus=${existingRecord.biometricStatus}, attendanceStatus=${(existingRecord as any).attendanceStatus}`);
+          }
 
           if (existingRecord) {
-            // Update existing record
-            const updated = await storage.updateAttendanceRecord(existingRecord.id, {
+            // Update existing record - always set attendanceStatus from the incoming data
+            const updateData: any = {
               clockIn: validated.clockIn,
               clockOut: validated.clockOut || null,
-              attendanceStatus: validated.attendanceStatus || "present",
               biometricStatus: validated.biometricStatus || "manual",
-            });
+            };
+            
+            // Explicitly set attendanceStatus - use provided value, don't default if it's explicitly set
+            // The schema makes it optional, so check if it exists in the validated object
+            if ('attendanceStatus' in validated && validated.attendanceStatus !== undefined && validated.attendanceStatus !== null) {
+              updateData.attendanceStatus = validated.attendanceStatus;
+              console.log(`[UPDATE] Setting attendanceStatus=${updateData.attendanceStatus} for record ${existingRecord.id}`);
+            } else {
+              // Only default to "present" if not provided at all
+              updateData.attendanceStatus = "present";
+              console.log(`[UPDATE] No attendanceStatus provided, defaulting to "present" for record ${existingRecord.id}`);
+            }
+            
+            console.log(`[UPDATE] Full updateData for record ${existingRecord.id}:`, JSON.stringify(updateData, null, 2));
+            
+            const updated = await storage.updateAttendanceRecord(existingRecord.id, updateData);
             updatedRecords.push(updated);
           } else {
-            // Create new record
-            const created = await storage.createAttendanceRecord({ ...validated, companyId });
+            // Create new record - ensure attendanceStatus is set
+            const createData: any = {
+              ...validated,
+              companyId,
+            };
+            
+            // Explicitly set attendanceStatus - use provided value or default to present
+            if ('attendanceStatus' in validated && validated.attendanceStatus !== undefined && validated.attendanceStatus !== null) {
+              createData.attendanceStatus = validated.attendanceStatus;
+            } else {
+              createData.attendanceStatus = "present";
+            }
+            
+            console.log(`Creating new record: attendanceStatus=${createData.attendanceStatus}, clockIn=${validated.clockIn}`);
+            
+            const created = await storage.createAttendanceRecord(createData);
             createdRecords.push(created);
           }
         } catch (error: any) {
