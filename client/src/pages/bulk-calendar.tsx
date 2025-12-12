@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
-import type { Employee, AttendanceRecord } from "@shared/schema";
+import type { EmployeeWithDepartment, AttendanceRecord } from "@shared/schema";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 
 // Figma asset URLs
@@ -56,7 +56,7 @@ export default function BulkCalendar() {
 
   const isSuperAdmin = currentUser?.role === "super_admin";
 
-  const { data: employees, isLoading: employeesLoading } = useQuery<Employee[]>({
+  const { data: employees, isLoading: employeesLoading } = useQuery<EmployeeWithDepartment[]>({
     queryKey: ["/api/employees"],
   });
 
@@ -65,12 +65,14 @@ export default function BulkCalendar() {
     queryFn: async () => {
       if (!selectedEmployeeId) return [];
       
-      const response = await fetch(
+      const response = await apiRequest(
+        "GET",
         `/api/attendance?employeeId=${selectedEmployeeId}&month=${currentMonth}&year=${currentYear}`
       );
       
       if (!response.ok) {
-        throw new Error("Failed to fetch attendance records");
+        const error = await response.json().catch(() => ({ error: "Failed to fetch attendance records" }));
+        throw new Error(error.error || "Failed to fetch attendance records");
       }
       
       const data = await response.json();
@@ -372,7 +374,7 @@ export default function BulkCalendar() {
               ) : (
                 employees?.map((employee) => (
                         <SelectItem key={employee.id} value={employee.id.toString()} className="text-[#f9faff]">
-                          {employee.firstName} {employee.lastName} - {employee.department || "N/A"}
+                          {employee.firstName} {employee.lastName} - {employee.department?.name || "N/A"}
                   </SelectItem>
                 ))
               )}
