@@ -194,14 +194,20 @@ async function killProcessOnPort(port: number): Promise<void> {
     const server = await registerRoutes(app);
 
     // Error handling middleware - don't throw, just log and respond
-    app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
-      const status = err.status || err.statusCode || 500;
-      const message = err.message || "Internal Server Error";
-
-      log(`Error: ${message}`, "error");
-      console.error(err);
+    app.use(async (err: any, _req: Request, res: Response, _next: NextFunction) => {
+      const { sanitizeErrorForClient } = await import("./lib/logger");
+      const sanitized = sanitizeErrorForClient(err);
       
-      res.status(status).json({ message });
+      log(`Error: ${sanitized.message}`, "error");
+      
+      // Don't expose error details in production
+      res.status(sanitized.status || 500).json({ 
+        message: sanitized.message,
+        ...(process.env.NODE_ENV === "development" && { 
+          stack: err.stack,
+          details: err.message 
+        })
+      });
     });
 
     // Serve uploaded files

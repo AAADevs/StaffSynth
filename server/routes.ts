@@ -57,6 +57,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Setup authentication
   await setupAuth(app);
 
+  // Add security headers middleware (must be early in the middleware chain)
+  const { securityHeaders } = await import("./middleware/security-headers");
+  app.use(securityHeaders);
+
   // Add input sanitization middleware (apply to all routes except file uploads)
   const { sanitizeAll } = await import("./middleware/sanitize-input");
   // Skip sanitization for file upload routes

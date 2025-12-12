@@ -1,4 +1,5 @@
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
+import { logger } from "./logger";
 
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
@@ -32,7 +33,7 @@ export async function apiRequest(
   url: string,
   data?: unknown | undefined,
 ): Promise<Response> {
-  console.log(`[apiRequest] ${method} ${url}`, data ? JSON.stringify(data, null, 2) : "no data");
+  logger.log(`[apiRequest] ${method} ${url}`, data ? JSON.stringify(data, null, 2) : "no data");
   
   const res = await fetch(url, {
     method,
@@ -41,12 +42,12 @@ export async function apiRequest(
     credentials: "include",
   });
 
-  console.log(`[apiRequest] Response status: ${res.status} ${res.statusText}`);
+  logger.log(`[apiRequest] Response status: ${res.status} ${res.statusText}`);
   
-  // Log error response before throwing
+  // Log error response before throwing (only in development)
   if (!res.ok) {
     const errorText = await res.clone().text();
-    console.error(`[apiRequest] Error response body:`, errorText);
+    logger.error(`[apiRequest] Error response body:`, errorText);
   }
 
   await throwIfResNotOk(res);

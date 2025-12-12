@@ -92,12 +92,25 @@ async function initializeApp() {
       console.log("Routes registered successfully");
 
       // Error handling middleware (must be after routes)
-      app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
-        const status = err.status || err.statusCode || 500;
-        const message = err.message || "Internal Server Error";
-        console.error("Express error:", err);
+      app.use(async (err: any, _req: Request, res: Response, _next: NextFunction) => {
+        const { sanitizeErrorForClient } = await import("../server/lib/logger");
+        const sanitized = sanitizeErrorForClient(err);
+        
+        // Only log full error in development
+        if (process.env.NODE_ENV === "development") {
+          console.error("Express error:", err);
+        } else {
+          console.error("Express error:", sanitized.message);
+        }
+        
         if (!res.headersSent) {
-          res.status(status).json({ message });
+          res.status(sanitized.status || 500).json({ 
+            message: sanitized.message,
+            ...(process.env.NODE_ENV === "development" && { 
+              stack: err.stack,
+              details: err.message 
+            })
+          });
         }
       });
 

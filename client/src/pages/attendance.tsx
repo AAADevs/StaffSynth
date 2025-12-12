@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { Calendar, Download, Filter, Clock, User, RefreshCw, ChevronUp, ChevronDown, Pencil, Trash2, ArrowRight, ArrowLeft, X } from "lucide-react";
+import { Calendar, Download, Filter, Clock, User, ChevronUp, ChevronDown, Pencil, Trash2, ArrowRight, ArrowLeft, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import { Link } from "wouter";
@@ -151,28 +151,6 @@ export default function Attendance() {
     return map;
   }, [devices]);
 
-  // Sync attendance mutation
-  const syncAttendanceMutation = useMutation({
-    mutationFn: async (deviceId: number) => {
-      return await apiRequest("POST", `/api/biometric-devices/${deviceId}/sync-attendance`);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] });
-      setCurrentPage(1); // Reset to first page after sync
-      toast({
-        title: "Sync Complete",
-        description: "Attendance data synced from biometric device",
-      });
-    },
-    onError: (error: any) => {
-      toast({
-        title: "Sync Failed",
-        description: error.message || "Failed to sync with biometric device",
-        variant: "destructive",
-      });
-    },
-  });
 
   // Filter attendance records
   const filteredAttendance = useMemo(() => {
@@ -478,20 +456,6 @@ export default function Attendance() {
             
             {/* Filter Buttons */}
             <div className="flex items-center gap-[10px]">
-              {/* Sync from Device Button */}
-              <PurpleLiquidButton
-                icon={RefreshCw}
-                iconSize={16}
-                width={165}
-                height={36}
-                borderRadius={10}
-                onClick={() => activeDevice && syncAttendanceMutation.mutate(activeDevice.id)}
-                disabled={syncAttendanceMutation.isPending || !activeDevice}
-                data-testid="button-sync-attendance"
-              >
-                {syncAttendanceMutation.isPending ? "Syncing..." : "Sync from Device"}
-              </PurpleLiquidButton>
-              
               {/* Today Button */}
               <div className="relative">
                 <Select value={filterPeriod} onValueChange={setFilterPeriod}>
