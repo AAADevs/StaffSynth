@@ -1708,6 +1708,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
 
       const createdRecords: any[] = [];
+      const updatedRecords: any[] = [];
       const errors: any[] = [];
 
       for (const record of records) {
@@ -1719,17 +1720,48 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             errors.push({ record, error: "Employee not found or does not belong to your company" });
             continue;
           }
-          const created = await storage.createAttendanceRecord({ ...validated, companyId });
-          createdRecords.push(created);
+
+          // Check if a record already exists for this employee on the same date
+          const clockInDate = new Date(validated.clockIn);
+          const dateStart = new Date(clockInDate);
+          dateStart.setHours(0, 0, 0, 0);
+          const dateEnd = new Date(clockInDate);
+          dateEnd.setHours(23, 59, 59, 999);
+
+          const allRecords = await storage.getAllAttendanceRecords(companyId);
+          const existingRecord = allRecords.find((rec: any) => {
+            if (rec.employeeId !== validated.employeeId) return false;
+            const recClockIn = new Date(rec.clockIn);
+            // Check if the record is on the same day
+            return recClockIn >= dateStart && recClockIn <= dateEnd;
+          });
+
+          if (existingRecord) {
+            // Update existing record
+            const updated = await storage.updateAttendanceRecord(existingRecord.id, {
+              clockIn: validated.clockIn,
+              clockOut: validated.clockOut || null,
+              attendanceStatus: validated.attendanceStatus || "present",
+              biometricStatus: validated.biometricStatus || "manual",
+            });
+            updatedRecords.push(updated);
+          } else {
+            // Create new record
+            const created = await storage.createAttendanceRecord({ ...validated, companyId });
+            createdRecords.push(created);
+          }
         } catch (error: any) {
           errors.push({ record, error: error.message });
         }
       }
 
       res.json({
-        success: createdRecords.length,
+        success: createdRecords.length + updatedRecords.length,
+        created: createdRecords.length,
+        updated: updatedRecords.length,
         failed: errors.length,
         createdRecords,
+        updatedRecords,
         errors,
       });
     } catch (error: any) {

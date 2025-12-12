@@ -267,16 +267,29 @@ export default function BulkCalendar() {
       if (!selectedEmployeeId) throw new Error("No employee selected");
       
       const bulkData = Array.from(attendanceData.values())
-        .filter((data) => data.status && data.status !== "absent" && data.timeIn)
-        .map((data) => ({
-          employeeId: selectedEmployeeId,
-          clockIn: new Date(`${data.date.toISOString().split('T')[0]}T${data.timeIn}:00`),
-          clockOut: data.timeOut 
-            ? new Date(`${data.date.toISOString().split('T')[0]}T${data.timeOut}:00`)
-            : null,
-          biometricStatus: "manual",
-          attendanceStatus: data.status || "present",
-        }));
+        .filter((data) => {
+          // Only save records with status that require time tracking
+          // Exclude absent/paid_leave as they don't have meaningful clock times
+          if (!data.status || data.status === "absent" || data.status === "paid_leave") return false;
+          // For present/half_day, require timeIn
+          if ((data.status === "present" || data.status === "half_day") && !data.timeIn) return false;
+          return true;
+        })
+        .map((data) => {
+          // Ensure we have valid times (should already be set from cycleStatus, but add safety defaults)
+          const timeIn = data.timeIn || (data.status === "half_day" ? "09:00" : "09:00");
+          const timeOut = data.timeOut || (data.status === "half_day" ? "13:30" : "17:00");
+          
+          return {
+            employeeId: selectedEmployeeId,
+            clockIn: new Date(`${data.date.toISOString().split('T')[0]}T${timeIn}:00`),
+            clockOut: timeOut
+              ? new Date(`${data.date.toISOString().split('T')[0]}T${timeOut}:00`)
+              : null,
+            biometricStatus: "manual",
+            attendanceStatus: data.status || "present",
+          };
+        });
       
       if (bulkData.length === 0) {
         throw new Error("No attendance records to save");
@@ -291,12 +304,33 @@ export default function BulkCalendar() {
       
       return response.json();
     },
-    onSuccess: () => {
+    onSuccess: (response: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/attendance", selectedEmployeeId, currentMonth, currentYear] });
+      
+      const createdCount = response?.created || 0;
+      const updatedCount = response?.updated || 0;
+      const failedCount = response?.failed || 0;
+      
+      let description = "";
+      if (createdCount > 0 && updatedCount > 0) {
+        description = `${createdCount} record(s) created, ${updatedCount} record(s) updated`;
+      } else if (createdCount > 0) {
+        description = `${createdCount} record(s) created successfully`;
+      } else if (updatedCount > 0) {
+        description = `${updatedCount} record(s) updated successfully`;
+      } else {
+        description = "Records processed";
+      }
+      
+      if (failedCount > 0) {
+        description += `, ${failedCount} failed`;
+      }
+      
       toast({
         title: "Success",
-        description: "Bulk attendance records saved successfully",
+        description,
       });
     },
     onError: (error: Error) => {
