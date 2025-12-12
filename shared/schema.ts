@@ -63,6 +63,7 @@ export const attendanceRecords = pgTable("attendance_records", {
   biometricStatus: text("biometric_status").notNull().default("success"), // success, failed, manual
   attendanceStatus: text("attendance_status").default("present"), // present, absent, half_day, paid_leave
   deviceId: varchar("device_id", { length: 50 }),
+  deviceLogHash: varchar("device_log_hash", { length: 255 }), // Unique hash for device log to prevent duplicates
   notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });

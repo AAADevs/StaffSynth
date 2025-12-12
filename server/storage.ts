@@ -240,6 +240,7 @@ const AttendanceRecordSchema = new mongoose.Schema({
   clockOut: { type: Date },
   biometricStatus: { type: String },
   deviceId: { type: String },
+  deviceLogHash: { type: String }, // Unique hash for device log to prevent duplicates
   notes: { type: String },
   companyId: { type: String, required: true }, // Multi-tenant: company association
   createdAt: { type: Date, default: Date.now },
@@ -250,6 +251,8 @@ const AttendanceRecordSchema = new mongoose.Schema({
 AttendanceRecordSchema.index({ companyId: 1 });
 // Index for employee lookups within company
 AttendanceRecordSchema.index({ companyId: 1, employeeId: 1 });
+// Unique index for device log hash to prevent duplicate processing (sparse - only for biometric records)
+AttendanceRecordSchema.index({ deviceLogHash: 1, companyId: 1 }, { unique: true, sparse: true });
 
 // Legacy Subscription Schema - deprecated, use modules/subscriptions/models.ts instead
 // Renamed to avoid conflict with new multi-tenant subscription model
@@ -554,6 +557,7 @@ export interface IStorage {
   createAttendanceRecord(record: InsertAttendanceRecord): Promise<AttendanceRecord>;
   getActiveAttendance(employeeId: number): Promise<AttendanceRecord | undefined>;
   clockOut(recordId: number): Promise<AttendanceRecord>;
+  cleanupOrphanedRecords(companyId?: string): Promise<number>;
 
   // Sync Logs
   getSyncLogs(limit: number): Promise<SyncLog[]>;
@@ -1138,6 +1142,34 @@ export class DatabaseStorage implements IStorage {
     const filter = companyId ? { companyId } : {};
     const result = await AttendanceRecordModel.deleteMany(filter);
     return result.deletedCount || 0;
+  }
+
+  /**
+   * Cleanup orphaned attendance records (no clock out after 24 hours)
+   * Returns the number of records cleaned up
+   */
+  async cleanupOrphanedRecords(companyId?: string): Promise<number> {
+    const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const filter: any = {
+      clockOut: { $exists: false },
+      clockIn: { $lt: oneDayAgo }
+    };
+    
+    if (companyId) {
+      filter.companyId = companyId;
+    }
+    
+    const result = await AttendanceRecordModel.updateMany(
+      filter,
+      {
+        $set: {
+          clockOut: new Date(), // Auto-close with current time
+          notes: 'Auto-closed: No clock out detected after 24 hours'
+        }
+      }
+    );
+    
+    return result.modifiedCount;
   }
 
   // Sync Logs (simplified for now)

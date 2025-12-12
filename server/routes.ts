@@ -1,6 +1,7 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import * as crypto from "crypto";
+import { fromZonedTime } from 'date-fns-tz';
 import { storage } from "./storage";
 import { zktecoService } from "./services/zkteco-service";
 import { bitrix24Service } from "./services/bitrix24-service";
@@ -1819,8 +1820,9 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             continue;
           }
 
-          const logTime = new Date(logTimeRaw);
-          if (isNaN(logTime.getTime())) {
+          // Parse device time
+          const deviceTime = new Date(logTimeRaw);
+          if (isNaN(deviceTime.getTime())) {
             errors.push(`Log ${processed}: invalid LogTime '${logTimeRaw}'`);
             continue;
           }
@@ -1839,7 +1841,14 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           }
 
           const companyId = employee.companyId;
+          
+          // Get company timezone and convert device time from company timezone to UTC
+          const companySettings = await storage.getCompanySettings(companyId);
+          const companyTimezone = companySettings?.timezone || device.timezone || 'UTC';
+          const logTime = fromZonedTime(deviceTime, companyTimezone);
           const logTimeMs = logTime.getTime();
+          
+          console.log(`Push log ${processed}: deviceTime=${logTimeRaw}, companyTZ=${companyTimezone}, UTC=${logTime.toISOString()}`);
           
           // Check if employee already has an active session
           const activeSession = await storage.getActiveAttendance(employee.id, companyId);
@@ -2481,8 +2490,13 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             }
           }
           
-          const logTime = new Date(record.timestamp);
           const companyId = employee.companyId || undefined;
+          
+          // Get company timezone and convert device time from company timezone to UTC
+          const companySettings = companyId ? await storage.getCompanySettings(companyId) : null;
+          const companyTimezone = companySettings?.timezone || 'UTC';
+          const deviceTime = new Date(record.timestamp);
+          const logTime = fromZonedTime(deviceTime, companyTimezone);
           
           // Check if employee already has an active session
           const activeSession = await storage.getActiveAttendance(employee.id, companyId);
@@ -2641,14 +2655,21 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         });
 
         if (!alreadyExists) {
+          // Get company timezone and convert device time from company timezone to UTC
+          const companyId = employee.companyId || undefined;
+          const companySettings = companyId ? await storage.getCompanySettings(companyId) : null;
+          const companyTimezone = companySettings?.timezone || 'UTC';
+          const deviceTime = new Date(record.timestamp);
+          const logTime = fromZonedTime(deviceTime, companyTimezone);
+          
           await storage.createAttendanceRecord({
             employeeId: employee.id,
-            clockIn: record.timestamp,
+            clockIn: logTime, // Converted to UTC
             clockOut: null,
             biometricStatus: "success",
             deviceId: deviceInfo.deviceId,
             notes: null,
-            companyId: employee.companyId || undefined, // Multi-tenant: company association
+            companyId: companyId, // Multi-tenant: company association
           } as any);
           synced++;
         }

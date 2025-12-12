@@ -2,6 +2,8 @@
 // Handles connection testing, synchronization, and device operations
 
 import ZKLib from 'zklib-js';
+import { fromZonedTime } from 'date-fns-tz';
+import * as crypto from 'crypto';
 import { storage } from '../storage';
 import type { AttendanceRecord, InsertAttendanceRecord } from '@shared/schema';
 
@@ -405,16 +407,57 @@ export class BiometricDeviceService {
         console.log(`Employee biometricIds: ${employeesWithBiometricId.map(e => `${e.firstName} ${e.lastName}=${e.biometricId}`).join(', ')}`);
       }
 
+      // Get company timezone for time conversion
+      const companySettings = await storage.getCompanySettings(companyId);
+      const companyTimezone = companySettings?.timezone || device.timezone || 'UTC';
+      console.log(`Using timezone: ${companyTimezone} for company ${companyId}`);
+
       // Process logs one by one in strict chronological order
       // This ensures clock-ins are created before clock-outs are processed
       for (const deviceLog of deviceLogs) {
         try {
-          const logTime = new Date(deviceLog.recordTime || deviceLog.timestamp);
+          // Device reports time in its local timezone (assume company timezone)
+          // Convert from company timezone to UTC for storage
+          const deviceLogTime = deviceLog.recordTime || deviceLog.timestamp;
+          let logTime: Date;
+          
+          if (deviceLogTime) {
+            // Parse the device time as if it's in the company timezone
+            const deviceTime = typeof deviceLogTime === 'string' 
+              ? new Date(deviceLogTime) 
+              : deviceLogTime instanceof Date
+              ? deviceLogTime
+              : new Date(deviceLogTime);
+            
+            // Convert from company timezone to UTC
+            logTime = fromZonedTime(deviceTime, companyTimezone);
+          } else {
+            // Fallback if time format is unexpected
+            logTime = new Date();
+          }
+          
           const biometricUserId = String(deviceLog.deviceUserId || deviceLog.userId || deviceLog.uid || '');
           const deviceUserName = String(deviceLog.name || deviceLog.userName || '').trim();
           
+          // Create unique hash for this device log to prevent duplicate processing
+          // Format: deviceId_timestamp_userId_verifyMode
+          const verifyMode = deviceLog.verifyMode || deviceLog.verify || 1;
+          const deviceLogHash = `${device.deviceId}_${logTime.getTime()}_${biometricUserId}_${verifyMode}`;
+          
           recordsProcessed++;
-          console.log(`\n[${recordsProcessed}] Processing log: time=${logTime.toISOString()}, biometricId=${biometricUserId}, name=${deviceUserName}`);
+          console.log(`\n[${recordsProcessed}] Processing log: deviceTime=${deviceLogTime}, companyTZ=${companyTimezone}, UTC=${logTime.toISOString()}, biometricId=${biometricUserId}, hash=${deviceLogHash}`);
+          
+          // CRITICAL: Check if this exact log has already been processed
+          // Check for existing record with this hash
+          const existingRecords = await storage.getAllAttendanceRecords(companyId);
+          const existingRecord = existingRecords.find((rec: any) => 
+            rec.deviceLogHash === deviceLogHash
+          );
+          
+          if (existingRecord) {
+            console.log(`  → Skipping already processed log: ${deviceLogHash}`);
+            continue; // Skip this log - already processed
+          }
           
           // Find employee using multiple matching strategies
           let employee = null;
@@ -514,91 +557,108 @@ export class BiometricDeviceService {
               continue;
             }
             
-            if (isSameDay && isValidClockOut) {
-              // This is a clock out - update existing record
+            // Improved clock-out detection with better time validation
+            const MIN_CLOCK_OUT_INTERVAL = 60000; // 1 minute minimum
+            const MAX_CLOCK_OUT_INTERVAL = 24 * 60 * 60 * 1000; // 24 hours maximum
+            const isValidClockOut = timeDiff >= MIN_CLOCK_OUT_INTERVAL && timeDiff <= MAX_CLOCK_OUT_INTERVAL;
+            
+            if (isValidClockOut && isSameDay) {
+              // This is a valid clock out - update existing record
               try {
                 console.log(`  → UPDATING clock out for record ${activeSession.id}...`);
                 
-                // Calculate hours worked to determine if half-day
-                const hoursWorked = timeDiff / (1000 * 60 * 60);
-                
-                // Determine attendance status: half-day if 4.5-5 hours, otherwise present
-                let attendanceStatus = "present";
-                if (hoursWorked >= 4.5 && hoursWorked <= 5.5) {
-                  attendanceStatus = "half_day";
-                  console.log(`  → Detected half-day: ${hoursWorked.toFixed(2)} hours worked`);
-                }
-                
-                await storage.updateAttendanceRecord(activeSession.id, {
+                // Use transaction-like approach: update with deviceLogHash check
+                // Only update if not already clocked out
+                const updateResult = await storage.updateAttendanceRecord(activeSession.id, {
                   clockOut: logTime,
-                  attendanceStatus: attendanceStatus,
+                  deviceLogHash: deviceLogHash, // Mark this log as processed
+                  attendanceStatus: timeDiff >= 4.5 * 60 * 60 * 1000 && timeDiff <= 5.5 * 60 * 60 * 1000 ? "half_day" : "present",
                 } as any);
                 
                 recordsUpdated++;
-                console.log(`  ✓✓✓ SUCCESS: Clock OUT updated! Record ${activeSession.id}: ${new Date(activeSession.clockIn).toLocaleTimeString()} → ${logTime.toLocaleTimeString()} (${attendanceStatus})`);
+                const hoursWorked = timeDiff / (1000 * 60 * 60);
+                console.log(`  ✓✓✓ SUCCESS: Clock OUT updated! Record ${activeSession.id}: ${hoursWorked.toFixed(2)} hours worked`);
               } catch (updateError: any) {
-                recordsFailed++;
-                const errorMsg = `Failed to update clock out: ${updateError.message}`;
-                errors.push(errorMsg);
-                console.error(`  ✗ ERROR: ${errorMsg}`);
-                console.error(`  Error stack:`, updateError.stack);
+                // Check if error is due to duplicate hash (race condition)
+                if (updateError.code === 11000 || updateError.message?.includes('duplicate')) {
+                  console.log(`  → Duplicate detected during clock out update (race condition), skipping`);
+                } else {
+                  recordsFailed++;
+                  const errorMsg = `Failed to update clock out: ${updateError.message}`;
+                  errors.push(errorMsg);
+                  console.error(`  ✗ ERROR: ${errorMsg}`);
+                  console.error(`  Error stack:`, updateError.stack);
+                }
               }
               continue; // Skip to next log - don't create new record
+            } else if (!isSameDay) {
+              // Active session exists but from a different day
+              // Close the previous session first
+              try {
+                const clockInDate = new Date(activeSession.clockIn);
+                const endOfPreviousDay = new Date(clockInDate);
+                endOfPreviousDay.setHours(23, 59, 59, 999);
+                
+                await storage.updateAttendanceRecord(activeSession.id, {
+                  clockOut: endOfPreviousDay,
+                  attendanceStatus: "present",
+                } as any);
+                console.log(`  → Closed previous day's session`);
+              } catch (e) {
+                console.error(`  → Failed to close previous session: ${e}`);
+              }
+              // Continue to create new clock in below
             } else {
-              console.log(`  → Active session exists but conditions not met - treating as new clock in`);
-              console.log(`    Reason: sameDay=${isSameDay}, validClockOut=${isValidClockOut}, timeDiff=${timeDiff}ms`);
+              // Same day but invalid time - skip this log
+              console.log(`  → Invalid clock out time (diff: ${timeDiff}ms, valid: ${isValidClockOut}), skipping`);
+              continue;
             }
           } else {
             console.log(`  → No active session found - treating as clock in`);
           }
           
-          // If no active session OR conditions not met, create new clock in
-          // Check for duplicate clock-in - exact same time or within 1 minute (to handle device clock drift)
-          // Use companyId to ensure we only check records for this company
-          const allRecordsResult = await storage.getAllAttendanceRecords(companyId);
-          const sameDayRecords = allRecordsResult.filter(
-            (rec: any) => rec.employeeId === employee.id &&
-            new Date(rec.clockIn).toDateString() === logTime.toDateString()
+          // No active session or previous session was closed - create new clock in
+          // Final duplicate check using deviceLogHash (already checked above, but double-check for race conditions)
+          const duplicateCheck = existingRecords.find((rec: any) => 
+            rec.deviceLogHash === deviceLogHash
           );
           
-          // Check for exact duplicate (same timestamp) or very close duplicate (within 1 minute)
-          const duplicate = sameDayRecords.find(
-            (rec: any) => {
-              const timeDiff = Math.abs(new Date(rec.clockIn).getTime() - logTime.getTime());
-              // Consider duplicate if within 1 minute (60000ms) - handles device clock drift
-              return timeDiff < 60000;
+          if (duplicateCheck) {
+            console.log(`  → Duplicate log detected (hash: ${deviceLogHash}), skipping`);
+            continue;
+          }
+          
+          // Create new clock in record
+          try {
+            // Final validation: ensure companyId is valid before creating record
+            if (!companyId || typeof companyId !== 'string' || companyId.trim() === '') {
+              throw new Error(`Invalid companyId: ${companyId}`);
             }
-          );
-          
-            if (!duplicate) {
-              try {
-                // Final validation: ensure companyId is valid before creating record
-                if (!companyId || typeof companyId !== 'string' || companyId.trim() === '') {
-                  throw new Error(`Invalid companyId: ${companyId}`);
-                }
-                
-                console.log(`  → CREATING new clock in record... (companyId: ${companyId})`);
-                const newRecord = await storage.createAttendanceRecord({
-                  employeeId: employee.id,
-                  clockIn: logTime,
-                  biometricStatus: 'success',
-                  deviceId: device.deviceId,
-                  attendanceStatus: 'present', // Will be updated when clock-out is recorded
-                  companyId: companyId, // Multi-tenant: company association (validated above)
-                } as any);
-                
-                recordsCreated++;
-                console.log(`  ✓✓ SUCCESS: Clock IN created! Record ID: ${newRecord.id}, Time: ${logTime.toISOString()}`);
-              } catch (createError: any) {
-                recordsFailed++;
-                const errorMsg = `Failed to create clock in: ${createError.message}`;
-                errors.push(errorMsg);
-                console.error(`  ✗ ERROR: ${errorMsg}`);
-                console.error(`  Error stack:`, createError.stack);
-              }
+            
+            console.log(`  → CREATING new clock in record... (companyId: ${companyId})`);
+            const newRecord = await storage.createAttendanceRecord({
+              employeeId: employee.id,
+              clockIn: logTime,
+              biometricStatus: 'success',
+              deviceId: device.deviceId,
+              deviceLogHash: deviceLogHash, // Store hash for future duplicate detection
+              attendanceStatus: 'present', // Will be updated when clock-out is recorded
+              companyId: companyId, // Multi-tenant: company association (validated above)
+            } as any);
+            
+            recordsCreated++;
+            console.log(`  ✓✓ SUCCESS: Clock IN created! Record ID: ${newRecord.id}, Time: ${logTime.toISOString()}`);
+          } catch (createError: any) {
+            // Check if error is due to duplicate hash (race condition)
+            if (createError.code === 11000 || createError.message?.includes('duplicate')) {
+              console.log(`  → Duplicate detected during creation (race condition), skipping`);
             } else {
-            recordsUpdated++;
-            console.log(`  ⚠ Skipping duplicate clock in (within 5 minutes of existing record)`);
+              recordsFailed++;
+              const errorMsg = `Failed to create clock in: ${createError.message}`;
+              errors.push(errorMsg);
+              console.error(`  ✗ ERROR: ${errorMsg}`);
+              console.error(`  Error stack:`, createError.stack);
+            }
           }
         } catch (error: any) {
           recordsFailed++;
