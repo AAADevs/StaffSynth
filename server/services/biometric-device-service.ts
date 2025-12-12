@@ -542,11 +542,11 @@ export class BiometricDeviceService {
             const clockOutDate = logTime.toDateString();
             const isSameDay = clockInDate === clockOutDate;
             
-            // Allow clock out if:
-            // 1. Same day AND log time is after clock in (even if just 1 second)
-            // 2. OR if log time is within 1 minute of clock in (treat as duplicate scan, skip)
-            const isValidClockOut = isSameDay && timeDiff > 0;
-            const isDuplicateScan = Math.abs(timeDiff) < 60000; // Within 1 minute = duplicate scan
+            // Improved clock-out detection with better time validation
+            const MIN_CLOCK_OUT_INTERVAL = 60000; // 1 minute minimum
+            const MAX_CLOCK_OUT_INTERVAL = 24 * 60 * 60 * 1000; // 24 hours maximum
+            const isValidClockOut = timeDiff >= MIN_CLOCK_OUT_INTERVAL && timeDiff <= MAX_CLOCK_OUT_INTERVAL;
+            const isDuplicateScan = Math.abs(timeDiff) < MIN_CLOCK_OUT_INTERVAL; // Within 1 minute = duplicate scan
             
             console.log(`  → Active session found: ID=${activeSession.id}, ClockIn=${activeSession.clockIn.toISOString()}`);
             console.log(`  → Validation: sameDay=${isSameDay}, validClockOut=${isValidClockOut}, timeDiff=${timeDiff}ms, isDuplicateScan=${isDuplicateScan}`);
@@ -556,11 +556,6 @@ export class BiometricDeviceService {
               console.log(`  → Skipping duplicate scan (within 1 minute of clock in)`);
               continue;
             }
-            
-            // Improved clock-out detection with better time validation
-            const MIN_CLOCK_OUT_INTERVAL = 60000; // 1 minute minimum
-            const MAX_CLOCK_OUT_INTERVAL = 24 * 60 * 60 * 1000; // 24 hours maximum
-            const isValidClockOut = timeDiff >= MIN_CLOCK_OUT_INTERVAL && timeDiff <= MAX_CLOCK_OUT_INTERVAL;
             
             if (isValidClockOut && isSameDay) {
               // This is a valid clock out - update existing record
