@@ -649,7 +649,7 @@ export default function Users() {
       {/* Main Container */}
       <div className="relative bg-[rgba(8,13,31,0.6)] rounded-[16px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-hidden px-[25px] py-[25px]">
         {/* Background blur effects */}
-        <div className="absolute bg-[rgba(178,76,255,0.1)] blur-[100px] filter left-[-179px] rounded-full w-[461px] h-[461px] top-[116px]" />
+        <div className="absolute bg-[rgba(178,76,255,0.1)] blur-[100px] filter left-[-179px] rounded-full w-[461px] h-[461px] top-[116px]"></div>
         
         {/* Header Section */}
         <div className="relative mb-6">
@@ -658,8 +658,8 @@ export default function Users() {
           </h2>
         </div>
 
-    <div className="space-y-6 relative">
-      <div className="flex items-start justify-end">
+      <div className="space-y-6 relative">
+        <div className="flex items-start justify-end">
         {currentUser && (
           <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-4">
               <div className="flex items-center gap-3">
@@ -1000,31 +1000,31 @@ export default function Users() {
           )}
         </div>
       </div>
-
-          {/* Role Information */}
-          <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-            <div className="mb-4">
-              <h3 className="text-lg font-semibold text-[#f9faff] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>Legacy Role Information</h3>
-              <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Understanding legacy user roles and their access levels. For custom roles, see the Roles & Permissions tab.
-              </p>
-            </div>
-              <div className="space-y-4">
-                {ROLES.map((role) => (
-                <div key={role.value} className="flex items-start gap-4 p-4 border border-[rgba(38,52,83,0.5)] rounded-lg bg-[rgba(8,13,31,0.3)]">
-                    <div className="flex-shrink-0">
-                    <UserCog className="w-5 h-5 text-[#c3c8d9]" />
-                    </div>
-                    <div className="flex-1">
-                      <div className="flex items-center gap-2 mb-1">
-                      {getRoleBadge(role.value)}
-                      </div>
-                    <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{role.description}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
+        
+        {/* Role Information */}
+        <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+          <div className="mb-4">
+            <h3 className="text-lg font-semibold text-[#f9faff] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>Legacy Role Information</h3>
+            <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              Understanding legacy user roles and their access levels. For custom roles, see the Roles & Permissions tab.
+            </p>
           </div>
+          <div className="space-y-4">
+            {ROLES.map((role) => (
+              <div key={role.value} className="flex items-start gap-4 p-4 border border-[rgba(38,52,83,0.5)] rounded-lg bg-[rgba(8,13,31,0.3)]">
+                <div className="flex-shrink-0">
+                  <UserCog className="w-5 h-5 text-[#c3c8d9]" />
+                </div>
+                <div className="flex-1">
+                  <div className="flex items-center gap-2 mb-1">
+                    {getRoleBadge(role.value)}
+                  </div>
+                  <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{role.description}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
         </TabsContent>
 
         {isSuperAdmin && (
@@ -1034,6 +1034,8 @@ export default function Users() {
         )}
       </Tabs>
       )}
+      </div>
+      </div>
 
       {/* Add/Edit User Dialog */}
       <Dialog 
@@ -1267,8 +1269,6 @@ export default function Users() {
         initialSeconds={cooldownDialog.remainingSeconds}
         expiresAt={cooldownDialog.expiresAt}
       />
-    </div>
-      </div>
     </div>
   );
 }
