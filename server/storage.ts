@@ -1,6 +1,7 @@
 // MongoDB Storage Implementation
 import { mongoose } from "./db";
 import * as bcrypt from "bcrypt";
+import * as crypto from "crypto";
 
 // Define MongoDB-compatible interfaces with proper null handling
 interface User {
@@ -1098,6 +1099,18 @@ export class DatabaseStorage implements IStorage {
       recordData.attendanceStatus = "present";
     }
     
+    // Generate unique deviceLogHash for manual records to prevent duplicate key errors
+    // This is a safety measure - routes.ts should also set this, but this ensures it's always set
+    const isManualRecord = recordData.biometricStatus === "manual" || !recordData.biometricStatus;
+    const needsHash = !recordData.deviceLogHash || recordData.deviceLogHash === null || recordData.deviceLogHash === undefined;
+    
+    if (isManualRecord && needsHash && recordData.employeeId && recordData.clockIn && recordData.companyId) {
+      const dateKey = new Date(recordData.clockIn).toISOString().split('T')[0]; // YYYY-MM-DD
+      // Include employeeId, date, status, companyId, and timestamp to ensure uniqueness
+      const hashInput = `manual-${recordData.employeeId}-${recordData.companyId}-${dateKey}-${recordData.attendanceStatus || 'present'}-${Date.now()}-${Math.random()}`;
+      recordData.deviceLogHash = crypto.createHash('sha256').update(hashInput).digest('hex');
+    }
+    
     console.log(`[STORAGE CREATE] Creating record with data:`, JSON.stringify(recordData, null, 2));
     
     const newRecord = new AttendanceRecordModel(recordData);
@@ -1154,6 +1167,17 @@ export class DatabaseStorage implements IStorage {
     // Preserve biometricStatus if not explicitly provided (manual entries should stay manual)
     if (!('biometricStatus' in updates)) {
       updateData.biometricStatus = existing.biometricStatus;
+    }
+    
+    // Ensure deviceLogHash is set for manual records to prevent duplicate key errors
+    const isManualRecord = updateData.biometricStatus === "manual" || existing.biometricStatus === "manual" || !updateData.biometricStatus || !existing.biometricStatus;
+    const needsHash = !updateData.deviceLogHash || updateData.deviceLogHash === null || updateData.deviceLogHash === undefined;
+    const existingHash = (existing as any).deviceLogHash;
+    
+    if (isManualRecord && needsHash && (!existingHash || existingHash === null) && existing.employeeId && existing.clockIn && (existing as any).companyId) {
+      const dateKey = new Date(existing.clockIn).toISOString().split('T')[0]; // YYYY-MM-DD
+      const hashInput = `manual-${existing.employeeId}-${(existing as any).companyId}-${dateKey}-${updateData.attendanceStatus || existing.attendanceStatus || 'present'}-${Date.now()}-${Math.random()}`;
+      updateData.deviceLogHash = crypto.createHash('sha256').update(hashInput).digest('hex');
     }
     
     // Explicitly set attendanceStatus - ALWAYS include it in the update
