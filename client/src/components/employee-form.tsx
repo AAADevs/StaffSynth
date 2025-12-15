@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Plus, X } from "lucide-react";
+import { Plus } from "lucide-react";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import {
   Form,
@@ -26,7 +26,6 @@ import { insertEmployeeSchema, type Employee, type Department, type Shift } from
 import { z } from "zod";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { EmployeePhotoUploader } from "@/components/employee-photo-uploader";
-import { DialogClose } from "@/components/ui/dialog";
 
 const formSchema = insertEmployeeSchema.extend({
   departmentId: z.coerce.number().optional(),
@@ -35,7 +34,6 @@ const formSchema = insertEmployeeSchema.extend({
   medicalAllowance: z.coerce.number().min(0).default(0),
   transportationAllowance: z.coerce.number().min(0).default(0),
   hourlyRate: z.coerce.number().min(0).optional(),
-  monthlySalary: z.coerce.number().min(0).optional(),
   overtimeRate: z.coerce.number().min(1).default(1.5),
   monthlyTaxDeduction: z.coerce.number().min(0).optional(),
   currency: z.string().default("PKR"),
@@ -53,12 +51,22 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
   const [showConfirm, setShowConfirm] = useState(false);
   const [pendingData, setPendingData] = useState<z.infer<typeof formSchema> | null>(null);
 
-  const { data: departments } = useQuery<Department[]>({
+  const { data: departments = [] } = useQuery<Department[]>({
     queryKey: ["/api/departments"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/departments");
+      if (!res.ok) return [];
+      return await res.json();
+    },
   });
 
-  const { data: shifts } = useQuery<Shift[]>({
+  const { data: shifts = [] } = useQuery<Shift[]>({
     queryKey: ["/api/shifts"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/shifts");
+      if (!res.ok) return [];
+      return await res.json();
+    },
   });
 
   // Fetch company settings to get default currency
@@ -103,7 +111,6 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
       medicalAllowance: typeof employee?.medicalAllowance === "number" ? employee.medicalAllowance : 0,
       transportationAllowance: typeof employee?.transportationAllowance === "number" ? employee.transportationAllowance : 0,
       hourlyRate: typeof employee?.hourlyRate === "number" ? employee.hourlyRate : undefined,
-      monthlySalary: typeof employee?.monthlySalary === "number" ? employee.monthlySalary : undefined,
       salaryType: employee?.salaryType || "monthly",
       overtimeRate: typeof employee?.overtimeRate === "number" ? employee.overtimeRate : 1.5,
       monthlyTaxDeduction: typeof employee?.monthlyTaxDeduction === "number" ? employee.monthlyTaxDeduction : undefined,
@@ -115,6 +122,11 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
   // Get current currency (from form or default from settings) - must be after form initialization
   const currentCurrency = form.watch("currency") || companySettings?.defaultCurrency || "PKR";
   const currencySymbol = getCurrencySymbol(currentCurrency);
+
+  const isHourly = form.watch("salaryType") === "hourly";
+  const taxTop = 922 + 93 + (isHourly ? 93 : 0);
+  const dividerTop = taxTop + 126;
+  const buttonsTop = dividerTop + 21;
 
   // Reset form when employee changes (for editing) or when company settings load
   useEffect(() => {
@@ -135,7 +147,6 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
         medicalAllowance: typeof employee.medicalAllowance === "number" ? employee.medicalAllowance : 0,
         transportationAllowance: typeof employee.transportationAllowance === "number" ? employee.transportationAllowance : 0,
         hourlyRate: typeof employee.hourlyRate === "number" ? employee.hourlyRate : undefined,
-        monthlySalary: typeof employee.monthlySalary === "number" ? employee.monthlySalary : undefined,
         salaryType: employee.salaryType || "monthly",
         overtimeRate: typeof employee.overtimeRate === "number" ? employee.overtimeRate : 1.5,
         monthlyTaxDeduction: typeof employee.monthlyTaxDeduction === "number" ? employee.monthlyTaxDeduction : undefined,
@@ -195,7 +206,6 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
       
       // Handle optional numeric fields - ensure they're numbers or undefined
       hourlyRate: data.hourlyRate || undefined,
-      monthlySalary: data.monthlySalary || undefined,
       
       // Ensure other fields have proper defaults
       currency: data.currency || "PKR",
@@ -467,7 +477,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                     </SelectTrigger>
                   </FormControl>
                 <SelectContent className="bg-[rgba(14,22,42,0.95)] border-[rgba(38,52,83,0.5)]">
-                    {departments?.map((dept) => (
+                    {departments.map((dept) => (
                     <SelectItem key={dept.id} value={dept.id.toString()} className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                         {dept.name}
                       </SelectItem>
@@ -502,7 +512,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                     </SelectTrigger>
                   </FormControl>
                 <SelectContent className="bg-[rgba(14,22,42,0.95)] border-[rgba(38,52,83,0.5)]">
-                    {shifts?.map((shift) => (
+                    {shifts.map((shift) => (
                     <SelectItem key={shift.id} value={shift.id.toString()} className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                         {shift.name}
                       </SelectItem>
@@ -744,7 +754,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
             />
 
           {/* Hourly Rate Fields - only for hourly employees */}
-          {form.watch("salaryType") === "hourly" && (
+          {isHourly && (
           <>
               <FormField
                 control={form.control}
@@ -803,12 +813,12 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
           </>
           )}
 
-        {/* Monthly Tax Deduction - top: 1015px, left: 32px, width: 459px */}
+        {/* Monthly Tax Deduction - dynamic top, left: 32px, width: 459px */}
           <FormField
             control={form.control}
             name="monthlyTaxDeduction"
             render={({ field }) => (
-            <FormItem className="absolute left-[32px] top-[1015px] w-[459px]">
+            <FormItem className={`absolute left-[32px] top-[${taxTop}px] w-[459px]`}>
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Monthly Tax Deduction
               </FormLabel>
@@ -835,13 +845,13 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
             )}
           />
 
-        {/* Divider - top: 1141px */}
-        <div className="absolute flex h-px items-center justify-center left-[calc(50%-0.5px)] top-[1141px] -translate-x-1/2 w-[459px]">
+        {/* Divider - dynamic top */}
+        <div className={`absolute flex h-px items-center justify-center left-1/2 top-[${dividerTop}px] -translate-x-1/2 w-[460px]`}>
           <div className="bg-[rgba(38,52,83,0.5)] h-px w-full" />
         </div>
 
-        {/* Action Buttons - top: 1162px, left: 155px */}
-        <div className="absolute flex gap-2.5 items-center left-[155px] top-[1162px]">
+        {/* Action Buttons - dynamic top, left: 155px */}
+        <div className={`absolute flex gap-2.5 items-center left-[155px] top-[${buttonsTop}px]`}>
           <button
             type="button"
             onClick={() => onSuccess?.()}
