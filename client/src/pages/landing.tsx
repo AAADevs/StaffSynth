@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { AuthDialog } from "@/components/auth-dialog";
 import { Search } from "lucide-react";
 import { APP_LOGO } from "@/lib/constants";
+import { AnimatedBorder } from "@/components/ui/animated-border";
 
 // Figma asset URLs
 const imgImageStaffSynthLogo = "https://www.figma.com/api/mcp/asset/9995602f-f717-4b23-8bf0-721969df320b";
@@ -32,6 +33,10 @@ const imgGravityUiFingerprint1 = "https://www.figma.com/api/mcp/asset/a2856aef-4
 const imgMynauiShield = "https://www.figma.com/api/mcp/asset/a84e7b33-d6d3-442e-add6-8869bd75554f";
 const imgIcon9 = "https://www.figma.com/api/mcp/asset/d55897d4-e6cc-4c40-9014-3a3f169e9b77";
 const imgIcon10 = "https://www.figma.com/api/mcp/asset/972963ae-2375-47ef-be7b-8abcfdeb36e3";
+// Decorative sphere elements for "How StaffSynth Helps You" section
+const imgCenterSphereLayer1 = "https://www.figma.com/api/mcp/asset/12474b2d-0fdc-4ebd-9343-00c780e92300";
+const imgCenterSphereLayer2 = "https://www.figma.com/api/mcp/asset/9a5ec9ca-2ff8-4894-bb16-c72dac38ff18";
+const imgBlueSphereMask = "https://www.figma.com/api/mcp/asset/8a090d75-63a2-4de8-9cb5-daccb8689caa";
 
 export default function Landing() {
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
@@ -97,16 +102,19 @@ export default function Landing() {
             }}
           />
         </div>
-        <div className="relative">
-          <div className="absolute h-[54px] w-[137px] rounded-full bg-[rgba(28,94,214,0.4)] opacity-[0.857] blur-lg" />
-          <button
-            onClick={handleGetStarted}
-            className="relative flex h-[54px] w-[137px] items-center justify-center rounded-[10px] bg-[rgba(8,13,31,0.6)] px-[15px] py-[10px] text-[18px] font-medium leading-[20px] text-[#c3c8d9] transition-opacity hover:opacity-90"
-            style={{ fontFamily: "'Aeonik', sans-serif" }}
-          >
-            Get Started
-          </button>
-        </div>
+        
+        <AnimatedBorder borderRadius="10px" duration={5} lightColor="rgba(195, 196, 197, 0.8)">
+          <div className="relative">
+            <div className="absolute h-[54px] w-[137px] rounded-full bg-[rgba(28,94,214,0.4)] opacity-[0.857] blur-lg" />
+            <button
+              onClick={handleGetStarted}
+              className="relative flex h-[54px] w-[137px] items-center justify-center rounded-[10px] bg-[rgba(8,13,31,0.6)] px-[15px] py-[10px] text-[18px] font-medium leading-[20px] text-[#c3c8d9] transition-opacity hover:opacity-90"
+              style={{ fontFamily: "'Aeonik', sans-serif" }}
+            >
+              Get Started
+            </button>
+          </div>
+        </AnimatedBorder>
       </header>
 
       {/* Hero Section */}
@@ -216,11 +224,12 @@ export default function Landing() {
                 </div>
               </div>
             </div>
-
+           
             {/* Middle Row - Total Active Employees and Real-Time Activity Feed Side by Side */}
             <div className="flex gap-4">
               {/* Total Active Employees Card with Graph - Hardcoded positions from Figma */}
-              <div className="relative h-[372px] w-[546px] rounded-[24px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[25px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-hidden">
+              <AnimatedBorder borderRadius="24px" duration={5} lightColor="rgba(195, 196, 197, 0.8)">
+                <div className="relative h-[372px] w-[546px] rounded-[24px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[25px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-hidden">
                 {/* Inner container matching Figma Group 1000004460 - width matches available space */}
                 <div className="relative w-full h-[322px]">
                   {/* Number "1,069" - positioned at x=25, y=27.5 (relative to inner group) */}
@@ -229,6 +238,7 @@ export default function Landing() {
                   </p>
                   
                   {/* Title "Total Active Employees" - positioned at x=25, y=99.5 */}
+                  
                   <p className="absolute left-0 top-[74.5px] text-[14px] font-medium tracking-[1px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                     Total Active Employees
                   </p>
@@ -297,7 +307,9 @@ export default function Landing() {
                     ) : null}
                   </div>
                 </div>
-              </div>
+                </div>
+              </AnimatedBorder>
+         
 
               {/* Real-Time Activity Feed Card */}
               <div className="relative h-[372px] w-[201px] rounded-[24px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[25px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]">
@@ -331,9 +343,9 @@ export default function Landing() {
                   </div>
                 </div>
                 <div className="flex flex-col gap-[5px] text-[12px] leading-[21px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  <p>Task 1</p>
-                  <p>Task 2</p>
-                  <p>Task 3</p>
+                  <p>UI Design Updates</p>
+                  <p>Daily Scrum Meeting</p>
+                  <p>DevOps Fixes</p>
                 </div>
               </div>
             </div>
@@ -367,17 +379,57 @@ export default function Landing() {
       </section>
 
       {/* How StaffSynth Helps You Section */}
-      <section className="relative z-10 px-[120px] py-20">
-        <h2 className="mb-6 text-[72px] font-normal leading-[79.2px] text-white" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+      <section className="relative z-10 px-[120px] py-20 overflow-hidden">
+        {/* Decorative background elements */}
+        {/* Center Sphere - Layer 1 */}
+        <div className="absolute left-[1100px] top-1/2 -translate-x-1/2 -translate-y-1/2 opacity-20 w-[759.827px] h-[759.827px] pointer-events-none">
+          {!iconErrors["centerSphereLayer1"] ? (
+            <img 
+              src={imgCenterSphereLayer1} 
+              alt="" 
+              className="block w-full h-full"
+              onError={() => setIconErrors((prev) => ({ ...prev, centerSphereLayer1: true }))}
+            />
+          ) : null}
+        </div>
+        {/* Center Sphere - Layer 2 */}
+        <div className="absolute left-[1100px] top-1/2 -translate-x-1/2 -translate-y-1/2 opacity-20 w-[759.827px] h-[759.827px] pointer-events-none">
+          {!iconErrors["centerSphereLayer2"] ? (
+            <img 
+              src={imgCenterSphereLayer2} 
+              alt="" 
+              className="block w-full h-full"
+              onError={() => setIconErrors((prev) => ({ ...prev, centerSphereLayer2: true }))}
+            />
+          ) : null}
+        </div>
+        {/* Liquid Glass */}
+        <div className="absolute left-[1100px] top-1/2 -translate-x-1/2 -translate-y-1/2 opacity-20 overflow-hidden rounded-full w-[1000px] h-[1000px] pointer-events-none" style={{
+          boxShadow: "inset 1px 1px 4px 1px rgba(255,63,191,0.9), inset 1px 1px 16px 3px rgba(178,76,255,0.5), inset 46px 68px 100px 62px rgba(142,49,217,0.25)"
+        }} />
+        {/* Blue Sphere */}
+        <div className="absolute left-[150px] top-[750px] -translate-y-1/2 opacity-10 rounded-full w-[400px] h-[400px] pointer-events-none" style={{
+          maskImage: `url('${imgBlueSphereMask}')`,
+          maskSize: "400px 400px",
+          WebkitMaskImage: `url('${imgBlueSphereMask}')`,
+          WebkitMaskSize: "400px 400px",
+          boxShadow: "inset 0px 0px 0px 300px rgba(47,140,255,0.2), inset 0px 0px 0px 300px #2f8cff, inset 0px 0px 4px 1px rgba(225,250,255,0.4), inset 0px 0px 24px 1px rgba(195,228,255,0.65), inset 0px 0px 77px 0px rgba(225,225,255,0.94), inset 0px 0px 57px 20px rgba(28,94,214,0.35), inset 0px 0px 100px 23px rgba(28,94,214,0.2)"
+        }} />
+        {/* Liquid Glass Small */}
+        <div className="absolute left-[30px] top-[750px] -translate-y-1/2 opacity-20 overflow-hidden rounded-full w-[619.544px] h-[619.544px] pointer-events-none" style={{
+          boxShadow: "inset 1px 1px 4px 1px rgba(63, 92, 255, 0.9), inset 1px 1px 16px 3px rgba(76, 79, 255, 0.5), inset 46px 68px 100px 62px rgba(49, 74, 217, 0.25)"
+        }} />
+        
+        <h2 className="mb-6 text-[72px] font-normal leading-[79.2px] text-white relative z-10" style={{ fontFamily: "'Aeonik', sans-serif" }}>
           <span className="block">How StaffSynth Helps You</span>
           <span className="block">Run Your Workforce Smoothly</span>
         </h2>
-        <p className="mb-12 w-[961px] text-[20px] leading-[32.5px] text-[#90a1b9] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+        <p className="mb-12 w-[961px] text-[20px] leading-[32.5px] text-[#90a1b9] whitespace-pre-wrap relative z-10" style={{ fontFamily: "'Aeonik', sans-serif" }}>
           {`In a fast-moving business world, every minute counts, whether it's your employees or yours. StaffSynth handles the complexity of full-time attendance management so you can focus on what matters`}
         </p>
 
         {/* Feature Cards Row 1 */}
-        <div className="mb-5 flex gap-5">
+        <div className="mb-5 flex gap-5 relative z-10">
           {/* Employee Scheduling */}
           <div className="relative h-[300px] w-[591px] rounded-[28px] border border-[rgba(255,255,255,0.05)] p-8 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
             <div className="absolute left-8 top-8 h-20 w-20 rounded-full bg-[rgba(255,63,191,0.4)] blur-[25px]" />
@@ -449,7 +501,7 @@ export default function Landing() {
         </div>
 
         {/* Feature Cards Row 2 */}
-        <div className="flex gap-5">
+        <div className="flex gap-5 relative z-10">
           {/* Smart Integrations */}
           <div className="relative h-[300px] w-[419px] rounded-[28px] border border-[rgba(255,255,255,0.05)] p-8 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
             <div className="absolute left-8 top-8 h-20 w-20 rounded-full bg-[rgba(255,63,191,0.4)] blur-[25px]" />
@@ -503,8 +555,8 @@ export default function Landing() {
         <h2 className="mb-6 text-[72px] font-normal leading-[79.2px] text-white" style={{ fontFamily: "'Aeonik', sans-serif" }}>
           Why Businesses Choose StaffSynth?
         </h2>
-        <p className="mb-12 w-[961px] text-[20px] leading-[32.5px] text-[#90a1b9] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-          Perfect for construction, retail, healthcare, field services, manufacturing, and growing SMEs.
+        <p className="mb-14 mt-4 pb-12 w-[1000px] text-[20px] leading-[32.5px] text-[#90a1b9] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+        Perfect for IT firms, corporate offices, media companies, healthcare, retail, manufacturing, and growing SMEs.
         </p>
 
         <div className="grid grid-cols-2 gap-20">
@@ -569,12 +621,12 @@ export default function Landing() {
             <div className="rounded-[28px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[33px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]">
               <div className="mb-6 flex items-start gap-4">
                 <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border-4 border-[rgba(0,211,242,0.4)] p-1" style={{ backgroundImage: "linear-gradient(135deg, rgba(0, 211, 242, 1) 0%, rgba(81, 162, 255, 1) 100%)" }}>
-                  {!iconErrors["emma"] ? (
+                  {!iconErrors["ashley"] ? (
                     <img 
                       src={imgImageEmmaRodriguez} 
-                      alt="Emma Rodriguez" 
+                      alt="Ashley Parker" 
                       className="h-full w-full rounded-full object-cover"
-                      onError={() => setIconErrors((prev) => ({ ...prev, emma: true }))}
+                      onError={() => setIconErrors((prev) => ({ ...prev, ashley: true }))}
                     />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center rounded-full bg-gradient-to-br from-cyan-400 to-blue-500 text-white text-xl font-semibold">
@@ -626,12 +678,12 @@ export default function Landing() {
             <div className="rounded-[28px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[33px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]">
               <div className="mb-6 flex items-start gap-4">
                 <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border-4 border-[rgba(253,199,0,0.4)] p-1" style={{ backgroundImage: "linear-gradient(135deg, rgba(253, 199, 0, 1) 0%, rgba(255, 137, 4, 1) 100%)" }}>
-                  {!iconErrors["michael"] ? (
+                  {!iconErrors["ethan"] ? (
                     <img 
                       src={imgImageMichaelChen} 
-                      alt="Michael Chen" 
+                      alt="Ethan Walker" 
                       className="h-full w-full rounded-full object-cover"
-                      onError={() => setIconErrors((prev) => ({ ...prev, michael: true }))}
+                      onError={() => setIconErrors((prev) => ({ ...prev, ethan: true }))}
                     />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center rounded-full bg-gradient-to-br from-yellow-400 to-orange-500 text-white text-xl font-semibold">
