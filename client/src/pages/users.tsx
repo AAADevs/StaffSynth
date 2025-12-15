@@ -1025,8 +1025,7 @@ export default function UsersPage() {
                             toggleStatusMutation.mutate({
                               id: user.id,
                               isActive: user.isActive === false,
-                            })
-                          }
+                            })}
                         >
                           {togglingUserId === user.id
                             ? "Updating..."
