@@ -1827,6 +1827,15 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
               createData.attendanceStatus = "present";
             }
             
+            // Generate unique deviceLogHash for manual records to prevent duplicate key errors
+            // For biometric records, deviceLogHash is already set. For manual records (absent, etc.),
+            // generate a unique hash based on employeeId, date, and attendanceStatus
+            if (!createData.deviceLogHash && (createData.biometricStatus === "manual" || !createData.biometricStatus)) {
+              const dateKey = new Date(validated.clockIn).toISOString().split('T')[0]; // YYYY-MM-DD
+              const hashInput = `${validated.employeeId}-${dateKey}-${createData.attendanceStatus || 'present'}-${Date.now()}`;
+              createData.deviceLogHash = crypto.createHash('sha256').update(hashInput).digest('hex');
+            }
+            
             console.log(`Creating new record: attendanceStatus=${createData.attendanceStatus}, clockIn=${validated.clockIn}`);
             
             const created = await storage.createAttendanceRecord(createData);
