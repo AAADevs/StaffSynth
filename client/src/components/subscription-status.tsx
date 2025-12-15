@@ -1,9 +1,11 @@
+import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
+import { CreditCard, Sparkles } from "lucide-react";
 
-// Figma asset URLs
+// Figma asset URLs (may fail; fall back to lucide icons)
 const imgIcon = "https://www.figma.com/api/mcp/asset/f5c31ffe-a7a6-4ddb-9cc5-5ff9fb568e61";
 const imgIcon1 = "https://www.figma.com/api/mcp/asset/7d6a0da6-6f6d-452e-b67c-bc84e69be3c4";
 
@@ -29,6 +31,7 @@ interface SubscriptionPlan {
 
 export function SubscriptionStatus() {
   const { toast } = useToast();
+  const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
 
   const { data: subscription, isLoading, error } = useQuery<SubscriptionData>({
     queryKey: ["/api/subscription/status"],
@@ -170,9 +173,18 @@ export function SubscriptionStatus() {
         <div className="absolute bg-gradient-to-b from-[rgba(178,76,255,0.2)] to-[rgba(255,63,191,0.2)] rounded-[10px] shadow-[0px_10px_15px_-3px_rgba(178,76,255,0.5),0px_4px_6px_-4px_rgba(178,76,255,0.5)] w-10 h-10 left-0 top-[2px]">
           <div className="absolute bg-[#050814] flex items-center justify-center left-[2px] rounded-[10px] w-9 h-9 top-[2px]">
             <div className="relative w-5 h-5">
-              <div className="absolute inset-[-75.84%]">
-                <img alt="" className="block max-w-none w-full h-full" src={imgIcon} />
-              </div>
+              {!iconErrors["subscription-main"] ? (
+                <div className="absolute inset-[-75.84%]">
+                  <img
+                    alt="Subscription"
+                    className="block max-w-none w-full h-full"
+                    src={imgIcon}
+                    onError={() => setIconErrors((prev) => ({ ...prev, "subscription-main": true }))}
+                  />
+                </div>
+              ) : (
+                <CreditCard className="w-5 h-5 text-[#d08cff]" />
+              )}
             </div>
           </div>
           <div className="absolute bg-gradient-to-b blur-md from-[#b24cff] left-0 opacity-40 rounded-[10px] w-10 h-10 to-[#ff3fbf] top-0" />
@@ -242,9 +254,18 @@ export function SubscriptionStatus() {
           />
           <div className="absolute flex gap-2 h-6 items-center justify-center left-1/2 rounded-[14px] top-1/2 -translate-x-1/2 -translate-y-1/2 z-10">
             <div className="relative w-5 h-5">
-              <div className="absolute inset-[-75.84%_-71.68%]">
-                <img alt="" className="block max-w-none w-full h-full" src={imgIcon1} />
-              </div>
+              {!iconErrors["subscription-upgrade"] ? (
+                <div className="absolute inset-[-75.84%_-71.68%]">
+                  <img
+                    alt="Upgrade"
+                    className="block max-w-none w-full h-full"
+                    src={imgIcon1}
+                    onError={() => setIconErrors((prev) => ({ ...prev, "subscription-upgrade": true }))}
+                  />
+                </div>
+              ) : (
+                <Sparkles className="w-5 h-5 text-[#f9faff]" />
+              )}
             </div>
             <p className="text-xs font-medium text-[#f9faff] text-center leading-[24px] whitespace-nowrap" style={{ fontFamily: "'Aeonik'" }}>
               {upgradeMutation.isPending

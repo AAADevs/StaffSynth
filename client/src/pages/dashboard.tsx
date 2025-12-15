@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { Bell, ChevronUp, ChevronDown } from "lucide-react";
+import { Bell, ChevronUp, ChevronDown, Users as UsersIcon, Activity as ActivityIcon, Clock as ClockIcon } from "lucide-react";
+import { StatCard } from "@/components/stat-card";
 import { format } from "date-fns";
 import { formatInCompanyTimezone } from "@/lib/timezone";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
@@ -69,6 +70,7 @@ export default function Dashboard() {
   const companyTimezone = useCompanyTimezone();
   const [sortField, setSortField] = useState<SortField>('date');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
+  const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
   
   // Fetch company settings for company name and logo
   const { data: companySettings } = useQuery<{ logoUrl?: string; companyName?: string } | null>({
@@ -465,68 +467,19 @@ export default function Dashboard() {
             {/* Stats Cards Row */}
             <div className="absolute flex gap-4 left-8 top-8">
               {statsCards.map((stat, index) => (
-                <div
-                  key={index}
-                  className="relative h-[185px] w-[190px] rounded-2xl overflow-hidden bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]"
-                >
-                  {/* -45 degree static light sweep on border only */}
-                  <div
-                    className="absolute inset-0 rounded-2xl"
-                    style={{
-                      padding: '1px',
-                      background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                      WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                      WebkitMaskComposite: 'xor',
-                      mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                      maskComposite: 'exclude',
-                      pointerEvents: 'none',
-                      zIndex: 1
-                    }}
+                <div key={index} className="w-[190px]">
+                  <StatCard
+                    title={stat.title}
+                    value={stat.value}
+                    icon={stat.icon}
+                    vectorWaveIcon={stat.title === "active sessions" ? imgVectorWave : undefined}
+                    isLoading={statsLoading}
+                    trend={stat.trend}
+                    gradientFrom={stat.gradientFrom}
+                    gradientTo={stat.gradientTo}
+                    bgBlur1={stat.bgBlur1}
+                    bgBlur2={stat.bgBlur2}
                   />
-                  <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)] z-0" />
-                  <div className="absolute inset-0">
-                    <div className={`absolute ${stat.bgBlur1} blur-[100px] w-[137px] h-[137px] rounded-lg right-0 -top-3`} />
-                    <div className={`absolute ${stat.bgBlur2} blur-[100px] w-[93px] h-[93px] rounded-lg -left-2 bottom-0`} />
-                  </div>
-                  <div className="relative p-6 flex flex-col gap-2 z-10">
-                    {/* Icon */}
-                    <div className="relative w-12 h-12 rounded-[14px] flex items-center justify-center">
-                      {index === 3 ? (
-                        <img src={imgVectorWave} alt="" className="block" style={{ width: '16.667px', height: '16.667px' }} />
-                      ) : (
-                        <img src={stat.icon} alt="" className="w-12 h-12" />
-                      )}
-                      <div className={`absolute inset-0 bg-gradient-to-b ${stat.gradientFrom} ${stat.gradientTo} blur-md opacity-40 rounded-[14px] -z-10`} />
-                    </div>
-                    {/* Label */}
-                    <p className="text-xs text-[rgba(118,180,255,0.7)] uppercase tracking-[0.6px]" style={{ fontFamily: "'Aeonik'" }}>
-                      {stat.title}
-                    </p>
-                    {/* Value */}
-                    {statsLoading ? (
-                      <Skeleton className="h-10 w-16" style={{ fontFamily: "'Aeonik'" }} />
-                    ) : (
-                      <p 
-                        className="text-4xl font-bold text-[#f9faff]" 
-                        style={{ 
-                          fontFamily: "'Aeonik'",
-                          fontFeatureSettings: 'normal',
-                          fontVariantNumeric: 'normal'
-                        }}
-                      >
-                        {stat.value}
-                      </p>
-                    )}
-                    {/* Trend */}
-                    <div className="flex items-center gap-2">
-                      <span className={`text-xs ${stat.trend.up ? "text-[#76b4ff]" : "text-[#c3c8d9]"}`} style={{ fontFamily: "'Aeonik'" }}>
-                        {stat.trend.value}
-                      </span>
-                      <span className="text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>
-                        {stat.title === "active sessions" ? "from last hour" : "from yesterday"}
-                      </span>
-                    </div>
-                  </div>
                 </div>
               ))}
             </div>
@@ -590,9 +543,18 @@ export default function Dashboard() {
                       <div className="absolute inset-0 bg-gradient-to-b from-[rgba(255,63,191,0.4)] to-[rgba(178,76,255,0.4)] blur-lg opacity-60 rounded-[10px] -z-10" />
                       <div className="absolute inset-0.5 bg-[#050814] rounded-[10px] flex items-center justify-center">
                         <div className="relative w-5 h-5">
-                          <div className="absolute inset-[-71.67%_-75.83%]">
-                            <img src={imgIcon18} alt="" className="block max-w-none w-full h-full" />
-                          </div>
+                          {!iconErrors["employeeOverview"] ? (
+                            <div className="absolute inset-[-71.67%_-75.83%]">
+                              <img
+                                src={imgIcon18}
+                                alt="Employee overview icon"
+                                className="block max-w-none w-full h-full"
+                                onError={() => setIconErrors((prev) => ({ ...prev, employeeOverview: true }))}
+                              />
+                            </div>
+                          ) : (
+                            <UsersIcon className="w-5 h-5 text-[#f9faff]" />
+                          )}
                         </div>
                       </div>
                       <div className="absolute inset-0 bg-gradient-to-b from-[rgba(255,63,191,0.2)] to-[rgba(178,76,255,0.2)] blur-md opacity-40 rounded-[10px]" />
@@ -686,7 +648,16 @@ export default function Dashboard() {
                       <div className="relative w-16 h-16 mb-4">
                         <div className="absolute inset-0 bg-[rgba(255,63,191,0.2)] blur-lg rounded-full" />
                         <div className="relative w-full h-full flex items-center justify-center">
-                          <img src={imgIcon19} alt="" className="w-8 h-8" />
+                          {!iconErrors["noEmployees"] ? (
+                            <img
+                              src={imgIcon19}
+                              alt="No employees icon"
+                              className="w-8 h-8"
+                              onError={() => setIconErrors((prev) => ({ ...prev, noEmployees: true }))}
+                            />
+                          ) : (
+                            <ActivityIcon className="w-8 h-8 text-[#ff7bd4]" />
+                          )}
                         </div>
                       </div>
                       <p className="text-sm text-[#8a90a3] text-center" style={{ fontFamily: "'Aeonik'" }}>
@@ -810,17 +781,35 @@ export default function Dashboard() {
                             {duration ? (
                               <>
                                 <div className="h-0 w-[16.344px] relative">
-                                  <div className="absolute bottom-[-1.33px] left-[-8.16%] right-0 top-[-1.33px]">
-                                    <img src={imgVectorClock1} alt="" className="block max-w-none w-full h-full" />
-                                  </div>
+                                  {!iconErrors["clock1"] ? (
+                                    <div className="absolute bottom-[-1.33px] left-[-8.16%] right-0 top-[-1.33px]">
+                                      <img
+                                        src={imgVectorClock1}
+                                        alt="Clock decoration start"
+                                        className="block max-w-none w-full h-full"
+                                        onError={() => setIconErrors((prev) => ({ ...prev, clock1: true }))}
+                                      />
+                                    </div>
+                                  ) : (
+                                    <ClockIcon className="absolute -top-2 left-0 w-3 h-3 text-[#8a90a3]" />
+                                  )}
                                 </div>
                                 <p className="text-[10px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>
                                   {duration}
                                 </p>
                                 <div className="h-0 w-[16.344px] relative">
-                                  <div className="absolute bottom-[-1.33px] left-0 right-[-8.16%] top-[-1.33px]">
-                                    <img src={imgVectorClock2} alt="" className="block max-w-none w-full h-full" />
-                                  </div>
+                                  {!iconErrors["clock2"] ? (
+                                    <div className="absolute bottom-[-1.33px] left-0 right-[-8.16%] top-[-1.33px]">
+                                      <img
+                                        src={imgVectorClock2}
+                                        alt="Clock decoration end"
+                                        className="block max-w-none w-full h-full"
+                                        onError={() => setIconErrors((prev) => ({ ...prev, clock2: true }))}
+                                      />
+                                    </div>
+                                  ) : (
+                                    <ClockIcon className="absolute -top-2 right-0 w-3 h-3 text-[#8a90a3]" />
+                                  )}
                                 </div>
                               </>
                             ) : (

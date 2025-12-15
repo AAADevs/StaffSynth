@@ -9,9 +9,7 @@ import { SiGoogle } from "react-icons/si";
 import { useToast } from "@/hooks/use-toast";
 import { PasswordInput } from "@/components/ui/password-input";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
-
-// StaffSynth Logo from Figma
-const imgImageStaffSynthLogo = "https://www.figma.com/api/mcp/asset/8e826f92-1a98-4411-8b33-e09a755746a4";
+import { APP_LOGO } from "@/lib/constants";
 
 interface AuthDialogProps {
   open: boolean;
@@ -299,10 +297,13 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
         <DialogHeader>
           <div className="flex items-center justify-center mb-2">
             <div className="w-16 h-16 flex items-center justify-center">
-              <img 
-                src={imgImageStaffSynthLogo} 
-                alt="StaffSynth Logo" 
-                className="w-full h-full object-contain drop-shadow-[0px_0px_16px_rgba(47,140,255,0.3)]" 
+              <img
+                src={APP_LOGO}
+                alt="StaffSynth Logo"
+                className="w-full h-full object-contain drop-shadow-[0px_0px_16px_rgba(47,140,255,0.3)]"
+                onError={(e) => {
+                  (e.target as HTMLImageElement).style.display = "none";
+                }}
               />
             </div>
           </div>

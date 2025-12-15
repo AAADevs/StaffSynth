@@ -2,9 +2,7 @@ import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { AuthDialog } from "@/components/auth-dialog";
 import { Search } from "lucide-react";
-
-// Figma asset URLs (temporary - valid for 7 days)
-const imgStaffSynthLogo = "https://www.figma.com/api/mcp/asset/f2152256-fd43-4d9f-818d-abd8a6d4b4e4";
+import { APP_LOGO } from "@/lib/constants";
 const imgEmmaRodriguez = "https://www.figma.com/api/mcp/asset/822c7c2d-f41b-4613-83de-c194fefc0a86";
 const imgMichaelChen = "https://www.figma.com/api/mcp/asset/59ccb360-b266-4833-b0c2-c326c10da7da";
 const imgIconTwitter = "https://www.figma.com/api/mcp/asset/d1eb2137-9456-4527-a8db-49583f78d29a";
@@ -81,11 +79,14 @@ export default function Landing() {
       <header className="relative z-10 flex flex-col items-center justify-between gap-4 px-4 pt-6 sm:flex-row sm:px-8 md:px-[107px] md:pt-10">
         <div className="h-16 w-16 sm:h-20 sm:w-20 md:h-[100px] md:w-[100px]">
           <img 
-            src={imgStaffSynthLogo} 
-              alt="StaffSynth Logo" 
+            src={APP_LOGO} 
+            alt="StaffSynth Logo" 
             className="h-full w-full object-contain drop-shadow-[0px_0px_16px_rgba(47,140,255,0.3)]"
-            />
-          </div>
+            onError={(e) => {
+              (e.target as HTMLImageElement).style.display = "none";
+            }}
+          />
+        </div>
         <nav className="hidden gap-6 sm:flex md:absolute md:left-1/2 md:top-[78.75px] md:-translate-x-1/2 md:gap-10" style={{ fontFamily: "'Aeonik', sans-serif" }}>
           <a href="#features" className="text-sm md:text-[15px] leading-[22.5px] text-[#cad5e2] hover:text-white transition-colors">Features</a>
           <a href="#solutions" className="text-sm md:text-[15px] leading-[22.5px] text-[#cad5e2] hover:text-white transition-colors">Solutions</a>
@@ -438,11 +439,14 @@ export default function Landing() {
         <div className="relative flex flex-col items-center">
           <div className="absolute -top-4 left-1/2 h-16 w-16 -translate-x-1/2 sm:-top-5 sm:h-20 sm:w-20 md:h-[100px] md:w-[100px]">
             <img 
-              src={imgStaffSynthLogo} 
-                alt="StaffSynth Logo" 
+              src={APP_LOGO} 
+              alt="StaffSynth Logo" 
               className="h-full w-full object-contain drop-shadow-[0px_0px_16px_rgba(47,140,255,0.3)]"
-              />
-              </div>
+              onError={(e) => {
+                (e.target as HTMLImageElement).style.display = "none";
+              }}
+            />
+          </div>
           <div className="mt-16 flex flex-wrap items-center justify-center gap-4 sm:mt-20 sm:gap-8">
             <a href="#privacy" className="text-xs leading-[21px] text-[#90a1b9] hover:text-white transition-colors sm:text-[14px]" style={{ fontFamily: "Arial, sans-serif" }}>Privacy Policy</a>
             <a href="#terms" className="text-xs leading-[21px] text-[#90a1b9] hover:text-white transition-colors sm:text-[14px]" style={{ fontFamily: "Arial, sans-serif" }}>Terms of Service</a>

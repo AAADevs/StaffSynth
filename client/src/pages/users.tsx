@@ -121,7 +121,89 @@ type User = {
   invitationExpiresAt?: string | null;
 };
 
-export default function Users() {
+// Cooldown Dialog Component with Timer
+function InvitationCooldownDialog({
+  open,
+  onOpenChange,
+  initialSeconds,
+  expiresAt,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  initialSeconds: number;
+  expiresAt: string | null;
+}) {
+  const [remainingSeconds, setRemainingSeconds] = useState(initialSeconds);
+
+  useEffect(() => {
+    if (!open) return;
+
+    // Calculate remaining time from expiresAt if available, otherwise use initialSeconds
+    const calculateRemaining = () => {
+      if (expiresAt) {
+        const now = new Date().getTime();
+        const expires = new Date(expiresAt).getTime();
+        const diff = Math.max(0, Math.ceil((expires - now) / 1000));
+        return diff;
+      }
+      return initialSeconds;
+    };
+
+    // Set initial value
+    const initial = calculateRemaining();
+    setRemainingSeconds(initial);
+    
+    if (initial === 0) {
+      onOpenChange(false);
+      return;
+    }
+
+    // Update every second
+    const interval = setInterval(() => {
+      const remaining = calculateRemaining();
+      setRemainingSeconds(remaining);
+      if (remaining === 0) {
+        clearInterval(interval);
+        onOpenChange(false);
+      }
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [open, expiresAt, initialSeconds, onOpenChange]);
+
+  const minutes = Math.floor(remainingSeconds / 60);
+  const seconds = remainingSeconds % 60;
+  const formattedTime = `${minutes}:${seconds.toString().padStart(2, '0')}`;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Cannot Generate New Link</DialogTitle>
+          <DialogDescription>
+            You cannot create a new invitation link until the current one expires.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="py-6">
+          <div className="text-center space-y-4">
+            <div className="text-4xl font-mono font-bold text-primary">
+              {formattedTime}
+            </div>
+            <p className="text-sm text-muted-foreground">
+              Please wait {minutes} minute{minutes !== 1 ? 's' : ''} and {seconds} second{seconds !== 1 ? 's' : ''} before generating a new link.
+            </p>
+          </div>
+        </div>
+        <div className="flex justify-end">
+          <Button onClick={() => onOpenChange(false)}>Close</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// Main Users Page Component
+export default function UsersPage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -658,31 +740,30 @@ export default function Users() {
           </h2>
         </div>
 
-      <div className="space-y-6 relative">
+        <div className="space-y-6 relative">
         <div className="flex items-start justify-end">
         {currentUser && (
           <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-4">
               <div className="flex items-center gap-3">
                 <div className="text-right">
                 <p className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Current User</p>
-                <p className="text-sm font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{currentUser.firstName} {currentUser.lastName}</p>
+                <p className="text-sm font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{currentUser?.firstName} {currentUser?.lastName}</p>
                 </div>
               <div className="h-8 w-px bg-[rgba(38,52,83,0.5)]" />
                 <div>
                 <p className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>User ID</p>
-                <p className="text-sm font-mono text-xs text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{currentUser.id}</p>
+                <p className="text-sm font-mono text-xs text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{currentUser?.id}</p>
                 </div>
               <div className="h-8 w-px bg-[rgba(38,52,83,0.5)]" />
                 <div>
                 <p className="text-xs text-[#c3c8d9] mb-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>Role</p>
-                  <div>{getRoleBadge(currentUser.role)}</div>
+                  <div>{getRoleBadge(currentUser?.role || "user")}</div>
                 </div>
               </div>
           </div>
         )}
-      </div>
-
-      {!showAdminContent ? (
+        </div>
+        {!showAdminContent ? (
         <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-8">
           <div className="text-center">
             <Shield className="w-12 h-12 mx-auto mb-4 text-[#c3c8d9] opacity-50" />
@@ -1033,14 +1114,14 @@ export default function Users() {
           </TabsContent>
         )}
       </Tabs>
-      )}
-      </div>
-      </div>
+        )}
+        </div>
+        </div>
 
-      {/* Add/Edit User Dialog */}
-      <Dialog 
-        open={isDialogOpen} 
-        onOpenChange={(open) => {
+        {/* Add/Edit User Dialog */}
+        <Dialog
+          open={isDialogOpen}
+          onOpenChange={(open) => {
           setIsDialogOpen(open);
           if (!open) {
             setEditingUser(null);
@@ -1222,7 +1303,7 @@ export default function Users() {
 
               {editingUser && isSuperAdmin && (
                 <div className="border-t border-[rgba(38,52,83,0.5)] pt-4">
-                  <UserRoleAssignment userId={editingUser.id} />
+                  <UserRoleAssignment userId={editingUser?.id || ""} />
                 </div>
               )}
 
@@ -1247,10 +1328,10 @@ export default function Users() {
             </form>
           </Form>
         </DialogContent>
-      </Dialog>
+        </Dialog>
 
-      {/* Delete Confirmation Dialog */}
-      <ConfirmDialog
+        {/* Delete Confirmation Dialog */}
+        <ConfirmDialog
         open={deletingUserId !== null}
         onOpenChange={(open) => !open && setDeletingUserId(null)}
         onConfirm={() => {
@@ -1260,97 +1341,15 @@ export default function Users() {
         }}
         title="Delete User"
         description="Are you sure you want to delete this user? This action cannot be undone."
-      />
+        />
 
-      {/* Cooldown Dialog */}
-      <InvitationCooldownDialog
-        open={cooldownDialog.open}
-        onOpenChange={(open) => setCooldownDialog({ ...cooldownDialog, open })}
-        initialSeconds={cooldownDialog.remainingSeconds}
-        expiresAt={cooldownDialog.expiresAt}
-      />
+        {/* Cooldown Dialog */}
+        <InvitationCooldownDialog
+          open={cooldownDialog.open}
+          onOpenChange={(open) => setCooldownDialog({ ...cooldownDialog, open })}
+          initialSeconds={cooldownDialog.remainingSeconds}
+          expiresAt={cooldownDialog.expiresAt}
+        />
     </div>
   );
 }
-
-// Cooldown Dialog Component with Timer
-function InvitationCooldownDialog({
-  open,
-  onOpenChange,
-  initialSeconds,
-  expiresAt,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  initialSeconds: number;
-  expiresAt: string | null;
-}) {
-  const [remainingSeconds, setRemainingSeconds] = useState(initialSeconds);
-
-  useEffect(() => {
-    if (!open) return;
-
-    // Calculate remaining time from expiresAt if available, otherwise use initialSeconds
-    const calculateRemaining = () => {
-      if (expiresAt) {
-        const now = new Date().getTime();
-        const expires = new Date(expiresAt).getTime();
-        const diff = Math.max(0, Math.ceil((expires - now) / 1000));
-        return diff;
-      }
-      return initialSeconds;
-    };
-
-    // Set initial value
-    const initial = calculateRemaining();
-    setRemainingSeconds(initial);
-    
-    if (initial === 0) {
-      onOpenChange(false);
-      return;
-    }
-
-    // Update every second
-    const interval = setInterval(() => {
-      const remaining = calculateRemaining();
-      setRemainingSeconds(remaining);
-      if (remaining === 0) {
-        clearInterval(interval);
-        onOpenChange(false);
-      }
-    }, 1000);
-
-    return () => clearInterval(interval);
-  }, [open, expiresAt, initialSeconds, onOpenChange]);
-
-  const minutes = Math.floor(remainingSeconds / 60);
-  const seconds = remainingSeconds % 60;
-  const formattedTime = `${minutes}:${seconds.toString().padStart(2, '0')}`;
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Cannot Generate New Link</DialogTitle>
-          <DialogDescription>
-            You cannot create a new invitation link until the current one expires.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="py-6">
-          <div className="text-center space-y-4">
-            <div className="text-4xl font-mono font-bold text-primary">
-              {formattedTime}
-            </div>
-            <p className="text-sm text-muted-foreground">
-              Please wait {minutes} minute{minutes !== 1 ? 's' : ''} and {seconds} second{seconds !== 1 ? 's' : ''} before generating a new link.
-            </p>
-          </div>
-        </div>
-        <div className="flex justify-end">
-          <Button onClick={() => onOpenChange(false)}>Close</Button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
-

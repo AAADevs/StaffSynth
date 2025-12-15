@@ -13,6 +13,7 @@ import {
   BarChart3,
   Activity
 } from "lucide-react";
+import { StatCard } from "@/components/stat-card";
 import { Button } from "@/components/ui/button";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -72,6 +73,7 @@ export default function Reports() {
     to: undefined,
   });
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
+  const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
 
   // Fetch employees for selector
   const { data: employees = [], isLoading: employeesLoading } = useQuery<Employee[]>({
@@ -527,233 +529,50 @@ export default function Reports() {
         <div className="space-y-6">
           {/* Dashboard Stats Cards (Same as Dashboard) */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-            {/* Total Employees */}
-            <div
-              className="relative h-[185px] w-full rounded-2xl overflow-hidden bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]"
-            >
-              {/* -45 degree static light sweep on border only */}
-              <div
-                className="absolute inset-0 rounded-2xl"
-                style={{
-                  padding: '1px',
-                  background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                  WebkitMaskComposite: 'xor',
-                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                  maskComposite: 'exclude',
-                  pointerEvents: 'none',
-                  zIndex: 1
-                }}
-              />
-              <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)] z-0" />
-              <div className="absolute inset-0">
-                <div className="absolute bg-[rgba(178,76,255,0.4)] blur-[100px] w-[137px] h-[137px] rounded-lg right-0 -top-3" />
-                <div className="absolute bg-[rgba(47,140,255,0.4)] blur-[100px] w-[93px] h-[93px] rounded-lg -left-2 bottom-0" />
-              </div>
-              <div className="relative p-6 flex flex-col gap-2 z-10">
-                {/* Icon */}
-                <div className="relative w-12 h-12 rounded-[14px] flex items-center justify-center">
-                  <img src={imgIcon12} alt="" className="w-12 h-12" />
-                  <div className="absolute inset-0 bg-gradient-to-b from-[#2f8cff] to-[#76b4ff] blur-md opacity-40 rounded-[14px] -z-10" />
-                </div>
-                {/* Label */}
-                <p className="text-xs text-[rgba(118,180,255,0.7)] uppercase tracking-[0.6px]" style={{ fontFamily: "'Aeonik'" }}>
-                  total employees
-                </p>
-                {/* Value */}
-                {statsLoading ? (
-                  <Skeleton className="h-10 w-16" style={{ fontFamily: "'Aeonik'" }} />
-                ) : (
-                  <p 
-                    className="text-4xl font-bold text-[#f9faff]" 
-                    style={{ 
-                      fontFamily: "'Aeonik'",
-                      fontFeatureSettings: 'normal',
-                      fontVariantNumeric: 'normal'
-                    }}
-                  >
-                    {stats?.totalEmployees ?? 0}
-                  </p>
-                )}
-                {/* Trend */}
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
-                    Active employees
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Present Today */}
-            <div
-              className="relative h-[185px] w-full rounded-2xl overflow-hidden bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]"
-            >
-              {/* -45 degree static light sweep on border only */}
-              <div
-                className="absolute inset-0 rounded-2xl"
-                style={{
-                  padding: '1px',
-                  background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                  WebkitMaskComposite: 'xor',
-                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                  maskComposite: 'exclude',
-                  pointerEvents: 'none',
-                  zIndex: 1
-                }}
-              />
-              <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)] z-0" />
-              <div className="absolute inset-0">
-                <div className="absolute bg-[rgba(178,76,255,0.4)] blur-[100px] w-[137px] h-[137px] rounded-lg right-0 -top-3" />
-                <div className="absolute bg-[rgba(47,140,255,0.4)] blur-[100px] w-[93px] h-[93px] rounded-lg -left-2 bottom-0" />
-              </div>
-              <div className="relative p-6 flex flex-col gap-2 z-10">
-                {/* Icon */}
-                <div className="relative w-12 h-12 rounded-[14px] flex items-center justify-center">
-                  <img src={imgIcon15} alt="" className="w-12 h-12" />
-                  <div className="absolute inset-0 bg-gradient-to-b from-[#b24cff] to-[#d08cff] blur-md opacity-40 rounded-[14px] -z-10" />
-                </div>
-                {/* Label */}
-                <p className="text-xs text-[rgba(118,180,255,0.7)] uppercase tracking-[0.6px]" style={{ fontFamily: "'Aeonik'" }}>
-                  present today
-                </p>
-                {/* Value */}
-                {statsLoading ? (
-                  <Skeleton className="h-10 w-16" style={{ fontFamily: "'Aeonik'" }} />
-                ) : (
-                  <p 
-                    className="text-4xl font-bold text-[#f9faff]" 
-                    style={{ 
-                      fontFamily: "'Aeonik'",
-                      fontFeatureSettings: 'normal',
-                      fontVariantNumeric: 'normal'
-                    }}
-                  >
-                    {stats?.presentToday ?? 0}
-                  </p>
-                )}
-                {/* Trend */}
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
-                    {stats?.totalEmployees ? Math.round((stats.presentToday / stats.totalEmployees) * 100) : 0}% attendance rate
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Absent Today */}
-            <div
-              className="relative h-[185px] w-full rounded-2xl overflow-hidden bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]"
-            >
-              {/* -45 degree static light sweep on border only */}
-              <div
-                className="absolute inset-0 rounded-2xl"
-                style={{
-                  padding: '1px',
-                  background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                  WebkitMaskComposite: 'xor',
-                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                  maskComposite: 'exclude',
-                  pointerEvents: 'none',
-                  zIndex: 1
-                }}
-              />
-              <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)] z-0" />
-              <div className="absolute inset-0">
-                <div className="absolute bg-[rgba(47,140,255,0.4)] blur-[100px] w-[137px] h-[137px] rounded-lg right-0 -top-3" />
-                <div className="absolute bg-[rgba(47,140,255,0.4)] blur-[100px] w-[93px] h-[93px] rounded-lg -left-2 bottom-0" />
-              </div>
-              <div className="relative p-6 flex flex-col gap-2 z-10">
-                {/* Icon */}
-                <div className="relative w-12 h-12 rounded-[14px] flex items-center justify-center">
-                  <img src={imgIcon13} alt="" className="w-12 h-12" />
-                  <div className="absolute inset-0 bg-gradient-to-b from-[#ff3fbf] to-[#ff7bd4] blur-md opacity-40 rounded-[14px] -z-10" />
-                </div>
-                {/* Label */}
-                <p className="text-xs text-[rgba(118,180,255,0.7)] uppercase tracking-[0.6px]" style={{ fontFamily: "'Aeonik'" }}>
-                  absent today
-                </p>
-                {/* Value */}
-                {statsLoading ? (
-                  <Skeleton className="h-10 w-16" style={{ fontFamily: "'Aeonik'" }} />
-                ) : (
-                  <p 
-                    className="text-4xl font-bold text-[#f9faff]" 
-                    style={{ 
-                      fontFamily: "'Aeonik'",
-                      fontFeatureSettings: 'normal',
-                      fontVariantNumeric: 'normal'
-                    }}
-                  >
-                    {stats?.absentToday ?? 0}
-                  </p>
-                )}
-                {/* Trend */}
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
-                    {stats?.totalEmployees ? Math.round((stats.absentToday / stats.totalEmployees) * 100) : 0}% absence rate
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Active Sessions */}
-            <div
-              className="relative h-[185px] w-full rounded-2xl overflow-hidden bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]"
-            >
-              {/* -45 degree static light sweep on border only */}
-              <div
-                className="absolute inset-0 rounded-2xl"
-                style={{
-                  padding: '1px',
-                  background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                  WebkitMaskComposite: 'xor',
-                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                  maskComposite: 'exclude',
-                  pointerEvents: 'none',
-                  zIndex: 1
-                }}
-              />
-              <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)] z-0" />
-              <div className="absolute inset-0">
-                <div className="absolute bg-[rgba(178,76,255,0.4)] blur-[100px] w-[137px] h-[137px] rounded-lg right-0 -top-3" />
-                <div className="absolute bg-[rgba(47,140,255,0.4)] blur-[100px] w-[93px] h-[93px] rounded-lg -left-2 bottom-0" />
-              </div>
-              <div className="relative p-6 flex flex-col gap-2 z-10">
-                {/* Icon */}
-                <div className="relative w-12 h-12 rounded-[14px] flex items-center justify-center">
-                  <img src={imgIcon14} alt="" className="w-12 h-12" />
-                  <div className="absolute inset-0 bg-gradient-to-b from-[#8e31d9] to-[#b24cff] blur-md opacity-40 rounded-[14px] -z-10" />
-                </div>
-                {/* Label */}
-                <p className="text-xs text-[rgba(118,180,255,0.7)] uppercase tracking-[0.6px]" style={{ fontFamily: "'Aeonik'" }}>
-                  active sessions
-                </p>
-                {/* Value */}
-                {statsLoading ? (
-                  <Skeleton className="h-10 w-16" style={{ fontFamily: "'Aeonik'" }} />
-                ) : (
-                  <p 
-                    className="text-4xl font-bold text-[#f9faff]" 
-                    style={{ 
-                      fontFamily: "'Aeonik'",
-                      fontFeatureSettings: 'normal',
-                      fontVariantNumeric: 'normal'
-                    }}
-                  >
-                    {stats?.activeSessions ?? 0}
-                  </p>
-                )}
-                {/* Trend */}
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
-                    Currently clocked in
-                  </span>
-                </div>
-              </div>
-            </div>
+            <StatCard
+              title="total employees"
+              value={stats?.totalEmployees ?? 0}
+              icon={imgIcon12}
+              isLoading={statsLoading}
+              customTrendText="Active employees"
+              gradientFrom="from-[#2f8cff]"
+              gradientTo="to-[#76b4ff]"
+              bgBlur1="bg-[rgba(178,76,255,0.4)]"
+              bgBlur2="bg-[rgba(47,140,255,0.4)]"
+            />
+            <StatCard
+              title="present today"
+              value={stats?.presentToday ?? 0}
+              icon={imgIcon15}
+              isLoading={statsLoading}
+              customTrendText={stats?.totalEmployees ? `${Math.round((stats.presentToday / stats.totalEmployees) * 100)}% attendance rate` : "0% attendance rate"}
+              gradientFrom="from-[#b24cff]"
+              gradientTo="to-[#d08cff]"
+              bgBlur1="bg-[rgba(178,76,255,0.4)]"
+              bgBlur2="bg-[rgba(47,140,255,0.4)]"
+            />
+            <StatCard
+              title="Absent today"
+              value={stats?.absentToday ?? 0}
+              icon={imgIcon13}
+              isLoading={statsLoading}
+              customTrendText={stats?.totalEmployees ? `${Math.round((stats.absentToday / stats.totalEmployees) * 100)}% absence rate` : "0% absence rate"}
+              gradientFrom="from-[#ff3fbf]"
+              gradientTo="to-[#ff7bd4]"
+              bgBlur1="bg-[rgba(47,140,255,0.4)]"
+              bgBlur2="bg-[rgba(47,140,255,0.4)]"
+            />
+            <StatCard
+              title="active sessions"
+              value={stats?.activeSessions ?? 0}
+              icon={imgIcon14}
+              isLoading={statsLoading}
+              customTrendText="Currently clocked in"
+              gradientFrom="from-[#8e31d9]"
+              gradientTo="to-[#b24cff]"
+              bgBlur1="bg-[rgba(178,76,255,0.4)]"
+              bgBlur2="bg-[rgba(47,140,255,0.4)]"
+            />
           </div>
 
           {/* Overall Analytics */}

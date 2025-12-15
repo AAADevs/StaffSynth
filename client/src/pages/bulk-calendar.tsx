@@ -1,6 +1,6 @@
 import { useState, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Save, RefreshCw } from "lucide-react";
+import { Save, RefreshCw, Check, X, Briefcase, Sun, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -13,10 +13,10 @@ import type { EmployeeWithDepartment, AttendanceRecord } from "@shared/schema";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 
 // Figma asset URLs
-const imgIcon = "https://www.figma.com/api/mcp/asset/027ed30d-4145-4dc8-af3c-0e2fe18a30cc";
-const imgIcon1 = "https://www.figma.com/api/mcp/asset/c12dec14-e8aa-4d95-8ca5-1febecf194c2";
-const imgIcon2 = "https://www.figma.com/api/mcp/asset/6d978ce3-2bd1-477d-831d-a463cc7a3e1a";
-const imgIcon3 = "https://www.figma.com/api/mcp/asset/b054f9f4-da2c-4aa1-8f20-ffc1d6e09070";
+const imgIcon = "https://www.figma.com/api/mcp/asset/c9114dd7-c0d1-48e8-9b69-923b38311121";
+const imgIcon1 = "https://www.figma.com/api/mcp/asset/55a42409-258e-4b8c-ac2e-802bf7126fe3";
+const imgIcon2 = "https://www.figma.com/api/mcp/asset/09cb25ec-3f92-432d-b858-88b98ca7aed4";
+const imgIcon3 = "https://www.figma.com/api/mcp/asset/4658668f-bdc9-4765-a73e-699f04b46544";
 const imgIcon4 = "https://www.figma.com/api/mcp/asset/a9e0d15a-8241-4369-a789-d3efd04eb0c6";
 const imgIcon5 = "https://www.figma.com/api/mcp/asset/82453b6a-218e-418c-8b88-1bbe011a7099";
 const imgIcon6 = "https://www.figma.com/api/mcp/asset/f090e537-f427-485d-9599-3e5f439b3800";
@@ -54,6 +54,7 @@ export default function BulkCalendar() {
   const [showSyncConfirm, setShowSyncConfirm] = useState(false);
   const [showSaveConfirm, setShowSaveConfirm] = useState(false);
   const [selectedBulkStatus, setSelectedBulkStatus] = useState<AttendanceStatus | null>(null);
+  const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
 
   // Fetch current user to check if super admin
   const { data: currentUser } = useQuery<any>({
@@ -582,13 +583,15 @@ export default function BulkCalendar() {
 
             {/* Mark As Section */}
             {selectedEmployeeId && (
-              <div className="relative h-[196px] overflow-clip rounded-2xl shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]">
+              <div className="relative h-[196px] overflow-clip rounded-[16px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]">
                 <div className="absolute bg-[rgba(8,13,31,0.6)] h-full left-0 top-0 w-full" />
-                <div className="absolute border border-[rgba(38,52,83,0.5)] border-solid h-full left-0 rounded-2xl top-0 w-full" />
+                <div className="absolute border border-[rgba(38,52,83,0.5)] border-solid h-full left-0 rounded-[16px] top-0 w-full" />
                 <div className="absolute flex flex-col gap-4 h-[148px] items-start left-6 right-6 top-6">
-                  <p className="text-sm text-[#f9faff] tracking-[0.7px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                    Mark As
-                  </p>
+                  <div className="h-[20px] relative w-full">
+                    <p className="text-sm text-[#f9faff] tracking-[0.7px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      Mark As
+                    </p>
+                  </div>
                   <div className="h-[112px] relative w-full flex gap-3">
                     {/* Present Button */}
                     <button
@@ -611,25 +614,34 @@ export default function BulkCalendar() {
                         });
                         setAttendanceData(newMap);
                       }}
-                      className={`relative h-[112px] overflow-clip rounded-[14px] w-[285px] ${
-                        selectedBulkStatus === "present" ? "opacity-100" : "opacity-100"
-                      }`}
+                      className="relative h-[112px] overflow-clip rounded-[14px] flex-1"
                     >
                       <div className="absolute bg-[rgba(14,22,42,0.6)] h-full left-0 rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] top-0 w-full" />
                       {selectedBulkStatus === "present" && (
-                        <div className="absolute bg-gradient-to-b from-[rgba(47,140,255,0.5)] h-full left-0 opacity-20 rounded-[14px] to-[rgba(118,180,255,0.5)] top-0 w-full" />
+                        <div className="absolute bg-gradient-to-b from-[rgba(47,140,255,0.5)] h-full left-0 opacity-20 rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] to-[rgba(118,180,255,0.5)] top-0 w-full" />
                       )}
-                      <div className="absolute flex flex-col gap-3 h-[81.6px] items-center left-4 top-4 w-[252px]">
-                        <div className="bg-gradient-to-b flex-1 from-[rgba(47,140,255,0.5)] min-h-0 min-w-0 relative rounded-[10px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] w-[49px]">
-                          <div className="bg-clip-padding border-0 border-transparent border-solid flex flex-col h-full items-start pb-0 pt-[2px] px-[2px] relative w-full">
-                            <div className="bg-[rgba(8,13,31,0.8)] flex h-[45px] items-center justify-center relative rounded-[10px] w-full">
-                              <img src={imgIcon} alt="" className="block size-[24px]" />
+                      <div className="absolute flex flex-col gap-[12px] h-[80px] items-center left-[16px] top-[16px] w-full">
+                        <div className="bg-gradient-to-b flex-1 from-[rgba(47,140,255,0.5)] min-h-0 min-w-0 relative rounded-[10px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] w-[48.96px]">
+                          <div className="bg-clip-padding border-0 border-transparent border-solid flex flex-col h-full items-start pb-0 pt-[2.04px] px-[2.04px] relative w-full">
+                            <div className="bg-[rgba(8,13,31,0.8)] flex h-[44.88px] items-center justify-center relative rounded-[10px] w-full">
+                              {!iconErrors["present"] ? (
+                                <img
+                                  src={imgIcon}
+                                  alt="Present"
+                                  className="block size-[24.48px]"
+                                  onError={() => setIconErrors((prev) => ({ ...prev, present: true }))}
+                                />
+                              ) : (
+                                <Check className="w-5 h-5 text-white" />
+                              )}
                             </div>
                           </div>
                         </div>
-                        <p className={`text-sm text-center ${selectedBulkStatus === "present" ? "text-[#f9faff]" : "text-[#c3c8d9]"}`} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                          Present
-                        </p>
+                        <div className="h-[20px] relative w-full">
+                          <p className="absolute text-sm text-[#f9faff] text-center left-1/2 top-[-1px] translate-x-[-50%] whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                            Present
+                          </p>
+                        </div>
                       </div>
                     </button>
 
@@ -652,23 +664,34 @@ export default function BulkCalendar() {
                         });
                         setAttendanceData(newMap);
                       }}
-                      className="relative h-[112px] overflow-clip rounded-[14px] w-[279.5px]"
+                      className="relative h-[112px] overflow-clip rounded-[14px] flex-1"
                     >
                       <div className="absolute bg-[rgba(14,22,42,0.6)] h-full left-0 rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] top-0 w-full" />
                       {selectedBulkStatus === "absent" && (
                         <div className="absolute bg-gradient-to-b from-[rgba(255,63,191,0.2)] h-full left-0 opacity-20 rounded-[14px] to-[rgba(255,123,212,0.2)] top-0 w-full" />
                       )}
-                      <div className="absolute flex flex-col gap-3 h-[80px] items-center left-4 top-4 w-[247.5px]">
-                        <div className="bg-gradient-to-b flex-1 from-[rgba(255,63,191,0.5)] min-h-0 min-w-0 relative rounded-[10px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] w-12">
+                      <div className="absolute flex flex-col gap-[12px] h-[80px] items-center left-[16px] top-[16px] w-full">
+                        <div className="bg-gradient-to-b flex-1 from-[rgba(255,63,191,0.5)] min-h-0 min-w-0 relative rounded-[10px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] w-[48px]">
                           <div className="bg-clip-padding border-0 border-transparent border-solid flex flex-col h-full items-start pb-0 pt-[2px] px-[2px] relative w-full">
-                            <div className="bg-[rgba(8,13,31,0.8)] flex h-11 items-center justify-center relative rounded-[10px] w-full">
-                              <img src={imgIcon1} alt="" className="block size-6" />
+                            <div className="bg-[rgba(8,13,31,0.8)] flex h-[44px] items-center justify-center relative rounded-[10px] w-full">
+                              {!iconErrors["absent"] ? (
+                                <img
+                                  src={imgIcon1}
+                                  alt="Absent"
+                                  className="block size-[24px]"
+                                  onError={() => setIconErrors((prev) => ({ ...prev, absent: true }))}
+                                />
+                              ) : (
+                                <X className="w-5 h-5 text-white" />
+                              )}
                             </div>
                           </div>
                         </div>
-                        <p className={`text-sm text-center ${selectedBulkStatus === "absent" ? "text-[#f9faff]" : "text-[#c3c8d9]"}`} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                          Absent
-                        </p>
+                        <div className="h-[20px] relative w-full">
+                          <p className="absolute text-sm text-[#c3c8d9] text-center left-1/2 top-[-1px] translate-x-[-50%] whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                            Absent
+                          </p>
+                        </div>
                       </div>
                     </button>
 
@@ -691,23 +714,34 @@ export default function BulkCalendar() {
                         });
                         setAttendanceData(newMap);
                       }}
-                      className="relative h-[112px] overflow-clip rounded-[14px] w-[279.5px]"
+                      className="relative h-[112px] overflow-clip rounded-[14px] flex-1"
                     >
                       <div className="absolute bg-[rgba(14,22,42,0.6)] h-full left-0 rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] top-0 w-full" />
                       {selectedBulkStatus === "paid_leave" && (
                         <div className="absolute bg-gradient-to-b from-[rgba(178,76,255,0.2)] h-full left-0 opacity-20 rounded-[14px] to-[rgba(208,140,255,0.2)] top-0 w-full" />
                       )}
-                      <div className="absolute flex flex-col gap-3 h-[80px] items-center left-4 top-4 w-[247.5px]">
-                        <div className="bg-gradient-to-b flex-1 from-[rgba(178,76,255,0.5)] min-h-0 min-w-0 relative rounded-[10px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] w-12">
+                      <div className="absolute flex flex-col gap-[12px] h-[80px] items-center left-[16px] top-[16px] w-full">
+                        <div className="bg-gradient-to-b flex-1 from-[rgba(178,76,255,0.5)] min-h-0 min-w-0 relative rounded-[10px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] w-[48px]">
                           <div className="bg-clip-padding border-0 border-transparent border-solid flex flex-col h-full items-start pb-0 pt-[2px] px-[2px] relative w-full">
-                            <div className="bg-[rgba(8,13,31,0.8)] flex h-11 items-center justify-center relative rounded-[10px] w-full">
-                              <img src={imgIcon2} alt="" className="block size-6" />
+                            <div className="bg-[rgba(8,13,31,0.8)] flex h-[44px] items-center justify-center relative rounded-[10px] w-full">
+                              {!iconErrors["paid_leave"] ? (
+                                <img
+                                  src={imgIcon2}
+                                  alt="Paid leave"
+                                  className="block size-[24px]"
+                                  onError={() => setIconErrors((prev) => ({ ...prev, paid_leave: true }))}
+                                />
+                              ) : (
+                                <Briefcase className="w-5 h-5 text-white" />
+                              )}
                             </div>
                           </div>
                         </div>
-                        <p className={`text-sm text-center ${selectedBulkStatus === "paid_leave" ? "text-[#f9faff]" : "text-[#c3c8d9]"}`} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                          Paid Leave
-                        </p>
+                        <div className="h-[20px] relative w-full">
+                          <p className="absolute text-sm text-[#c3c8d9] text-center left-1/2 top-[-1px] translate-x-[-50%] whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                            Paid Leave
+                          </p>
+                        </div>
                       </div>
                     </button>
 
@@ -718,38 +752,50 @@ export default function BulkCalendar() {
                         const newMap = new Map(attendanceData);
                         calendarDays.forEach((day) => {
                           if (day && (!isWeekend(day) || isSuperAdmin)) {
-                            const dateKey = getDateKey(day);
+                            const dateKey = day.toISOString().split('T')[0];
                             const currentData = attendanceData.get(dateKey);
                             newMap.set(dateKey, {
                               date: day,
                               status: "half_day",
                               timeIn: currentData?.timeIn || "09:00",
-                              timeOut: currentData?.timeOut || "13:30",
+                              timeOut: currentData?.timeOut || "13:00",
                               recordId: currentData?.recordId,
                             });
                           }
                         });
                         setAttendanceData(newMap);
                       }}
-                      className="relative h-[112px] overflow-clip rounded-[14px] w-[279.5px]"
+                      className="relative h-[112px] overflow-clip rounded-[14px] flex-1"
                     >
                       <div className="absolute bg-[rgba(14,22,42,0.6)] h-full left-0 rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] top-0 w-full" />
                       {selectedBulkStatus === "half_day" && (
-                        <div className="absolute bg-gradient-to-b from-[rgba(142,49,217,0.2)] h-full left-0 opacity-20 rounded-[14px] to-[rgba(178,76,255,0.2)] top-0 w-full" />
+                        <div className="absolute bg-gradient-to-b from-[rgba(234,179,8,0.2)] h-full left-0 opacity-20 rounded-[14px] to-[rgba(250,204,21,0.2)] top-0 w-full" />
                       )}
-                      <div className="absolute flex flex-col gap-3 h-[80px] items-center left-4 top-4 w-[247.5px]">
-                        <div className="bg-gradient-to-b flex-1 from-[rgba(142,49,217,0.5)] min-h-0 min-w-0 relative rounded-[10px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] w-12">
+                      <div className="absolute flex flex-col gap-[12px] h-[80px] items-center left-[16px] top-[16px] w-full">
+                        <div className="bg-gradient-to-b flex-1 from-[rgba(234,179,8,0.5)] min-h-0 min-w-0 relative rounded-[10px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] w-[48px]">
                           <div className="bg-clip-padding border-0 border-transparent border-solid flex flex-col h-full items-start pb-0 pt-[2px] px-[2px] relative w-full">
-                            <div className="bg-[rgba(8,13,31,0.8)] flex h-11 items-center justify-center relative rounded-[10px] w-full">
-                              <img src={imgIcon3} alt="" className="block size-6" />
+                            <div className="bg-[rgba(8,13,31,0.8)] flex h-[44px] items-center justify-center relative rounded-[10px] w-full">
+                              {!iconErrors["half_day"] ? (
+                                <img
+                                  src={imgIcon3}
+                                  alt="Half day"
+                                  className="block size-[24px]"
+                                  onError={() => setIconErrors((prev) => ({ ...prev, half_day: true }))}
+                                />
+                              ) : (
+                                <Sun className="w-5 h-5 text-yellow-300" />
+                              )}
                             </div>
                           </div>
                         </div>
-                        <p className={`text-sm text-center ${selectedBulkStatus === "half_day" ? "text-[#f9faff]" : "text-[#c3c8d9]"}`} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                          Half Day
-                        </p>
+                        <div className="h-[20px] relative w-full">
+                          <p className="absolute text-sm text-[#c3c8d9] text-center left-1/2 top-[-1px] translate-x-[-50%] whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                            Half Day
+                          </p>
+                        </div>
                       </div>
                     </button>
+
                   </div>
                 </div>
               </div>
@@ -769,7 +815,16 @@ export default function BulkCalendar() {
                         className="bg-gradient-to-b flex flex-col from-[rgba(47,140,255,0.2)] items-start pb-0 pt-[2px] px-[2px] rounded-[10px] shadow-[0px_10px_15px_-3px_rgba(0,0,0,0.1),0px_4px_6px_-4px_rgba(0,0,0,0.1)] size-10 to-[rgba(178,76,255,0.2)]"
                       >
                         <div className="bg-[#050814] flex h-9 items-center justify-center rounded-[10px] w-full">
-                          <img src={imgIcon4} alt="" className="block size-5" />
+                          {!iconErrors["calendarPrev"] ? (
+                            <img
+                              src={imgIcon4}
+                              alt="Previous month"
+                              className="block size-5"
+                              onError={() => setIconErrors((prev) => ({ ...prev, calendarPrev: true }))}
+                            />
+                          ) : (
+                            <ChevronLeft className="w-5 h-5 text-[#76b4ff]" />
+                          )}
                         </div>
                       </button>
                       <h2 className="text-xl text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
@@ -784,7 +839,16 @@ export default function BulkCalendar() {
                         <div className="absolute bg-[rgba(8,13,31,0.6)] left-0 size-10 top-0" />
                         <div className="absolute border border-[rgba(47,140,255,0.2)] border-solid left-0 size-10 top-0" />
                         <div className="absolute flex items-center justify-center left-0 size-10 top-0">
-                          <img src={imgIcon5} alt="" className="block size-5" />
+                          {!iconErrors["calendarPrevSmall"] ? (
+                            <img
+                              src={imgIcon5}
+                              alt="Previous month"
+                              className="block size-5"
+                              onError={() => setIconErrors((prev) => ({ ...prev, calendarPrevSmall: true }))}
+                            />
+                          ) : (
+                            <ChevronLeft className="w-5 h-5 text-[#76b4ff]" />
+                          )}
                         </div>
                       </button>
                       <button
@@ -794,7 +858,16 @@ export default function BulkCalendar() {
                         <div className="absolute bg-[rgba(8,13,31,0.6)] left-0 size-10 top-0" />
                         <div className="absolute border border-[rgba(47,140,255,0.2)] border-solid left-0 size-10 top-0" />
                         <div className="absolute flex items-center justify-center left-0 size-10 top-0">
-                          <img src={imgIcon6} alt="" className="block size-5" />
+                          {!iconErrors["calendarNextSmall"] ? (
+                            <img
+                              src={imgIcon6}
+                              alt="Next month"
+                              className="block size-5"
+                              onError={() => setIconErrors((prev) => ({ ...prev, calendarNextSmall: true }))}
+                            />
+                          ) : (
+                            <ChevronRight className="w-5 h-5 text-[#76b4ff]" />
+                          )}
                         </div>
                       </button>
                     </div>

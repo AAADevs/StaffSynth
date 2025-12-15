@@ -1,9 +1,9 @@
 import { Link, useLocation } from "wouter";
 import { useState, useEffect } from "react";
-import { LogOut } from "lucide-react";
+import { LogOut, ChevronLeft, ChevronRight, LayoutDashboard, Users, Building2, Calendar, DollarSign, FileText, Plug, UserCog, Settings } from "lucide-react";
+import { APP_LOGO } from "@/lib/constants";
 
 // Figma asset URLs (exact from Figma design)
-const imgImageStaffSynthLogo = "https://www.figma.com/api/mcp/asset/8e826f92-1a98-4411-8b33-e09a755746a4";
 const imgIcon = "https://www.figma.com/api/mcp/asset/3024d952-62a0-44f5-8862-d52adbfa784d";
 const imgIcon1 = "https://www.figma.com/api/mcp/asset/fc692238-28f3-43c2-a5c6-b2c4df0a9dec";
 const imgIcon2 = "https://www.figma.com/api/mcp/asset/101cdbd6-73e8-498b-bdfb-7f8adab4fd5f";
@@ -14,7 +14,7 @@ const imgIcon6 = "https://www.figma.com/api/mcp/asset/b1a30b40-3c1c-4e2e-8403-de
 const imgIcon7 = "https://www.figma.com/api/mcp/asset/188d02b3-ed41-4bf4-b060-4b8d26ac8b8f";
 const imgIcon8 = "https://www.figma.com/api/mcp/asset/e8bef659-43ee-4a6d-a60a-b4148b47fa21";
 const imgIcon9 = "https://www.figma.com/api/mcp/asset/ddf41df8-6f75-4ba8-996e-7c96c8a67b98";
-const imgIcon10 = "https://www.figma.com/api/mcp/asset/8b640df9-3e5b-45a0-a13b-36d0064ff534"; // Clock icon for Shifts
+const imgIcon10 = "https://www.figma.com/api/mcp/asset/4fe89c6f-8aca-4855-abcc-e74d9d80a141"; // Clock icon for Shifts
 
 // Navigation menu items
 const menuItems = [
@@ -36,6 +36,8 @@ export function NewSidebar() {
     const saved = localStorage.getItem('sidebarCollapsed');
     return saved ? JSON.parse(saved) : false;
   });
+  const [collapseIconError, setCollapseIconError] = useState(false);
+  const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     localStorage.setItem('sidebarCollapsed', JSON.stringify(isCollapsed));
@@ -59,10 +61,14 @@ export function NewSidebar() {
           <div className="relative h-[69px] transition-all duration-300" style={{ width: isCollapsed ? '40px' : '224px' }}>
             {!isCollapsed && (
               <div className="absolute left-3 w-24 h-24 top-[-30px]">
-                <img 
-                  src={imgImageStaffSynthLogo} 
-                  alt="StaffSynth Logo" 
-                  className="w-full h-full object-cover drop-shadow-[0px_0px_16px_rgba(47,140,255,0.3)]" 
+                <img
+                  src={APP_LOGO}
+                  alt="StaffSynth Logo"
+                  className="w-full h-full object-contain drop-shadow-[0px_0px_16px_rgba(47,140,255,0.3)]"
+                  onError={(e) => {
+                    // Hide broken image, the rest of layout still works
+                    (e.target as HTMLImageElement).style.display = "none";
+                  }}
                 />
               </div>
             )}
@@ -85,9 +91,22 @@ export function NewSidebar() {
                 }}
               />
               <div className="relative z-10 w-4 h-4 flex items-center justify-center">
+                {!collapseIconError ? (
                 <div className="absolute inset-[-79.17%_-66.67%]">
-                  <img src={imgIcon} alt="" className="block w-full h-full" />
+                    <img 
+                      src={imgIcon} 
+                      alt="" 
+                      className="block w-full h-full"
+                      onError={() => setCollapseIconError(true)}
+                    />
                 </div>
+                ) : (
+                  isCollapsed ? (
+                    <ChevronRight className="w-4 h-4 text-[#76b4ff]" />
+                  ) : (
+                    <ChevronLeft className="w-4 h-4 text-[#76b4ff]" />
+                  )
+                )}
               </div>
             </button>
           </div>
@@ -160,6 +179,7 @@ export function NewSidebar() {
                       />
                     )}
                     <div className={`absolute flex items-center justify-center ${isCollapsed ? 'inset-0' : 'left-3 top-3 w-4 h-4'}`}>
+                      {!iconErrors[item.title] ? (
                       <img
                         src={item.icon}
                         alt=""
@@ -168,9 +188,36 @@ export function NewSidebar() {
                           filter: isActive 
                             ? 'brightness(0) saturate(100%) invert(67%) sepia(99%) saturate(1352%) hue-rotate(189deg) brightness(101%) contrast(101%) drop-shadow(0px 0px 4px rgba(47, 140, 255, 0.8))' 
                             : 'brightness(0) saturate(100%) invert(100%)',
+                            opacity: isActive ? 1 : 0.75
+                          }}
+                          onError={() => setIconErrors((prev) => ({ ...prev, [item.title]: true }))}
+                        />
+                      ) : (
+                        (() => {
+                          const IconComponent = {
+                            "Dashboard": LayoutDashboard,
+                            "Employees": Users,
+                            "Departments": Building2,
+                            "Attendance": Calendar,
+                            "Shifts": Calendar,
+                            "Payroll": DollarSign,
+                            "Reports": FileText,
+                            "Integrations": Plug,
+                            "Users": UserCog,
+                            "Settings": Settings,
+                          }[item.title];
+                          
+                          return IconComponent ? (
+                            <IconComponent 
+                              className="w-4 h-4"
+                              style={{
+                                color: isActive ? '#76b4ff' : '#c3c8d9',
                           opacity: isActive ? 1 : 0.75
                         }}
                       />
+                          ) : null;
+                        })()
+                      )}
                     </div>
                     {!isCollapsed && (
                       <div className={`absolute h-5 left-10 top-2.5 ${textWidths[item.title] || "w-auto"}`}>
@@ -219,10 +266,13 @@ export function NewSidebar() {
           </button>
           {isCollapsed ? (
             <div className="relative w-12 h-12 mx-auto">
-              <img 
-                src={imgImageStaffSynthLogo} 
-                alt="StaffSynth Logo" 
-                className="w-full h-full object-cover drop-shadow-[0px_0px_16px_rgba(47,140,255,0.3)]" 
+              <img
+                src={APP_LOGO}
+                alt="StaffSynth Logo"
+                className="w-full h-full object-contain drop-shadow-[0px_0px_16px_rgba(47,140,255,0.3)]"
+                onError={(e) => {
+                  (e.target as HTMLImageElement).style.display = "none";
+                }}
               />
             </div>
           ) : (
