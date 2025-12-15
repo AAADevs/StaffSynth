@@ -1021,11 +1021,12 @@ export default function UsersPage() {
                           disabled={togglingUserId === user.id}
                           className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] text-xs h-[20px] min-h-[20px] max-h-[20px] px-2.5 py-0.5 rounded-md leading-none"
                           style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500, lineHeight: '1', height: '20px', minHeight: '20px', maxHeight: '20px' }}
-                          onClick={() =>
+                          onClick={() => {
                             toggleStatusMutation.mutate({
                               id: user.id,
                               isActive: user.isActive === false,
-                            })}
+                            });
+                          }}
                         >
                           {togglingUserId === user.id
                             ? "Updating..."
