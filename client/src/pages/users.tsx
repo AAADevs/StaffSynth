@@ -97,7 +97,6 @@ const userFormSchema = z.object({
   lastName: z.string().min(1, "Last name is required"),
   role: z.string().default("user"), // Can be system role or "custom_role_<id>"
   employeeId: z.coerce.number().optional(),
-  customRoleIds: z.array(z.number()).optional(), // For custom roles
 });
 
 type UserFormData = z.infer<typeof userFormSchema>;
@@ -312,7 +311,6 @@ export default function UsersPage() {
       lastName: "",
       role: "user",
       employeeId: undefined,
-      customRoleIds: undefined,
     },
   });
 
@@ -363,10 +361,6 @@ export default function UsersPage() {
         role: requestedRole,
         employeeId: data.employeeId,
       };
-      
-      // Debug: Log the data being sent
-      console.log("Sending user data:", JSON.stringify(userData, null, 2));
-      console.log("Request URL:", url, "Method:", method);
       
       const res = await apiRequest(method, url, userData);
       if (!res.ok) {
@@ -546,10 +540,10 @@ export default function UsersPage() {
     },
   });
 
-  const handleToggleStatus = (userId: string, currentStatus: boolean) => {
+  const handleToggleStatus = (userId: string, isActive: boolean) => {
     toggleStatusMutation.mutate({
       id: userId,
-      isActive: !currentStatus,
+      isActive: !isActive,
     });
   };
 
@@ -846,7 +840,9 @@ export default function UsersPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                  {users.map((user, index) => (
+                  {users.map((user, index) => {
+                    const isCurrentlyActive = user.isActive ?? true;
+                    return (
                     <TableRow key={user.id} className={`border-[rgba(38,52,83,0.5)] ${index % 2 === 1 ? 'bg-[rgba(8,13,31,0.3)]' : ''} hover:bg-[rgba(14,22,42,0.8)]`}>
                       <TableCell className="font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                         <div className="flex items-center gap-2">
@@ -1028,13 +1024,13 @@ export default function UsersPage() {
                           disabled={togglingUserId === user.id}
                           className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] text-xs h-[20px] min-h-[20px] max-h-[20px] px-2.5 py-0.5 rounded-md leading-none"
                           style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500, lineHeight: '1', height: '20px', minHeight: '20px', maxHeight: '20px' }}
-                          onClick={() => handleToggleStatus(user.id, user.isActive === false)}
+                          onClick={() => handleToggleStatus(user.id, isCurrentlyActive)}
                         >
                           {togglingUserId === user.id
                             ? "Updating..."
-                            : user.isActive === false
-                            ? "Enable"
-                            : "Disable"}
+                            : isCurrentlyActive
+                            ? "Disable"
+                            : "Enable"}
                         </Button>
                       )}
                     </TableCell>
@@ -1076,7 +1072,7 @@ export default function UsersPage() {
                       </div>
                     </TableCell>
                   </TableRow>
-                ))}
+                )})}
               </TableBody>
             </Table>
             </div>
