@@ -1044,25 +1044,28 @@ export default function Attendance() {
             <div className="relative w-full min-h-[454px] flex flex-col">
               {/* Header */}
               <div className="relative px-[32px] pt-[16px]">
-                <div className="flex flex-col gap-1">
-                  <h2 
+                <DialogHeader className="p-0">
+                  <DialogTitle 
                     className="text-[24px] leading-[32px] text-[#f9faff]"
                     style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
                   >
                     Edit Attendance Record
-                  </h2>
-                  <p 
+                  </DialogTitle>
+                  <DialogDescription 
                     className="text-[14px] leading-[24px] text-[#c3c8d9]"
                     style={{ fontFamily: "'Aeonik', sans-serif" }}
                   >
                     Update the clock-in and clock-out times for this attendance record.
-                  </p>
-                </div>
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="flex flex-col gap-1">
                 
                 {/* Close Button */}
                 <DialogClose className="absolute right-[20px] top-[20px] w-6 h-6 flex items-center justify-center text-[#c3c8d9] hover:text-[#f9faff] transition-colors z-10">
                   <X className="w-6 h-6" />
                 </DialogClose>
+              </div>
+              
               </div>
               
               {/* Divider */}
@@ -1071,7 +1074,7 @@ export default function Attendance() {
               </div>
               
               {/* Form */}
-              {editingRecord && editFormData && (
+              {editingRecord && editFormData ? (
                 <div className="relative flex-1 flex flex-col px-[32px] pt-[21px] pb-[23px]">
                   {/* Clock In Field */}
                   <div className="mb-[15px]">
@@ -1082,44 +1085,71 @@ export default function Attendance() {
                     >
                       Clock In
                     </Label>
-                    <div className="relative">
-                      <DatePicker
-                        selected={editFormData.clockIn ? new Date(editFormData.clockIn) : null}
-                        onChange={(date) => {
-                          if (date) {
-                            setEditFormData({ ...editFormData, clockIn: date.toISOString().slice(0, 16) });
-                          } else {
-                            setEditFormData({ ...editFormData, clockIn: "" });
-                          }
-                        }}
-                        showTimeSelect
-                        timeFormat="HH:mm"
-                        timeIntervals={1}
-                        dateFormat="MM/dd/yyyy hh:mm aa"
-                        placeholderText="MM/DD/YYYY hh:mm AM"
-                        wrapperClassName="w-full"
-                        popperPlacement="bottom-start"
-                        popperModifiers={[
-                          {
-                            name: "offset",
-                            options: {
-                              offset: [0, 8],
-                            },
-                          },
-                          {
-                            name: "preventOverflow",
-                            options: {
-                              rootBoundary: "viewport",
-                              tether: false,
-                              altAxis: true,
-                            },
-                          },
-                        ]}
-                        data-testid="edit-input-clock-in"
-                      />
-                      <Calendar 
-                        className="absolute right-[15px] top-1/2 -translate-y-1/2 w-6 h-6 text-white pointer-events-none z-10" 
-                      />
+                    <div className="grid grid-cols-2 gap-[10px]">
+                      {/* Date Input */}
+                      <div className="relative">
+                        <DatePicker
+                          selected={editFormData.clockIn ? new Date(editFormData.clockIn) : null}
+                          onChange={(date) => {
+                            if (date && editFormData.clockIn) {
+                              // Preserve existing time, update date only
+                              const existingDate = new Date(editFormData.clockIn);
+                              const newDate = new Date(date);
+                              newDate.setHours(existingDate.getHours());
+                              newDate.setMinutes(existingDate.getMinutes());
+                              setEditFormData({ ...editFormData, clockIn: newDate.toISOString().slice(0, 16) });
+                            } else if (date) {
+                              // Set default time if no existing time
+                              const newDate = new Date(date);
+                              newDate.setHours(9, 0, 0, 0); // Default to 9:00 AM
+                              setEditFormData({ ...editFormData, clockIn: newDate.toISOString().slice(0, 16) });
+                            } else {
+                              setEditFormData({ ...editFormData, clockIn: "" });
+                            }
+                          }}
+                          dateFormat="MM/dd/yyyy"
+                          placeholderText="MM/DD/YYYY"
+                          wrapperClassName="w-full"
+                          popperPlacement="bottom-start"
+                          allowSameDay
+                          strictParsing={false}
+                          data-testid="edit-input-clock-in-date"
+                        />
+                        <Calendar 
+                          className="absolute right-[15px] top-1/2 -translate-y-1/2 w-6 h-6 text-white pointer-events-none z-10" 
+                        />
+                      </div>
+                      {/* Time Input */}
+                      <div className="relative">
+                        <Input
+                          type="time"
+                          defaultValue={editFormData.clockIn ? new Date(editFormData.clockIn).toTimeString().slice(0, 5) : ""}
+                          key={editFormData.clockIn ? `clock-in-${editFormData.clockIn}` : "clock-in-empty"}
+                          onChange={(e) => {
+                            const timeValue = e.target.value;
+                            // Only update if we have a valid time format (HH:MM)
+                            if (timeValue && timeValue.match(/^\d{2}:\d{2}$/)) {
+                              const [hours, minutes] = timeValue.split(':');
+                              if (editFormData.clockIn) {
+                                const existingDate = new Date(editFormData.clockIn);
+                                existingDate.setHours(parseInt(hours), parseInt(minutes), 0, 0);
+                                setEditFormData({ ...editFormData, clockIn: existingDate.toISOString().slice(0, 16) });
+                              } else {
+                                // Create new date with today's date and selected time
+                                const newDate = new Date();
+                                newDate.setHours(parseInt(hours), parseInt(minutes), 0, 0);
+                                setEditFormData({ ...editFormData, clockIn: newDate.toISOString().slice(0, 16) });
+                              }
+                            }
+                          }}
+                          className="w-full h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-[14px] text-[#c3c8d9] px-[15px] pr-[50px] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0"
+                          placeholder="HH:MM"
+                          data-testid="edit-input-clock-in-time"
+                        />
+                        <Clock 
+                          className="absolute right-[15px] top-1/2 -translate-y-1/2 w-6 h-6 text-white pointer-events-none z-10" 
+                        />
+                      </div>
                     </div>
                   </div>
                   
@@ -1132,45 +1162,71 @@ export default function Attendance() {
                     >
                       Clock Out (leave empty if still active)
                     </Label>
-                    <div className="relative">
-                      <DatePicker
-                        selected={editFormData.clockOut ? new Date(editFormData.clockOut) : null}
-                        onChange={(date) => {
-                          if (date) {
-                            setEditFormData({ ...editFormData, clockOut: date.toISOString().slice(0, 16) });
-                          } else {
-                            setEditFormData({ ...editFormData, clockOut: "" });
-                          }
-                        }}
-                        showTimeSelect
-                        timeFormat="HH:mm"
-                        timeIntervals={1}
-                        dateFormat="MM/dd/yyyy hh:mm aa"
-                        placeholderText="MM/DD/YYYY hh:mm AM"
-                        wrapperClassName="w-full"
-                        popperPlacement="bottom-start"
-                        popperModifiers={[
-                          {
-                            name: "offset",
-                            options: {
-                              offset: [0, 8],
-                            },
-                          },
-                          {
-                            name: "preventOverflow",
-                            options: {
-                              rootBoundary: "viewport",
-                              tether: false,
-                              altAxis: true,
-                            },
-                          },
-                        ]}
-                        isClearable
-                        data-testid="edit-input-clock-out"
-                      />
-                      <Calendar 
-                        className="absolute right-[15px] top-1/2 -translate-y-1/2 w-6 h-6 text-white pointer-events-none z-10" 
-                      />
+                    <div className="grid grid-cols-2 gap-[10px]">
+                      {/* Date Input */}
+                      <div className="relative">
+                        <DatePicker
+                          selected={editFormData.clockOut ? new Date(editFormData.clockOut) : null}
+                          onChange={(date) => {
+                            if (date && editFormData.clockOut) {
+                              // Preserve existing time, update date only
+                              const existingDate = new Date(editFormData.clockOut);
+                              const newDate = new Date(date);
+                              newDate.setHours(existingDate.getHours());
+                              newDate.setMinutes(existingDate.getMinutes());
+                              setEditFormData({ ...editFormData, clockOut: newDate.toISOString().slice(0, 16) });
+                            } else if (date) {
+                              // Set default time if no existing time
+                              const newDate = new Date(date);
+                              newDate.setHours(17, 0, 0, 0); // Default to 5:00 PM
+                              setEditFormData({ ...editFormData, clockOut: newDate.toISOString().slice(0, 16) });
+                            } else {
+                              setEditFormData({ ...editFormData, clockOut: "" });
+                            }
+                          }}
+                          dateFormat="MM/dd/yyyy"
+                          placeholderText="MM/DD/YYYY"
+                          wrapperClassName="w-full"
+                          popperPlacement="bottom-start"
+                          allowSameDay
+                          strictParsing={false}
+                          data-testid="edit-input-clock-out-date"
+                        />
+                        <Calendar 
+                          className="absolute right-[15px] top-1/2 -translate-y-1/2 w-6 h-6 text-white pointer-events-none z-10" 
+                        />
+                      </div>
+                      {/* Time Input */}
+                      <div className="relative">
+                        <Input
+                          type="time"
+                          defaultValue={editFormData.clockOut ? new Date(editFormData.clockOut).toTimeString().slice(0, 5) : ""}
+                          key={editFormData.clockOut ? `clock-out-${editFormData.clockOut}` : "clock-out-empty"}
+                          onChange={(e) => {
+                            const timeValue = e.target.value;
+                            // Only update if we have a valid time format (HH:MM)
+                            if (timeValue && timeValue.match(/^\d{2}:\d{2}$/)) {
+                              const [hours, minutes] = timeValue.split(':');
+                              if (editFormData.clockOut) {
+                                const existingDate = new Date(editFormData.clockOut);
+                                existingDate.setHours(parseInt(hours), parseInt(minutes), 0, 0);
+                                setEditFormData({ ...editFormData, clockOut: existingDate.toISOString().slice(0, 16) });
+                              } else {
+                                // Create new date with today's date and selected time
+                                const newDate = new Date();
+                                newDate.setHours(parseInt(hours), parseInt(minutes), 0, 0);
+                                setEditFormData({ ...editFormData, clockOut: newDate.toISOString().slice(0, 16) });
+                              }
+                            }
+                          }}
+                          className="w-full h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-[14px] text-[#c3c8d9] px-[15px] pr-[50px] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0"
+                          placeholder="HH:MM"
+                          data-testid="edit-input-clock-out-time"
+                        />
+                        <Clock 
+                          className="absolute right-[15px] top-1/2 -translate-y-1/2 w-6 h-6 text-white pointer-events-none z-10" 
+                        />
+                      </div>
                     </div>
                   </div>
                   
@@ -1226,7 +1282,7 @@ export default function Attendance() {
                     </button>
                   </div>
                 </div>
-              )}
+              ) : null}
             </div>
           </div>
         </DialogContent>
