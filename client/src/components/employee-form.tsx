@@ -126,7 +126,6 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
   const isHourly = form.watch("salaryType") === "hourly";
   const taxTop = 922 + 93 + (isHourly ? 93 : 0);
   const dividerTop = taxTop + 126;
-  const buttonsTop = dividerTop + 21;
 
   // Reset form when employee changes (for editing) or when company settings load
   useEffect(() => {
@@ -160,21 +159,26 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [employee?.id, companySettings?.defaultCurrency]); // Only reset when employee ID or default currency changes
 
-  const mutation = useMutation({
-    mutationFn: async (data: z.infer<typeof formSchema>) => {
-      console.log("Sending employee data:", JSON.stringify(data, null, 2));
-      if (isEditing) {
-        const res = await apiRequest("PATCH", `/api/employees/${employee.id}`, data);
-        const result = await res.json();
-        console.log("Update response:", JSON.stringify(result, null, 2));
-        return result;
-      } else {
-        const res = await apiRequest("POST", "/api/employees", data);
-        const result = await res.json();
-        console.log("Create response:", JSON.stringify(result, null, 2));
-        return result;
+  async function mutationFn(data: z.infer<typeof formSchema>) {
+    if (isEditing) {
+      const res = await apiRequest("PATCH", `/api/employees/${employee.id}`, data);
+      if (!res.ok) {
+        const errorText = await res.text();
+        throw new Error(errorText || "Failed to update employee");
       }
-    },
+      return await res.json();
+    } else {
+      const res = await apiRequest("POST", "/api/employees", data);
+      if (!res.ok) {
+        const errorText = await res.text();
+        throw new Error(errorText || "Failed to create employee");
+      }
+      return await res.json();
+    }
+  }
+
+  const mutation = useMutation({
+    mutationFn,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
@@ -214,8 +218,6 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
       photoUrl: data.photoUrl || "",
     };
     
-    console.log("Form submitted with cleaned data:", JSON.stringify(cleanedData, null, 2));
-    
     setPendingData(cleanedData);
     setShowConfirm(true);
   };
@@ -237,7 +239,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
 
   return (
     <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="relative w-full h-full">
+      <form onSubmit={form.handleSubmit(onSubmit)} className="relative w-full min-h-[1224px] pb-[86px]">
         {/* Profile Photo Section - top: 92px */}
         <FormField
           control={form.control}
@@ -850,8 +852,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
           <div className="bg-[rgba(38,52,83,0.5)] h-px w-full" />
         </div>
 
-        {/* Action Buttons - dynamic top, left: 155px */}
-        <div className={`absolute flex gap-2.5 items-center left-[155px] top-[${buttonsTop}px]`}>
+        {/* Action Buttons - fixed at bottom */}
+        <div className="absolute flex gap-2.5 items-center left-[155px] bottom-[20px]">
           <button
             type="button"
             onClick={() => onSuccess?.()}
