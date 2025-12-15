@@ -136,7 +136,8 @@ export default function Landing() {
             {/* Top Row - Two Small Cards */}
             <div className="flex gap-4 self-end">
               {/* Real-Time Attendance Card */}
-              <div className="relative h-[119px] w-[154px] overflow-hidden rounded-[24px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[25px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]">
+              <AnimatedBorder borderRadius="24px" duration={4} lightColor="rgba(195, 196, 197, 0.8)">
+                <div className="relative h-[119px] w-[154px] overflow-hidden rounded-[24px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[25px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]">
                 <div className="absolute left-[24px] top-[24px] h-6 w-6 blur-[25px]" style={{ backgroundImage: "linear-gradient(135deg, rgba(5, 223, 114, 0.6) 0%, rgba(0, 212, 146, 0.6) 100%)" }} />
                 <div className="relative mb-2 flex items-center gap-2">
                   {!iconErrors["taskAuto"] ? (
@@ -156,10 +157,12 @@ export default function Landing() {
                     <span className="block">Attendance</span>
                   </p>
                 </div>
-              </div>
+                </div>
+              </AnimatedBorder>
 
               {/* Smart Integrations Card */}
-              <div className="relative h-[119px] w-[201px] overflow-hidden rounded-[24px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[25px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]">
+              <AnimatedBorder borderRadius="24px" duration={6} lightColor="rgba(195, 196, 197, 0.8)">
+                <div className="relative h-[119px] w-[201px] overflow-hidden rounded-[24px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[25px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]">
                 <div className="absolute left-[24px] top-[24px] h-6 w-6 blur-[25px]" style={{ backgroundImage: "linear-gradient(135deg, rgba(255, 62, 122, 0.48) 0%, rgba(255, 123, 212, 0.6) 100%)" }} />
                 <div className="relative mb-2 flex items-center gap-2">
                   {!iconErrors["fingerprint"] ? (
@@ -186,7 +189,8 @@ export default function Landing() {
                     />
                   ) : null}
                 </div>
-              </div>
+                </div>
+              </AnimatedBorder>
             </div>
 
             {/* Search Bar */}
@@ -312,7 +316,8 @@ export default function Landing() {
          
 
               {/* Real-Time Activity Feed Card */}
-              <div className="relative h-[372px] w-[201px] rounded-[24px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[25px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]">
+              <AnimatedBorder borderRadius="24px" duration={7} lightColor="rgba(195, 196, 197, 0.8)">
+                <div className="relative h-[372px] w-[201px] rounded-[24px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[25px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]">
                 <p className="mb-4 text-[14px] text-white" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                   Real-Time Activity Feed
                 </p>
@@ -347,11 +352,13 @@ export default function Landing() {
                   <p>Daily Scrum Meeting</p>
                   <p>DevOps Fixes</p>
                 </div>
-              </div>
+                </div>
+              </AnimatedBorder>
             </div>
 
             {/* Employee Performance Heatmap */}
-            <div className="relative h-[363px] w-[703px] rounded-[28px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[29px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] self-end">
+            <AnimatedBorder borderRadius="28px" duration={5} lightColor="rgba(195, 196, 197, 0.8)" className="self-end">
+              <div className="relative h-[363px] w-[703px] rounded-[28px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[29px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]">
               <p className="mb-4 text-[13px] leading-[21px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Employee Performance Heatmap
               </p>
@@ -373,7 +380,8 @@ export default function Landing() {
                   ))
                 )}
               </div>
-            </div>
+              </div>
+            </AnimatedBorder>
           </div>
         </div>
       </section>
@@ -431,7 +439,8 @@ export default function Landing() {
         {/* Feature Cards Row 1 */}
         <div className="mb-5 flex gap-5 relative z-10">
           {/* Employee Scheduling */}
-          <div className="relative h-[300px] w-[591px] rounded-[28px] border border-[rgba(255,255,255,0.05)] p-8 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
+          <AnimatedBorder borderRadius="28px" duration={3} lightColor="rgba(195, 196, 197, 0.8)">
+            <div className="relative h-[300px] w-[591px] rounded-[28px] border border-[rgba(255,255,255,0.05)] p-8 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
             <div className="absolute left-8 top-8 h-20 w-20 rounded-full bg-[rgba(255,63,191,0.4)] blur-[25px]" />
             <div className="relative mb-6 ml-6 mt-4">
               {!iconErrors["icon6"] ? (
@@ -451,10 +460,12 @@ export default function Landing() {
             <p className="text-[14px] leading-[22px] text-[#c3c8d9] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               Create, adjust, and publish shift schedules instantly. Employees can view schedules and request changes with self-service features.
             </p>
-          </div>
+            </div>
+          </AnimatedBorder>
 
           {/* Real-Time Attendance */}
-          <div className="relative h-[300px] w-[333px] rounded-[28px] border border-[rgba(255,255,255,0.05)] p-8 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
+          <AnimatedBorder borderRadius="28px" duration={6} lightColor="rgba(195, 196, 197, 0.8)">
+            <div className="relative h-[300px] w-[333px] rounded-[28px] border border-[rgba(255,255,255,0.05)] p-8 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
             <div className="absolute left-8 top-8 h-20 w-20 rounded-full blur-[25px]" style={{ backgroundImage: "linear-gradient(135deg, rgba(5, 223, 114, 0.3) 0%, rgba(0, 212, 146, 0.3) 100%)" }} />
             <div className="relative mb-6 ml-6 mt-4">
               {!iconErrors["icon7"] ? (
@@ -474,10 +485,12 @@ export default function Landing() {
             <p className="text-[14px] leading-[22px] text-[#c3c8d9] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               With mobile and biometric syncing, track important stats like employee work hours, absences, late clock-ins, PTO, and all the important time sheet data in real-time.
             </p>
-          </div>
+            </div>
+          </AnimatedBorder>
 
           {/* Automated Payroll */}
-          <div className="relative h-[300px] w-[333px] rounded-[28px] border border-[rgba(255,255,255,0.05)] p-8 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
+          <AnimatedBorder borderRadius="28px" duration={4} lightColor="rgba(195, 196, 197, 0.8)">
+            <div className="relative h-[300px] w-[333px] rounded-[28px] border border-[rgba(255,255,255,0.05)] p-8 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
             <div className="absolute left-8 top-8 h-20 w-20 rounded-full bg-[rgba(118,180,255,0.3)] blur-[25px]" />
             <div className="relative mb-6 ml-6 mt-4">
               {!iconErrors["icon8"] ? (
@@ -497,13 +510,15 @@ export default function Landing() {
             <p className="text-[14px] leading-[22px] text-[#c3c8d9] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               Generate error-free payrolls based on actual hours worked and overtime. Our tax-ready reports help you finish payroll in minutes, not hours.
             </p>
-          </div>
+            </div>
+          </AnimatedBorder>
         </div>
 
         {/* Feature Cards Row 2 */}
         <div className="flex gap-5 relative z-10">
           {/* Smart Integrations */}
-          <div className="relative h-[300px] w-[419px] rounded-[28px] border border-[rgba(255,255,255,0.05)] p-8 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
+          <AnimatedBorder borderRadius="28px" duration={7} lightColor="rgba(195, 196, 197, 0.8)">
+            <div className="relative h-[300px] w-[419px] rounded-[28px] border border-[rgba(255,255,255,0.05)] p-8 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
             <div className="absolute left-8 top-8 h-20 w-20 rounded-full bg-[rgba(255,63,191,0.4)] blur-[25px]" />
             <div className="relative mb-6 ml-6 mt-4">
               {!iconErrors["fingerprint1"] ? (
@@ -523,10 +538,12 @@ export default function Landing() {
             <p className="mt-4 text-[14px] leading-[22px] text-[#c3c8d9] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               Connect StaffSynth with your CRM and payroll data to access unified data and set up seamless workflows without on and off manual syncing.
             </p>
-          </div>
+            </div>
+          </AnimatedBorder>
 
           {/* Secure & Reliable */}
-          <div className="relative h-[300px] w-[857px] rounded-[28px] border border-[rgba(255,255,255,0.05)] p-8 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
+          <AnimatedBorder borderRadius="28px" duration={5} lightColor="rgba(195, 196, 197, 0.8)">
+            <div className="relative h-[300px] w-[857px] rounded-[28px] border border-[rgba(255,255,255,0.05)] p-8 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
             <div className="absolute left-8 top-8 h-20 w-20 rounded-full blur-[25px]" style={{ backgroundImage: "linear-gradient(135deg, rgba(5, 223, 114, 0.3) 0%, rgba(0, 212, 146, 0.3) 100%)" }} />
             <div className="relative mb-6 ml-6 mt-4">
               {!iconErrors["shield"] ? (
@@ -546,7 +563,8 @@ export default function Landing() {
             <p className="text-[14px] leading-[22px] text-[#c3c8d9] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               Our app is integrated with enterprise-grade security features like role-based access, encrypted records, detailed audit trails, and dependable cloud backups to protect your workforce data from breaches.
             </p>
-          </div>
+            </div>
+          </AnimatedBorder>
         </div>
       </section>
 
