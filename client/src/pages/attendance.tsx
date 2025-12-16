@@ -41,7 +41,7 @@ import {
 } from "@/components/ui/pagination";
 import { Skeleton } from "@/components/ui/skeleton";
 import { format } from "date-fns";
-import { formatInCompanyTimezone } from "@/lib/timezone";
+import { formatInCompanyTimezone, toCompanyTimezone, fromCompanyTimezone } from "@/lib/timezone";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import type { AttendanceWithEmployee } from "@shared/schema";
 import { ManualAttendanceForm } from "@/components/manual-attendance-form";
@@ -329,26 +329,88 @@ export default function Attendance() {
     },
   });
 
+  // Helper functions for datetime string manipulation (YYYY-MM-DDTHH:mm format)
+  const formatLocalDateTime = (date: Date): string => {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    const hours = String(date.getHours()).padStart(2, '0');
+    const minutes = String(date.getMinutes()).padStart(2, '0');
+    return `${year}-${month}-${day}T${hours}:${minutes}`;
+  };
+
+  const parseLocalDateTime = (dateTimeStr: string): Date => {
+    if (!dateTimeStr) {
+      const today = toCompanyTimezone(new Date(), companyTimezone);
+      today.setHours(9, 0, 0, 0);
+      return today;
+    }
+    const [datePart, timePart] = dateTimeStr.split('T');
+    const [year, month, day] = datePart.split('-').map(Number);
+    const [hours, minutes] = timePart ? timePart.split(':').map(Number) : [9, 0];
+    return new Date(year, month - 1, day, hours, minutes);
+  };
+
+  const updateDateOnly = (dateTimeStr: string, newDate: Date, defaultHours: number = 9, defaultMinutes: number = 0): string => {
+    if (!dateTimeStr) {
+      const dateWithDefault = new Date(newDate);
+      dateWithDefault.setHours(defaultHours, defaultMinutes, 0, 0);
+      return formatLocalDateTime(dateWithDefault);
+    }
+    const existing = parseLocalDateTime(dateTimeStr);
+    existing.setFullYear(newDate.getFullYear(), newDate.getMonth(), newDate.getDate());
+    return formatLocalDateTime(existing);
+  };
+
+  const updateTimeOnly = (dateTimeStr: string, hours: number, minutes: number): string => {
+    if (!dateTimeStr) {
+      const today = toCompanyTimezone(new Date(), companyTimezone);
+      today.setHours(hours, minutes, 0, 0);
+      return formatLocalDateTime(today);
+    }
+    const existing = parseLocalDateTime(dateTimeStr);
+    existing.setHours(hours, minutes, 0, 0);
+    return formatLocalDateTime(existing);
+  };
+
+  const extractTimeString = (dateTimeStr: string): string => {
+    if (!dateTimeStr) return "";
+    const date = parseLocalDateTime(dateTimeStr);
+    return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  };
+
   const handleEditClick = (record: AttendanceWithEmployee) => {
     setEditingRecord(record);
-    // Format dates for input fields (datetime-local format: YYYY-MM-DDTHH:mm)
-    const clockInDate = new Date(record.clockIn);
-    const clockOutDate = record.clockOut ? new Date(record.clockOut) : null;
+    // Convert UTC dates to company timezone for display
+    const clockInUTC = new Date(record.clockIn);
+    const clockOutUTC = record.clockOut ? new Date(record.clockOut) : null;
+    
+    // Convert to company timezone and format as local datetime string
+    const clockInCompanyTz = toCompanyTimezone(clockInUTC, companyTimezone);
+    const clockOutCompanyTz = clockOutUTC ? toCompanyTimezone(clockOutUTC, companyTimezone) : null;
     
     setEditFormData({
-      clockIn: clockInDate.toISOString().slice(0, 16), // Format: YYYY-MM-DDTHH:mm
-      clockOut: clockOutDate ? clockOutDate.toISOString().slice(0, 16) : "",
+      clockIn: formatLocalDateTime(clockInCompanyTz),
+      clockOut: clockOutCompanyTz ? formatLocalDateTime(clockOutCompanyTz) : "",
     });
   };
 
   const handleEditSubmit = () => {
     if (!editingRecord || !editFormData) return;
     
+    // Parse local datetime strings and convert to UTC for storage
+    const clockInCompanyTz = parseLocalDateTime(editFormData.clockIn);
+    const clockOutCompanyTz = editFormData.clockOut ? parseLocalDateTime(editFormData.clockOut) : null;
+    
+    // Convert to UTC
+    const clockInUTC = fromCompanyTimezone(clockInCompanyTz, companyTimezone);
+    const clockOutUTC = clockOutCompanyTz ? fromCompanyTimezone(clockOutCompanyTz, companyTimezone) : null;
+    
     editMutation.mutate({
       id: editingRecord.id,
       data: {
-        clockIn: new Date(editFormData.clockIn).toISOString(),
-        clockOut: editFormData.clockOut ? new Date(editFormData.clockOut).toISOString() : null,
+        clockIn: clockInUTC.toISOString(),
+        clockOut: clockOutUTC ? clockOutUTC.toISOString() : null,
       },
     });
   };
@@ -1076,6 +1138,16 @@ export default function Attendance() {
               {/* Form */}
               {editingRecord && editFormData ? (
                 <div className="relative flex-1 flex flex-col px-[32px] pt-[21px] pb-[23px]">
+                  {/* Section Header */}
+                  <div className="mb-4">
+                    <h3 
+                      className="text-[16px] leading-[24px] text-[#ffffff] font-medium"
+                      style={{ fontFamily: "'Aeonik', sans-serif" }}
+                    >
+                      Attendance Time
+                    </h3>
+                  </div>
+
                   {/* Clock In Field */}
                   <div className="mb-[15px]">
                     <Label 
@@ -1089,20 +1161,11 @@ export default function Attendance() {
                       {/* Date Input */}
                       <div className="relative">
                         <DatePicker
-                          selected={editFormData.clockIn ? new Date(editFormData.clockIn) : null}
+                          selected={editFormData.clockIn ? parseLocalDateTime(editFormData.clockIn) : null}
                           onChange={(date) => {
-                            if (date && editFormData.clockIn) {
-                              // Preserve existing time, update date only
-                              const existingDate = new Date(editFormData.clockIn);
-                              const newDate = new Date(date);
-                              newDate.setHours(existingDate.getHours());
-                              newDate.setMinutes(existingDate.getMinutes());
-                              setEditFormData({ ...editFormData, clockIn: newDate.toISOString().slice(0, 16) });
-                            } else if (date) {
-                              // Set default time if no existing time
-                              const newDate = new Date(date);
-                              newDate.setHours(9, 0, 0, 0); // Default to 9:00 AM
-                              setEditFormData({ ...editFormData, clockIn: newDate.toISOString().slice(0, 16) });
+                            if (date) {
+                              const updated = updateDateOnly(editFormData.clockIn, date, 9, 0);
+                              setEditFormData({ ...editFormData, clockIn: updated });
                             } else {
                               setEditFormData({ ...editFormData, clockIn: "" });
                             }
@@ -1123,26 +1186,16 @@ export default function Attendance() {
                       <div className="relative">
                         <Input
                           type="time"
-                          defaultValue={editFormData.clockIn ? new Date(editFormData.clockIn).toTimeString().slice(0, 5) : ""}
-                          key={editFormData.clockIn ? `clock-in-${editFormData.clockIn}` : "clock-in-empty"}
+                          value={extractTimeString(editFormData.clockIn)}
                           onChange={(e) => {
                             const timeValue = e.target.value;
-                            // Only update if we have a valid time format (HH:MM)
                             if (timeValue && timeValue.match(/^\d{2}:\d{2}$/)) {
-                              const [hours, minutes] = timeValue.split(':');
-                              if (editFormData.clockIn) {
-                                const existingDate = new Date(editFormData.clockIn);
-                                existingDate.setHours(parseInt(hours), parseInt(minutes), 0, 0);
-                                setEditFormData({ ...editFormData, clockIn: existingDate.toISOString().slice(0, 16) });
-                              } else {
-                                // Create new date with today's date and selected time
-                                const newDate = new Date();
-                                newDate.setHours(parseInt(hours), parseInt(minutes), 0, 0);
-                                setEditFormData({ ...editFormData, clockIn: newDate.toISOString().slice(0, 16) });
-                              }
+                              const [hours, minutes] = timeValue.split(':').map(Number);
+                              const updated = updateTimeOnly(editFormData.clockIn, hours, minutes);
+                              setEditFormData({ ...editFormData, clockIn: updated });
                             }
                           }}
-                          className="w-full h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-[14px] text-[#c3c8d9] px-[15px] pr-[50px] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0"
+                          className="w-full h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-[14px] text-[#c3c8d9] px-[15px] pr-[50px] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 [&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:right-[15px] [&::-webkit-calendar-picker-indicator]:w-6 [&::-webkit-calendar-picker-indicator]:h-6"
                           placeholder="HH:MM"
                           data-testid="edit-input-clock-in-time"
                         />
@@ -1166,20 +1219,11 @@ export default function Attendance() {
                       {/* Date Input */}
                       <div className="relative">
                         <DatePicker
-                          selected={editFormData.clockOut ? new Date(editFormData.clockOut) : null}
+                          selected={editFormData.clockOut ? parseLocalDateTime(editFormData.clockOut) : null}
                           onChange={(date) => {
-                            if (date && editFormData.clockOut) {
-                              // Preserve existing time, update date only
-                              const existingDate = new Date(editFormData.clockOut);
-                              const newDate = new Date(date);
-                              newDate.setHours(existingDate.getHours());
-                              newDate.setMinutes(existingDate.getMinutes());
-                              setEditFormData({ ...editFormData, clockOut: newDate.toISOString().slice(0, 16) });
-                            } else if (date) {
-                              // Set default time if no existing time
-                              const newDate = new Date(date);
-                              newDate.setHours(17, 0, 0, 0); // Default to 5:00 PM
-                              setEditFormData({ ...editFormData, clockOut: newDate.toISOString().slice(0, 16) });
+                            if (date) {
+                              const updated = updateDateOnly(editFormData.clockOut, date, 17, 0);
+                              setEditFormData({ ...editFormData, clockOut: updated });
                             } else {
                               setEditFormData({ ...editFormData, clockOut: "" });
                             }
@@ -1200,26 +1244,16 @@ export default function Attendance() {
                       <div className="relative">
                         <Input
                           type="time"
-                          defaultValue={editFormData.clockOut ? new Date(editFormData.clockOut).toTimeString().slice(0, 5) : ""}
-                          key={editFormData.clockOut ? `clock-out-${editFormData.clockOut}` : "clock-out-empty"}
+                          value={extractTimeString(editFormData.clockOut)}
                           onChange={(e) => {
                             const timeValue = e.target.value;
-                            // Only update if we have a valid time format (HH:MM)
                             if (timeValue && timeValue.match(/^\d{2}:\d{2}$/)) {
-                              const [hours, minutes] = timeValue.split(':');
-                              if (editFormData.clockOut) {
-                                const existingDate = new Date(editFormData.clockOut);
-                                existingDate.setHours(parseInt(hours), parseInt(minutes), 0, 0);
-                                setEditFormData({ ...editFormData, clockOut: existingDate.toISOString().slice(0, 16) });
-                              } else {
-                                // Create new date with today's date and selected time
-                                const newDate = new Date();
-                                newDate.setHours(parseInt(hours), parseInt(minutes), 0, 0);
-                                setEditFormData({ ...editFormData, clockOut: newDate.toISOString().slice(0, 16) });
-                              }
+                              const [hours, minutes] = timeValue.split(':').map(Number);
+                              const updated = updateTimeOnly(editFormData.clockOut, hours, minutes);
+                              setEditFormData({ ...editFormData, clockOut: updated });
                             }
                           }}
-                          className="w-full h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-[14px] text-[#c3c8d9] px-[15px] pr-[50px] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0"
+                          className="w-full h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-[14px] text-[#c3c8d9] px-[15px] pr-[50px] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 [&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:right-[15px] [&::-webkit-calendar-picker-indicator]:w-6 [&::-webkit-calendar-picker-indicator]:h-6"
                           placeholder="HH:MM"
                           data-testid="edit-input-clock-out-time"
                         />

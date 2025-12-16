@@ -61,9 +61,9 @@ export function NewSidebar() {
           <div className="relative h-[69px] transition-all duration-300" style={{ width: isCollapsed ? '40px' : '224px' }}>
             {!isCollapsed && (
               <div className="absolute left-3 w-24 h-24 top-[-30px]">
-                <img
+                <img 
                   src={APP_LOGO}
-                  alt="StaffSynth Logo"
+                  alt="StaffSynth Logo" 
                   className="w-full h-full object-contain drop-shadow-[0px_0px_16px_rgba(47,140,255,0.3)]"
                   onError={(e) => {
                     // Hide broken image, the rest of layout still works
@@ -266,9 +266,9 @@ export function NewSidebar() {
           </button>
           {isCollapsed ? (
             <div className="relative w-12 h-12 mx-auto">
-              <img
+              <img 
                 src={APP_LOGO}
-                alt="StaffSynth Logo"
+                alt="StaffSynth Logo" 
                 className="w-full h-full object-contain drop-shadow-[0px_0px_16px_rgba(47,140,255,0.3)]"
                 onError={(e) => {
                   (e.target as HTMLImageElement).style.display = "none";

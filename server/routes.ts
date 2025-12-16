@@ -56,7 +56,6 @@ async function hasAdminAccess(userId: string): Promise<boolean> {
 export async function registerRoutes(app: Express): Promise<Server> {
   // Setup authentication
   await setupAuth(app);
-
   // Add security headers middleware (must be early in the middleware chain)
   const { securityHeaders } = await import("./middleware/security-headers");
   app.use(securityHeaders);
@@ -1433,7 +1432,14 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(400).json({ error: "User must be associated with a company" });
       }
       const validated = insertShiftSchema.parse(req.body);
-      const shift = await storage.createShift({ ...validated, companyId });
+      // Convert null to undefined for optional number fields
+      const shiftData = {
+        ...validated,
+        companyId,
+        clockInLateMargin: validated.clockInLateMargin ?? undefined,
+        clockOutEarlyMargin: validated.clockOutEarlyMargin ?? undefined,
+      };
+      const shift = await storage.createShift(shiftData);
       res.json(shift);
     } catch (error: any) {
       res.status(400).json({ error: error.message });
@@ -1444,7 +1450,13 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
     try {
       const id = parseInt(req.params.id, 10);
       const validated = insertShiftSchema.partial().parse(req.body);
-      const shift = await storage.updateShift(id, validated);
+      // Convert null to undefined for optional number fields
+      const shiftData = {
+        ...validated,
+        clockInLateMargin: validated.clockInLateMargin ?? undefined,
+        clockOutEarlyMargin: validated.clockOutEarlyMargin ?? undefined,
+      };
+      const shift = await storage.updateShift(id, shiftData);
       res.json(shift);
     } catch (error: any) {
       res.status(400).json({ error: error.message });
@@ -2699,6 +2711,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             // Check for duplicate clock-in within 1 minute to avoid duplicates
             const allRecords = await storage.getAllAttendanceRecords(companyId);
             const employeeRecords = allRecords.filter((rec: any) => rec.employeeId === employee.id);
+            const logTimeMs = logTime.getTime();
             
             const isDuplicate = employeeRecords.some((rec: any) => {
               if (!rec.clockIn) return false;

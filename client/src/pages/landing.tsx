@@ -95,25 +95,25 @@ export default function Landing() {
         <div className="h-[100px] w-[100px]">
           <img 
             src={APP_LOGO} 
-            alt="StaffSynth Logo" 
+              alt="StaffSynth Logo" 
             className="h-full w-full object-contain drop-shadow-[0px_0px_16px_rgba(47,140,255,0.3)]"
             onError={(e) => {
               (e.target as HTMLImageElement).style.display = "none";
             }}
-          />
-        </div>
+            />
+          </div>
         
         <AnimatedBorder borderRadius="10px" duration={5} lightColor="rgba(195, 196, 197, 0.8)">
-          <div className="relative">
+        <div className="relative">
             <div className="absolute h-[54px] w-[137px] rounded-full bg-[rgba(28,94,214,0.4)] opacity-[0.857] blur-lg" />
-            <button
-              onClick={handleGetStarted}
+          <button
+            onClick={handleGetStarted}
               className="relative flex h-[54px] w-[137px] items-center justify-center rounded-[10px] bg-[rgba(8,13,31,0.6)] px-[15px] py-[10px] text-[18px] font-medium leading-[20px] text-[#c3c8d9] transition-opacity hover:opacity-90"
-              style={{ fontFamily: "'Aeonik', sans-serif" }}
-            >
-              Get Started
-            </button>
-          </div>
+            style={{ fontFamily: "'Aeonik', sans-serif" }}
+          >
+            Get Started
+          </button>
+        </div>
         </AnimatedBorder>
       </header>
 
@@ -156,7 +156,7 @@ export default function Landing() {
                     <span className="block">Real-Time</span>
                     <span className="block">Attendance</span>
                   </p>
-                </div>
+          </div>
                 </div>
               </AnimatedBorder>
 
@@ -175,7 +175,7 @@ export default function Landing() {
                   ) : (
                     <div className="h-6 w-6 rounded bg-purple-500/50" />
                   )}
-                </div>
+                  </div>
                 <p className="text-[13px] leading-[19.5px] text-white" style={{ fontFamily: "Arial, sans-serif" }}>
                   Smart Integrations
                 </p>
@@ -189,7 +189,7 @@ export default function Landing() {
                     />
                   ) : null}
                 </div>
-                </div>
+              </div>
               </AnimatedBorder>
             </div>
 
@@ -298,7 +298,7 @@ export default function Landing() {
                       />
                     ) : null}
                   </div>
-                  
+
                   {/* Purple dot - positioned at end of purple line (right edge of inner container) */}
                   <div className="absolute right-0 top-[165.5px] h-[5px] w-[5px] z-20">
                     {!iconErrors["ellipse805"] ? (
@@ -311,7 +311,7 @@ export default function Landing() {
                     ) : null}
                   </div>
                 </div>
-                </div>
+              </div>
               </AnimatedBorder>
          
 
@@ -352,7 +352,7 @@ export default function Landing() {
                   <p>Daily Scrum Meeting</p>
                   <p>DevOps Fixes</p>
                 </div>
-                </div>
+              </div>
               </AnimatedBorder>
             </div>
 
@@ -380,7 +380,7 @@ export default function Landing() {
                   ))
                 )}
               </div>
-              </div>
+            </div>
             </AnimatedBorder>
           </div>
         </div>
@@ -510,9 +510,9 @@ export default function Landing() {
             <p className="text-[14px] leading-[22px] text-[#c3c8d9] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               Generate error-free payrolls based on actual hours worked and overtime. Our tax-ready reports help you finish payroll in minutes, not hours.
             </p>
-            </div>
+                  </div>
           </AnimatedBorder>
-        </div>
+                </div>
 
         {/* Feature Cards Row 2 */}
         <div className="flex gap-5 relative z-10">
@@ -538,7 +538,7 @@ export default function Landing() {
             <p className="mt-4 text-[14px] leading-[22px] text-[#c3c8d9] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               Connect StaffSynth with your CRM and payroll data to access unified data and set up seamless workflows without on and off manual syncing.
             </p>
-            </div>
+                  </div>
           </AnimatedBorder>
 
           {/* Secure & Reliable */}
@@ -565,7 +565,7 @@ export default function Landing() {
             </p>
             </div>
           </AnimatedBorder>
-        </div>
+                  </div>
       </section>
 
       {/* Why Businesses Choose StaffSynth Section */}
@@ -587,7 +587,7 @@ export default function Landing() {
               Employees can easily request PTO, FMLA, holidays, and sick time, while managers can review and approve requests.
             </p>
             <div className="absolute left-[198px] top-[3px] h-[33px] w-[270px] rounded-full bg-[rgba(255,63,191,0.3)] blur-[25px]" />
-          </div>
+                </div>
 
           {/* Instant setup */}
           <div className="relative flex flex-col items-center gap-5">
@@ -598,7 +598,7 @@ export default function Landing() {
               Employees can easily request PTO, FMLA, holidays, and sick time, while managers can review and approve requests.
             </p>
             <div className="absolute left-[245px] top-[3px] h-[33px] w-[180px] rounded-full blur-[25px]" style={{ backgroundImage: "linear-gradient(169.61114218453037deg, rgba(5, 223, 114, 0.3) 0%, rgba(0, 212, 146, 0.3) 100%)" }} />
-          </div>
+            </div>
 
           {/* Real-time employee insights */}
           <div className="relative flex flex-col items-center gap-5">
@@ -609,7 +609,7 @@ export default function Landing() {
               Leverage crucial data like number of hours worked, overtime, pay rates, leave requests, and accruals to optimize workforce management.
             </p>
             <div className="absolute left-[140px] top-[3px] h-[33px] w-[387px] rounded-full bg-[rgba(118,180,255,0.3)] blur-[25px]" />
-          </div>
+            </div>
 
           {/* Real-time employee insights (duplicate) */}
           <div className="relative flex flex-col items-center gap-5">
@@ -620,8 +620,8 @@ export default function Landing() {
               Leverage crucial data like number of hours worked, overtime, pay rates, leave requests, and accruals to optimize workforce management.
             </p>
             <div className="absolute left-[150px] top-[3px] h-[33px] w-[387px] rounded-full bg-[rgba(255,184,76,0.1)] blur-[25px]" />
-          </div>
-        </div>
+                  </div>
+                </div>
       </section>
 
       {/* Testimonials Section */}
@@ -652,7 +652,7 @@ export default function Landing() {
                     </div>
                   )}
                 </div>
-                <div>
+              <div>
                   <h3 className="text-[20px] leading-[30px] text-white" style={{ fontFamily: "Arial, sans-serif" }}>
                   Ashley Parker
                   </h3>
@@ -689,8 +689,8 @@ export default function Landing() {
                     <div className="h-5 w-5 rounded bg-white/20" />
                   )}
                 </button>
-              </div>
-            </div>
+                  </div>
+                </div>
 
             {/* Ethan Walker Testimonial */}
             <div className="rounded-[28px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[33px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]">
@@ -746,8 +746,8 @@ export default function Landing() {
                     <div className="h-5 w-5 rounded bg-white/20" />
                   )}
                 </button>
-              </div>
-            </div>
+                  </div>
+                </div>
           </div>
         </div>
       </section>
@@ -808,13 +808,13 @@ export default function Landing() {
           <div className="absolute -top-5 left-1/2 h-[100px] w-[100px] -translate-x-1/2">
             <img 
               src={APP_LOGO} 
-              alt="StaffSynth Logo" 
+                alt="StaffSynth Logo" 
               className="h-full w-full object-contain drop-shadow-[0px_0px_16px_rgba(47,140,255,0.3)]"
               onError={(e) => {
                 (e.target as HTMLImageElement).style.display = "none";
               }}
-            />
-          </div>
+              />
+              </div>
           <div className="mt-20 flex flex-wrap items-center justify-center gap-8">
             <a href="#privacy" className="text-[14px] leading-[21px] text-[#90a1b9] hover:text-white transition-colors" style={{ fontFamily: "Arial, sans-serif" }}>
               Privacy Policy
@@ -828,7 +828,7 @@ export default function Landing() {
             <a href="#support" className="text-[14px] leading-[21px] text-[#90a1b9] hover:text-white transition-colors" style={{ fontFamily: "Arial, sans-serif" }}>
               Support
             </a>
-          </div>
+            </div>
           <p className="mt-4 text-[13px] leading-[19.5px] text-[#62748e]" style={{ fontFamily: "Arial, sans-serif" }}>
             © 2025 StaffSynth. All rights reserved.
           </p>
@@ -839,7 +839,7 @@ export default function Landing() {
         open={authDialogOpen}
         onOpenChange={setAuthDialogOpen}
         defaultMode={authMode}
-        invitationToken={invitationToken}
+            invitationToken={invitationToken}
       />
     </div>
   );

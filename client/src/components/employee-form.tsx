@@ -160,21 +160,21 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
   }, [employee?.id, companySettings?.defaultCurrency]); // Only reset when employee ID or default currency changes
 
   async function mutationFn(data: z.infer<typeof formSchema>) {
-    if (isEditing) {
-      const res = await apiRequest("PATCH", `/api/employees/${employee.id}`, data);
+      if (isEditing) {
+        const res = await apiRequest("PATCH", `/api/employees/${employee.id}`, data);
       if (!res.ok) {
         const errorText = await res.text();
         throw new Error(errorText || "Failed to update employee");
       }
       return await res.json();
-    } else {
-      const res = await apiRequest("POST", "/api/employees", data);
+      } else {
+        const res = await apiRequest("POST", "/api/employees", data);
       if (!res.ok) {
         const errorText = await res.text();
         throw new Error(errorText || "Failed to create employee");
       }
       return await res.json();
-    }
+      }
   }
 
   const mutation = useMutation({

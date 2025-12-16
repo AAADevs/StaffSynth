@@ -297,10 +297,10 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
         <DialogHeader>
           <div className="flex items-center justify-center mb-2">
             <div className="w-16 h-16 flex items-center justify-center">
-              <img
+              <img 
                 src={APP_LOGO}
-                alt="StaffSynth Logo"
-                className="w-full h-full object-contain drop-shadow-[0px_0px_16px_rgba(47,140,255,0.3)]"
+                alt="StaffSynth Logo" 
+                className="w-full h-full object-contain drop-shadow-[0px_0px_16px_rgba(47,140,255,0.3)]" 
                 onError={(e) => {
                   (e.target as HTMLImageElement).style.display = "none";
                 }}

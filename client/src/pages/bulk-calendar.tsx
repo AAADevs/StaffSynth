@@ -588,9 +588,9 @@ export default function BulkCalendar() {
                 <div className="absolute border border-[rgba(38,52,83,0.5)] border-solid h-full left-0 rounded-[16px] top-0 w-full" />
                 <div className="absolute flex flex-col gap-4 h-[148px] items-start left-6 right-6 top-6">
                   <div className="h-[20px] relative w-full">
-                    <p className="text-sm text-[#f9faff] tracking-[0.7px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                      Mark As
-                    </p>
+                  <p className="text-sm text-[#f9faff] tracking-[0.7px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Mark As
+                  </p>
                   </div>
                   <div className="h-[112px] relative w-full flex gap-3">
                     {/* Present Button */}
@@ -639,8 +639,8 @@ export default function BulkCalendar() {
                         </div>
                         <div className="h-[20px] relative w-full">
                           <p className="absolute text-sm text-[#f9faff] text-center left-1/2 top-[-1px] translate-x-[-50%] whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                            Present
-                          </p>
+                          Present
+                        </p>
                         </div>
                       </div>
                     </button>
@@ -689,8 +689,8 @@ export default function BulkCalendar() {
                         </div>
                         <div className="h-[20px] relative w-full">
                           <p className="absolute text-sm text-[#c3c8d9] text-center left-1/2 top-[-1px] translate-x-[-50%] whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                            Absent
-                          </p>
+                          Absent
+                        </p>
                         </div>
                       </div>
                     </button>
@@ -739,8 +739,8 @@ export default function BulkCalendar() {
                         </div>
                         <div className="h-[20px] relative w-full">
                           <p className="absolute text-sm text-[#c3c8d9] text-center left-1/2 top-[-1px] translate-x-[-50%] whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                            Paid Leave
-                          </p>
+                          Paid Leave
+                        </p>
                         </div>
                       </div>
                     </button>
@@ -790,8 +790,8 @@ export default function BulkCalendar() {
                         </div>
                         <div className="h-[20px] relative w-full">
                           <p className="absolute text-sm text-[#c3c8d9] text-center left-1/2 top-[-1px] translate-x-[-50%] whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                            Half Day
-                          </p>
+                          Half Day
+                        </p>
                         </div>
                       </div>
                     </button>
