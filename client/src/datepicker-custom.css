@@ -135,11 +135,11 @@
   
   /* Time Header - Align with Calendar Header */
   .react-datepicker__time-header {
-    background-color: rgba(8, 13, 31, 0.6) !important;
+    background-color: #0E162A !important;
     border-bottom: 1px solid rgba(38, 52, 83, 0.5) !important;
     padding-top: 12px !important;
     padding-bottom: 8px !important;
-    color: #f9faff !important;
+    color: #F9FAFF !important;
     font-family: 'Aeonik', sans-serif !important;
     font-size: 14px !important;
     font-weight: 500 !important;
@@ -155,26 +155,28 @@
     display: table-cell !important;
     vertical-align: bottom !important;
     padding-bottom: 8px !important;
+    color: #F9FAFF !important;
   }
 
   /* Time Picker Container */
   .react-datepicker__time-container {
+    background-color: #0E162A !important;
     border-left: 1px solid rgba(38, 52, 83, 0.5) !important;
-    width: 85px !important;
+    width: 150px !important;
   }
   
   .react-datepicker__time-container .react-datepicker__time {
-    background-color: rgba(14, 22, 42, 0.95) !important;
+    background-color: #0E162A !important;
     border-radius: 0 10px 10px 0 !important;
   }
 
   /* Ensure time header aligns with calendar header */
   .react-datepicker__time-container .react-datepicker__time .react-datepicker__time-header {
-    background-color: rgba(8, 13, 31, 0.6) !important;
+    background-color: #0E162A !important;
     border-bottom: 1px solid rgba(38, 52, 83, 0.5) !important;
     padding-top: 12px !important;
     padding-bottom: 8px !important;
-    color: #f9faff !important;
+    color: #F9FAFF !important;
     font-family: 'Aeonik', sans-serif !important;
     font-size: 14px !important;
     font-weight: 500 !important;
@@ -191,6 +193,7 @@
     display: table-cell !important;
     vertical-align: bottom !important;
     padding-bottom: 8px !important;
+    color: #F9FAFF !important;
   }
   
   .react-datepicker__time-container .react-datepicker__time .react-datepicker__time-box {
@@ -205,7 +208,7 @@
   
   /* Time List Items */
   .react-datepicker__time-list-item {
-    color: #c3c8d9 !important;
+    color: #F9FAFF !important;
     font-family: 'Aeonik', sans-serif !important;
     font-size: 13px !important;
     height: 2.5rem !important;
@@ -215,18 +218,18 @@
   
   .react-datepicker__time-list-item:hover {
     background-color: rgba(38, 52, 83, 0.5) !important;
-    color: #f9faff !important;
+    color: #F9FAFF !important;
   }
-  
-/* Selected Time - Match app's blue color */
+
+/* Selected Time - Theme selection highlight */
 .react-datepicker__time-list-item--selected {
-  background-color: rgba(47, 140, 255, 0.3) !important;
-  color: #f9faff !important;
+  background-color: #263453 !important;
+  color: #F9FAFF !important;
   font-weight: 500 !important;
 }
 
 .react-datepicker__time-list-item--selected:hover {
-  background-color: rgba(47, 140, 255, 0.4) !important;
+  background-color: #263453 !important;
 }
   
   /* Disabled Time */
@@ -465,4 +468,27 @@
   .react-datepicker__month-option--selected:hover,
   .react-datepicker__year-option--selected:hover {
     background-color: rgba(47, 140, 255, 0.4) !important;
+  }
+
+  /* CRITICAL: Override React DatePicker default black color for time header */
+  /* The actual class name is react-datepicker-time__header (single underscore, then double dash) */
+  .react-datepicker-time__header {
+    color: #F9FAFF !important;
+  }
+
+  /* Also target all possible variations */
+  .react-datepicker_current-month,
+  .react-datepicker-time_header,
+  .react-datepicker_year-header,
+  .react-datepicker__current-month,
+  .react-datepicker__time-header,
+  .react-datepicker__year-header {
+    color: #F9FAFF !important;
+  }
+
+  /* Force all nested elements in time header to be white */
+  .react-datepicker-time__header *,
+  .react-datepicker-time_header *,
+  .react-datepicker__time-header * {
+    color: #F9FAFF !important;
   }
