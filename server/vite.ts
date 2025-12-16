@@ -82,7 +82,22 @@ export function serveStatic(app: Express) {
     );
   }
 
-  app.use(express.static(distPath));
+  // Serve static files with appropriate cache headers
+  // Hashed assets (JS/CSS) can be cached for 1 year since they have unique hashes
+  // HTML files should not be cached to ensure users get the latest version
+  app.use(express.static(distPath, {
+    maxAge: "1y",
+    etag: true,
+    lastModified: true,
+    setHeaders: (res, filePath) => {
+      // Don't cache HTML files - always serve fresh version
+      if (filePath.endsWith(".html")) {
+        res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+        res.setHeader("Pragma", "no-cache");
+        res.setHeader("Expires", "0");
+      }
+    },
+  }));
 
   // fall through to index.html if the file doesn't exist
   // Skip API and object routes
@@ -90,6 +105,10 @@ export function serveStatic(app: Express) {
     if (req.originalUrl.startsWith("/api/") || req.originalUrl.startsWith("/objects/")) {
       return next();
     }
+    // Set no-cache headers for index.html
+    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
     res.sendFile(path.resolve(distPath, "index.html"));
   });
 }
