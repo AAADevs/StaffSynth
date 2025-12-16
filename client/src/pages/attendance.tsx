@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { Calendar, Download, Filter, Clock, User, ChevronUp, ChevronDown, Pencil, Trash2, ArrowRight, ArrowLeft, X } from "lucide-react";
@@ -64,6 +64,24 @@ export default function Attendance() {
     clockIn: string;
     clockOut: string;
   } | null>(null);
+  
+  // Refs for time inputs to programmatically open time picker
+  const clockInTimeInputRef = useRef<HTMLInputElement>(null);
+  const clockOutTimeInputRef = useRef<HTMLInputElement>(null);
+  
+  // Handler to open time picker
+  const openTimePicker = (inputRef: React.RefObject<HTMLInputElement>) => {
+    if (inputRef.current) {
+      // Try modern showPicker API first (supported in Chrome/Edge)
+      if (typeof inputRef.current.showPicker === 'function') {
+        inputRef.current.showPicker();
+      } else {
+        // Fallback: focus and click to trigger time picker
+        inputRef.current.focus();
+        inputRef.current.click();
+      }
+    }
+  };
 
   // Parse URL parameters
   useEffect(() => {
@@ -1185,6 +1203,7 @@ export default function Attendance() {
                       {/* Time Input */}
                       <div className="relative">
                         <Input
+                          ref={clockInTimeInputRef}
                           type="time"
                           value={extractTimeString(editFormData.clockIn)}
                           onChange={(e) => {
@@ -1195,13 +1214,20 @@ export default function Attendance() {
                               setEditFormData({ ...editFormData, clockIn: updated });
                             }
                           }}
+                          onClick={() => {
+                            // Ensure time picker opens on click
+                            if (clockInTimeInputRef.current) {
+                              clockInTimeInputRef.current.showPicker?.();
+                            }
+                          }}
                           className="w-full h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-[14px] text-[#c3c8d9] px-[15px] pr-[50px] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 edit-attendance-time-input relative z-20"
                           placeholder="HH:MM"
                           data-testid="edit-input-clock-in-time"
                           style={{ cursor: 'pointer' }}
                         />
                         <Clock 
-                          className="absolute right-[15px] top-1/2 -translate-y-1/2 w-6 h-6 text-white pointer-events-none z-10" 
+                          className="absolute right-[15px] top-1/2 -translate-y-1/2 w-6 h-6 text-white cursor-pointer z-30" 
+                          onClick={() => openTimePicker(clockInTimeInputRef)}
                         />
                       </div>
                     </div>
@@ -1244,6 +1270,7 @@ export default function Attendance() {
                       {/* Time Input */}
                       <div className="relative">
                         <Input
+                          ref={clockOutTimeInputRef}
                           type="time"
                           value={extractTimeString(editFormData.clockOut)}
                           onChange={(e) => {
@@ -1254,13 +1281,20 @@ export default function Attendance() {
                               setEditFormData({ ...editFormData, clockOut: updated });
                             }
                           }}
+                          onClick={() => {
+                            // Ensure time picker opens on click
+                            if (clockOutTimeInputRef.current) {
+                              clockOutTimeInputRef.current.showPicker?.();
+                            }
+                          }}
                           className="w-full h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-[14px] text-[#c3c8d9] px-[15px] pr-[50px] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 edit-attendance-time-input relative z-20"
                           placeholder="HH:MM"
                           data-testid="edit-input-clock-out-time"
                           style={{ cursor: 'pointer' }}
                         />
                         <Clock 
-                          className="absolute right-[15px] top-1/2 -translate-y-1/2 w-6 h-6 text-white pointer-events-none z-10" 
+                          className="absolute right-[15px] top-1/2 -translate-y-1/2 w-6 h-6 text-white cursor-pointer z-30" 
+                          onClick={() => openTimePicker(clockOutTimeInputRef)}
                         />
                       </div>
                     </div>
