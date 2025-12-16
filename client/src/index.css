@@ -582,6 +582,19 @@ input[type="time"]::-webkit-calendar-picker-indicator:hover {
   width: 24px !important;
   height: 24px !important;
   pointer-events: none !important;
+  z-index: 1 !important;
+}
+
+/* Ensure the input itself is clickable */
+.edit-attendance-time-input {
+  position: relative !important;
+  z-index: 20 !important;
+  cursor: pointer !important;
+}
+
+/* Make sure clicks pass through to the input */
+.edit-attendance-time-input:focus {
+  z-index: 21 !important;
 }
 
 /* Add more styles as needed */

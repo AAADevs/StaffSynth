@@ -1195,9 +1195,10 @@ export default function Attendance() {
                               setEditFormData({ ...editFormData, clockIn: updated });
                             }
                           }}
-                          className="w-full h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-[14px] text-[#c3c8d9] px-[15px] pr-[50px] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 edit-attendance-time-input"
+                          className="w-full h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-[14px] text-[#c3c8d9] px-[15px] pr-[50px] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 edit-attendance-time-input relative z-20"
                           placeholder="HH:MM"
                           data-testid="edit-input-clock-in-time"
+                          style={{ cursor: 'pointer' }}
                         />
                         <Clock 
                           className="absolute right-[15px] top-1/2 -translate-y-1/2 w-6 h-6 text-white pointer-events-none z-10" 
@@ -1253,9 +1254,10 @@ export default function Attendance() {
                               setEditFormData({ ...editFormData, clockOut: updated });
                             }
                           }}
-                          className="w-full h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-[14px] text-[#c3c8d9] px-[15px] pr-[50px] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 edit-attendance-time-input"
+                          className="w-full h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-[14px] text-[#c3c8d9] px-[15px] pr-[50px] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 edit-attendance-time-input relative z-20"
                           placeholder="HH:MM"
                           data-testid="edit-input-clock-out-time"
+                          style={{ cursor: 'pointer' }}
                         />
                         <Clock 
                           className="absolute right-[15px] top-1/2 -translate-y-1/2 w-6 h-6 text-white pointer-events-none z-10" 
