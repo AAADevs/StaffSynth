@@ -1112,8 +1112,8 @@ export default function Attendance() {
 
       {/* Edit Attendance Dialog */}
       <Dialog open={!!editingRecord} onOpenChange={(open) => !open && setEditingRecord(null)}>
-        <DialogContent className="max-w-[524px] p-0 bg-transparent border-0 shadow-none [&>button]:hidden overflow-hidden">
-          <div className="relative bg-gradient-to-b from-[rgba(5,8,20,0)] to-[#050814] to-[59.679%] w-[524px] min-h-[454px] rounded-[14px] overflow-hidden flex flex-col">
+        <DialogContent className="max-w-[524px] p-0 bg-transparent border-0 shadow-none [&>button]:hidden overflow-visible">
+          <div className="relative bg-gradient-to-b from-[rgba(5,8,20,0)] to-[#050814] to-[59.679%] w-[524px] min-h-[600px] rounded-[14px] overflow-visible flex flex-col">
             {/* Background layers */}
             <div className="absolute bg-[rgba(8,13,31,0.6)] h-full w-full rounded-[14px]" />
             
@@ -1121,7 +1121,7 @@ export default function Attendance() {
             <div className="absolute bg-[rgba(47,140,255,0.1)] blur-[100px] filter left-[488px] rounded-full w-[256px] h-[256px] top-[580px] pointer-events-none" />
             
             {/* Content */}
-            <div className="relative w-full min-h-[454px] flex flex-col">
+            <div className="relative w-full min-h-[600px] flex flex-col">
               {/* Header */}
               <div className="relative px-[32px] pt-[16px]">
                 <DialogHeader className="p-0">
@@ -1155,7 +1155,7 @@ export default function Attendance() {
               
               {/* Form */}
               {editingRecord && editFormData ? (
-                <div className="relative flex-1 flex flex-col px-[32px] pt-[21px] pb-[23px]">
+                <div className="relative flex-1 flex flex-col px-[32px] pt-[21px] pb-[40px]">
                   {/* Section Header */}
                   <div className="mb-4">
                     <h3 
@@ -1258,7 +1258,7 @@ export default function Attendance() {
                           dateFormat="MM/dd/yyyy"
                           placeholderText="MM/DD/YYYY"
                           wrapperClassName="w-full"
-                          popperPlacement="bottom-start"
+                          popperPlacement="top-start"
                           allowSameDay
                           strictParsing={false}
                           data-testid="edit-input-clock-out-date"
