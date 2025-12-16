@@ -124,10 +124,10 @@ export default function Landing() {
           <div className="flex-1 space-y-6" style={{ fontFamily: "'Aeonik', sans-serif" }}>
             <h1 className="text-[72px] font-normal leading-[79.2px] text-white">
               <span className="block">Unify Your Workforce.</span>
-              <span className="block">Elevate Business.</span>
+              <span className="block">Simplify Operations.</span>
             </h1>
             <p className="w-[555px] text-[20px] leading-[32.5px] text-[#90a1b9] whitespace-pre-wrap">
-              {`Track time accurately, eliminate payroll errors, and manage attendance for on-site, remote, and field teams, all in one app. StaffSynth, an all-in-one time & attendance solution, is geared to help businesses track employees' time from Clock-In to Paycheck. `}
+              {`Stop Managing Timesheets. Start Managing Growth. Presenting our time & attendance solution to help you track time accurately, eliminate payroll errors, and manage attendance, all in one app. With Staff Synth, businesses can track employees’ time from Clock-In to Paycheck at their fingertips. `}
             </p>
           </div>
 
@@ -595,7 +595,7 @@ export default function Landing() {
               Instant setup
             </p>
             <p className="text-[20px] leading-[32.5px] text-[#c3c8d9] text-center w-[555.398px] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Employees can easily request PTO, FMLA, holidays, and sick time, while managers can review and approve requests.
+              Get your company & staff registered with a click and start tracking immediately.
             </p>
             <div className="absolute left-[245px] top-[3px] h-[33px] w-[180px] rounded-full blur-[25px]" style={{ backgroundImage: "linear-gradient(169.61114218453037deg, rgba(5, 223, 114, 0.3) 0%, rgba(0, 212, 146, 0.3) 100%)" }} />
             </div>
@@ -611,15 +611,15 @@ export default function Landing() {
             <div className="absolute left-[140px] top-[3px] h-[33px] w-[387px] rounded-full bg-[rgba(118,180,255,0.3)] blur-[25px]" />
             </div>
 
-          {/* Real-time employee insights (duplicate) */}
+          {/* Scale easily: */}
           <div className="relative flex flex-col items-center gap-5">
             <p className="text-[30px] font-medium leading-[32.5px] text-[#ffe7ae] text-center" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Real-time employee insights
+            Scale easily
             </p>
             <p className="text-[20px] leading-[32.5px] text-[#c3c8d9] text-center w-[555.398px] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Leverage crucial data like number of hours worked, overtime, pay rates, leave requests, and accruals to optimize workforce management.
+               Our software is designed to grow with you, so you can keep adding new employees without extra hassle. 
             </p>
-            <div className="absolute left-[150px] top-[3px] h-[33px] w-[387px] rounded-full bg-[rgba(255,184,76,0.1)] blur-[25px]" />
+            <div className="absolute left-[254px] top-[3px] h-[33px] w-[180px] rounded-full bg-[rgba(255,184,76,0.1)] blur-[25px]" />
                   </div>
                 </div>
       </section>
