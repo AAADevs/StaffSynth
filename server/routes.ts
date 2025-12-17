@@ -1570,6 +1570,147 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
     }
   });
 
+  app.get("/api/attendance/heatmap", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+
+      const employeeId = req.query.employeeId ? parseInt(req.query.employeeId as string, 10) : undefined;
+      const days = parseInt(req.query.days as string, 10) || 30;
+      const variant = req.query.variant || "dashboard";
+
+      const endDate = new Date();
+      endDate.setHours(23, 59, 59, 999);
+      const startDate = new Date();
+      startDate.setDate(startDate.getDate() - days);
+      startDate.setHours(0, 0, 0, 0);
+
+      const allRecords = await storage.getAllAttendanceRecords(companyId);
+      const filteredRecords = allRecords.filter((record: any) => {
+        const clockInDate = new Date(record.clockIn);
+        // Compare dates at midnight in local timezone (date-only comparison)
+        const clockInDateOnly = new Date(clockInDate.getFullYear(), clockInDate.getMonth(), clockInDate.getDate());
+        const startDateOnly = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
+        const endDateOnly = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate());
+        const inDateRange = clockInDateOnly >= startDateOnly && clockInDateOnly <= endDateOnly;
+        const matchesEmployee = !employeeId || record.employeeId === employeeId;
+        return inDateRange && matchesEmployee;
+      });
+
+      const employees = await storage.getEmployees(companyId);
+
+      const employeeMap = new Map();
+      employees.forEach((emp: any) => {
+        employeeMap.set(emp.id, emp);
+      });
+
+      const heatmapData: any[] = [];
+      const processedDays = new Set<string>();
+
+      for (const record of filteredRecords) {
+        const clockIn = new Date(record.clockIn);
+        // Use local date instead of UTC to match the filtering logic and frontend expectations
+        const year = clockIn.getFullYear();
+        const month = String(clockIn.getMonth() + 1).padStart(2, '0');
+        const day = String(clockIn.getDate()).padStart(2, '0');
+        const dateKey = `${year}-${month}-${day}`;
+
+        if (processedDays.has(`${record.employeeId}-${dateKey}`)) {
+          continue;
+        }
+        processedDays.add(`${record.employeeId}-${dateKey}`);
+
+        const employee = employeeMap.get(record.employeeId);
+        if (!employee) continue;
+
+        const shift = employee.shift || null;
+        const expectedStartHour = shift ? parseInt(shift.startTime.split(':')[0]) : 9;
+        const expectedStartMinute = shift ? parseInt(shift.startTime.split(':')[1]) : 0;
+        const expectedEndHour = shift ? parseInt(shift.endTime.split(':')[0]) : 17;
+        const expectedEndMinute = shift ? parseInt(shift.endTime.split(':')[1]) : 0;
+
+        const expectedDailyHours = shift
+          ? (() => {
+              const startTime = new Date(`2000-01-01T${shift.startTime}`);
+              const endTime = new Date(`2000-01-01T${shift.endTime}`);
+              if (endTime < startTime) {
+                endTime.setDate(endTime.getDate() + 1);
+              }
+              return (endTime.getTime() - startTime.getTime()) / (1000 * 60 * 60);
+            })()
+          : 8;
+
+        const clockOut = record.clockOut ? new Date(record.clockOut) : null;
+        const attendanceStatus = record.attendanceStatus || "present";
+
+        let score = 100;
+        let late = false;
+        let earlyLeave = false;
+        let overtime = false;
+        let workedHours = 0;
+
+        if (attendanceStatus === "absent") {
+          score = 0;
+        } else if (attendanceStatus === "paid_leave") {
+          score = 0;
+        } else if (clockOut) {
+          workedHours = (clockOut.getTime() - clockIn.getTime()) / (1000 * 60 * 60);
+          // Round to 2 decimal places for consistency
+          workedHours = Math.round(workedHours * 100) / 100;
+
+          const clockInHour = clockIn.getHours();
+          const clockInMinute = clockIn.getMinutes();
+          const clockOutHour = clockOut.getHours();
+          const clockOutMinute = clockOut.getMinutes();
+
+          if (clockInHour > expectedStartHour || 
+              (clockInHour === expectedStartHour && clockInMinute > expectedStartMinute)) {
+            late = true;
+            score -= 10;
+          }
+
+          if (clockOutHour < expectedEndHour || 
+              (clockOutHour === expectedEndHour && clockOutMinute < expectedEndMinute)) {
+            earlyLeave = true;
+            score -= 10;
+          }
+
+          if (workedHours < expectedDailyHours * 0.8) {
+            score -= 20;
+          }
+
+          if (workedHours > expectedDailyHours) {
+            overtime = true;
+            score = Math.min(100, score + 5);
+          }
+        } else {
+          score = 0;
+        }
+
+        score = Math.max(0, Math.min(100, score));
+
+        heatmapData.push({
+          employeeId: record.employeeId,
+          date: dateKey,
+          score,
+          late,
+          earlyLeave,
+          overtime,
+          workedHours: workedHours || 0,
+          clockIn: record.clockIn ? new Date(record.clockIn).toISOString() : undefined,
+          clockOut: record.clockOut ? new Date(record.clockOut).toISOString() : undefined,
+        });
+      }
+
+      res.json(heatmapData);
+    } catch (error: any) {
+      console.error("Error fetching heatmap data:", error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   app.post("/api/attendance", isAuthenticated, async (req: any, res) => {
     try {
       const companyId = req.user?.companyId;

@@ -4,13 +4,14 @@ import { StatCard } from "@/components/stat-card";
 import { format } from "date-fns";
 import { formatInCompanyTimezone } from "@/lib/timezone";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import type { Employee, AttendanceWithEmployee } from "@shared/schema";
 import { SubscriptionStatus } from "@/components/subscription-status";
 import { useAuth } from "@/hooks/useAuth";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiRequest } from "@/lib/queryClient";
+import { AttendanceHeatmap } from "@/components/attendance-heatmap";
 
 // Figma asset URLs (exact from Figma design)
 const imgIcon1 = "https://www.figma.com/api/mcp/asset/4bcdbaaa-73c9-437c-97a2-2365b26043f7";
@@ -71,6 +72,9 @@ export default function Dashboard() {
   const [sortField, setSortField] = useState<SortField>('date');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
   const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
+  const [expandedEmployeeId, setExpandedEmployeeId] = useState<number | null>(null);
+  const hasInitializedRef = useRef(false);
+  
   
   // Fetch company settings for company name and logo
   const { data: companySettings } = useQuery<{ logoUrl?: string; companyName?: string } | null>({
@@ -279,6 +283,15 @@ export default function Dashboard() {
     })
     .filter((emp): emp is Employee & { activeSession: AttendanceWithEmployee } => emp !== null);
 
+  // Auto-expand first employee's heatmap on initial load only
+  useEffect(() => {
+    if (employeesWithActiveSessions.length > 0 && !hasInitializedRef.current) {
+      setExpandedEmployeeId(employeesWithActiveSessions[0].id);
+      hasInitializedRef.current = true;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [employeesWithActiveSessions.length]);
+
   const statsCards = [
     {
       title: "total employees",
@@ -469,7 +482,7 @@ export default function Dashboard() {
               {statsCards.map((stat, index) => (
                 <div key={index} className="w-[190px]">
                   <StatCard
-                    title={stat.title}
+                    title={stat.title as "total employees" | "present today" | "Absent today" | "active sessions"}
                     value={stat.value}
                     icon={stat.icon}
                     vectorWaveIcon={stat.title === "active sessions" ? imgVectorWave : undefined}
@@ -513,7 +526,13 @@ export default function Dashboard() {
               </div>
 
               {/* Employee Overview */}
-              <div className="relative h-[441px] rounded-2xl overflow-hidden bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
+              <div 
+                className="relative rounded-2xl bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] transition-all duration-300"
+                style={{
+                  height: '592px',
+                  overflow: expandedEmployeeId ? 'auto' : 'hidden',
+                }}
+              >
                 {/* -45 degree static light sweep on border only */}
                 <div
                   className="absolute inset-0 rounded-2xl"
@@ -535,109 +554,152 @@ export default function Dashboard() {
                   <div className="absolute bg-[rgba(255,63,191,0.15)] blur-[80px] w-[192px] h-[192px] rounded-full right-12 top-0" />
                   <div className="absolute bg-[rgba(255,63,191,0.15)] blur-[80px] w-[317px] h-[317px] rounded-full -left-14 bottom-0" />
                 </div>
-                <div className="relative p-6 flex flex-col gap-4 z-10 h-full">
+                <div className="relative p-6 flex flex-col gap-4 z-10">
                   {/* Header */}
-                  <div className="flex items-center gap-2.5 flex-shrink-0">
-                    <div className="relative w-10 h-10 rounded-[10px] shadow-lg">
-                      {/* Glow effect behind the button */}
-                      <div className="absolute inset-0 bg-gradient-to-b from-[rgba(255,63,191,0.4)] to-[rgba(178,76,255,0.4)] blur-lg opacity-60 rounded-[10px] -z-10" />
-                      <div className="absolute inset-0.5 bg-[#050814] rounded-[10px] flex items-center justify-center">
-                        <div className="relative w-5 h-5">
-                          {!iconErrors["employeeOverview"] ? (
-                            <div className="absolute inset-[-71.67%_-75.83%]">
-                              <img
-                                src={imgIcon18}
-                                alt="Employee overview icon"
-                                className="block max-w-none w-full h-full"
-                                onError={() => setIconErrors((prev) => ({ ...prev, employeeOverview: true }))}
-                              />
-                            </div>
-                          ) : (
-                            <UsersIcon className="w-5 h-5 text-[#f9faff]" />
-                          )}
+                  <div className="flex flex-col gap-0 flex-shrink-0">
+                    <div className="flex items-start gap-2.5">
+                      <div className="relative w-10 h-10 rounded-[10px] shadow-lg">
+                        {/* Glow effect behind the button */}
+                        <div className="absolute inset-0 bg-gradient-to-b from-[rgba(255,63,191,0.4)] to-[rgba(178,76,255,0.4)] blur-lg opacity-60 rounded-[10px] -z-10" />
+                        <div className="absolute inset-0.5 bg-[#050814] rounded-[10px] flex items-center justify-center">
+                          <div className="relative w-5 h-5">
+                            {!iconErrors["employeeOverview"] ? (
+                              <div className="absolute inset-[-71.67%_-75.83%]">
+                                <img
+                                  src={imgIcon18}
+                                  alt="Employee overview icon"
+                                  className="block max-w-none w-full h-full"
+                                  onError={() => setIconErrors((prev) => ({ ...prev, employeeOverview: true }))}
+                                />
+                              </div>
+                            ) : (
+                              <UsersIcon className="w-5 h-5 text-[#f9faff]" />
+                            )}
+                          </div>
                         </div>
+                        <div className="absolute inset-0 bg-gradient-to-b from-[rgba(255,63,191,0.2)] to-[rgba(178,76,255,0.2)] blur-md opacity-40 rounded-[10px]" />
                       </div>
-                      <div className="absolute inset-0 bg-gradient-to-b from-[rgba(255,63,191,0.2)] to-[rgba(178,76,255,0.2)] blur-md opacity-40 rounded-[10px]" />
+                      <div className="flex flex-col">
+                        <p 
+                          className="text-base font-medium text-[#f9faff] leading-snug" 
+                          style={{ 
+                            fontFamily: "'Aeonik'"
+                          }}
+                        >
+                          Employee overview
+                        </p>
+                        <p
+                          className="text-[#76B4FF] text-[12px] leading-normal -mt-0"
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
+                        >
+                          Click the employee name to show heatmap.
+                        </p>
+                      </div>
                     </div>
-                    <p 
-                      className="text-base font-medium text-[#f9faff]" 
-                      style={{ 
-                        fontFamily: "'Aeonik'"
-                      }}
-                    >
-                      Employee overview
-                    </p>
                   </div>
-                  {/* Employee List */}
+                  {/* Employee List - Expandable, scrollable */}
                   {employeesLoading || activeSessionsLoading ? (
-                    <div className="space-y-3 flex-1">
+                    <div className="space-y-3 flex-1 overflow-y-auto pr-2 employee-overview-scrollbar">
                       {[...Array(3)].map((_, i) => (
                         <Skeleton key={i} className="h-16 w-full rounded-lg" style={{ fontFamily: "'Aeonik'" }} />
                       ))}
                     </div>
                   ) : employeesWithActiveSessions.length > 0 ? (
-                    <div className="space-y-3 flex-1 overflow-y-auto">
+                    <div className="flex-1 overflow-y-auto space-y-3 pr-2 employee-overview-scrollbar min-h-0">
                       {employeesWithActiveSessions.map((employee) => {
                         const clockInTime = employee.activeSession.clockIn;
                         const clockInDate = new Date(clockInTime);
                         const duration = calculateDuration(clockInTime, null);
+                        const isExpanded = expandedEmployeeId === employee.id;
                         
                         return (
-                          <div
-                            key={employee.id}
-                            className="bg-[rgba(8,13,31,0.4)] border border-[rgba(38,52,83,0.3)] rounded-lg p-2.5 flex items-center justify-between shadow-lg"
-                          >
-                            <div className="flex items-center gap-2.5">
-                              <div className="w-10 h-10 rounded-full bg-white overflow-hidden">
-                                {employee.photoUrl ? (
-                                  <img
-                                    src={employee.photoUrl.startsWith("data:") || employee.photoUrl.startsWith("http") 
-                                      ? employee.photoUrl 
-                                      : employee.photoUrl.startsWith("/") 
+                          <div key={employee.id} className="space-y-3">
+                            <div
+                              className="bg-[rgba(8,13,31,0.4)] border border-[rgba(38,52,83,0.3)] rounded-lg p-2.5 flex items-center justify-between shadow-lg"
+                            >
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-10 h-10 rounded-full bg-white overflow-hidden">
+                                  {employee.photoUrl ? (
+                                    <img
+                                      src={employee.photoUrl.startsWith("data:") || employee.photoUrl.startsWith("http") 
                                         ? employee.photoUrl 
-                                        : `/uploads/${employee.photoUrl}`}
-                                    alt={`${employee.firstName} ${employee.lastName}`}
-                                    className="w-full h-full object-cover"
-                                    onError={(e) => {
-                                      const target = e.target as HTMLImageElement;
-                                      target.style.display = 'none';
-                                      // Show fallback by hiding the image
+                                        : employee.photoUrl.startsWith("/") 
+                                          ? employee.photoUrl 
+                                          : `/uploads/${employee.photoUrl}`}
+                                      alt={`${employee.firstName} ${employee.lastName}`}
+                                      className="w-full h-full object-cover"
+                                      onError={(e) => {
+                                        const target = e.target as HTMLImageElement;
+                                        target.style.display = 'none';
+                                        // Show fallback by hiding the image
+                                      }}
+                                    />
+                                  ) : (
+                                    <div className="w-full h-full bg-gradient-to-br from-green-400 to-green-600 flex items-center justify-center text-white font-semibold text-sm" style={{ fontFamily: "'Aeonik'" }}>
+                                      {employee.firstName[0]}{employee.lastName[0]}
+                                    </div>
+                                  )}
+                                </div>
+                                <div>
+                                  <p 
+                                    className="text-base text-[#f9faff] cursor-pointer hover:opacity-80 transition-opacity relative z-10" 
+                                    style={{ fontFamily: "'Aeonik'", pointerEvents: 'auto' }}
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      const newValue = expandedEmployeeId === employee.id ? null : employee.id;
+                                      setExpandedEmployeeId(newValue);
                                     }}
-                                  />
-                                ) : (
-                                  <div className="w-full h-full bg-gradient-to-br from-green-400 to-green-600 flex items-center justify-center text-white font-semibold text-sm" style={{ fontFamily: "'Aeonik'" }}>
-                                    {employee.firstName[0]}{employee.lastName[0]}
-                                  </div>
-                                )}
+                                  >
+                                    {employee.firstName} {employee.lastName}
+                                  </p>
+                                  <p className="text-sm text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>
+                                    Clocked in {format(clockInDate, "hh:mm a")}
+                                  </p>
+                                </div>
                               </div>
-                              <div>
-                                <p className="text-base text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
-                                  {employee.firstName} {employee.lastName}
-                                </p>
-                                <p className="text-sm text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>
-                                  Clocked in {format(clockInDate, "hh:mm a")}
-                                </p>
+                              <div className="relative inline-block">
+                                <div className="absolute inset-0 bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] rounded-full" />
+                                <div
+                                  className="absolute inset-0 rounded-full"
+                                  style={{
+                                    padding: '1px',
+                                    background: 'linear-gradient(-45deg, rgba(92,255,113,0.4) 0%, rgba(92,255,113,0.15) 25%, rgba(92,255,113,0.05) 50%, rgba(92,255,113,0.15) 75%, rgba(92,255,113,0.4) 100%)',
+                                    WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                    WebkitMaskComposite: 'xor',
+                                    mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                    maskComposite: 'exclude',
+                                    pointerEvents: 'none'
+                                  }}
+                                />
+                                <div className="relative bg-[rgba(92,255,113,0.2)] px-4 py-1.5 rounded-full z-10">
+                                  <p className="text-xs text-[#c4ffd0]" style={{ fontFamily: "'Aeonik'" }}>
+                                    Active
+                                  </p>
+                                </div>
                               </div>
                             </div>
-                            <div className="relative inline-block">
-                              <div className="absolute inset-0 bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] rounded-full" />
-                              <div
-                                className="absolute inset-0 rounded-full"
-                                style={{
-                                  padding: '1px',
-                                  background: 'linear-gradient(-45deg, rgba(92,255,113,0.4) 0%, rgba(92,255,113,0.15) 25%, rgba(92,255,113,0.05) 50%, rgba(92,255,113,0.15) 75%, rgba(92,255,113,0.4) 100%)',
-                                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                  WebkitMaskComposite: 'xor',
-                                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                  maskComposite: 'exclude',
-                                  pointerEvents: 'none'
-                                }}
-                              />
-                              <div className="relative bg-[rgba(92,255,113,0.2)] px-4 py-1.5 rounded-full z-10">
-                                <p className="text-xs text-[#c4ffd0]" style={{ fontFamily: "'Aeonik'" }}>
-                                  Active
-                                </p>
-                              </div>
+                            {/* Heatmap - Slides from bottom of this employee's card */}
+                            <div 
+                              className="transition-all duration-300 ease-in-out overflow-hidden"
+                              style={{
+                                maxHeight: isExpanded ? '600px' : '0',
+                                opacity: isExpanded ? 1 : 0,
+                                marginTop: isExpanded ? '0' : '0',
+                              }}
+                            >
+                              {isExpanded && (
+                                <AttendanceHeatmap 
+                                  variant="employee"
+                                  employeeId={employee.id}
+                                  rows={5}
+                                  columns={6}
+                                  cellSize={38}
+                                  gap={8}
+                                  days={30}
+                                  className="w-full"
+                                />
+                              )}
                             </div>
                           </div>
                         );

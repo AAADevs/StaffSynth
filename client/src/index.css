@@ -602,4 +602,41 @@ input[type="time"]::-webkit-calendar-picker-indicator:hover {
   z-index: 21 !important;
 }
 
+/* Employee Overview Scrollbar */
+.employee-overview-scrollbar::-webkit-scrollbar {
+  width: 6px;
+}
+
+.employee-overview-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.employee-overview-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(38, 52, 83, 0.5);
+  border-radius: 3px;
+}
+
+.employee-overview-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(38, 52, 83, 0.7);
+}
+
+.employee-overview-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(38, 52, 83, 0.5) transparent;
+}
+
+/* Heatmap slide-down animation */
+@keyframes slideDown {
+  from {
+    maxHeight: 0;
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    maxHeight: 600px;
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 /* Add more styles as needed */
