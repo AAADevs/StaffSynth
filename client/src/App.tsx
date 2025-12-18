@@ -306,7 +306,7 @@ function AuthenticatedLayout() {
               </div>
             </header>
             <main className="flex-1 overflow-auto min-h-0">
-              <div className="max-w-7xl mx-auto px-6 py-8">
+            <div className="max-w-7xl mx-4 px-4 py-8">
                 <Router />
               </div>
             </main>

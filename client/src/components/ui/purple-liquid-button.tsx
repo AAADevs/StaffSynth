@@ -78,14 +78,16 @@ export function PurpleLiquidButton({
       <div className="absolute inset-0 bg-gradient-to-b from-[#b24cff] to-[#ff3fbf] opacity-10 z-0" style={{ borderRadius: borderRadiusValue }} />
       
       {/* Content */}
-      <div className="relative flex items-center justify-center gap-2 h-full px-4 z-10">
+      <div className={cn("relative flex items-center justify-center h-full z-10", children ? "gap-2 px-4" : "px-0")}>
         {Icon && <Icon className="flex-shrink-0 text-[#f9faff]" style={{ width: iconSize, height: iconSize }} />}
-        <span 
-          className="text-[14px] text-[#f9faff] leading-5 whitespace-nowrap" 
-          style={{ fontFamily: "'Aeonik', sans-serif" }}
-        >
-          {children}
-        </span>
+        {children && (
+          <span 
+            className="text-[14px] text-[#f9faff] leading-5 whitespace-nowrap" 
+            style={{ fontFamily: "'Aeonik', sans-serif" }}
+          >
+            {children}
+          </span>
+        )}
       </div>
     </button>
   );

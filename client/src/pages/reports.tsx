@@ -2,7 +2,6 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { 
   FileText, 
-  Download, 
   Calendar, 
   TrendingUp, 
   Users, 
@@ -53,7 +52,14 @@ const imgIcon13 = "https://www.figma.com/api/mcp/asset/5d114014-39be-4fd0-afdc-b
 const imgIcon14 = "https://www.figma.com/api/mcp/asset/753e7c3a-9197-422a-9ded-05bed1fde08d";
 const imgIcon15 = "https://www.figma.com/api/mcp/asset/5c34fc2c-fee7-4521-958a-fcf2bf6a305c";
 
-const COLORS = ['#3b82f6', '#ef4444', '#10b981', '#f59e0b', '#8b5cf6'];
+// Theme colors matching the app design - translucent
+const COLORS = [
+  'rgba(47,140,255,0.4)',  // Blue - for primary data (translucent)
+  'rgba(178,76,255,0.4)',  // Purple - for secondary data (translucent)
+  'rgba(255,63,191,0.4)',  // Pink - for tertiary data (translucent)
+  'rgba(92,255,113,0.4)',  // Green - for positive metrics (translucent)
+  'rgba(255,62,122,0.4)',  // Red - for negative metrics (translucent)
+];
 
 export default function Reports() {
   const [reportPeriod, setReportPeriod] = useState("month");
@@ -117,7 +123,7 @@ export default function Reports() {
   const overallData = !isEmployeeView ? reportData : null;
 
   return (
-    <div className="relative w-full -mx-[44px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+    <div className="relative w-[calc(100%+2rem)] -mx-2 max-w-none" style={{ fontFamily: "'Aeonik', sans-serif" }}>
       {/* Main Container */}
       <div className="relative bg-[rgba(8,13,31,0.6)] rounded-[16px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-hidden px-[25px] py-[25px]">
         {/* Background blur effects */}
@@ -251,9 +257,6 @@ export default function Reports() {
               Clear
             </Button>
           )}
-          <PurpleLiquidButton data-testid="button-download-report" icon={Download} iconSize={16}>
-            Export
-          </PurpleLiquidButton>
         </div>
       </div>
 
@@ -308,11 +311,12 @@ export default function Reports() {
                   </p>
                 </div>
                 <div className="relative h-[40px] overflow-hidden rounded-full bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
+                  {/* Purple-liquid border effect */}
                   <div 
-                    className="absolute inset-0 rounded-full"
+                    className="absolute inset-0 rounded-full z-0"
                     style={{
                       padding: '1px',
-                      background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                      background: 'linear-gradient(-45deg, rgba(178,76,255,0.4) 0%, rgba(255,63,191,0.15) 25%, rgba(178,76,255,0.05) 50%, rgba(255,63,191,0.15) 75%, rgba(178,76,255,0.4) 100%)',
                       WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
                       WebkitMaskComposite: 'xor',
                       mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
@@ -320,7 +324,13 @@ export default function Reports() {
                       pointerEvents: 'none'
                     }}
                   />
-                  <div className="relative bg-[rgba(178,76,255,0.2)] flex items-center justify-center px-4 h-full rounded-full whitespace-nowrap z-10">
+                  
+                  {/* Background layers */}
+                  <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0 rounded-full" />
+                  <div className="absolute inset-0 bg-gradient-to-b from-[#b24cff] to-[#ff3fbf] opacity-10 z-0 rounded-full" />
+                  
+                  {/* Content */}
+                  <div className="relative flex items-center justify-center px-4 h-full rounded-full whitespace-nowrap z-10">
                     <p className="text-lg text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       Score: {employeeData.summary?.performanceScore || 0}/100
                     </p>
@@ -351,7 +361,7 @@ export default function Reports() {
                   <h4 className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                     Attendance Rate
                   </h4>
-                  <CheckCircle className="h-5 w-5 text-green-600" />
+                  <CheckCircle className="h-5 w-5 text-[#5cff71]" />
                 </div>
                 <div className="text-3xl font-semibold text-[#f9faff] mb-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                   {employeeData.summary?.attendanceRate || 0}%
@@ -366,7 +376,7 @@ export default function Reports() {
                   <h4 className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                     Avg Hours/Day
                   </h4>
-                  <Target className="h-5 w-5 text-blue-600" />
+                  <Target className="h-5 w-5 text-[#2f8cff]" />
                 </div>
                 <div className="text-3xl font-semibold text-[#f9faff] mb-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                   {employeeData.summary?.averageHoursPerDay?.toFixed(1) || 0}
@@ -381,7 +391,7 @@ export default function Reports() {
                   <h4 className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                     Performance Score
                   </h4>
-                  <Activity className="h-5 w-5 text-purple-600" />
+                  <Activity className="h-5 w-5 text-[#b24cff]" />
                 </div>
                 <div className="text-3xl font-semibold text-[#f9faff] mb-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                   {employeeData.summary?.performanceScore || 0}
@@ -406,20 +416,31 @@ export default function Reports() {
                           { name: "On Time", value: employeeData.attendance?.onTimeArrivals || 0 },
                           { name: "Late", value: employeeData.attendance?.lateArrivals || 0 },
                           { name: "Early Departure", value: employeeData.attendance?.earlyDepartures || 0 },
-                        ]}
+                        ].filter(item => item.value > 0)}
                         cx="50%"
                         cy="50%"
                         labelLine={false}
                         label={({ name, percent }) => `${name}: ${(percent * 100).toFixed(0)}%`}
                         outerRadius={80}
-                        fill="#8884d8"
+                        fill="rgba(178,76,255,0.4)"
                         dataKey="value"
                       >
-                        {[0, 1, 2].map((entry, index) => (
+                        {[
+                          { name: "On Time", value: employeeData.attendance?.onTimeArrivals || 0 },
+                          { name: "Late", value: employeeData.attendance?.lateArrivals || 0 },
+                          { name: "Early Departure", value: employeeData.attendance?.earlyDepartures || 0 },
+                        ].filter(item => item.value > 0).map((entry, index) => (
                           <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                         ))}
                       </Pie>
-                      <Tooltip />
+                      <Tooltip 
+                        contentStyle={{
+                          backgroundColor: "rgba(8,13,31,0.95)",
+                          border: "1px solid rgba(38,52,83,0.5)",
+                          borderRadius: "6px",
+                          color: "#f9faff",
+                        }}
+                      />
                     </PieChart>
                   </ResponsiveContainer>
                 </div>
@@ -434,26 +455,31 @@ export default function Reports() {
                     <Skeleton className="h-[250px] w-full" />
                   ) : employeeData.charts?.dailyHours?.length > 0 ? (
                     <ResponsiveContainer width="100%" height={250}>
-                      <BarChart data={employeeData.charts.dailyHours}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                      <BarChart data={[...(employeeData.charts.dailyHours || [])].sort((a, b) => {
+                        const dateA = new Date(a.date || a.name);
+                        const dateB = new Date(b.date || b.name);
+                        return dateA.getTime() - dateB.getTime();
+                      })}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(38,52,83,0.3)" />
                         <XAxis 
                           dataKey="name" 
-                          stroke="hsl(var(--muted-foreground))" 
+                          stroke="#c3c8d9" 
                           fontSize={10}
                           angle={-45}
                           textAnchor="end"
                           height={60}
                         />
-                        <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} />
+                        <YAxis stroke="#c3c8d9" fontSize={12} />
                         <Tooltip
                           contentStyle={{
-                            backgroundColor: "hsl(var(--popover))",
-                            border: "1px solid hsl(var(--border))",
+                            backgroundColor: "rgba(8,13,31,0.95)",
+                            border: "1px solid rgba(38,52,83,0.5)",
                             borderRadius: "6px",
+                            color: "#f9faff",
                           }}
                         />
-                        <Bar dataKey="hours" fill="hsl(var(--primary))" radius={[4, 4, 0, 0]} />
-                        <Bar dataKey="expected" fill="hsl(var(--muted))" radius={[4, 4, 0, 0]} opacity={0.3} />
+                        <Bar dataKey="hours" fill="rgba(178,76,255,0.4)" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="expected" fill="rgba(38,52,83,0.3)" radius={[4, 4, 0, 0]} opacity={0.5} />
                       </BarChart>
                     </ResponsiveContainer>
                   ) : (
@@ -473,38 +499,46 @@ export default function Reports() {
                     <Skeleton className="h-[250px] w-full" />
                   ) : employeeData.charts?.weeklyHours?.length > 0 ? (
                     <ResponsiveContainer width="100%" height={250}>
-                      <LineChart data={employeeData.charts.weeklyHours}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                      <LineChart data={[...(employeeData.charts.weeklyHours || [])].sort((a, b) => {
+                        // Sort by week string alphabetically (which works for "Week of Dec 14" format)
+                        // Or extract and compare dates if available
+                        if (a.week && b.week) {
+                          return a.week.localeCompare(b.week);
+                        }
+                        return 0;
+                      })}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(38,52,83,0.3)" />
                         <XAxis 
                           dataKey="week" 
-                          stroke="hsl(var(--muted-foreground))" 
+                          stroke="#c3c8d9" 
                           fontSize={10}
                           angle={-45}
                           textAnchor="end"
                           height={60}
                         />
-                        <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} />
+                        <YAxis stroke="#c3c8d9" fontSize={12} />
                         <Tooltip
                           contentStyle={{
-                            backgroundColor: "hsl(var(--popover))",
-                            border: "1px solid hsl(var(--border))",
+                            backgroundColor: "rgba(8,13,31,0.95)",
+                            border: "1px solid rgba(38,52,83,0.5)",
                             borderRadius: "6px",
+                            color: "#f9faff",
                           }}
                         />
                         <Line
                           type="monotone"
                           dataKey="hours"
-                          stroke="hsl(var(--primary))"
+                          stroke="rgba(178,76,255,0.6)"
                           strokeWidth={2}
-                          dot={{ fill: "hsl(var(--primary))" }}
+                          dot={{ fill: "rgba(178,76,255,0.6)", r: 4 }}
                         />
                         <Line
                           type="monotone"
                           dataKey="expected"
-                          stroke="hsl(var(--muted))"
+                          stroke="rgba(38,52,83,0.4)"
                           strokeWidth={2}
                           strokeDasharray="5 5"
-                          dot={{ fill: "hsl(var(--muted))" }}
+                          dot={{ fill: "rgba(38,52,83,0.4)", r: 4 }}
                         />
                       </LineChart>
                     </ResponsiveContainer>
@@ -591,19 +625,22 @@ export default function Reports() {
                   ) : overallData.attendanceChartData?.length > 0 ? (
                     <ResponsiveContainer width="100%" height={300}>
                       <BarChart data={overallData.attendanceChartData}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                        <XAxis dataKey="name" stroke="hsl(var(--muted-foreground))" fontSize={12} />
-                        <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} />
+                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(38,52,83,0.3)" />
+                        <XAxis dataKey="name" stroke="#c3c8d9" fontSize={12} />
+                        <YAxis stroke="#c3c8d9" fontSize={12} />
                         <Tooltip
                           contentStyle={{
-                            backgroundColor: "hsl(var(--popover))",
-                            border: "1px solid hsl(var(--border))",
+                            backgroundColor: "rgba(8,13,31,0.95)",
+                            border: "1px solid rgba(38,52,83,0.5)",
                             borderRadius: "6px",
+                            color: "#f9faff",
                           }}
                         />
-                        <Legend />
-                        <Bar dataKey="present" fill="#10b981" name="Present" radius={[4, 4, 0, 0]} />
-                        <Bar dataKey="absent" fill="#ef4444" name="Absent" radius={[4, 4, 0, 0]} />
+                        <Legend 
+                          wrapperStyle={{ color: "#c3c8d9" }}
+                        />
+                        <Bar dataKey="present" fill="rgba(92,255,113,0.4)" name="Present" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="absent" fill="rgba(255,62,122,0.4)" name="Absent" radius={[4, 4, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   ) : (
@@ -627,22 +664,23 @@ export default function Reports() {
                   ) : overallData.trendData?.length > 0 ? (
                     <ResponsiveContainer width="100%" height={300}>
                       <LineChart data={overallData.trendData}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                        <XAxis dataKey="month" stroke="hsl(var(--muted-foreground))" fontSize={12} />
-                        <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} />
+                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(38,52,83,0.3)" />
+                        <XAxis dataKey="month" stroke="#c3c8d9" fontSize={12} />
+                        <YAxis stroke="#c3c8d9" fontSize={12} />
                         <Tooltip
                           contentStyle={{
-                            backgroundColor: "hsl(var(--popover))",
-                            border: "1px solid hsl(var(--border))",
+                            backgroundColor: "rgba(8,13,31,0.95)",
+                            border: "1px solid rgba(38,52,83,0.5)",
                             borderRadius: "6px",
+                            color: "#f9faff",
                           }}
                         />
                         <Line
                           type="monotone"
                           dataKey="hours"
-                          stroke="hsl(var(--primary))"
+                          stroke="rgba(178,76,255,0.6)"
                           strokeWidth={2}
-                          dot={{ fill: "hsl(var(--primary))" }}
+                          dot={{ fill: "rgba(178,76,255,0.6)", r: 4 }}
                           name="Total Hours"
                         />
                       </LineChart>

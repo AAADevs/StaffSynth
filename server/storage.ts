@@ -1376,10 +1376,23 @@ export class DatabaseStorage implements IStorage {
     }).distinct('employeeId');
     const absentToday = absentRecords.length;
 
-    const activeSessions = await AttendanceRecordModel.countDocuments({
+    // Count active sessions: clocked in (clockOut is null), biometricStatus is success, and not absent/paid_leave
+    // Match the table logic: isClockedIn = record.biometricStatus === "success" && !record.clockOut
+    // Exclude records with attendanceStatus of "absent" or "paid_leave"
+    // Also ensure we're only counting distinct employees (one active session per employee)
+    const activeSessionsRecords = await AttendanceRecordModel.find({
       ...attendanceEmployeeFilter,
-      clockOut: null
-    });
+      $or: [
+        { clockOut: null },
+        { clockOut: { $exists: false } }
+      ],
+      biometricStatus: "success",
+      attendanceStatus: { $nin: ["absent", "paid_leave"] }
+    }).select('employeeId');
+    
+    // Get distinct employee IDs to count unique active sessions (one per employee)
+    const uniqueActiveEmployeeIds = new Set(activeSessionsRecords.map(r => r.employeeId));
+    const activeSessions = uniqueActiveEmployeeIds.size;
 
     // Calculate comparison period dates
     let comparisonStart: Date;

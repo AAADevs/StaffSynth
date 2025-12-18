@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Bell, ChevronUp, ChevronDown, Users as UsersIcon, Activity as ActivityIcon, Clock as ClockIcon } from "lucide-react";
+import { Bell, ChevronUp, ChevronDown, Users as UsersIcon, Activity as ActivityIcon, Clock as ClockIcon, ArrowLeft, ArrowRight } from "lucide-react";
 import { StatCard } from "@/components/stat-card";
 import { format } from "date-fns";
 import { formatInCompanyTimezone } from "@/lib/timezone";
@@ -73,6 +73,8 @@ export default function Dashboard() {
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
   const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
   const [expandedEmployeeId, setExpandedEmployeeId] = useState<number | null>(null);
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [pageSize] = useState<number>(12);
   const hasInitializedRef = useRef(false);
   
   
@@ -110,9 +112,9 @@ export default function Dashboard() {
     limit: number;
     totalPages: number;
   }>({
-    queryKey: ["/api/attendance", 1, 15],
+    queryKey: ["/api/attendance", currentPage, pageSize],
     queryFn: async () => {
-      const res = await fetch("/api/attendance?page=1&limit=15");
+      const res = await fetch(`/api/attendance?page=${currentPage}&limit=${pageSize}`);
       if (!res.ok) throw new Error("Failed to fetch attendance records");
       const data = await res.json();
       // Ensure records are sorted by clockIn (newest first) immediately after fetch
@@ -179,6 +181,15 @@ export default function Dashboard() {
     const hours = Math.floor(diff / (1000 * 60 * 60));
     const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
     return `${hours}h ${minutes}m`;
+  };
+
+  // Calculate hours worked (decimal) for half day detection
+  const calculateHours = (clockIn: Date | string, clockOut: Date | string | null): number => {
+    if (!clockOut) return 0;
+    const start = clockIn instanceof Date ? clockIn : new Date(clockIn);
+    const end = clockOut instanceof Date ? clockOut : new Date(clockOut);
+    const diff = Math.abs(end.getTime() - start.getTime());
+    return diff / (1000 * 60 * 60); // Return hours as decimal number
   };
 
   // Calculate trends
@@ -734,7 +745,7 @@ export default function Dashboard() {
             {/* Main Content Grid */}
             <div className="absolute left-8 top-[236px] flex gap-6">
               {/* Left: Recent Clock-Ins Table */}
-              <div className="relative h-[592px] w-[920px] rounded-[16px] overflow-hidden bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]" style={{ fontFamily: "'Aeonik'" }}>
+              <div className="relative w-[920px] rounded-[16px] overflow-hidden bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] flex flex-col" style={{ fontFamily: "'Aeonik'" }}>
                 <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0" />
                 <div className="absolute inset-0">
                   <div className="absolute bg-[rgba(178,76,255,0.4)] blur-[100px] w-[137px] h-[137px] rounded-lg -left-[19px] top-[55.5px]" />
@@ -754,7 +765,7 @@ export default function Dashboard() {
                   }}
                 />
                 {/* Table Header */}
-                <div className="relative bg-[#080d1f] h-16 overflow-hidden z-10" style={{ fontFamily: "'Aeonik'" }}>
+                <div className="relative bg-[#080d1f] h-16 overflow-hidden z-10 flex-shrink-0" style={{ fontFamily: "'Aeonik'" }}>
                   <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)]" />
                   <button
                     onClick={() => handleSort('employee')}
@@ -801,7 +812,8 @@ export default function Dashboard() {
                   </button>
                 </div>
                 {/* Table Body */}
-                <div className="relative overflow-y-auto h-[536px] z-10" style={{ fontFamily: "'Aeonik'" }}>
+                <div className="relative flex-1 min-h-0 flex flex-col z-10" style={{ fontFamily: "'Aeonik'" }}>
+                  <div className="flex-1 overflow-y-auto min-h-0 pb-4" style={{ scrollbarWidth: 'thin' }}>
                   {attendanceLoading ? (
                     <div className="space-y-0">
                       {[...Array(10)].map((_, i) => (
@@ -813,8 +825,16 @@ export default function Dashboard() {
                     </div>
                   ) : recentAttendance.length > 0 ? (
                     recentAttendance.map((record, index) => {
+                      const attendanceStatus = (record as any).attendanceStatus || "present";
                       const duration = calculateDuration(record.clockIn, record.clockOut);
                       const isClockedIn = record.biometricStatus === "success" && !record.clockOut;
+                      const isClockedOut = record.clockOut !== null && record.clockOut !== undefined;
+                      
+                      // Calculate hours worked to check for half day
+                      const hoursWorked = isClockedOut 
+                        ? calculateHours(record.clockIn, record.clockOut)
+                        : 0;
+                      const isHalfDay = hoursWorked >= 4.4 && hoursWorked <= 4.6; // Allow small margin for rounding
                       
                       return (
                         <div
@@ -836,94 +856,228 @@ export default function Dashboard() {
                           </p>
                           {/* Clock in */}
                           <p className="absolute left-[300px] top-1/2 -translate-y-1/2 text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
-                            {formatInCompanyTimezone(new Date(record.clockIn), "hh:mm a", companyTimezone)}
+                            {(() => {
+                              if (attendanceStatus === "absent" || attendanceStatus === "paid_leave") {
+                                return "—";
+                              }
+                              return formatInCompanyTimezone(new Date(record.clockIn), "hh:mm a", companyTimezone);
+                            })()}
                           </p>
                           {/* Work Hours (Duration) */}
                           <div className="absolute left-[420px] top-1/2 -translate-y-1/2 flex items-center gap-[5px]">
-                            {duration ? (
-                              <>
-                                <div className="h-0 w-[16.344px] relative">
-                                  {!iconErrors["clock1"] ? (
-                                    <div className="absolute bottom-[-1.33px] left-[-8.16%] right-0 top-[-1.33px]">
-                                      <img
-                                        src={imgVectorClock1}
-                                        alt="Clock decoration start"
-                                        className="block max-w-none w-full h-full"
-                                        onError={() => setIconErrors((prev) => ({ ...prev, clock1: true }))}
-                                      />
+                            {(() => {
+                              // Show sleeping zzz icon if status is absent or paid_leave
+                              if (attendanceStatus === "absent" || attendanceStatus === "paid_leave") {
+                                return (
+                                  <div className="flex items-center justify-start">
+                                    <div className="relative flex items-center gap-[2px]">
+                                      <span 
+                                        className="text-[16px] text-[#c3c8d9] relative"
+                                        style={{ 
+                                          fontFamily: "'Aeonik', sans-serif",
+                                          fontWeight: 400,
+                                          transform: 'rotate(-5deg)',
+                                          display: 'inline-block',
+                                          marginRight: '-2px'
+                                        }}
+                                      >
+                                        z
+                                      </span>
+                                      <span 
+                                        className="text-[18px] text-[#c3c8d9] relative"
+                                        style={{ 
+                                          fontFamily: "'Aeonik', sans-serif",
+                                          fontWeight: 400,
+                                          transform: 'rotate(0deg)',
+                                          display: 'inline-block',
+                                          marginRight: '-2px'
+                                        }}
+                                      >
+                                        z
+                                      </span>
+                                      <span 
+                                        className="text-[16px] text-[#c3c8d9] relative"
+                                        style={{ 
+                                          fontFamily: "'Aeonik', sans-serif",
+                                          fontWeight: 400,
+                                          transform: 'rotate(5deg)',
+                                          display: 'inline-block'
+                                        }}
+                                      >
+                                        z
+                                      </span>
                                     </div>
-                                  ) : (
-                                    <ClockIcon className="absolute -top-2 left-0 w-3 h-3 text-[#8a90a3]" />
-                                  )}
-                                </div>
-                                <p className="text-[10px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>
-                                  {duration}
-                                </p>
-                                <div className="h-0 w-[16.344px] relative">
-                                  {!iconErrors["clock2"] ? (
-                                    <div className="absolute bottom-[-1.33px] left-0 right-[-8.16%] top-[-1.33px]">
-                                      <img
-                                        src={imgVectorClock2}
-                                        alt="Clock decoration end"
-                                        className="block max-w-none w-full h-full"
-                                        onError={() => setIconErrors((prev) => ({ ...prev, clock2: true }))}
-                                      />
+                                  </div>
+                                );
+                              } else if (duration) {
+                                return (
+                                  <>
+                                    <div className="h-0 w-[16.344px] relative">
+                                      {!iconErrors["clock1"] ? (
+                                        <div className="absolute bottom-[-1.33px] left-[-8.16%] right-0 top-[-1.33px]">
+                                          <img
+                                            src={imgVectorClock1}
+                                            alt="Clock decoration start"
+                                            className="block max-w-none w-full h-full"
+                                            onError={() => setIconErrors((prev) => ({ ...prev, clock1: true }))}
+                                          />
+                                        </div>
+                                      ) : (
+                                        <ClockIcon className="absolute -top-2 left-0 w-3 h-3 text-[#8a90a3]" />
+                                      )}
                                     </div>
-                                  ) : (
-                                    <ClockIcon className="absolute -top-2 right-0 w-3 h-3 text-[#8a90a3]" />
-                                  )}
-                                </div>
-                              </>
-                            ) : (
-                              <span className="text-[10px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>-</span>
-                            )}
+                                    <p className="text-[10px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>
+                                      {duration}
+                                    </p>
+                                    <div className="h-0 w-[16.344px] relative">
+                                      {!iconErrors["clock2"] ? (
+                                        <div className="absolute bottom-[-1.33px] left-0 right-[-8.16%] top-[-1.33px]">
+                                          <img
+                                            src={imgVectorClock2}
+                                            alt="Clock decoration end"
+                                            className="block max-w-none w-full h-full"
+                                            onError={() => setIconErrors((prev) => ({ ...prev, clock2: true }))}
+                                          />
+                                        </div>
+                                      ) : (
+                                        <ClockIcon className="absolute -top-2 right-0 w-3 h-3 text-[#8a90a3]" />
+                                      )}
+                                    </div>
+                                  </>
+                                );
+                              } else {
+                                return <span className="text-[10px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>-</span>;
+                              }
+                            })()}
                           </div>
                           {/* Clock out */}
                           <p className="absolute left-[580px] top-1/2 -translate-y-1/2 text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
-                            {record.clockOut ? (
-                              formatInCompanyTimezone(new Date(record.clockOut), "hh:mm a", companyTimezone)
-                            ) : (
-                              <span className="text-[#8a90a3]">-</span>
-                            )}
+                            {(() => {
+                              if (attendanceStatus === "absent" || attendanceStatus === "paid_leave") {
+                                return "—";
+                              }
+                              return record.clockOut ? (
+                                formatInCompanyTimezone(new Date(record.clockOut), "hh:mm a", companyTimezone)
+                              ) : (
+                                <span className="text-[#8a90a3]">-</span>
+                              );
+                            })()}
                           </p>
-                          {/* Type */}
+                          {/* Status */}
                           <div className="absolute left-[720px] top-1/2 -translate-y-1/2 flex items-center">
-                            {isClockedIn ? (
-                              <div className="relative h-[28px] inline-flex items-center justify-center">
-                                <div className="relative bg-[rgba(92,255,113,0.2)] border border-[rgba(92,255,113,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full whitespace-nowrap h-full">
-                                  <p className="text-xs text-[#c4ffd0]" style={{ fontFamily: "'Aeonik'" }}>
-                                    Clocked-in
-                                  </p>
-                                </div>
-                              </div>
-                            ) : record.clockOut ? (
-                              <div className="relative h-[28px] inline-flex items-center justify-center">
-                                <div className="relative bg-[rgba(47,140,255,0.2)] border border-[rgba(47,140,255,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full whitespace-nowrap h-full">
-                                  <p className="text-xs text-[#76b4ff]" style={{ fontFamily: "'Aeonik'" }}>
-                                    Clocked-out
-                                  </p>
-                                </div>
-                              </div>
-                            ) : (
-                              <div className="relative bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] flex items-center justify-center px-[13px] py-[7px] rounded-full h-[28px] overflow-hidden">
-                                {/* -45 degree static light sweep on border only */}
-                                <div
-                                  className="absolute inset-0 rounded-full"
-                                  style={{
-                                    padding: '1px',
-                                    background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                                    WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                    WebkitMaskComposite: 'xor',
-                                    mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                    maskComposite: 'exclude',
-                                    pointerEvents: 'none'
-                                  }}
-                                />
-                                <p className="text-xs text-[#c3c8d9] relative z-10" style={{ fontFamily: "'Aeonik'" }}>
-                                  Manual
-                                </p>
-                              </div>
-                            )}
+                            {(() => {
+                              // Show Absent or Paid Leave badge if status is absent or paid_leave
+                              if (attendanceStatus === "absent") {
+                                return (
+                                  <div className="relative h-[28px] inline-flex items-center justify-center">
+                                    <div className="relative bg-[rgba(255,62,122,0.2)] overflow-hidden rounded-full flex items-center justify-center px-[13px] py-[7px] whitespace-nowrap h-full">
+                                      <div 
+                                        className="absolute inset-0 z-0 rounded-full"
+                                        style={{
+                                          padding: '1px',
+                                          background: 'linear-gradient(-45deg, rgba(255,62,122,0.4) 0%, rgba(255,62,122,0.15) 25%, rgba(255,62,122,0.05) 50%, rgba(255,62,122,0.15) 75%, rgba(255,62,122,0.4) 100%)',
+                                          WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                          WebkitMaskComposite: 'xor',
+                                          mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                          maskComposite: 'exclude',
+                                          pointerEvents: 'none'
+                                        }}
+                                      />
+                                      <p 
+                                        className="text-xs text-[#ff3e7a] relative z-10 capitalize"
+                                        style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+                                      >
+                                        Absent
+                                      </p>
+                                    </div>
+                                  </div>
+                                );
+                              } else if (attendanceStatus === "paid_leave") {
+                                return (
+                                  <div className="relative h-[28px] inline-flex items-center justify-center">
+                                    <div className="relative bg-[rgba(168,85,247,0.2)] overflow-hidden rounded-full flex items-center justify-center px-[13px] py-[7px] whitespace-nowrap h-full">
+                                      <div 
+                                        className="absolute inset-0 z-0 rounded-full"
+                                        style={{
+                                          padding: '1px',
+                                          background: 'linear-gradient(-45deg, rgba(168,85,247,0.4) 0%, rgba(168,85,247,0.15) 25%, rgba(168,85,247,0.05) 50%, rgba(168,85,247,0.15) 75%, rgba(168,85,247,0.4) 100%)',
+                                          WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                          WebkitMaskComposite: 'xor',
+                                          mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                          maskComposite: 'exclude',
+                                          pointerEvents: 'none'
+                                        }}
+                                      />
+                                      <p 
+                                        className="text-xs text-[#a855f7] relative z-10 capitalize"
+                                        style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+                                      >
+                                        Paid Leave
+                                      </p>
+                                    </div>
+                                  </div>
+                                );
+                              } else if (isClockedOut && isHalfDay) {
+                                // Half Day - Orange/Yellow badge (when clocked out and has worked 4.5 hours)
+                                return (
+                                  <div className="relative h-[28px] inline-flex items-center justify-center">
+                                    <div className="relative bg-[rgba(255,165,0,0.2)] overflow-hidden rounded-full flex items-center justify-center px-[13px] py-[7px] whitespace-nowrap h-full">
+                                      <div 
+                                        className="absolute inset-0 z-0 rounded-full"
+                                        style={{
+                                          padding: '1px',
+                                          background: 'linear-gradient(-45deg, rgba(255,165,0,0.4) 0%, rgba(255,165,0,0.15) 25%, rgba(255,165,0,0.05) 50%, rgba(255,165,0,0.15) 75%, rgba(255,165,0,0.4) 100%)',
+                                          WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                          WebkitMaskComposite: 'xor',
+                                          mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                          maskComposite: 'exclude',
+                                          pointerEvents: 'none'
+                                        }}
+                                      />
+                                      <p 
+                                        className="text-xs text-[#ffb84d] relative z-10 capitalize"
+                                        style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+                                      >
+                                        Half Day
+                                      </p>
+                                    </div>
+                                  </div>
+                                );
+                              } else if (isClockedIn) {
+                                // Clocked In - Green badge
+                                return (
+                                  <div className="relative h-[28px] inline-flex items-center justify-center">
+                                    <div className="relative bg-[rgba(92,255,113,0.2)] border border-[rgba(92,255,113,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full whitespace-nowrap h-full">
+                                      <p className="text-xs text-[#c4ffd0]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                                        Clocked In
+                                      </p>
+                                    </div>
+                                  </div>
+                                );
+                              } else if (isClockedOut) {
+                                // Clocked Out - Blue badge
+                                return (
+                                  <div className="relative h-[28px] inline-flex items-center justify-center">
+                                    <div className="relative bg-[rgba(47,140,255,0.2)] border border-[rgba(47,140,255,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full whitespace-nowrap h-full">
+                                      <p className="text-xs text-[#76b4ff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                                        Clocked Out
+                                      </p>
+                                    </div>
+                                  </div>
+                                );
+                              } else {
+                                // Default fallback (shouldn't normally happen)
+                                return (
+                                  <div className="relative h-[28px] inline-flex items-center justify-center">
+                                    <div className="relative bg-[rgba(47,140,255,0.2)] border border-[rgba(47,140,255,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full whitespace-nowrap h-full">
+                                      <p className="text-xs text-[#76b4ff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                                        Clocked Out
+                                      </p>
+                                    </div>
+                                  </div>
+                                );
+                              }
+                            })()}
                           </div>
                         </div>
                       );
@@ -933,6 +1087,131 @@ export default function Dashboard() {
                       <p className="text-sm text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>
                         No attendance records yet
                       </p>
+                    </div>
+                  )}
+                  </div>
+                  
+                  {/* Pagination */}
+                  {attendanceData && attendanceData.total > 0 && (
+                    <div className="mt-4 flex items-center justify-between flex-wrap gap-4 pb-[24px] px-4 relative z-10 flex-shrink-0">
+                      {/* Showing records text */}
+                      <p 
+                        className="text-[11px] leading-[32.5px] text-[#c3c8d9]"
+                        style={{ fontFamily: "'Aeonik', sans-serif" }}
+                      >
+                        Showing {((currentPage - 1) * pageSize) + 1}-{Math.min(currentPage * pageSize, attendanceData.total)} of {attendanceData.total} records
+                      </p>
+                      
+                      {/* Pagination Controls - Only show if more than 1 page */}
+                      {attendanceData.totalPages > 1 && (
+                        <div className="flex items-center gap-2">
+                          {/* Previous Button */}
+                          <button
+                            onClick={(e) => {
+                              e.preventDefault();
+                              if (currentPage > 1) {
+                                setCurrentPage(currentPage - 1);
+                              }
+                            }}
+                            disabled={currentPage === 1}
+                            className="flex items-center gap-1 px-3 py-1 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer hover:opacity-80 transition-opacity"
+                          >
+                            <ArrowLeft className="h-4 w-4 text-[#8a90a3]" />
+                            <p 
+                              className="text-[11px] leading-[32.5px] text-[#8a90a3]"
+                              style={{ fontFamily: "'Aeonik', sans-serif" }}
+                            >
+                              Previous
+                            </p>
+                          </button>
+                          
+                          {/* Page Numbers */}
+                          <div className="flex items-center gap-2">
+                            {Array.from({ length: Math.min(5, attendanceData.totalPages) }, (_, i) => {
+                              let pageNum: number;
+                              if (attendanceData.totalPages <= 5) {
+                                pageNum = i + 1;
+                              } else if (currentPage <= 3) {
+                                pageNum = i + 1;
+                              } else if (currentPage >= attendanceData.totalPages - 2) {
+                                pageNum = attendanceData.totalPages - 4 + i;
+                              } else {
+                                pageNum = currentPage - 2 + i;
+                              }
+                              const isActive = currentPage === pageNum;
+                              return (
+                                <button
+                                  key={pageNum}
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    setCurrentPage(pageNum);
+                                  }}
+                                  className={`relative w-[26px] h-[26px] rounded-[8px] flex items-center justify-center transition-all overflow-hidden ${
+                                    isActive 
+                                      ? 'cursor-default' 
+                                      : 'cursor-pointer hover:opacity-80'
+                                  }`}
+                                >
+                                  {/* Liquid-button border effect */}
+                                  <div 
+                                    className="absolute inset-0 z-0 rounded-[8px]"
+                                    style={{
+                                      padding: '1px',
+                                      background: isActive
+                                        ? 'linear-gradient(-45deg, rgba(178,76,255,0.4) 0%, rgba(255,63,191,0.15) 25%, rgba(178,76,255,0.05) 50%, rgba(255,63,191,0.15) 75%, rgba(178,76,255,0.4) 100%)'
+                                        : 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                                      WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                      WebkitMaskComposite: 'xor',
+                                      mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                      maskComposite: 'exclude',
+                                      pointerEvents: 'none'
+                                    }}
+                                  />
+                                  
+                                  {/* Background layer */}
+                                  <div 
+                                    className="absolute inset-[1px] rounded-[8px] z-0"
+                                    style={{
+                                      background: isActive
+                                        ? 'linear-gradient(to bottom, rgba(178,76,255,0.1), rgba(255,63,191,0.1))'
+                                        : 'rgba(16,23,43,0.8)'
+                                    }}
+                                  />
+                                  
+                                  <p 
+                                    className={`text-[16px] leading-[22px] relative z-10 ${
+                                      isActive ? 'text-[#c3c8d9]' : 'text-[#c3c8d9]'
+                                    }`}
+                                    style={{ fontFamily: "'Aeonik', sans-serif" }}
+                                  >
+                                    {pageNum}
+                                  </p>
+                                </button>
+                              );
+                            })}
+                          </div>
+                          
+                          {/* Next Button */}
+                          <button
+                            onClick={(e) => {
+                              e.preventDefault();
+                              if (currentPage < attendanceData.totalPages) {
+                                setCurrentPage(currentPage + 1);
+                              }
+                            }}
+                            disabled={currentPage >= attendanceData.totalPages}
+                            className="flex items-center gap-1 px-3 py-1 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer hover:opacity-80 transition-opacity"
+                          >
+                            <p 
+                              className="text-[11px] leading-[32.5px] text-[#c3c8d9]"
+                              style={{ fontFamily: "'Aeonik', sans-serif" }}
+                            >
+                              Next
+                            </p>
+                            <ArrowRight className="h-4 w-4 text-[#c3c8d9]" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
