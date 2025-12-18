@@ -1353,7 +1353,7 @@ export class DatabaseStorage implements IStorage {
     });
     
     // Get employees with active sessions (clockOut is null or undefined) regardless of date
-    const activeSessionsRecords = await AttendanceRecordModel.distinct('employeeId', {
+    const activeSessionsEmployeeIds = await AttendanceRecordModel.distinct('employeeId', {
       ...attendanceEmployeeFilter,
       $or: [
         { clockOut: null },
@@ -1380,7 +1380,7 @@ export class DatabaseStorage implements IStorage {
     // Match the table logic: isClockedIn = record.biometricStatus === "success" && !record.clockOut
     // Exclude records with attendanceStatus of "absent" or "paid_leave"
     // Also ensure we're only counting distinct employees (one active session per employee)
-    const activeSessionsRecords = await AttendanceRecordModel.find({
+    const activeSessionsRecordsForCount = await AttendanceRecordModel.find({
       ...attendanceEmployeeFilter,
       $or: [
         { clockOut: null },
@@ -1391,7 +1391,7 @@ export class DatabaseStorage implements IStorage {
     }).select('employeeId');
     
     // Get distinct employee IDs to count unique active sessions (one per employee)
-    const uniqueActiveEmployeeIds = new Set(activeSessionsRecords.map(r => r.employeeId));
+    const uniqueActiveEmployeeIds = new Set(activeSessionsRecordsForCount.map(r => r.employeeId));
     const activeSessions = uniqueActiveEmployeeIds.size;
 
     // Calculate comparison period dates
