@@ -10,7 +10,6 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { EmployeePhotoUploader } from "@/components/employee-photo-uploader";
 import { useAuth } from "@/hooks/useAuth";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { ConfirmDialog } from "@/components/confirm-dialog";
 import { apiRequest } from "@/lib/queryClient";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import { SubscriptionManagement } from "@/components/subscription-management";
