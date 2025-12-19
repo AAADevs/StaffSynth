@@ -1292,36 +1292,173 @@ export class DatabaseStorage implements IStorage {
       activeSessions: number;
     };
   }> {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
+    try {
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const tomorrow = new Date(today);
+      tomorrow.setDate(tomorrow.getDate() + 1);
 
-    // Get comparison period from settings (legacy: no companyId filter for stats)
-    const settings = await this.getCompanySettings(companyId);
-    const comparisonPeriod = settings?.dashboardComparisonPeriod || "yesterday";
+      // Get comparison period from settings (legacy: no companyId filter for stats)
+      const settings = await this.getCompanySettings(companyId);
+      const comparisonPeriod = settings?.dashboardComparisonPeriod || "yesterday";
 
-    // Build employee filter for multi-tenancy
-    let employeeFilter: any = { status: "active" };
-    let attendanceEmployeeFilter: any = {};
-    
-    if (companyId) {
-      // Filter employees directly by companyId field
-      // Also include employees linked through users for backward compatibility
-      const companyEmployeeIds = await this.getCompanyEmployeeIds(companyId);
-      const companyFilter: any[] = [{ companyId: companyId }];
-      if (companyEmployeeIds.length > 0) {
-        companyFilter.push({ id: { $in: companyEmployeeIds } });
-      }
-      employeeFilter.$or = companyFilter;
+      // Build employee filter for multi-tenancy
+      let employeeFilter: any = { status: "active" };
+      let attendanceEmployeeFilter: any = {};
       
-      // For attendance, we need to get all employee IDs for this company
-      const allCompanyEmployees = await EmployeeModel.find({ 
-        $or: companyFilter 
-      }).select('id');
-      const allCompanyEmployeeIds = allCompanyEmployees.map(e => e.id);
-      if (allCompanyEmployeeIds.length === 0) {
-        // No employees for this company, return empty stats
+      if (companyId) {
+        // Filter employees directly by companyId field
+        // Also include employees linked through users for backward compatibility
+        const companyEmployeeIds = await this.getCompanyEmployeeIds(companyId);
+        const companyFilter: any[] = [{ companyId: companyId }];
+        if (companyEmployeeIds.length > 0) {
+          companyFilter.push({ id: { $in: companyEmployeeIds } });
+        }
+        employeeFilter.$or = companyFilter;
+        
+        // For attendance, we need to get all employee IDs for this company
+        const allCompanyEmployees = await EmployeeModel.find({ 
+          $or: companyFilter 
+        }).select('id');
+        const allCompanyEmployeeIds = allCompanyEmployees.map(e => e.id);
+        if (allCompanyEmployeeIds.length === 0) {
+          // No employees for this company, return empty stats
+          return {
+            totalEmployees: 0,
+            presentToday: 0,
+            absentToday: 0,
+            activeSessions: 0,
+            comparison: {
+              period: comparisonPeriod,
+              label: "yesterday",
+              presentToday: 0,
+              absentToday: 0,
+              totalEmployees: 0,
+              activeSessions: 0,
+            }
+          };
+        }
+        attendanceEmployeeFilter.employeeId = { $in: allCompanyEmployeeIds };
+      }
+
+      const totalEmployees = await EmployeeModel.countDocuments(employeeFilter);
+      
+      // Count DISTINCT employees currently clocked in (matching table logic: biometricStatus === "success" && !clockOut)
+      // This matches the "Clocked In" status shown in the attendance table
+      const presentTodayRecords = await AttendanceRecordModel.find({
+        ...attendanceEmployeeFilter,
+        $or: [
+          { clockOut: null },
+          { clockOut: { $exists: false } }
+        ],
+        biometricStatus: "success",
+        attendanceStatus: { $nin: ["absent", "paid_leave"] }
+      }).select('employeeId');
+      
+      // Get distinct employee IDs to count unique present employees (one per employee)
+      const presentTodayEmployeeIds = new Set(presentTodayRecords.map(r => r.employeeId));
+      const presentToday = presentTodayEmployeeIds.size;
+
+      // Count DISTINCT employees explicitly marked as absent today
+      const absentRecords = await AttendanceRecordModel.find({
+        ...attendanceEmployeeFilter,
+        clockIn: { $gte: today, $lt: tomorrow },
+        attendanceStatus: "absent"
+      }).distinct('employeeId');
+      const absentToday = absentRecords.length;
+
+      // Count active sessions: clocked in (clockOut is null), biometricStatus is success, and not absent/paid_leave
+      // Match the table logic: isClockedIn = record.biometricStatus === "success" && !record.clockOut
+      // Exclude records with attendanceStatus of "absent" or "paid_leave"
+      // Also ensure we're only counting distinct employees (one active session per employee)
+      const activeSessionsRecordsForCount = await AttendanceRecordModel.find({
+        ...attendanceEmployeeFilter,
+        $or: [
+          { clockOut: null },
+          { clockOut: { $exists: false } }
+        ],
+        biometricStatus: "success",
+        attendanceStatus: { $nin: ["absent", "paid_leave"] }
+      }).select('employeeId');
+      
+      // Get distinct employee IDs to count unique active sessions (one per employee)
+      const uniqueActiveEmployeeIds = new Set(activeSessionsRecordsForCount.map(r => r.employeeId));
+      const activeSessions = uniqueActiveEmployeeIds.size;
+
+      // Calculate comparison period dates
+      let comparisonStart: Date;
+      let comparisonEnd: Date;
+      let comparisonLabel: string;
+
+      switch (comparisonPeriod) {
+        case "today":
+          comparisonStart = new Date(today);
+          comparisonEnd = new Date(tomorrow);
+          comparisonLabel = "today";
+          break;
+        case "yesterday":
+          comparisonStart = new Date(today);
+          comparisonStart.setDate(comparisonStart.getDate() - 1);
+          comparisonEnd = new Date(today);
+          comparisonLabel = "yesterday";
+          break;
+        case "past_week":
+          comparisonStart = new Date(today);
+          comparisonStart.setDate(comparisonStart.getDate() - 7);
+          comparisonEnd = new Date(today);
+          comparisonLabel = "past week";
+          break;
+        case "past_month":
+          comparisonStart = new Date(today);
+          comparisonStart.setMonth(comparisonStart.getMonth() - 1);
+          comparisonEnd = new Date(today);
+          comparisonLabel = "past month";
+          break;
+        default:
+          comparisonStart = new Date(today);
+          comparisonStart.setDate(comparisonStart.getDate() - 1);
+          comparisonEnd = new Date(today);
+          comparisonLabel = "yesterday";
+      }
+
+      // Calculate comparison stats - count distinct employees who were present (had attendance records)
+      // For comparison period, we count employees who clocked in during that period (even if they clocked out)
+      const comparisonPresentRecords = await AttendanceRecordModel.distinct('employeeId', {
+        ...attendanceEmployeeFilter,
+        clockIn: { $gte: comparisonStart, $lt: comparisonEnd },
+        attendanceStatus: { $nin: ["absent", "paid_leave"] }
+      });
+      const comparisonPresent = comparisonPresentRecords.length;
+
+      const comparisonAbsentRecords = await AttendanceRecordModel.find({
+        ...attendanceEmployeeFilter,
+        clockIn: { $gte: comparisonStart, $lt: comparisonEnd },
+        attendanceStatus: "absent"
+      }).distinct('employeeId');
+      const comparisonAbsent = comparisonAbsentRecords.length;
+
+      const comparisonTotalEmployees = await EmployeeModel.countDocuments(employeeFilter);
+
+      return {
+        totalEmployees,
+        presentToday,
+        absentToday,
+        activeSessions,
+        comparison: {
+          period: comparisonPeriod,
+          label: comparisonLabel,
+          presentToday: comparisonPresent,
+          absentToday: comparisonAbsent,
+          totalEmployees: comparisonTotalEmployees,
+          activeSessions: 0, // Active sessions don't have historical comparison
+        }
+      };
+    } catch (error: any) {
+      console.error("Error in getStats:", error);
+      // Return default stats on error instead of throwing
+      try {
+        const settings = await this.getCompanySettings(companyId);
+        const comparisonPeriod = settings?.dashboardComparisonPeriod || "yesterday";
         return {
           totalEmployees: 0,
           presentToday: 0,
@@ -1336,131 +1473,24 @@ export class DatabaseStorage implements IStorage {
             activeSessions: 0,
           }
         };
+      } catch (settingsError: any) {
+        console.error("Error getting settings in getStats error handler:", settingsError);
+        return {
+          totalEmployees: 0,
+          presentToday: 0,
+          absentToday: 0,
+          activeSessions: 0,
+          comparison: {
+            period: "yesterday",
+            label: "yesterday",
+            presentToday: 0,
+            absentToday: 0,
+            totalEmployees: 0,
+            activeSessions: 0,
+          }
+        };
       }
-      attendanceEmployeeFilter.employeeId = { $in: allCompanyEmployeeIds };
     }
-
-    const totalEmployees = await EmployeeModel.countDocuments(employeeFilter);
-    
-    // Count DISTINCT present employees
-    // Include: 1) Employees with attendance records today, 2) Employees with active sessions (clockOut is null)
-    // Use distinct to avoid counting multiple records per employee
-    
-    // Get employees with attendance records today
-    const presentRecordsToday = await AttendanceRecordModel.distinct('employeeId', {
-      ...attendanceEmployeeFilter,
-      clockIn: { $gte: today, $lt: tomorrow }
-    });
-    
-    // Get employees with active sessions (clockOut is null or undefined) regardless of date
-    const activeSessionsEmployeeIds = await AttendanceRecordModel.distinct('employeeId', {
-      ...attendanceEmployeeFilter,
-      $or: [
-        { clockOut: null },
-        { clockOut: { $exists: false } }
-      ]
-    });
-    
-    // Combine both sets (present today + active sessions) and get unique employee IDs
-    const allPresentEmployeeIds = new Set([
-      ...(presentRecordsToday || []),
-      ...(activeSessionsRecords || [])
-    ]);
-    const presentToday = allPresentEmployeeIds.size;
-
-    // Count DISTINCT employees explicitly marked as absent today
-    const absentRecords = await AttendanceRecordModel.find({
-      ...attendanceEmployeeFilter,
-      clockIn: { $gte: today, $lt: tomorrow },
-      attendanceStatus: "absent"
-    }).distinct('employeeId');
-    const absentToday = absentRecords.length;
-
-    // Count active sessions: clocked in (clockOut is null), biometricStatus is success, and not absent/paid_leave
-    // Match the table logic: isClockedIn = record.biometricStatus === "success" && !record.clockOut
-    // Exclude records with attendanceStatus of "absent" or "paid_leave"
-    // Also ensure we're only counting distinct employees (one active session per employee)
-    const activeSessionsRecordsForCount = await AttendanceRecordModel.find({
-      ...attendanceEmployeeFilter,
-      $or: [
-        { clockOut: null },
-        { clockOut: { $exists: false } }
-      ],
-      biometricStatus: "success",
-      attendanceStatus: { $nin: ["absent", "paid_leave"] }
-    }).select('employeeId');
-    
-    // Get distinct employee IDs to count unique active sessions (one per employee)
-    const uniqueActiveEmployeeIds = new Set(activeSessionsRecordsForCount.map(r => r.employeeId));
-    const activeSessions = uniqueActiveEmployeeIds.size;
-
-    // Calculate comparison period dates
-    let comparisonStart: Date;
-    let comparisonEnd: Date;
-    let comparisonLabel: string;
-
-    switch (comparisonPeriod) {
-      case "today":
-        comparisonStart = new Date(today);
-        comparisonEnd = new Date(tomorrow);
-        comparisonLabel = "today";
-        break;
-      case "yesterday":
-        comparisonStart = new Date(today);
-        comparisonStart.setDate(comparisonStart.getDate() - 1);
-        comparisonEnd = new Date(today);
-        comparisonLabel = "yesterday";
-        break;
-      case "past_week":
-        comparisonStart = new Date(today);
-        comparisonStart.setDate(comparisonStart.getDate() - 7);
-        comparisonEnd = new Date(today);
-        comparisonLabel = "past week";
-        break;
-      case "past_month":
-        comparisonStart = new Date(today);
-        comparisonStart.setMonth(comparisonStart.getMonth() - 1);
-        comparisonEnd = new Date(today);
-        comparisonLabel = "past month";
-        break;
-      default:
-        comparisonStart = new Date(today);
-        comparisonStart.setDate(comparisonStart.getDate() - 1);
-        comparisonEnd = new Date(today);
-        comparisonLabel = "yesterday";
-    }
-
-    // Calculate comparison stats - count distinct employees, not records
-    const comparisonPresentRecords = await AttendanceRecordModel.find({
-      ...attendanceEmployeeFilter,
-      clockIn: { $gte: comparisonStart, $lt: comparisonEnd },
-      attendanceStatus: { $ne: "absent" }
-    }).distinct('employeeId');
-    const comparisonPresent = comparisonPresentRecords.length;
-
-    const comparisonAbsentRecords = await AttendanceRecordModel.find({
-      ...attendanceEmployeeFilter,
-      clockIn: { $gte: comparisonStart, $lt: comparisonEnd },
-      attendanceStatus: "absent"
-    }).distinct('employeeId');
-    const comparisonAbsent = comparisonAbsentRecords.length;
-
-    const comparisonTotalEmployees = await EmployeeModel.countDocuments(employeeFilter);
-
-    return {
-      totalEmployees,
-      presentToday,
-      absentToday,
-      activeSessions,
-      comparison: {
-        period: comparisonPeriod,
-        label: comparisonLabel,
-        presentToday: comparisonPresent,
-        absentToday: comparisonAbsent,
-        totalEmployees: comparisonTotalEmployees,
-        activeSessions: 0, // Active sessions don't have historical comparison
-      }
-    };
   }
 
   // Reports - Calculate real data from attendance records
