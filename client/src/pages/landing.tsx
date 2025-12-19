@@ -727,7 +727,7 @@ export default function Landing() {
                   </p>
                 </div>
               </div>
-              <PurpleLiquidButton className="w-full" height={40} borderRadius={10}>
+              <PurpleLiquidButton className="w-full" height={40} borderRadius={10} onClick={handleGetStarted}>
                 Start for Free
               </PurpleLiquidButton>
             </div>
@@ -852,7 +852,7 @@ export default function Landing() {
                   </p>
                 </div>
               </div>
-              <PurpleLiquidButton className="w-full" height={40} borderRadius={10}>
+              <PurpleLiquidButton className="w-full" height={40} borderRadius={10} onClick={handleGetStarted}>
                 Select Plan
               </PurpleLiquidButton>
             </div>
@@ -982,7 +982,7 @@ export default function Landing() {
                   </p>
                 </div>
               </div>
-              <PurpleLiquidButton className="w-full" height={40} borderRadius={10}>
+              <PurpleLiquidButton className="w-full" height={40} borderRadius={10} onClick={handleGetStarted}>
                 Select Plan
               </PurpleLiquidButton>
             </div>
@@ -1107,7 +1107,7 @@ export default function Landing() {
                   </p>
                 </div>
               </div>
-              <PurpleLiquidButton className="w-full" height={40} borderRadius={10}>
+              <PurpleLiquidButton className="w-full" height={40} borderRadius={10} onClick={handleGetStarted}>
                 Select Plan
               </PurpleLiquidButton>
             </div>

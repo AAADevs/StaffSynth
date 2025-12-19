@@ -17,10 +17,12 @@ export class SubscriptionPlanService {
   async create(data: CreateSubscriptionPlanInput): Promise<SubscriptionPlan> {
     const plan: InsertSubscriptionPlan = {
       ...data,
-      id: crypto.randomUUID(),
     };
 
-    const newPlan = new SubscriptionPlanModel(plan);
+    const newPlan = new SubscriptionPlanModel({
+      ...plan,
+      id: crypto.randomUUID(),
+    });
     const saved = await newPlan.save();
     return toPlainObject<SubscriptionPlan>(saved);
   }
@@ -80,7 +82,7 @@ export class SubscriptionPlanService {
         description: "For small teams",
         userLimit: 10,
         adminLimit: 1,
-        monthlyPrice: 29.99,
+        monthlyPrice: 9.99,
         features: ["Up to 10 users", "All basic features", "Email support"],
         isActive: true,
         isDefault: false,
@@ -91,7 +93,7 @@ export class SubscriptionPlanService {
         description: "For growing businesses",
         userLimit: 25,
         adminLimit: 1,
-        monthlyPrice: 79.99,
+        monthlyPrice: 17.99,
         features: ["Up to 25 users", "Advanced reporting", "Priority support"],
         isActive: true,
         isDefault: false,
@@ -102,7 +104,7 @@ export class SubscriptionPlanService {
         description: "For established companies",
         userLimit: 50,
         adminLimit: 1,
-        monthlyPrice: 149.99,
+        monthlyPrice: 31.99,
         features: ["Up to 50 users", "Custom integrations", "Dedicated support"],
         isActive: true,
         isDefault: false,
@@ -115,7 +117,7 @@ export class SubscriptionPlanService {
         adminLimit: 1,
         monthlyPrice: 299.99,
         features: ["Unlimited users", "All features", "Custom development", "24/7 support"],
-        isActive: true,
+        isActive: false,
         isDefault: false,
       },
     ];
