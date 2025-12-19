@@ -47,6 +47,18 @@ export class SubscriptionService {
     const subscription = await SubscriptionModel.findOne({ id });
     if (!subscription) return null;
 
+    // If planId is being updated, calculate new expiry date (30 days from now for paid plans)
+    if (data.planId && data.planId !== subscription.planId) {
+      const plan = await subscriptionPlanService.findById(data.planId);
+      if (plan && plan.monthlyPrice > 0) {
+        const now = new Date();
+        const newExpiryDate = new Date(now);
+        newExpiryDate.setDate(newExpiryDate.getDate() + 30);
+        data.expiryDate = newExpiryDate;
+        data.status = 'active';
+      }
+    }
+
     Object.assign(subscription, { ...data, updatedAt: new Date() });
     const updated = await subscription.save();
     return toPlainObject<Subscription>(updated);

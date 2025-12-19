@@ -1115,6 +1115,86 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Change subscription plan (upgrade/downgrade)
+  app.post("/api/subscription/change-plan", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub || req.user.id;
+      const user = await storage.getUser(userId);
+      
+      if (!user) {
+        return res.status(404).json({ error: "User not found" });
+      }
+
+      if (!user.companyId) {
+        return res.status(400).json({ error: "No company found for user" });
+      }
+
+      // Check if user is super admin
+      const normalizedRole = user.role?.toLowerCase().replace(/[\s-]/g, "_");
+      const isSuperAdmin = normalizedRole === "super_admin" || /super.*admin/i.test(user.role || "");
+      
+      if (!isSuperAdmin) {
+        return res.status(403).json({ error: "Forbidden: Super Admin access required" });
+      }
+
+      const { planSlug } = req.body;
+      if (!planSlug) {
+        return res.status(400).json({ error: "Plan slug is required" });
+      }
+
+      const { subscriptionService } = await import("./modules/subscriptions/service");
+      const { subscriptionPlanService } = await import("./modules/subscription-plans/service");
+
+      // Get the plan by slug
+      const plan = await subscriptionPlanService.findBySlug(planSlug);
+      if (!plan) {
+        return res.status(404).json({ error: "Subscription plan not found" });
+      }
+
+      // Get current subscription
+      const currentSubscription = await subscriptionService.findByCompanyId(user.companyId);
+
+      if (currentSubscription) {
+        // Update existing subscription
+        const updated = await subscriptionService.update(currentSubscription.id, {
+          planId: plan.id,
+        });
+        
+        if (!updated) {
+          return res.status(500).json({ error: "Failed to update subscription" });
+        }
+
+        res.json({
+          message: `Successfully changed plan to ${plan.name}`,
+          subscription: updated,
+          plan,
+        });
+      } else {
+        // Create new subscription
+        const now = new Date();
+        const expiryDate = new Date(now);
+        expiryDate.setDate(expiryDate.getDate() + (plan.monthlyPrice > 0 ? 30 : 3)); // 30 days for paid, 3 days for trial
+
+        const newSubscription = await subscriptionService.create({
+          companyId: user.companyId,
+          planId: plan.id,
+          status: 'active',
+          startDate: now,
+          expiryDate,
+        });
+
+        res.json({
+          message: `Successfully subscribed to ${plan.name}`,
+          subscription: newSubscription,
+          plan,
+        });
+      }
+    } catch (error: any) {
+      console.error("Error changing subscription plan:", error);
+      res.status(500).json({ error: error.message || "Failed to change subscription plan" });
+    }
+  });
+
   app.post("/api/subscription/upgrade", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;

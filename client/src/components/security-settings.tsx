@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Shield, Lock, Key, CheckCircle2, XCircle, User, Upload, UserX, AlertTriangle } from "lucide-react";
+import { Shield, Lock, Key, CheckCircle2, XCircle, User, Upload, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
@@ -13,6 +13,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { apiRequest } from "@/lib/queryClient";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
+import { SubscriptionManagement } from "@/components/subscription-management";
 
 export function SecuritySettings({ isBasicUser = false }: { isBasicUser?: boolean }) {
   const { toast } = useToast();
@@ -23,7 +24,6 @@ export function SecuritySettings({ isBasicUser = false }: { isBasicUser?: boolea
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordStrength, setPasswordStrength] = useState(0);
   const [profileImageUrl, setProfileImageUrl] = useState<string>(user?.profileImageUrl || "");
-  const [showDeleteAccountConfirm, setShowDeleteAccountConfirm] = useState(false);
 
   const passwordResetMutation = useMutation({
     mutationFn: async (data: { currentPassword: string; newPassword: string }) => {
@@ -316,152 +316,10 @@ export function SecuritySettings({ isBasicUser = false }: { isBasicUser?: boolea
         </div>
       </div>
 
-      {/* Delete Account Section (only if super admin is removed) */}
-      <DeleteAccountSection />
-    </>
-  );
-}
-
-// Delete Account Section Component
-function DeleteAccountSection() {
-  const { toast } = useToast();
-  const [showDeleteAccountConfirm, setShowDeleteAccountConfirm] = useState(false);
-
-  const { data: canDeleteData, isLoading: loadingCanDelete } = useQuery<{ canDelete: boolean; reason: string }>({
-    queryKey: ["/api/user/can-delete-account"],
-    queryFn: async () => {
-      const res = await apiRequest("GET", "/api/user/can-delete-account");
-      if (!res.ok) {
-        return { canDelete: false, reason: "Unable to check account deletion status" };
-      }
-      return await res.json();
-    },
-    retry: false,
-  });
-
-  const deleteAccountMutation = useMutation({
-    mutationFn: async () => {
-      const res = await apiRequest("DELETE", "/api/user/delete-own-account");
-      if (!res.ok) {
-        const error = await res.json();
-        throw new Error(error.error || "Failed to delete account");
-      }
-      return await res.json();
-    },
-    onSuccess: (data) => {
-      toast({
-        title: "Account Deleted",
-        description: data.message || "Your account has been deleted successfully.",
-      });
-      setShowDeleteAccountConfirm(false);
-      // Redirect to home page after a short delay
-      setTimeout(() => {
-        window.location.href = "/";
-      }, 2000);
-    },
-    onError: (error: any) => {
-      toast({
-        title: "Error",
-        description: error.message || "Failed to delete account",
-        variant: "destructive",
-      });
-    },
-  });
-
-  const handleDeleteAccount = () => {
-    deleteAccountMutation.mutate();
-  };
-
-  if (loadingCanDelete) {
-    return (
-      <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(255,62,122,0.3)] p-6 mt-6">
-        <div className="flex items-center gap-2 mb-2">
-          <UserX className="w-5 h-5 text-[#ff3e7a]" />
-          <h3 className="text-[14px] leading-[20px] text-[#ff3e7a]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
-            Delete My Account
-          </h3>
-        </div>
-        <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-          Permanently delete your account and all associated data
-        </p>
-        <div className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Checking account status...</div>
+      {/* Subscription Management Section */}
+      <div className="mt-6">
+        <SubscriptionManagement />
       </div>
-    );
-  }
-
-  if (!canDeleteData?.canDelete) {
-    return (
-      <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6 mt-6">
-        <div className="flex items-center gap-2 mb-2">
-          <UserX className="w-5 h-5 text-[#c3c8d9]" />
-          <h3 className="text-[14px] leading-[20px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
-            Delete My Account
-          </h3>
-        </div>
-        <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-          Permanently delete your account and all associated data
-        </p>
-        <div className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-          {canDeleteData?.reason || "Account deletion is not available at this time."}
-        </div>
-      </div>
-    );
-  }
-
-  // Show delete button if canDelete is true (either company dissolved or super admin removed)
-  const displayMessage = canDeleteData.reason || "You can delete your account.";
-
-  return (
-    <>
-      <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(255,62,122,0.3)] p-6 mt-6">
-        <div className="flex items-center gap-2 mb-2">
-          <UserX className="w-5 h-5 text-[#ff3e7a]" />
-          <h3 className="text-[14px] leading-[20px] text-[#ff3e7a]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
-            Delete My Account
-          </h3>
-        </div>
-        <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-          Permanently delete your account and all associated data
-        </p>
-        <div className="space-y-4 pt-4">
-          <Alert variant="destructive" className="bg-[rgba(255,62,122,0.1)] border-[rgba(255,62,122,0.3)]">
-            <AlertTriangle className="h-4 w-4 text-[#ff3e7a]" />
-            <AlertDescription className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              <strong className="text-[#ff3e7a]">Warning:</strong> {displayMessage} Deleting your account will permanently remove your account, your employee record (if linked), attendance records, and all related data. This action cannot be undone. You will be logged out immediately after deletion.
-            </AlertDescription>
-          </Alert>
-          <Button
-            type="button"
-            variant="destructive"
-            onClick={() => setShowDeleteAccountConfirm(true)}
-            disabled={deleteAccountMutation.isPending}
-            className="w-full bg-[rgba(255,62,122,0.2)] hover:bg-[rgba(255,62,122,0.3)] text-[#ff3e7a] border border-[rgba(255,62,122,0.3)]"
-            style={{ fontFamily: "'Aeonik', sans-serif" }}
-          >
-            {deleteAccountMutation.isPending ? (
-              <>
-                <UserX className="w-4 h-4 mr-2 animate-spin" />
-                Deleting Account...
-              </>
-            ) : (
-              <>
-                <UserX className="w-4 h-4 mr-2" />
-                Delete My Account
-              </>
-            )}
-          </Button>
-        </div>
-      </div>
-
-      <ConfirmDialog
-        open={showDeleteAccountConfirm}
-        onOpenChange={setShowDeleteAccountConfirm}
-        onConfirm={handleDeleteAccount}
-        title="Delete Your Account"
-        description="Are you absolutely sure you want to delete your account? This will permanently delete your account, your employee record (if linked), attendance records, and all related data. You will be logged out immediately. This action cannot be undone."
-        confirmText="Yes, Delete My Account"
-        variant="destructive"
-      />
     </>
   );
 }

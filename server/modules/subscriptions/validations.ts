@@ -9,6 +9,7 @@ export const createSubscriptionSchema = z.object({
 });
 
 export const updateSubscriptionSchema = z.object({
+  planId: z.string().optional(),
   status: z.enum(['active', 'expired', 'cancelled', 'suspended']).optional(),
   expiryDate: z.date().or(z.string().transform((str) => new Date(str))).optional(),
   cancelledAt: z.date().or(z.string().transform((str) => new Date(str))).optional(),
