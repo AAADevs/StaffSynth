@@ -6,6 +6,7 @@ import { fromZonedTime } from 'date-fns-tz';
 import * as crypto from 'crypto';
 import { storage } from '../storage';
 import type { AttendanceRecord, InsertAttendanceRecord } from '@shared/schema';
+import { attendanceValidationService } from './attendance-validation-service';
 
 export interface DeviceConnectionResult {
   success: boolean;
@@ -574,8 +575,19 @@ export class BiometricDeviceService {
                 };
                 
                 if (!isManualEntry) {
-                  // Only auto-set status for biometric entries
-                  updateData.attendanceStatus = timeDiff >= 4.5 * 60 * 60 * 1000 && timeDiff <= 5.5 * 60 * 60 * 1000 ? "half_day" : "present";
+                  // Use validation service to determine attendance status
+                  const statusValidation = await attendanceValidationService.validateAttendanceStatus({
+                    clockIn: activeSession.clockIn,
+                    clockOut: logTime,
+                    biometricStatus: activeSession.biometricStatus,
+                  }, { allowDefaults: true });
+                  
+                  if (statusValidation.validatedData?.attendanceStatus) {
+                    updateData.attendanceStatus = statusValidation.validatedData.attendanceStatus;
+                  } else {
+                    // Fallback to calculated status if validation doesn't provide one
+                    updateData.attendanceStatus = timeDiff >= 4.5 * 60 * 60 * 1000 && timeDiff <= 5.5 * 60 * 60 * 1000 ? "half_day" : "present";
+                  }
                 } else {
                   // Preserve manual status
                   updateData.attendanceStatus = existingStatus || "present";
@@ -583,6 +595,26 @@ export class BiometricDeviceService {
                 }
                 
                 const updateResult = await storage.updateAttendanceRecord(activeSession.id, updateData);
+                
+                // Determine new state and transition if needed (clock-out should transition to PRESENT)
+                const { attendanceStateMachineService, AttendanceState, TransitionReason } = await import('./attendance-state-machine-service');
+                const newState = await attendanceStateMachineService.determineState(updateResult);
+                const currentState = (updateResult as any).stateMachineState as AttendanceState || AttendanceState.INCOMPLETE;
+                
+                // If state changed, transition it
+                if (newState !== currentState) {
+                  await attendanceStateMachineService.transitionState(
+                    activeSession.id,
+                    newState,
+                    TransitionReason.CLOCK_OUT,
+                    { id: "system", role: "system" },
+                    { biometric: true, deviceId: device.deviceId }
+                  );
+                }
+                
+                // Emit event for real-time sync
+                const { attendanceEventsService } = await import('./attendance-events-service');
+                attendanceEventsService.emitUpdated(activeSession.id, companyId);
                 
                 recordsUpdated++;
                 const hoursWorked = timeDiff / (1000 * 60 * 60);
@@ -626,6 +658,11 @@ export class BiometricDeviceService {
                 }
                 
                 await storage.updateAttendanceRecord(activeSession.id, closeData);
+                
+                // Emit event for real-time sync
+                const { attendanceEventsService } = await import('./attendance-events-service');
+                attendanceEventsService.emitUpdated(activeSession.id, companyId);
+                
                 console.log(`  → Closed previous day's session`);
               } catch (e) {
                 console.error(`  → Failed to close previous session: ${e}`);
@@ -648,6 +685,20 @@ export class BiometricDeviceService {
           
           if (duplicateCheck) {
             console.log(`  → Duplicate log detected (hash: ${deviceLogHash}), skipping`);
+            continue;
+          }
+          
+          // Enhanced duplicate punch check for clock-ins
+          const { attendanceValidationService } = await import('./attendance-validation-service');
+          const duplicateType = await attendanceValidationService.checkDuplicatePunch(
+            employee.id,
+            logTime,
+            "clock_in",
+            companyId
+          );
+          
+          if (duplicateType === "clock_in") {
+            console.log(`  → Duplicate clock-in detected within time window, skipping`);
             continue;
           }
           
@@ -688,15 +739,46 @@ export class BiometricDeviceService {
             }
             
             console.log(`  → CREATING new clock in record... (companyId: ${companyId})`);
-            const newRecord = await storage.createAttendanceRecord({
+            
+            // Validate biometric record before creating
+            const recordData: InsertAttendanceRecord = {
               employeeId: employee.id,
               clockIn: logTime,
               biometricStatus: 'success',
               deviceId: device.deviceId,
               deviceLogHash: deviceLogHash, // Store hash for future duplicate detection
-              attendanceStatus: 'present', // Will be updated when clock-out is recorded
               companyId: companyId, // Multi-tenant: company association (validated above)
-            } as any);
+            } as any;
+            
+            const validation = await attendanceValidationService.validateBiometricRecord(recordData, {
+              checkDuplicates: true,
+              allowDefaults: true, // Allow default 'present' status for clock-in only records
+            });
+            
+            if (!validation.valid) {
+              throw new Error(`Validation failed: ${validation.errors.join('; ')}`);
+            }
+            
+            // Use validated data
+            const validatedRecord = validation.validatedData || recordData;
+            validatedRecord.attendanceStatus = validatedRecord.attendanceStatus || 'present'; // Default for clock-in only
+            
+            const newRecord = await storage.createAttendanceRecord(validatedRecord as InsertAttendanceRecord, {
+              validationResult: validation,
+            });
+            
+            // Initialize state machine state for biometric clock-in
+            const { attendanceStateMachineService, TransitionReason } = await import('./attendance-state-machine-service');
+            await attendanceStateMachineService.initializeState(
+              newRecord,
+              TransitionReason.CLOCK_IN,
+              { id: "system", role: "system" },
+              { biometric: true, deviceId: device.deviceId }
+            );
+            
+            // Emit event for real-time sync
+            const { attendanceEventsService } = await import('./attendance-events-service');
+            attendanceEventsService.emitCreated(newRecord.id, companyId);
             
             recordsCreated++;
             console.log(`  ✓✓ SUCCESS: Clock IN created! Record ID: ${newRecord.id}, Time: ${logTime.toISOString()}`);

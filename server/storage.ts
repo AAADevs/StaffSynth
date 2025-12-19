@@ -239,11 +239,18 @@ const AttendanceRecordSchema = new mongoose.Schema({
   employeeId: { type: Number, required: true },
   clockIn: { type: Date, required: true },
   clockOut: { type: Date },
-  biometricStatus: { type: String },
+  shiftStartDatetime: { type: Date }, // Calculated shift start based on policy
+  shiftEndDatetime: { type: Date }, // Calculated shift end based on policy
+  workDate: { type: Date }, // Policy-resolved work date (not calendar date)
+  biometricStatus: { type: String }, // Deprecated for source tracking, kept for backward compatibility
+  source: { type: String, default: "biometric" }, // biometric, system, manual - explicit source tracking
   attendanceStatus: { type: String, default: "present" }, // present, absent, half_day, paid_leave
+  stateMachineState: { type: String, default: "NO_RECORD" }, // NO_RECORD, PRESENT, ABSENT, INCOMPLETE, AUTO_CLOSED, ADJUSTED, LEAVE, HOLIDAY_DAYOFF
+  isAdjusted: { type: Boolean, default: false }, // Explicit flag for adjusted records
   deviceId: { type: String },
   deviceLogHash: { type: String }, // Unique hash for device log to prevent duplicates
   notes: { type: String },
+  auditMetadata: { type: mongoose.Schema.Types.Mixed }, // Structured audit data
   companyId: { type: String, required: true }, // Multi-tenant: company association
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now }
@@ -255,6 +262,30 @@ AttendanceRecordSchema.index({ companyId: 1 });
 AttendanceRecordSchema.index({ companyId: 1, employeeId: 1 });
 // Unique index for device log hash to prevent duplicate processing (sparse - only for biometric records)
 AttendanceRecordSchema.index({ deviceLogHash: 1, companyId: 1 }, { unique: true, sparse: true });
+// Index for workDate queries (policy-resolved date)
+AttendanceRecordSchema.index({ workDate: 1 });
+// Index for shiftStartDatetime queries
+AttendanceRecordSchema.index({ shiftStartDatetime: 1 });
+
+// Leave/Holiday schema
+const LeaveSchema = new mongoose.Schema({
+  id: { type: Number, required: true, unique: true },
+  employeeId: { type: Number }, // null for company holidays
+  companyId: { type: String, required: true },
+  startDate: { type: Date, required: true },
+  endDate: { type: Date, required: true },
+  type: { type: String, required: true, default: "leave", enum: ["leave", "holiday"] },
+  status: { type: String, required: true, default: "approved", enum: ["approved", "pending", "rejected"] },
+  notes: { type: String },
+  createdAt: { type: Date, default: Date.now },
+  updatedAt: { type: Date, default: Date.now }
+});
+
+// Index for company and date range lookups
+LeaveSchema.index({ companyId: 1, startDate: 1, endDate: 1 });
+LeaveSchema.index({ companyId: 1, employeeId: 1 });
+
+const LeaveModel = mongoose.model('Leave', LeaveSchema);
 
 // Legacy Subscription Schema - deprecated, use modules/subscriptions/models.ts instead
 // Renamed to avoid conflict with new multi-tenant subscription model
@@ -344,6 +375,22 @@ const CompanySettingsSchema = new mongoose.Schema({
   zktecoDeviceType: { type: String },
   zktecoDeviceIp: { type: String },
   zktecoDevicePort: { type: Number, default: 4370 },
+  // Working Days Policy
+  workingDays: {
+    monday: { type: Boolean, default: true },
+    tuesday: { type: Boolean, default: true },
+    wednesday: { type: Boolean, default: true },
+    thursday: { type: Boolean, default: true },
+    friday: { type: Boolean, default: true },
+    saturday: { type: Boolean, default: false },
+    sunday: { type: Boolean, default: false },
+  },
+  defaultShiftStartTime: { type: String, default: "09:00" }, // Format: "HH:MM"
+  defaultShiftEndTime: { type: String, default: "17:00" }, // Format: "HH:MM"
+  duplicatePunchWindowMinutes: { type: Number, default: 2 }, // Time window for duplicate punch detection
+  maxShiftDurationHours: { type: Number, default: 16 }, // Maximum shift duration in hours
+  minHoursForHalfDay: { type: Number, default: 4.0 }, // Minimum hours for half day
+  minHoursForPresent: { type: Number, default: 6.0 }, // Minimum hours for present
   updatedAt: { type: Date, default: Date.now }
 }, {
   strict: true,
@@ -1090,13 +1137,65 @@ export class DatabaseStorage implements IStorage {
       .slice(0, limit);
   }
 
-  async createAttendanceRecord(record: InsertAttendanceRecord): Promise<AttendanceRecord> {
+  async createAttendanceRecord(
+    record: InsertAttendanceRecord,
+    options?: { skipValidation?: boolean; validationResult?: any }
+  ): Promise<AttendanceRecord> {
     const id = await this.getNextId(AttendanceRecordModel);
     
+    // Validation should be done at the service/route level before calling this method
+    // This is a final safety check - if validation wasn't done, we'll do basic validation here
+    if (!options?.skipValidation && !options?.validationResult) {
+      // Import validation service dynamically to avoid circular dependencies
+      const { attendanceValidationService } = await import('./services/attendance-validation-service');
+      
+      // Determine if this is a biometric or manual record
+      const isBiometric = record.biometricStatus === 'success' && record.deviceId && record.deviceLogHash;
+      const isManual = record.biometricStatus === 'manual';
+      
+      if (isBiometric) {
+        const validation = await attendanceValidationService.validateBiometricRecord(record, {
+          checkDuplicates: true,
+          allowDefaults: true,
+        });
+        
+        if (!validation.valid) {
+          throw new Error(`Validation failed: ${validation.errors.join('; ')}`);
+        }
+        
+        // Use validated data if provided
+        if (validation.validatedData) {
+          Object.assign(record, validation.validatedData);
+        }
+      } else if (isManual) {
+        // For manual records, we need user context - if not provided, we can't fully validate
+        // But we can do basic validation
+        if (!record.attendanceStatus) {
+          throw new Error('Manual records must have explicit attendanceStatus');
+        }
+      } else {
+        // Unknown type - require explicit validation
+        console.warn(`[STORAGE CREATE] Record with unknown biometricStatus: ${record.biometricStatus}. Validation should be done at route level.`);
+      }
+    } else if (options?.validationResult && !options.validationResult.valid) {
+      // Validation was done but failed
+      throw new Error(`Validation failed: ${options.validationResult.errors.join('; ')}`);
+    }
+    
     // Ensure attendanceStatus is explicitly set (don't rely on schema default)
+    // But only if validation allows defaults
     const recordData: any = { ...record, id };
     if (!('attendanceStatus' in recordData) || recordData.attendanceStatus === undefined || recordData.attendanceStatus === null) {
-      recordData.attendanceStatus = "present";
+      // Only default for biometric records that haven't been validated
+      if (recordData.biometricStatus === 'success' && options?.validationResult?.validatedData?.attendanceStatus) {
+        recordData.attendanceStatus = options.validationResult.validatedData.attendanceStatus;
+      } else if (recordData.biometricStatus === 'success') {
+        // For biometric clock-in only, default to 'present' (will be updated on clock-out)
+        recordData.attendanceStatus = "present";
+      } else {
+        // For manual records, attendanceStatus must be explicit
+        throw new Error('attendanceStatus is required for manual records');
+      }
     }
     
     // Generate unique deviceLogHash for manual records to prevent duplicate key errors
@@ -1613,56 +1712,78 @@ export class DatabaseStorage implements IStorage {
     // Calculate total hours worked - group by employee and day to avoid double counting
     let totalHours = 0;
     const employeeHours = new Map<number, number>();
-    const employeeDays = new Map<number, Map<string, { earliestClockIn: Date; latestClockOut: Date; status: string }>>();
+    const employeeWindows = new Map<number, Map<string, { earliestClockIn: Date; latestClockOut: Date; status: string }>>();
 
-    // Group records by employee and day
-    records.forEach(record => {
+    // Import shift window service
+    const { shiftWindowService } = await import('./services/shift-window-service');
+    const { policyResolverService } = await import('./services/policy-resolver-service');
+
+    // Group records by employee and shift window
+    for (const record of records) {
       const attendanceStatus = (record as any).attendanceStatus || "present";
       // Only count hours for present records (not absent)
       if (record.clockOut && attendanceStatus !== "absent") {
         const clockIn = new Date(record.clockIn);
         const clockOut = new Date(record.clockOut);
-        const dateKey = clockIn.toISOString().split('T')[0];
         
-        // Skip weekends
-        const dayOfWeek = clockIn.getDay();
-        if (dayOfWeek === 0 || dayOfWeek === 6) {
-          return;
+        // Check if day-off using policy resolver
+        if (companyId) {
+          const isOff = await policyResolverService.isDayOff(companyId, clockIn);
+          if (isOff) {
+            continue; // Skip day-off records
+          }
+        } else {
+          // Fallback to weekend check
+          const dayOfWeek = clockIn.getDay();
+          if (dayOfWeek === 0 || dayOfWeek === 6) {
+            continue;
+          }
         }
         
-        if (!employeeDays.has(record.employeeId)) {
-          employeeDays.set(record.employeeId, new Map());
+        // Get shift window key for grouping
+        const employee = await this.getEmployee(record.employeeId, companyId);
+        const employeeShift = employee?.shiftId ? await this.getShift(employee.shiftId) : null;
+        
+        const windowKey = await shiftWindowService.getShiftWindowKey(
+          clockIn,
+          employeeShift || null,
+          companyId || '',
+          record.employeeId
+        );
+        
+        if (!employeeWindows.has(record.employeeId)) {
+          employeeWindows.set(record.employeeId, new Map());
         }
         
-        const dayMap = employeeDays.get(record.employeeId)!;
-        if (!dayMap.has(dateKey)) {
-          dayMap.set(dateKey, {
+        const windowMap = employeeWindows.get(record.employeeId)!;
+        if (!windowMap.has(windowKey)) {
+          windowMap.set(windowKey, {
             earliestClockIn: clockIn,
             latestClockOut: clockOut,
             status: attendanceStatus
           });
         } else {
-          const dayData = dayMap.get(dateKey)!;
-          if (clockIn < dayData.earliestClockIn) {
-            dayData.earliestClockIn = clockIn;
+          const windowData = windowMap.get(windowKey)!;
+          if (clockIn < windowData.earliestClockIn) {
+            windowData.earliestClockIn = clockIn;
           }
-          if (clockOut > dayData.latestClockOut) {
-            dayData.latestClockOut = clockOut;
+          if (clockOut > windowData.latestClockOut) {
+            windowData.latestClockOut = clockOut;
           }
           if (attendanceStatus === "half_day") {
-            dayData.status = "half_day";
+            windowData.status = "half_day";
           }
         }
       }
-    });
+    }
 
-    // Calculate hours from grouped data
-    employeeDays.forEach((dayMap, empId) => {
+    // Calculate hours from grouped data (by shift window)
+    employeeWindows.forEach((windowMap, empId) => {
       let empTotalHours = 0;
-      dayMap.forEach((dayData, dateKey) => {
-        const hours = (dayData.latestClockOut.getTime() - dayData.earliestClockIn.getTime()) / (1000 * 60 * 60);
-        const dayHours = dayData.status === "half_day" ? Math.min(hours, 4.5) : hours;
-        empTotalHours += dayHours;
+      windowMap.forEach((windowData, windowKey) => {
+        const hours = (windowData.latestClockOut.getTime() - windowData.earliestClockIn.getTime()) / (1000 * 60 * 60);
+        const windowHours = windowData.status === "half_day" ? Math.min(hours, 4.5) : hours;
+        empTotalHours += windowHours;
       });
       employeeHours.set(empId, empTotalHours);
       totalHours += empTotalHours;

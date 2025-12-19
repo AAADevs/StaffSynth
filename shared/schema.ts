@@ -60,12 +60,48 @@ export const attendanceRecords = pgTable("attendance_records", {
   employeeId: integer("employee_id").references(() => employees.id).notNull(),
   clockIn: timestamp("clock_in").notNull(),
   clockOut: timestamp("clock_out"),
-  biometricStatus: text("biometric_status").notNull().default("success"), // success, failed, manual
+  shiftStartDatetime: timestamp("shift_start_datetime"), // Calculated shift start based on policy
+  shiftEndDatetime: timestamp("shift_end_datetime"), // Calculated shift end based on policy
+  workDate: date("work_date"), // Policy-resolved work date (not calendar date)
+  biometricStatus: text("biometric_status").notNull().default("success"), // success, failed, manual (deprecated for source tracking)
+  source: text("source").default("biometric"), // biometric, system, manual - explicit source tracking
   attendanceStatus: text("attendance_status").default("present"), // present, absent, half_day, paid_leave
+  stateMachineState: text("state_machine_state").default("NO_RECORD"), // NO_RECORD, PRESENT, ABSENT, INCOMPLETE, AUTO_CLOSED, ADJUSTED, LEAVE, HOLIDAY_DAYOFF
+  isAdjusted: boolean("is_adjusted").default(false), // Explicit flag for adjusted records
   deviceId: varchar("device_id", { length: 50 }),
   deviceLogHash: varchar("device_log_hash", { length: 255 }), // Unique hash for device log to prevent duplicates
   notes: text("notes"),
+  auditMetadata: jsonb("audit_metadata"), // Structured audit data
   createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// Attendance state transitions audit table
+export const attendanceStateTransitions = pgTable("attendance_state_transitions", {
+  id: serial("id").primaryKey(),
+  attendanceRecordId: integer("attendance_record_id").references(() => attendanceRecords.id).notNull(),
+  fromState: text("from_state"), // Nullable for initial state
+  toState: text("to_state").notNull(),
+  transitionReason: text("transition_reason").notNull(), // clock_in, clock_out, auto_absent, manual_edit, auto_close, leave_approved, policy_skip
+  triggeredBy: text("triggered_by").notNull(), // user_id or "system"
+  triggeredByRole: text("triggered_by_role"), // Optional role
+  recordSnapshotBefore: jsonb("record_snapshot_before"), // Full record before transition
+  recordSnapshotAfter: jsonb("record_snapshot_after"), // Full record after transition
+  metadata: jsonb("metadata"), // Additional context
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// Leaves and holidays table
+export const leaves = pgTable("leaves", {
+  id: serial("id").primaryKey(),
+  employeeId: integer("employee_id").references(() => employees.id),
+  companyId: varchar("company_id", { length: 255 }).notNull(),
+  startDate: timestamp("start_date").notNull(),
+  endDate: timestamp("end_date").notNull(),
+  type: varchar("type", { length: 20 }).notNull().default("leave"), // "leave" or "holiday"
+  status: varchar("status", { length: 20 }).notNull().default("approved"), // "approved", "pending", "rejected"
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
 // Sync logs table - track Bitrix24 sync operations
@@ -332,6 +368,20 @@ export const companySettings = pgTable("company_settings", {
   zktecoDeviceType: varchar("zkteco_device_type", { length: 50 }), // Selected ZKTeco device model
   zktecoDeviceIp: varchar("zkteco_device_ip", { length: 50 }), // Device IP address
   zktecoDevicePort: integer("zkteco_device_port"), // Device port (default 4370)
+  // Working Days Policy
+  workingDaysMonday: boolean("working_days_monday").default(true),
+  workingDaysTuesday: boolean("working_days_tuesday").default(true),
+  workingDaysWednesday: boolean("working_days_wednesday").default(true),
+  workingDaysThursday: boolean("working_days_thursday").default(true),
+  workingDaysFriday: boolean("working_days_friday").default(true),
+  workingDaysSaturday: boolean("working_days_saturday").default(false),
+  workingDaysSunday: boolean("working_days_sunday").default(false),
+  defaultShiftStartTime: varchar("default_shift_start_time", { length: 5 }).default("09:00"), // Format: "HH:MM"
+  defaultShiftEndTime: varchar("default_shift_end_time", { length: 5 }).default("17:00"), // Format: "HH:MM"
+  duplicatePunchWindowMinutes: integer("duplicate_punch_window_minutes").default(2),
+  maxShiftDurationHours: integer("max_shift_duration_hours").default(16),
+  minHoursForHalfDay: numeric("min_hours_for_half_day", { precision: 4, scale: 2 }).default("4.0"),
+  minHoursForPresent: numeric("min_hours_for_present", { precision: 4, scale: 2 }).default("6.0"),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 

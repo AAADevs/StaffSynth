@@ -7,6 +7,8 @@ import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import { Link } from "wouter";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { invalidateAttendanceQueries } from "@/lib/attendance-sync";
+import { getDistinctAttendanceStatuses, getAttendanceStatusLabel } from "@/lib/attendance-filters";
 import {
   Dialog,
   DialogContent,
@@ -131,6 +133,11 @@ export default function Attendance() {
 
   const attendance = attendanceData?.records || [];
 
+  // Get distinct attendance statuses for dynamic filter options
+  const distinctStatuses = useMemo(() => {
+    return getDistinctAttendanceStatuses(attendance);
+  }, [attendance]);
+
   // Fetch employees for Employee Overview
   const { data: employees } = useQuery<Employee[]>({
     queryKey: ["/api/employees"],
@@ -232,18 +239,11 @@ export default function Attendance() {
       return false;
     }
     
-    // Filter by status
+    // Filter by attendanceStatus (not biometricStatus)
     if (filterStatus !== "all") {
-      if (filterStatus === "clockedOut") {
-        // Clocked Out: has clockOut value
-        if (!record.clockOut) {
-          return false;
-        }
-      } else {
-        // Other statuses: match biometricStatus
-        if (record.biometricStatus !== filterStatus) {
-          return false;
-        }
+      const recordStatus = (record as any).attendanceStatus;
+      if (recordStatus !== filterStatus) {
+        return false;
       }
     }
     
@@ -903,21 +903,15 @@ export default function Attendance() {
                         Select Status
                       </p>
                       <div className="space-y-3">
-                        {[
-                          { value: "all", label: "All Status" },
-                          { value: "success", label: "Clocked In" },
-                          { value: "clockedOut", label: "Clocked Out" },
-                          { value: "failed", label: "Absent" },
-                          { value: "manual", label: "Manual" },
-                        ].map((option) => (
+                        {distinctStatuses.map((status) => (
                           <button
-                            key={option.value}
-                            onClick={() => setTempFilterStatus(option.value)}
+                            key={status}
+                            onClick={() => setTempFilterStatus(status)}
                             className="flex items-center gap-[10px] w-full"
                           >
-                            <div className={`relative w-9 h-9 rounded-[10px] overflow-hidden shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] ${tempFilterStatus === option.value ? 'bg-gradient-to-br from-[rgba(178,76,255,0.1)] via-[rgba(255,63,191,0.1)] to-[rgba(47,140,255,0.1)]' : 'bg-[rgba(14,22,42,0.6)]'}`}>
+                            <div className={`relative w-9 h-9 rounded-[10px] overflow-hidden shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] ${tempFilterStatus === status ? 'bg-gradient-to-br from-[rgba(178,76,255,0.1)] via-[rgba(255,63,191,0.1)] to-[rgba(47,140,255,0.1)]' : 'bg-[rgba(14,22,42,0.6)]'}`}>
                               <div className="absolute inset-0 bg-[rgba(14,22,42,0.8)] rounded-[10px]" />
-                              {tempFilterStatus === option.value && (
+                              {tempFilterStatus === status && (
                                 <div className="absolute inset-0 flex items-center justify-center z-10">
                                   <Check className="w-5 h-5 text-[#f9faff]" />
                                 </div>
@@ -927,7 +921,7 @@ export default function Attendance() {
                               className="text-[16px] leading-[20px] text-[#f9faff] font-medium"
                               style={{ fontFamily: "'Aeonik', sans-serif" }}
                             >
-                              {option.label}
+                              {getAttendanceStatusLabel(status)}
                             </p>
                           </button>
                         ))}
@@ -1086,6 +1080,7 @@ export default function Attendance() {
                   {filteredAttendance.map((record, index) => {
                     const isEven = index % 2 === 0;
                     const attendanceStatus = (record as any).attendanceStatus || "present";
+                    const stateMachineState = (record as any).stateMachineState || "NO_RECORD";
                     const duration = record.clockOut 
                       ? calculateDuration(record.clockIn, record.clockOut)
                       : attendanceStatus === "absent" || attendanceStatus === "paid_leave"

@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
+import { invalidateAttendanceQueries } from "@/lib/attendance-sync";
 import { useAuth } from "@/hooks/useAuth";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { fromCompanyTimezone, toCompanyTimezone } from "@/lib/timezone";
@@ -456,26 +457,12 @@ export default function BulkCalendar() {
     },
     onSuccess: async (response: any) => {
       // Invalidate all attendance-related queries to ensure sync across the system
-      await queryClient.invalidateQueries({ 
-        queryKey: ["/api/attendance"],
-        exact: false, // Match all queries that start with this key
-      });
-      await queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
-      await queryClient.invalidateQueries({ queryKey: ["/api/attendance/recent"] });
-      await queryClient.invalidateQueries({ 
-        queryKey: ["/api/attendance", selectedEmployeeId, currentMonth, currentYear] 
-      });
+      await invalidateAttendanceQueries(queryClient, { refetch: true });
       
       // Force refetch of the calendar's own query to show updated data immediately
       await queryClient.refetchQueries({ 
         queryKey: ["/api/attendance", selectedEmployeeId, currentMonth, currentYear],
         exact: true,
-      });
-      
-      // Force refetch of all attendance queries
-      await queryClient.refetchQueries({ 
-        queryKey: ["/api/attendance"],
-        exact: false,
       });
       
       const createdCount = response?.created || 0;

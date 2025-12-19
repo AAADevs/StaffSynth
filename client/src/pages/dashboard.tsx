@@ -12,6 +12,8 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiRequest } from "@/lib/queryClient";
 import { AttendanceHeatmap } from "@/components/attendance-heatmap";
+import { startAttendanceEventSource, stopAttendanceEventSource } from "@/lib/attendance-events";
+import { useQueryClient } from "@tanstack/react-query";
 
 // Figma asset URLs (exact from Figma design)
 const imgIcon1 = "https://www.figma.com/api/mcp/asset/4bcdbaaa-73c9-437c-97a2-2365b26043f7";

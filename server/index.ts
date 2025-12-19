@@ -64,6 +64,9 @@ async function isPortInUse(port: number): Promise<boolean> {
   });
 }
 
+// Import background job service
+import { backgroundJobService } from './services/background-job-service';
+
 // Automatic attendance sync scheduler
 async function startAttendanceSyncScheduler() {
   log("Starting automatic attendance sync scheduler...");
@@ -127,6 +130,12 @@ async function startAttendanceSyncScheduler() {
   }, realtimeInterval);
 
   log(`✓ Attendance sync scheduler running (every ${realtimeInterval / 1000} seconds for real-time sync)`);
+  
+  // Start background jobs
+  log("Starting background jobs...");
+  backgroundJobService.startInactivityJob(6 * 60 * 60 * 1000); // Every 6 hours
+  backgroundJobService.startAutoCloseJob(6 * 60 * 60 * 1000); // Every 6 hours
+  log("✓ Background jobs started (inactivity check every 6 hours)");
 }
 
 // Helper function to kill process on port

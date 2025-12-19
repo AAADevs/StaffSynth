@@ -1,0 +1,216 @@
+/**
+ * Inactivity Detection Service
+ * Checks for employees with no activity for 24+ hours and marks them absent
+ */
+
+import { storage } from '../storage';
+import { policyResolverService } from './policy-resolver-service';
+import { leaveService } from './leave-service';
+import { addDays, startOfDay, isAfter, isBefore } from 'date-fns';
+
+export interface InactivityCheckResult {
+  checked: number;
+  marked: number;
+  errors: string[];
+}
+
+class InactivityDetectionService {
+  /**
+   * Check and mark inactive employees as absent
+   * @param companyId Optional company ID to limit check to specific company
+   */
+  async checkAndMarkInactiveEmployees(companyId?: string): Promise<InactivityCheckResult> {
+    const result: InactivityCheckResult = {
+      checked: 0,
+      marked: 0,
+      errors: [],
+    };
+
+    try {
+      // Get all employees (optionally filtered by company)
+      const allEmployees = await storage.getEmployees(companyId);
+      
+      const now = new Date();
+      const twentyFourHoursAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+
+      for (const employee of allEmployees) {
+        try {
+          result.checked++;
+          
+          // Get employee's last clock-out
+          const attendanceRecords = await storage.getAttendanceRecords(
+            companyId,
+            employee.id,
+            undefined,
+            undefined,
+            100 // Get recent records
+          );
+          
+          const allRecords = Array.isArray(attendanceRecords) 
+            ? attendanceRecords 
+            : attendanceRecords.records || [];
+          
+          // Find the most recent clock-out
+          let lastClockOut: Date | null = null;
+          for (const record of allRecords) {
+            if (record.clockOut) {
+              const clockOut = new Date(record.clockOut);
+              if (!lastClockOut || clockOut > lastClockOut) {
+                lastClockOut = clockOut;
+              }
+            }
+          }
+          
+          // If no clock-out found or last clock-out is more than 24 hours ago
+          if (!lastClockOut || lastClockOut < twentyFourHoursAgo) {
+            // Calculate next working day
+            const nextWorkingDay = await this.getNextWorkingDay(
+              lastClockOut || twentyFourHoursAgo,
+              employee.companyId || companyId || ''
+            );
+            
+            if (!nextWorkingDay) {
+              // No working day found in reasonable timeframe (e.g., next 30 days)
+              continue;
+            }
+            
+            // Check if next working day is:
+            // 1. A day-off (shouldn't happen, but double-check)
+            const isDayOff = await policyResolverService.isDayOff(
+              employee.companyId || companyId || '',
+              nextWorkingDay
+            );
+            if (isDayOff) {
+              continue;
+            }
+            
+            // 2. Employee is on leave
+            const isOnLeave = await leaveService.isEmployeeOnLeave(
+              employee.id,
+              nextWorkingDay,
+              employee.companyId || companyId || ''
+            );
+            if (isOnLeave) {
+              continue;
+            }
+            
+            // 3. Company holiday
+            const isHoliday = await leaveService.isCompanyHoliday(
+              nextWorkingDay,
+              employee.companyId || companyId || ''
+            );
+            if (isHoliday) {
+              continue;
+            }
+            
+            // 4. Already has attendance record for that day
+            const existingRecords = await storage.getAttendanceRecords(
+              employee.companyId || companyId,
+              employee.id,
+              startOfDay(nextWorkingDay),
+              new Date(startOfDay(nextWorkingDay).getTime() + 24 * 60 * 60 * 1000 - 1)
+            );
+            
+            const existingRecordsArray = Array.isArray(existingRecords)
+              ? existingRecords
+              : existingRecords.records || [];
+            
+            const hasRecordForDay = existingRecordsArray.some(record => {
+              const recordDate = new Date(record.clockIn);
+              return dateFnsIsSameDay(recordDate, nextWorkingDay);
+            });
+            
+            if (hasRecordForDay) {
+              continue;
+            }
+            
+            // All checks passed - create absent record
+            try {
+              const { attendanceValidationService } = await import('./attendance-validation-service');
+              
+              // Create absent record for next working day
+              const absentRecord = {
+                employeeId: employee.id,
+                companyId: employee.companyId || companyId || '',
+                clockIn: startOfDay(nextWorkingDay),
+                clockOut: null,
+                biometricStatus: 'manual' as const,
+                attendanceStatus: 'absent' as const,
+                notes: 'Auto-marked absent: No activity detected for 24+ hours',
+              };
+              
+              // Validate before creating
+              const validation = await attendanceValidationService.validateManualRecord(
+                absentRecord,
+                { allowDefaults: true }
+              );
+              
+              if (validation.valid) {
+                const record = await storage.createAttendanceRecord(
+                  validation.validatedData as any,
+                  { validationResult: validation }
+                );
+                
+                // Initialize state machine state for auto-absent
+                const { attendanceStateMachineService, TransitionReason } = await import('./attendance-state-machine-service');
+                await attendanceStateMachineService.initializeState(
+                  record,
+                  TransitionReason.AUTO_ABSENT,
+                  { id: "system", role: "system" },
+                  { inactivity: true, lastClockOut: lastClockOut }
+                );
+                
+                // Emit event for real-time sync
+                const { attendanceEventsService } = await import('./attendance-events-service');
+                attendanceEventsService.emitCreated(record.id, employee.companyId || companyId || '');
+                
+                result.marked++;
+                console.log(`[Inactivity] Marked employee ${employee.id} as absent for ${nextWorkingDay.toISOString().split('T')[0]}`);
+              } else {
+                result.errors.push(`Employee ${employee.id}: Validation failed - ${validation.errors.join(', ')}`);
+              }
+            } catch (createError: any) {
+              result.errors.push(`Employee ${employee.id}: Failed to create absent record - ${createError.message}`);
+            }
+          }
+        } catch (employeeError: any) {
+          result.errors.push(`Employee ${employee.id}: ${employeeError.message}`);
+        }
+      }
+    } catch (error: any) {
+      result.errors.push(`Inactivity check failed: ${error.message}`);
+    }
+
+    return result;
+  }
+
+  /**
+   * Get the next working day after a given date
+   * @param fromDate Starting date
+   * @param companyId Company ID for policy resolution
+   * @param maxDays Maximum days to look ahead (default: 30)
+   * @returns Next working day or null if not found
+   */
+  private async getNextWorkingDay(
+    fromDate: Date,
+    companyId: string,
+    maxDays: number = 30
+  ): Promise<Date | null> {
+    let currentDate = startOfDay(addDays(fromDate, 1)); // Start from next day
+    
+    for (let i = 0; i < maxDays; i++) {
+      const isWorkingDay = await policyResolverService.isWorkingDay(companyId, currentDate);
+      
+      if (isWorkingDay) {
+        return currentDate;
+      }
+      
+      currentDate = addDays(currentDate, 1);
+    }
+    
+    return null; // No working day found in reasonable timeframe
+  }
+}
+
+export const inactivityDetectionService = new InactivityDetectionService();
+

@@ -34,6 +34,7 @@ export interface PayrollCalculation {
 export class PayrollService {
   /**
    * Check if a date is a weekend (Saturday or Sunday)
+   * @deprecated Use policyResolverService.isDayOff() instead
    */
   private isWeekend(date: Date): boolean {
     const day = date.getDay();
@@ -41,14 +42,29 @@ export class PayrollService {
   }
 
   /**
+   * Check if a date is a day-off using company policy
+   */
+  private async isDayOff(companyId: string, date: Date): Promise<boolean> {
+    try {
+      const { policyResolverService } = await import('./policy-resolver-service');
+      return await policyResolverService.isDayOff(companyId, date);
+    } catch (error) {
+      // Fallback to weekend check if policy resolver fails
+      return this.isWeekend(date);
+    }
+  }
+
+  /**
    * Calculate hours worked from attendance records for a given period
    * @param calculationMethod "hours" = by actual hours worked, "attendance" = by present days
+   * @param companyId Company ID for policy resolution
    */
-  calculateHoursWorked(
+  async calculateHoursWorked(
     attendanceRecords: AttendanceRecord[],
     shift?: Shift,
-    calculationMethod: "hours" | "attendance" = "hours"
-  ): HoursCalculation {
+    calculationMethod: "hours" | "attendance" = "hours",
+    companyId?: string
+  ): Promise<HoursCalculation> {
     let totalHours = 0;
     let regularHours = 0;
     let overtimeHours = 0;
@@ -56,41 +72,71 @@ export class PayrollService {
     // Calculate expected hours per day from shift
     const shiftDailyHours = shift ? this.calculateShiftHours(shift) : 8; // Default 8 hours
 
-    // Group records by day (using local date)
-    const recordsByDay = new Map<string, AttendanceRecord[]>();
+    // Group records by shift window (instead of calendar date)
+    const recordsByWindow = new Map<string, AttendanceRecord[]>();
     
     for (const record of attendanceRecords) {
       if (!record.clockOut) continue; // Skip incomplete records
 
-      // Use clock-in date as the day key (format: YYYY-MM-DD)
       const clockInDate = new Date(record.clockIn);
-      const dayKey = clockInDate.toISOString().split('T')[0];
       
-      // Exclude weekends automatically
-      if (this.isWeekend(clockInDate)) {
-        continue; // Skip weekend records
+      // Exclude day-offs using company policy
+      if (companyId) {
+        const isOff = await this.isDayOff(companyId, clockInDate);
+        if (isOff) {
+          continue; // Skip day-off records
+        }
+      } else {
+        // Fallback to weekend check if no companyId
+        if (this.isWeekend(clockInDate)) {
+          continue; // Skip weekend records
+        }
       }
       
-      if (!recordsByDay.has(dayKey)) {
-        recordsByDay.set(dayKey, []);
+      // Get shift window key for grouping
+      // Use employee's shift if available, otherwise use default shift from policy
+      const employee = await storage.getEmployee(record.employeeId, companyId);
+      const employeeShift = employee?.shiftId ? await storage.getShift(employee.shiftId) : null;
+      
+      const windowKey = await shiftWindowService.getShiftWindowKey(
+        record.clockIn,
+        employeeShift || shift || null,
+        companyId || '',
+        record.employeeId
+      );
+      
+      if (!recordsByWindow.has(windowKey)) {
+        recordsByWindow.set(windowKey, []);
       }
-      recordsByDay.get(dayKey)!.push(record);
+      recordsByWindow.get(windowKey)!.push(record);
     }
 
-    // Process each day's records
-    for (const [day, dayRecords] of Array.from(recordsByDay.entries())) {
-      const dayDate = new Date(day);
+    // Process each shift window's records
+    for (const [windowKey, windowRecords] of Array.from(recordsByWindow.entries())) {
+      // Get the clock-in date from the first record in the window for day-off check
+      const firstRecord = windowRecords[0];
+      if (!firstRecord) continue;
       
-      // Skip weekends (shouldn't happen due to filtering above, but double-check)
-      if (this.isWeekend(dayDate)) {
-        continue;
+      const clockInDate = new Date(firstRecord.clockIn);
+      
+      // Skip day-offs (shouldn't happen due to filtering above, but double-check)
+      if (companyId) {
+        const isOff = await this.isDayOff(companyId, clockInDate);
+        if (isOff) {
+          continue;
+        }
+      } else {
+        // Fallback to weekend check if no companyId
+        if (this.isWeekend(clockInDate)) {
+          continue;
+        }
       }
       
-      let dailyHours = 0;
+      let windowHours = 0;
       let hasPresentRecord = false;
       
-      // Check attendance status for each record
-      for (const record of dayRecords) {
+      // Check attendance status for each record in the window
+      for (const record of windowRecords) {
         const attendanceStatus = (record as any).attendanceStatus || "present";
         
         // Skip paid leave and absent days
@@ -103,33 +149,33 @@ export class PayrollService {
         if (calculationMethod === "attendance") {
           // By attendance: count full day hours if present (regardless of actual hours)
           if (attendanceStatus === "half_day") {
-            dailyHours += 4.5; // Half day = 4.5 hours
+            windowHours += 4.5; // Half day = 4.5 hours
           } else {
-            dailyHours += shiftDailyHours; // Full day = expected shift hours
+            windowHours += shiftDailyHours; // Full day = expected shift hours
           }
         } else {
           // By hours: count actual hours worked
           // For half-day, count 4.5 hours (or actual hours if less)
           if (attendanceStatus === "half_day") {
             const actualHours = this.calculateRecordHours(record);
-            dailyHours += Math.min(actualHours, 4.5); // Cap at 4.5 hours for half-day
+            windowHours += Math.min(actualHours, 4.5); // Cap at 4.5 hours for half-day
           } else {
             // For present, count actual hours
-            dailyHours += this.calculateRecordHours(record);
+            windowHours += this.calculateRecordHours(record);
           }
         }
       }
       
-      // Only count days with present records
+      // Only count windows with present records
       if (hasPresentRecord) {
-        totalHours += dailyHours;
+        totalHours += windowHours;
         
-        // Apply overtime threshold once per day
-        if (dailyHours > shiftDailyHours) {
+        // Apply overtime threshold once per window
+        if (windowHours > shiftDailyHours) {
           regularHours += shiftDailyHours;
-          overtimeHours += dailyHours - shiftDailyHours;
+          overtimeHours += windowHours - shiftDailyHours;
         } else {
-          regularHours += dailyHours;
+          regularHours += windowHours;
         }
       }
     }
@@ -327,7 +373,7 @@ export class PayrollService {
     );
 
     // Calculate hours worked (excludes weekends automatically)
-    const hoursCalculation = this.calculateHoursWorked(periodRecords, employee.shift || undefined, calculationMethod);
+    const hoursCalculation = await this.calculateHoursWorked(periodRecords, employee.shift || undefined, calculationMethod, employee.companyId);
 
     // Calculate payroll with pay period days for prorating monthly salaries
     const payrollCalculation = this.calculatePayroll(employee, hoursCalculation, payPeriodDays, loanDeduction, advanceDeduction);

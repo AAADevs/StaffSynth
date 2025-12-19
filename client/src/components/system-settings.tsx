@@ -24,7 +24,8 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { DollarSign, Trash2, AlertTriangle, BarChart3, UserX, Shield, Clock } from "lucide-react";
+import { DollarSign, Trash2, AlertTriangle, BarChart3, UserX, Shield, Clock, Calendar } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 
@@ -39,9 +40,23 @@ const baseFormSchema = z.object({
   dashboardComparisonPeriod: z.enum(["today", "yesterday", "past_week", "past_month"]).default("yesterday"),
 });
 
-// Full schema with timezone (for Super Admin only)
+// Full schema with timezone and working days policy (for Super Admin only)
 const formSchemaWithTimezone = baseFormSchema.extend({
   timezone: z.string().min(1, "Timezone is required"),
+  workingDays: z.object({
+    monday: z.boolean(),
+    tuesday: z.boolean(),
+    wednesday: z.boolean(),
+    thursday: z.boolean(),
+    friday: z.boolean(),
+    saturday: z.boolean(),
+    sunday: z.boolean(),
+  }).refine(
+    (days) => Object.values(days).some(day => day === true),
+    { message: "At least one working day must be selected" }
+  ),
+  defaultShiftStartTime: z.string().regex(/^([0-1][0-9]|2[0-3]):[0-5][0-9]$/, "Invalid time format. Use HH:MM"),
+  defaultShiftEndTime: z.string().regex(/^([0-1][0-9]|2[0-3]):[0-5][0-9]$/, "Invalid time format. Use HH:MM"),
 });
 
 type FormSchema = typeof baseFormSchema | typeof formSchemaWithTimezone;
@@ -116,6 +131,17 @@ export function SystemSettings() {
       defaultCurrency: "PKR",
       dashboardComparisonPeriod: "yesterday",
       timezone: "UTC",
+      workingDays: {
+        monday: true,
+        tuesday: true,
+        wednesday: true,
+        thursday: true,
+        friday: true,
+        saturday: false,
+        sunday: false,
+      },
+      defaultShiftStartTime: "09:00",
+      defaultShiftEndTime: "17:00",
     } : {
       defaultCurrency: "PKR",
       dashboardComparisonPeriod: "yesterday",
@@ -129,9 +155,20 @@ export function SystemSettings() {
         defaultCurrency: settings.defaultCurrency || "PKR",
         dashboardComparisonPeriod: settings.dashboardComparisonPeriod || "yesterday",
       };
-      // Only include timezone for Super Admin
+      // Only include timezone and policy fields for Super Admin
       if (isSuperAdmin) {
         formData.timezone = settings.timezone || "UTC";
+        formData.workingDays = (settings as any).workingDays || {
+          monday: true,
+          tuesday: true,
+          wednesday: true,
+          thursday: true,
+          friday: true,
+          saturday: false,
+          sunday: false,
+        };
+        formData.defaultShiftStartTime = (settings as any).defaultShiftStartTime || "09:00";
+        formData.defaultShiftEndTime = (settings as any).defaultShiftEndTime || "17:00";
       }
       form.reset(formData);
     } else if (settings === null && !isLoading) {
@@ -160,9 +197,20 @@ export function SystemSettings() {
         companyName: existingSettings.companyName || "My Company",
       };
       
-      // Only include timezone if user is Super Admin
-      if (isSuperAdmin && 'timezone' in data) {
-        updatedSettings.timezone = data.timezone;
+      // Only include timezone and policy fields if user is Super Admin
+      if (isSuperAdmin) {
+        if ('timezone' in data) {
+          updatedSettings.timezone = data.timezone;
+        }
+        if ('workingDays' in data) {
+          updatedSettings.workingDays = data.workingDays;
+        }
+        if ('defaultShiftStartTime' in data) {
+          updatedSettings.defaultShiftStartTime = data.defaultShiftStartTime;
+        }
+        if ('defaultShiftEndTime' in data) {
+          updatedSettings.defaultShiftEndTime = data.defaultShiftEndTime;
+        }
       }
       
       const res = await apiRequest("PUT", "/api/settings/company", updatedSettings);
@@ -482,6 +530,121 @@ export function SystemSettings() {
                     </FormItem>
                   )}
                 />
+              </div>
+            </div>
+          )}
+
+          {/* Working Days Policy (Super Admin only) */}
+          {isSuperAdmin && (
+            <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+              <div className="flex items-center gap-2 mb-2">
+                <Calendar className="w-5 h-5 text-[#b24cff]" />
+                <h3 className="text-[14px] leading-[20px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+                  Working Days Policy
+                </h3>
+              </div>
+              <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Configure which days of the week are working days for your company. This affects attendance validation and payroll calculations.
+              </p>
+              <div className="pt-4 space-y-6">
+                {/* Working Days Checkboxes */}
+                <FormField
+                  control={form.control}
+                  name="workingDays"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        Working Days
+                      </FormLabel>
+                      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-2">
+                        {[
+                          { key: 'monday', label: 'Monday' },
+                          { key: 'tuesday', label: 'Tuesday' },
+                          { key: 'wednesday', label: 'Wednesday' },
+                          { key: 'thursday', label: 'Thursday' },
+                          { key: 'friday', label: 'Friday' },
+                          { key: 'saturday', label: 'Saturday' },
+                          { key: 'sunday', label: 'Sunday' },
+                        ].map((day) => (
+                          <div key={day.key} className="flex items-center space-x-2">
+                            <Checkbox
+                              id={`working-day-${day.key}`}
+                              checked={field.value?.[day.key as keyof typeof field.value] || false}
+                              onCheckedChange={(checked) => {
+                                field.onChange({
+                                  ...field.value,
+                                  [day.key]: checked,
+                                });
+                              }}
+                              className="border-[rgba(38,52,83,0.5)] data-[state=checked]:bg-[#b24cff] data-[state=checked]:border-[#b24cff]"
+                            />
+                            <label
+                              htmlFor={`working-day-${day.key}`}
+                              className="text-sm text-[#c3c8d9] cursor-pointer"
+                              style={{ fontFamily: "'Aeonik', sans-serif" }}
+                            >
+                              {day.label}
+                            </label>
+                          </div>
+                        ))}
+                      </div>
+                      <FormDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        Select at least one working day. Days not selected will be considered day-offs.
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                {/* Default Shift Boundaries */}
+                <div className="grid grid-cols-2 gap-4">
+                  <FormField
+                    control={form.control}
+                    name="defaultShiftStartTime"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          Default Shift Start Time
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            {...field}
+                            type="time"
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          />
+                        </FormControl>
+                        <FormDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          Default start time for shifts (HH:MM format)
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name="defaultShiftEndTime"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          Default Shift End Time
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            {...field}
+                            type="time"
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          />
+                        </FormControl>
+                        <FormDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          Default end time for shifts (HH:MM format). Can cross midnight.
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
               </div>
             </div>
           )}

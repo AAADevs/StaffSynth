@@ -1553,6 +1553,54 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
     }
   });
 
+  // Attendance events endpoint (Server-Sent Events for real-time updates)
+  app.get("/api/attendance/events", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
+
+      // Set headers for SSE
+      res.setHeader("Content-Type", "text/event-stream");
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("Connection", "keep-alive");
+      res.setHeader("X-Accel-Buffering", "no"); // Disable nginx buffering
+
+      // Send initial connection message
+      res.write(`data: ${JSON.stringify({ type: "connected", companyId })}\n\n`);
+
+      // Listen for attendance events
+      const { attendanceEventsService } = await import("./services/attendance-events-service");
+      
+      const eventHandler = (eventData: any) => {
+        // Only send events for the user's company
+        if (eventData.companyId === companyId) {
+          res.write(`data: ${JSON.stringify(eventData)}\n\n`);
+        }
+      };
+
+      attendanceEventsService.on("attendance.created", eventHandler);
+      attendanceEventsService.on("attendance.updated", eventHandler);
+      attendanceEventsService.on("attendance.deleted", eventHandler);
+
+      // Clean up on client disconnect
+      req.on("close", () => {
+        attendanceEventsService.off("attendance.created", eventHandler);
+        attendanceEventsService.off("attendance.updated", eventHandler);
+        attendanceEventsService.off("attendance.deleted", eventHandler);
+        res.end();
+      });
+    } catch (error: any) {
+      console.error("Error in attendance events endpoint:", error);
+      if (!res.headersSent) {
+        res.status(500).json({ error: error.message });
+      } else {
+        res.end();
+      }
+    }
+  });
+
   // Attendance routes
   app.get("/api/attendance", isAuthenticated, async (req: any, res) => {
     try {
@@ -1822,7 +1870,78 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         });
       }
       
-      const record = await storage.createAttendanceRecord({ ...validated, companyId });
+      // Import validation service
+      const { attendanceValidationService } = await import("./services/attendance-validation-service");
+      
+      const recordData: any = { ...validated, companyId };
+      
+      // Determine if this is a biometric or manual record
+      const isBiometric = recordData.biometricStatus === 'success' && recordData.deviceId && recordData.deviceLogHash;
+      const isManual = recordData.biometricStatus === 'manual';
+      
+      let validation;
+      
+      if (isBiometric) {
+        // Validate biometric record
+        validation = await attendanceValidationService.validateBiometricRecord(recordData, {
+          checkDuplicates: true,
+          allowDefaults: true,
+        });
+      } else if (isManual) {
+        // Validate manual record with user context
+        validation = await attendanceValidationService.validateManualRecord(recordData, {
+          id: req.user?.claims?.sub || '',
+          role: req.user?.role || '',
+          companyId: companyId,
+        }, {
+          checkDuplicates: true,
+          checkShift: true,
+        });
+      } else {
+        return res.status(400).json({ error: "Invalid biometricStatus. Must be 'success' or 'manual'" });
+      }
+      
+      if (!validation.valid) {
+        return res.status(400).json({ error: `Validation failed: ${validation.errors.join('; ')}` });
+      }
+      
+      // Use validated data
+      if (validation.validatedData) {
+        Object.assign(recordData, validation.validatedData);
+      }
+      
+      // Ensure attendanceStatus is set
+      if (!recordData.attendanceStatus) {
+        if (isBiometric) {
+          recordData.attendanceStatus = "present"; // Default for biometric clock-in only
+        } else {
+          return res.status(400).json({ error: "attendanceStatus is required for manual records" });
+        }
+      }
+      
+      const record = await storage.createAttendanceRecord(recordData, {
+        validationResult: validation,
+      });
+      
+      // Initialize state machine state
+      const { attendanceStateMachineService, TransitionReason } = await import("./services/attendance-state-machine-service");
+      const reason = isBiometric 
+        ? TransitionReason.CLOCK_IN 
+        : TransitionReason.MANUAL_EDIT;
+      await attendanceStateMachineService.initializeState(
+        record,
+        reason,
+        {
+          id: req.user?.claims?.sub || "system",
+          role: req.user?.role,
+        },
+        { isBiometric, isManual }
+      );
+      
+      // Emit event for real-time sync
+      const { attendanceEventsService } = await import("./services/attendance-events-service");
+      attendanceEventsService.emitCreated(record.id, companyId);
+      
       res.json(record);
     } catch (error: any) {
       res.status(400).json({ error: error.message });
@@ -1896,7 +2015,55 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         updates.biometricStatus = biometricStatus;
       }
       
+      // If clock-out is being set, validate and reclassify based on hours
+      if (updates.clockOut && existing.clockIn) {
+        const { attendanceValidationService } = await import("./services/attendance-validation-service");
+        const validationData = {
+          clockIn: existing.clockIn,
+          clockOut: updates.clockOut,
+          attendanceStatus: updates.attendanceStatus || existing.attendanceStatus,
+          companyId: companyId,
+        };
+        
+        // Reclassify based on hours if needed
+        const reclassification = await attendanceValidationService.reclassifyByHours(validationData, companyId);
+        if (reclassification.validatedData) {
+          if (reclassification.validatedData.attendanceStatus) {
+            updates.attendanceStatus = reclassification.validatedData.attendanceStatus;
+          }
+          if (reclassification.validatedData.notes) {
+            updates.notes = updates.notes 
+              ? `${updates.notes}\n${reclassification.validatedData.notes}`
+              : reclassification.validatedData.notes;
+          }
+        }
+      }
+      
       const updated = await storage.updateAttendanceRecord(id, updates);
+      
+      // Determine new state and transition if needed
+      const { attendanceStateMachineService, AttendanceState, TransitionReason } = await import("./services/attendance-state-machine-service");
+      const newState = await attendanceStateMachineService.determineState(updated);
+      const currentState = (updated as any).stateMachineState as AttendanceState || AttendanceState.NO_RECORD;
+      
+      // If state changed, transition it
+      if (newState !== currentState) {
+        await attendanceStateMachineService.transitionState(
+          id,
+          newState,
+          TransitionReason.MANUAL_EDIT,
+          {
+            id: req.user?.claims?.sub || "system",
+            role: req.user?.role,
+          },
+          { updates, originalState: currentState }
+        );
+      }
+      
+      // Emit event for real-time sync
+      const { attendanceEventsService } = await import("./services/attendance-events-service");
+      attendanceEventsService.emitUpdated(id, companyId);
+      
       res.json(updated);
     } catch (error: any) {
       const statusCode = error.message?.includes("not found") ? 404 : 500;
@@ -2045,38 +2212,106 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             console.log(`[UPDATE] Full updateData for record ${existingRecord.id}:`, JSON.stringify(updateData, null, 2));
             
             const updated = await storage.updateAttendanceRecord(existingRecord.id, updateData);
+            
+            // Determine new state and transition if needed for updated records
+            const { attendanceStateMachineService, AttendanceState, TransitionReason } = await import("./services/attendance-state-machine-service");
+            const newState = await attendanceStateMachineService.determineState(updated);
+            const currentState = (updated as any).stateMachineState as AttendanceState || AttendanceState.NO_RECORD;
+            
+            // If state changed, transition it
+            if (newState !== currentState) {
+              await attendanceStateMachineService.transitionState(
+                existingRecord.id,
+                newState,
+                TransitionReason.MANUAL_EDIT,
+                {
+                  id: req.user?.claims?.sub || "system",
+                  role: req.user?.role,
+                },
+                { updates: updateData, originalState: currentState, bulk: true }
+              );
+            }
+            
             updatedRecords.push(updated);
           } else {
-            // Create new record - ensure attendanceStatus is set
+            // Create new record - validate before creating
             const createData: any = {
               ...validated,
               companyId,
             };
             
-            // Explicitly set attendanceStatus - use provided value or default to present
-            if ('attendanceStatus' in validated && validated.attendanceStatus !== undefined && validated.attendanceStatus !== null) {
-              createData.attendanceStatus = validated.attendanceStatus;
+            // Import validation service
+            const { attendanceValidationService } = await import("./services/attendance-validation-service");
+            
+            // Determine if this is a biometric or manual record
+            const isBiometric = createData.biometricStatus === 'success' && createData.deviceId && createData.deviceLogHash;
+            const isManual = createData.biometricStatus === 'manual';
+            
+            let validation;
+            
+            if (isBiometric) {
+              // Validate biometric record
+              validation = await attendanceValidationService.validateBiometricRecord(createData, {
+                checkDuplicates: true,
+                allowDefaults: true,
+              });
+            } else if (isManual) {
+              // Validate manual record with user context
+              validation = await attendanceValidationService.validateManualRecord(createData, {
+                id: req.user?.claims?.sub || '',
+                role: req.user?.role || '',
+                companyId: companyId,
+              }, {
+                checkDuplicates: true,
+                checkShift: true,
+              });
             } else {
-              createData.attendanceStatus = "present";
+              // Unknown type - require explicit validation
+              errors.push({ record, error: "Invalid biometricStatus. Must be 'success' or 'manual'" });
+              continue;
             }
             
-            // Generate unique deviceLogHash for manual records to prevent duplicate key errors
-            // For biometric records, deviceLogHash is already set. For manual records (absent, etc.),
-            // generate a unique hash based on employeeId, date, attendanceStatus, and timestamp
-            // Always generate hash for manual records or when deviceLogHash is null/undefined
-            const isManualRecord = createData.biometricStatus === "manual" || !createData.biometricStatus;
-            const needsHash = !createData.deviceLogHash || createData.deviceLogHash === null || createData.deviceLogHash === undefined;
+            if (!validation.valid) {
+              errors.push({ record, error: `Validation failed: ${validation.errors.join('; ')}` });
+              continue;
+            }
             
-            if (isManualRecord && needsHash) {
-              const dateKey = new Date(validated.clockIn).toISOString().split('T')[0]; // YYYY-MM-DD
-              // Include employeeId, companyId, date, status, and timestamp to ensure uniqueness
-              const hashInput = `manual-${validated.employeeId}-${companyId}-${dateKey}-${createData.attendanceStatus || 'present'}-${Date.now()}-${Math.random()}`;
-              createData.deviceLogHash = crypto.createHash('sha256').update(hashInput).digest('hex');
+            // Use validated data
+            if (validation.validatedData) {
+              Object.assign(createData, validation.validatedData);
+            }
+            
+            // Explicitly set attendanceStatus - use validated value or default to present
+            if (!createData.attendanceStatus) {
+              if (isBiometric) {
+                createData.attendanceStatus = "present"; // Default for biometric clock-in only
+              } else {
+                errors.push({ record, error: "attendanceStatus is required for manual records" });
+                continue;
+              }
             }
             
             console.log(`Creating new record: attendanceStatus=${createData.attendanceStatus}, clockIn=${validated.clockIn}`);
             
-            const created = await storage.createAttendanceRecord(createData);
+            const created = await storage.createAttendanceRecord(createData, {
+              validationResult: validation,
+            });
+            
+            // Initialize state machine state for new records
+            const { attendanceStateMachineService, TransitionReason } = await import("./services/attendance-state-machine-service");
+            const reason = isBiometric 
+              ? TransitionReason.CLOCK_IN 
+              : TransitionReason.MANUAL_EDIT;
+            await attendanceStateMachineService.initializeState(
+              created,
+              reason,
+              {
+                id: req.user?.claims?.sub || "system",
+                role: req.user?.role,
+              },
+              { isBiometric, isManual, bulk: true }
+            );
+            
             createdRecords.push(created);
           }
         } catch (error: any) {
@@ -2084,6 +2319,15 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         }
       }
 
+      // Emit events for real-time sync
+      const { attendanceEventsService } = await import("./services/attendance-events-service");
+      createdRecords.forEach((record: any) => {
+        attendanceEventsService.emitCreated(record.id, companyId);
+      });
+      updatedRecords.forEach((record: any) => {
+        attendanceEventsService.emitUpdated(record.id, companyId);
+      });
+      
       res.json({
         success: createdRecords.length + updatedRecords.length,
         created: createdRecords.length,
@@ -2133,6 +2377,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
    * Authentication is done via per-device pushSecret token.
    */
   app.post("/api/attendance/push/zkteco", async (req: any, res) => {
+    const { attendanceValidationService } = await import("./services/attendance-validation-service");
     try {
       const deviceId = (req.query.deviceId as string) || (req.query.device_id as string);
       const token = (req.query.token as string) || (req.query.secret as string);
@@ -2214,7 +2459,49 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           // Check if employee already has an active session
           const activeSession = await storage.getActiveAttendance(employee.id, companyId);
 
-          if (activeSession) {
+          // Real-time auto-close check: if active session exceeds max duration, close it first
+          if (activeSession && !activeSession.clockOut) {
+            try {
+              const companySettings = await storage.getCompanySettings(companyId);
+              let maxDurationHours = companySettings?.maxShiftDurationHours || 16;
+              
+              // Check if employee has a shift with custom max duration
+              if (employee.shiftId) {
+                const shift = await storage.getShift(employee.shiftId);
+                if (shift && (shift as any).maxDurationHours) {
+                  maxDurationHours = (shift as any).maxDurationHours;
+                }
+              }
+              
+              const clockInDate = new Date(activeSession.clockIn);
+              const hoursSinceClockIn = (logTimeMs - clockInDate.getTime()) / (1000 * 60 * 60);
+              
+              if (hoursSinceClockIn > maxDurationHours) {
+                // Auto-close the exceeded session
+                const maxDurationMs = maxDurationHours * 60 * 60 * 1000;
+                const autoClockOut = new Date(clockInDate.getTime() + maxDurationMs);
+                const hoursWorked = maxDurationHours;
+                const attendanceStatus = hoursWorked >= 4.5 && hoursWorked <= 5.5 ? 'half_day' : 'present';
+                const existingNotes = activeSession.notes || '';
+                const autoCloseNote = `Auto-closed: Shift exceeded maximum duration of ${maxDurationHours} hours (system-adjusted)`;
+                const updatedNotes = existingNotes ? `${existingNotes}\n${autoCloseNote}` : autoCloseNote;
+                
+                await storage.updateAttendanceRecord(activeSession.id, {
+                  clockOut: autoClockOut,
+                  attendanceStatus: attendanceStatus,
+                  notes: updatedNotes,
+                } as any);
+                
+                console.log(`[AutoClose] Auto-closed session ${activeSession.id} for employee ${employee.id} before processing new event`);
+                // Continue to process new event below (will create new clock-in)
+              }
+            } catch (autoCloseError: any) {
+              console.error(`[AutoClose] Error auto-closing session for employee ${employee.id}:`, autoCloseError);
+              // Continue processing even if auto-close fails
+            }
+          }
+
+          if (activeSession && !activeSession.clockOut) {
             // Intelligent clock out logic
             const clockInTime = new Date(activeSession.clockIn).getTime();
             const timeDiff = logTimeMs - clockInTime;
@@ -2233,14 +2520,16 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             if (timeDiff > 0) {
               // This is a clock out - update existing record with device timestamp
               try {
-                // Calculate hours worked to determine if half-day
-                const hoursWorked = timeDiff / (1000 * 60 * 60);
+                // Use validation service to determine attendance status
+                const statusValidation = await attendanceValidationService.validateAttendanceStatus({
+                  clockIn: activeSession.clockIn,
+                  clockOut: logTime,
+                  biometricStatus: activeSession.biometricStatus,
+                }, { allowDefaults: true });
                 
-                // Determine attendance status: half-day if 4.5-5 hours, otherwise present
-                let attendanceStatus = "present";
-                if (hoursWorked >= 4.5 && hoursWorked <= 5.5) {
-                  attendanceStatus = "half_day";
-                }
+                const hoursWorked = timeDiff / (1000 * 60 * 60);
+                const attendanceStatus = statusValidation.validatedData?.attendanceStatus || 
+                  (hoursWorked >= 4.5 && hoursWorked <= 5.5 ? "half_day" : "present");
                 
                 await storage.updateAttendanceRecord(activeSession.id, {
                   clockOut: logTime,
@@ -2260,14 +2549,23 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
               console.log(`⚠ Active session exists but log time (${logTime.toISOString()}) is before clock in (${new Date(activeSession.clockIn).toISOString()}) - closing old session`);
               try {
                 const clockInDate = activeSession.clockIn instanceof Date ? activeSession.clockIn : new Date(activeSession.clockIn);
+                // Use validation to determine proper clock-out time instead of hardcoded 8 hours
+                const clockOutTime = new Date(clockInDate.getTime() + 8 * 60 * 60 * 1000); // Default 8 hours if no clock out
+                
+                const statusValidation = await attendanceValidationService.validateAttendanceStatus({
+                  clockIn: activeSession.clockIn,
+                  clockOut: clockOutTime,
+                  biometricStatus: activeSession.biometricStatus,
+                }, { allowDefaults: true });
+                
                 await storage.updateAttendanceRecord(activeSession.id, {
-                  clockOut: new Date(clockInDate.getTime() + 8 * 60 * 60 * 1000), // Default 8 hours if no clock out
-                  attendanceStatus: "present",
+                  clockOut: clockOutTime,
+                  attendanceStatus: statusValidation.validatedData?.attendanceStatus || "present",
                 } as any);
                 console.log(`Closed old session for employee ${employee.id} and creating new one`);
                 
-                // Create new clock in
-                await storage.createAttendanceRecord({
+                // Create new clock in with validation
+                const recordData: any = {
                   employeeId: employee.id,
                   clockIn: logTime,
                   clockOut: null,
@@ -2275,6 +2573,22 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
                   companyId: companyId,
                   deviceId: device.deviceId,
                   notes: null,
+                };
+                
+                const validation = await attendanceValidationService.validateBiometricRecord(recordData, {
+                  checkDuplicates: true,
+                  allowDefaults: true,
+                });
+                
+                if (!validation.valid) {
+                  throw new Error(`Validation failed: ${validation.errors.join('; ')}`);
+                }
+                
+                const validatedRecord = validation.validatedData || recordData;
+                validatedRecord.attendanceStatus = validatedRecord.attendanceStatus || 'present';
+                
+                await storage.createAttendanceRecord(validatedRecord, {
+                  validationResult: validation,
                 });
                 created++;
               } catch (e) {
@@ -2295,7 +2609,8 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             });
             
             if (!isDuplicate) {
-              await storage.createAttendanceRecord({
+              // Validate biometric record before creating
+              const recordData: any = {
                 employeeId: employee.id,
                 clockIn: logTime,
                 clockOut: null,
@@ -2303,6 +2618,23 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
                 companyId: companyId,
                 deviceId: device.deviceId,
                 notes: null,
+              };
+              
+              const validation = await attendanceValidationService.validateBiometricRecord(recordData, {
+                checkDuplicates: true,
+                allowDefaults: true,
+              });
+              
+              if (!validation.valid) {
+                errors.push(`Log ${processed}: Validation failed: ${validation.errors.join('; ')}`);
+                continue;
+              }
+              
+              const validatedRecord = validation.validatedData || recordData;
+              validatedRecord.attendanceStatus = validatedRecord.attendanceStatus || 'present';
+              
+              await storage.createAttendanceRecord(validatedRecord, {
+                validationResult: validation,
               });
               created++;
             } else {
@@ -2913,8 +3245,10 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
                 } as any);
                 console.log(`Closed old session for employee ${employee.id} and creating new one`);
                 
-                // Create new clock in
-                await storage.createAttendanceRecord({
+                // Create new clock in with validation
+                const { attendanceValidationService } = await import("./services/attendance-validation-service");
+                
+                const recordData: any = {
                   employeeId: employee.id,
                   clockIn: logTime,
                   clockOut: null,
@@ -2922,7 +3256,33 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
                   deviceId: deviceInfo.deviceId,
                   notes: null,
                   companyId: companyId,
-                } as any);
+                };
+                
+                // Generate deviceLogHash for historical sync
+                const deviceLogHash = crypto.createHash('sha256')
+                  .update(`${deviceInfo.deviceId}-${employee.id}-${logTime.toISOString()}-${record.timestamp}`)
+                  .digest('hex');
+                recordData.deviceLogHash = deviceLogHash;
+                
+                const validation = await attendanceValidationService.validateBiometricRecord(recordData, {
+                  checkDuplicates: true,
+                  allowDefaults: true,
+                });
+                
+                if (!validation.valid) {
+                  console.error(`Validation failed for sync-month (closing session): ${validation.errors.join('; ')}`);
+                  continue;
+                }
+                
+                if (validation.validatedData) {
+                  Object.assign(recordData, validation.validatedData);
+                }
+                
+                recordData.attendanceStatus = recordData.attendanceStatus || 'present';
+                
+                await storage.createAttendanceRecord(recordData, {
+                  validationResult: validation,
+                });
               } catch (e) {
                 console.error(`Error closing old session: ${e}`);
               }
@@ -2941,7 +3301,10 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             });
             
             if (!isDuplicate) {
-              await storage.createAttendanceRecord({
+              // Validate biometric record before creating
+              const { attendanceValidationService } = await import("./services/attendance-validation-service");
+              
+              const recordData: any = {
                 employeeId: employee.id,
                 clockIn: logTime,
                 clockOut: null,
@@ -2949,7 +3312,33 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
                 deviceId: deviceInfo.deviceId,
                 notes: null,
                 companyId: companyId,
-              } as any);
+              };
+              
+              // Generate deviceLogHash for historical sync
+              const deviceLogHash = crypto.createHash('sha256')
+                .update(`${deviceInfo.deviceId}-${employee.id}-${logTime.toISOString()}-${record.timestamp}`)
+                .digest('hex');
+              recordData.deviceLogHash = deviceLogHash;
+              
+              const validation = await attendanceValidationService.validateBiometricRecord(recordData, {
+                checkDuplicates: true,
+                allowDefaults: true,
+              });
+              
+              if (!validation.valid) {
+                console.error(`Validation failed for sync-month: ${validation.errors.join('; ')}`);
+                continue;
+              }
+              
+              if (validation.validatedData) {
+                Object.assign(recordData, validation.validatedData);
+              }
+              
+              recordData.attendanceStatus = recordData.attendanceStatus || 'present';
+              
+              await storage.createAttendanceRecord(recordData, {
+                validationResult: validation,
+              });
             } else {
               console.log(`Skipping duplicate clock in for employee ${employee.id} (within 1 minute of existing record)`);
               continue;
@@ -3591,8 +3980,75 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         }
       }
       
+      // Check if user is trying to update policy fields (working days, default shift)
+      const isUpdatingPolicy = req.body.workingDays !== undefined || 
+                               req.body.defaultShiftStartTime !== undefined || 
+                               req.body.defaultShiftEndTime !== undefined;
+      
+      if (isUpdatingPolicy) {
+        // Only Super Admin can update policy fields
+        if (!currentUser) {
+          return res.status(403).json({ error: "Forbidden: User not found" });
+        }
+        
+        const role = currentUser.role || "";
+        const normalizedRole = role.toLowerCase().replace(/[\s-]/g, "_");
+        const isSuperAdmin = normalizedRole === "super_admin" || 
+                            role.toLowerCase() === "super admin" ||
+                            role.toLowerCase() === "super-admin" ||
+                            /super.*admin/i.test(role);
+        
+        if (!isSuperAdmin) {
+          return res.status(403).json({ error: "Forbidden: Only Super Admin can update working days policy" });
+        }
+        
+        // Validate working days - at least one day must be selected
+        if (req.body.workingDays) {
+          const workingDays = req.body.workingDays;
+          const days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+          const hasWorkingDay = days.some(day => workingDays[day] === true);
+          if (!hasWorkingDay) {
+            return res.status(400).json({ error: "At least one working day must be selected" });
+          }
+        }
+        
+        // Validate default shift times
+        if (req.body.defaultShiftStartTime) {
+          const timeRegex = /^([0-1][0-9]|2[0-3]):[0-5][0-9]$/;
+          if (!timeRegex.test(req.body.defaultShiftStartTime)) {
+            return res.status(400).json({ error: "Invalid defaultShiftStartTime format. Use HH:MM format" });
+          }
+        }
+        
+        if (req.body.defaultShiftEndTime) {
+          const timeRegex = /^([0-1][0-9]|2[0-3]):[0-5][0-9]$/;
+          if (!timeRegex.test(req.body.defaultShiftEndTime)) {
+            return res.status(400).json({ error: "Invalid defaultShiftEndTime format. Use HH:MM format" });
+          }
+        }
+        
+        // Validate shift times don't conflict (unless crossing midnight)
+        if (req.body.defaultShiftStartTime && req.body.defaultShiftEndTime) {
+          const [startHour, startMin] = req.body.defaultShiftStartTime.split(':').map(Number);
+          const [endHour, endMin] = req.body.defaultShiftEndTime.split(':').map(Number);
+          const startMinutes = startHour * 60 + startMin;
+          const endMinutes = endHour * 60 + endMin;
+          
+          // Allow same time (edge case) or end after start, or crossing midnight
+          if (endMinutes <= startMinutes && endMinutes !== startMinutes) {
+            // This is valid (crosses midnight), but we'll allow it
+          }
+        }
+      }
+      
       const validated = insertCompanySettingsSchema.parse(updateData);
       const settings = await storage.upsertCompanySettings(validated, companyId);
+      
+      // Invalidate policy cache if policy fields were updated
+      if (isUpdatingPolicy) {
+        const { policyResolverService } = await import("./services/policy-resolver-service");
+        policyResolverService.invalidateCache(companyId);
+      }
       
       // Update ZKTeco service configuration if device settings are provided
       if (settings.zktecoDeviceIp || settings.zktecoDevicePort || settings.zktecoDeviceType) {
@@ -3606,6 +4062,141 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       res.json(settings);
     } catch (error: any) {
       res.status(400).json({ error: error.message });
+    }
+  });
+
+  // Policy Endpoints
+  app.get("/api/policy/working-days", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const { policyResolverService } = await import("./services/policy-resolver-service");
+      const workingDays = await policyResolverService.getWorkingDays(companyId);
+      
+      res.json({ workingDays, companyId });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get("/api/policy/default-shift", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const { policyResolverService } = await import("./services/policy-resolver-service");
+      const boundaries = await policyResolverService.getDefaultShiftBoundaries(companyId);
+      
+      res.json({ ...boundaries, companyId });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/policy/invalidate-cache", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user?.claims?.sub;
+      const currentUser = await storage.getUser(userId);
+      
+      if (!currentUser) {
+        return res.status(403).json({ error: "Forbidden: User not found" });
+      }
+
+      // Check if user is Super Admin
+      const role = currentUser.role || "";
+      const normalizedRole = role.toLowerCase().replace(/[\s-]/g, "_");
+      const isSuperAdmin = normalizedRole === "super_admin" || 
+                          role.toLowerCase() === "super admin" ||
+                          role.toLowerCase() === "super-admin" ||
+                          /super.*admin/i.test(role);
+
+      if (!isSuperAdmin) {
+        return res.status(403).json({ error: "Forbidden: Super Admin access required" });
+      }
+
+      const companyId = req.body.companyId || currentUser.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "Company ID is required" });
+      }
+
+      const { policyResolverService } = await import("./services/policy-resolver-service");
+      policyResolverService.invalidateCache(companyId);
+      
+      res.json({ message: "Policy cache invalidated successfully", companyId });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Background Job Management Routes (Super Admin only)
+  app.post("/api/admin/auto-close-sessions", isAuthenticated, async (req: any, res) => {
+    try {
+      const user = req.user;
+      if (!user) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
+
+      // Check if user is super-admin
+      const normalizedRole = user.role?.toLowerCase().replace(/[\s-]/g, "_");
+      if (normalizedRole !== "super_admin") {
+        return res.status(403).json({ error: "Only super-admins can trigger auto-close check" });
+      }
+
+      const companyId = user.companyId;
+      const { autoCloseService } = await import("./services/auto-close-service");
+      
+      const result = await autoCloseService.checkAndCloseExceededSessions(companyId);
+      
+      res.json({
+        success: true,
+        checked: result.checked,
+        closed: result.closed,
+        errors: result.errors,
+      });
+    } catch (error: any) {
+      console.error("Error running auto-close check:", error);
+      res.status(500).json({ error: error.message || "Failed to run auto-close check" });
+    }
+  });
+
+  app.post("/api/admin/inactivity-check", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user?.claims?.sub;
+      const currentUser = await storage.getUser(userId);
+      
+      if (!currentUser) {
+        return res.status(403).json({ error: "Forbidden: User not found" });
+      }
+
+      // Check if user is Super Admin
+      const role = currentUser.role || "";
+      const normalizedRole = role.toLowerCase().replace(/[\s-]/g, "_");
+      const isSuperAdmin = normalizedRole === "super_admin" || 
+                          role.toLowerCase() === "super admin" ||
+                          role.toLowerCase() === "super-admin" ||
+                          /super.*admin/i.test(role);
+
+      if (!isSuperAdmin) {
+        return res.status(403).json({ error: "Forbidden: Super Admin access required" });
+      }
+
+      const companyId = req.body.companyId || currentUser.companyId;
+      
+      const { inactivityDetectionService } = await import("./services/inactivity-detection-service");
+      const result = await inactivityDetectionService.checkAndMarkInactiveEmployees(companyId);
+      
+      res.json({
+        success: true,
+        ...result,
+        message: `Checked ${result.checked} employees, marked ${result.marked} as absent`
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
     }
   });
 

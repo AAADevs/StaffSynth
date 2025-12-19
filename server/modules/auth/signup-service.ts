@@ -60,12 +60,23 @@ export class SignupService {
     // 5. Update the user with the actual companyId
     const updatedUser = await storage.updateUser(user.id, { companyId: company.id });
 
-    // 5.5. Initialize company settings with company name
+    // 5.5. Initialize company settings with company name and default working days policy
     try {
       await storage.upsertCompanySettings({
         companyName: data.companyName,
         defaultCurrency: "PKR",
         dashboardComparisonPeriod: "yesterday",
+        workingDays: {
+          monday: true,
+          tuesday: true,
+          wednesday: true,
+          thursday: true,
+          friday: true,
+          saturday: false,
+          sunday: false,
+        },
+        defaultShiftStartTime: "09:00",
+        defaultShiftEndTime: "17:00",
       }, company.id);
       console.log(`[SIGNUP] Initialized company settings for company ${company.id} with name: ${data.companyName}`);
     } catch (settingsError: any) {
