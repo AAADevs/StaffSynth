@@ -4,6 +4,7 @@ import { AuthDialog } from "@/components/auth-dialog";
 import { Search } from "lucide-react";
 import { APP_LOGO } from "@/lib/constants";
 import { AnimatedBorder } from "@/components/ui/animated-border";
+import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 
 // Figma asset URLs
 const imgImageStaffSynthLogo = "https://www.figma.com/api/mcp/asset/9995602f-f717-4b23-8bf0-721969df320b";
@@ -33,6 +34,12 @@ const imgGravityUiFingerprint1 = "https://www.figma.com/api/mcp/asset/a2856aef-4
 const imgMynauiShield = "https://www.figma.com/api/mcp/asset/a84e7b33-d6d3-442e-add6-8869bd75554f";
 const imgIcon9 = "https://www.figma.com/api/mcp/asset/d55897d4-e6cc-4c40-9014-3a3f169e9b77";
 const imgIcon10 = "https://www.figma.com/api/mcp/asset/972963ae-2375-47ef-be7b-8abcfdeb36e3";
+// Subscription section icons
+const imgPricingIcon1 = "https://www.figma.com/api/mcp/asset/71181795-274b-41a2-8699-e261987cc95c";
+const imgPricingIcon2 = "https://www.figma.com/api/mcp/asset/99af54e0-5a7b-472a-8d2f-8d115d3bb2f8";
+const imgPricingIcon3 = "https://www.figma.com/api/mcp/asset/168a17df-737c-4f29-88ad-29b24e181f0d";
+const imgPricingIcon4 = "https://www.figma.com/api/mcp/asset/ddfd5263-365d-4076-8b4c-61fde95e455d";
+const imgCheckIcon = "https://www.figma.com/api/mcp/asset/ed7ec666-f051-477a-a1cd-88490a47ce2a";
 // Decorative sphere elements for "How StaffSynth Helps You" section
 const imgCenterSphereLayer1 = "https://www.figma.com/api/mcp/asset/12474b2d-0fdc-4ebd-9343-00c780e92300";
 const imgCenterSphereLayer2 = "https://www.figma.com/api/mcp/asset/9a5ec9ca-2ff8-4894-bb16-c72dac38ff18";
@@ -622,6 +629,490 @@ export default function Landing() {
             <div className="absolute left-[254px] top-[3px] h-[33px] w-[180px] rounded-full bg-[rgba(255,184,76,0.1)] blur-[25px]" />
                   </div>
                 </div>
+      </section>
+
+      {/* Subscription/Pricing Section */}
+      <section className="relative z-10 px-[120px] py-20">
+        <h2 className="mb-6 text-[72px] font-normal leading-[79.2px] text-white" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+          <span className="block">Time Tracking System</span>
+          <span className="block">That Scales With Your Business</span>
+        </h2>
+        <p className="mb-14 mt-4 w-[961px] text-[20px] leading-[32.5px] text-[#90a1b9] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+          Choose a pricing plan to initiate Employee time tracking based on your budget and needs.
+        </p>
+
+        <div className="flex gap-[30px] justify-start">
+          {/* Free Trial Card */}
+          <AnimatedBorder borderRadius="16px" duration={4} lightColor="rgba(195, 196, 197, 0.8)">
+            <div className="relative flex flex-col h-[510px] w-[302px] rounded-[16px] border border-[rgba(255,255,255,0.1)] bg-transparent p-6">
+              <div className="relative flex items-center justify-center h-12 w-12 rounded-full mb-4">
+                <div className="relative shrink-0 size-6 z-10">
+                  {!iconErrors["pricingIcon1"] ? (
+                    <img 
+                      src={imgPricingIcon1} 
+                      alt="" 
+                      className="block max-w-none size-full"
+                      onError={() => setIconErrors((prev) => ({ ...prev, pricingIcon1: true }))}
+                    />
+                  ) : (
+                    <div className="h-6 w-6 rounded bg-blue-500/50" />
+                  )}
+                </div>
+                <div className="absolute bg-[rgba(118,180,255,0.1)] blur-[25px] filter left-1/2 rounded-[20px] size-12 top-1/2 translate-x-[-50%] translate-y-[-50%]" />
+              </div>
+              <h3 className="font-bold leading-[27px] text-[18px] text-white mb-3" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Free Trial
+              </h3>
+              <p className="font-normal leading-[22.75px] text-[#c3c8d9] text-[14px] mb-6" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Perfect if you're just getting started with your podcast promotion.
+              </p>
+              <div className="flex items-baseline gap-2 mb-6">
+                <p className="font-bold leading-[36px] text-[30px] text-white" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  $0
+                </p>
+                <p className="font-normal leading-5 text-[#c3c8d9] text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  /3 Days
+                </p>
+              </div>
+              <div className="flex flex-col gap-3 mb-6 flex-1">
+                <div className="flex items-start gap-3">
+                  <div className="shrink-0 size-5 mt-0.5">
+                    {!iconErrors["checkIcon1"] ? (
+                      <img 
+                        src={imgCheckIcon} 
+                        alt="" 
+                        className="block max-w-none size-full"
+                        onError={() => setIconErrors((prev) => ({ ...prev, checkIcon1: true }))}
+                      />
+                    ) : (
+                      <div className="h-5 w-5 rounded bg-green-500/50" />
+                    )}
+                  </div>
+                  <p className="font-normal leading-[22.75px] text-[#c3c8d9] text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Full access to all features
+                  </p>
+                </div>
+                <div className="flex items-start gap-3">
+                  <div className="shrink-0 size-5 mt-0.5">
+                    {!iconErrors["checkIcon2"] ? (
+                      <img 
+                        src={imgCheckIcon} 
+                        alt="" 
+                        className="block max-w-none size-full"
+                        onError={() => setIconErrors((prev) => ({ ...prev, checkIcon2: true }))}
+                      />
+                    ) : (
+                      <div className="h-5 w-5 rounded bg-green-500/50" />
+                    )}
+                  </div>
+                  <p className="font-normal leading-[22.75px] text-[#c3c8d9] text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Unlimited employees
+                  </p>
+                </div>
+                <div className="flex items-start gap-3">
+                  <div className="shrink-0 size-5 mt-0.5">
+                    {!iconErrors["checkIcon3"] ? (
+                      <img 
+                        src={imgCheckIcon} 
+                        alt="" 
+                        className="block max-w-none size-full"
+                        onError={() => setIconErrors((prev) => ({ ...prev, checkIcon3: true }))}
+                      />
+                    ) : (
+                      <div className="h-5 w-5 rounded bg-green-500/50" />
+                    )}
+                  </div>
+                  <p className="font-normal leading-[22.75px] text-[#c3c8d9] text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Priority onboarding support
+                  </p>
+                </div>
+              </div>
+              <PurpleLiquidButton className="w-full" height={40} borderRadius={10}>
+                Start for Free
+              </PurpleLiquidButton>
+            </div>
+          </AnimatedBorder>
+
+          {/* Starter Card */}
+          <AnimatedBorder borderRadius="16px" duration={4} lightColor="rgba(195, 196, 197, 0.8)">
+            <div className="relative flex flex-col h-[510px] w-[302px] rounded-[16px] border border-[rgba(255,255,255,0.1)] bg-transparent p-6">
+              <div className="relative flex items-center justify-center h-12 w-12 rounded-full mb-4">
+                <div className="relative shrink-0 size-6 z-10">
+                  {!iconErrors["pricingIcon2"] ? (
+                    <img 
+                      src={imgPricingIcon2} 
+                      alt="" 
+                      className="block max-w-none size-full"
+                      onError={() => setIconErrors((prev) => ({ ...prev, pricingIcon2: true }))}
+                    />
+                  ) : (
+                    <div className="h-6 w-6 rounded bg-purple-500/50" />
+                  )}
+                </div>
+                <div className="absolute bg-[rgba(204,142,255,0.1)] blur-[25px] filter left-1/2 rounded-[20px] size-12 top-1/2 translate-x-[-50%] translate-y-[-50%]" />
+              </div>
+              <h3 className="font-bold leading-[27px] text-[18px] text-[#f9faff] mb-3" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Starter
+              </h3>
+              <p className="font-normal leading-[22.75px] text-[#c3c8d9] text-[14px] mb-6" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Take your podcast promotion to the next level with more features.
+              </p>
+              <div className="flex items-baseline gap-2 mb-6">
+                <p className="font-bold leading-[36px] text-[30px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  $9.99
+                </p>
+                <p className="font-normal leading-5 text-[#c3c8d9] text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  /month
+                </p>
+              </div>
+              <div className="flex flex-col gap-3 mb-6 flex-1">
+                <div className="flex items-start gap-3">
+                  <div className="shrink-0 size-5 mt-0.5">
+                    {!iconErrors["checkIcon4"] ? (
+                      <img 
+                        src={imgCheckIcon} 
+                        alt="" 
+                        className="block max-w-none size-full"
+                        onError={() => setIconErrors((prev) => ({ ...prev, checkIcon4: true }))}
+                      />
+                    ) : (
+                      <div className="h-5 w-5 rounded bg-green-500/50" />
+                    )}
+                  </div>
+                  <p className="font-normal leading-[22.75px] text-[#c3c8d9] text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Up to 10 employees
+                  </p>
+                </div>
+                <div className="flex items-start gap-3">
+                  <div className="shrink-0 size-5 mt-0.5">
+                    {!iconErrors["checkIcon5"] ? (
+                      <img 
+                        src={imgCheckIcon} 
+                        alt="" 
+                        className="block max-w-none size-full"
+                        onError={() => setIconErrors((prev) => ({ ...prev, checkIcon5: true }))}
+                      />
+                    ) : (
+                      <div className="h-5 w-5 rounded bg-green-500/50" />
+                    )}
+                  </div>
+                  <p className="font-normal leading-[22.75px] text-[#c3c8d9] text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    1 Admin
+                  </p>
+                </div>
+                <div className="flex items-start gap-3">
+                  <div className="shrink-0 size-5 mt-0.5">
+                    {!iconErrors["checkIcon6"] ? (
+                      <img 
+                        src={imgCheckIcon} 
+                        alt="" 
+                        className="block max-w-none size-full"
+                        onError={() => setIconErrors((prev) => ({ ...prev, checkIcon6: true }))}
+                      />
+                    ) : (
+                      <div className="h-5 w-5 rounded bg-green-500/50" />
+                    )}
+                  </div>
+                  <p className="font-normal leading-[22.75px] text-[#c3c8d9] text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Time & attendance tracking
+                  </p>
+                </div>
+                <div className="flex items-start gap-3">
+                  <div className="shrink-0 size-5 mt-0.5">
+                    {!iconErrors["checkIcon7"] ? (
+                      <img 
+                        src={imgCheckIcon} 
+                        alt="" 
+                        className="block max-w-none size-full"
+                        onError={() => setIconErrors((prev) => ({ ...prev, checkIcon7: true }))}
+                      />
+                    ) : (
+                      <div className="h-5 w-5 rounded bg-green-500/50" />
+                    )}
+                  </div>
+                  <p className="font-normal leading-[22.75px] text-[#c3c8d9] text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Shift scheduling
+                  </p>
+                </div>
+                <div className="flex items-start gap-3">
+                  <div className="shrink-0 size-5 mt-0.5">
+                    {!iconErrors["checkIcon8"] ? (
+                      <img 
+                        src={imgCheckIcon} 
+                        alt="" 
+                        className="block max-w-none size-full"
+                        onError={() => setIconErrors((prev) => ({ ...prev, checkIcon8: true }))}
+                      />
+                    ) : (
+                      <div className="h-5 w-5 rounded bg-green-500/50" />
+                    )}
+                  </div>
+                  <p className="font-normal leading-[22.75px] text-[#c3c8d9] text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Basic reports
+                  </p>
+                </div>
+              </div>
+              <PurpleLiquidButton className="w-full" height={40} borderRadius={10}>
+                Select Plan
+              </PurpleLiquidButton>
+            </div>
+          </AnimatedBorder>
+
+          {/* Growth Card - Most Popular */}
+          <AnimatedBorder borderRadius="16px" duration={4} lightColor="rgba(195, 196, 197, 0.8)">
+            <div className="relative flex flex-col h-[510px] w-[302px] rounded-[16px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,184,76,0.1)] p-6">
+              <div className="absolute h-7 left-1/2 rounded-full top-[-13px] translate-x-[-50%] w-[104.266px] z-10" style={{ backgroundImage: "linear-gradient(90deg, rgba(208, 135, 0, 0.2) 0%, rgba(253, 199, 0, 0.2) 100%), linear-gradient(90deg, rgba(8, 13, 31, 0.3) 0%, rgba(8, 13, 31, 0.3) 100%)" }}>
+                <p className="absolute font-medium leading-4 left-4 not-italic text-[12px] text-white top-[6px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  Most Popular
+                </p>
+              </div>
+              <div className="relative flex items-center justify-center h-12 w-12 rounded-full mb-4">
+                <div className="relative shrink-0 size-6 z-10">
+                  {!iconErrors["pricingIcon3"] ? (
+                    <img 
+                      src={imgPricingIcon3} 
+                      alt="" 
+                      className="block max-w-none size-full"
+                      onError={() => setIconErrors((prev) => ({ ...prev, pricingIcon3: true }))}
+                    />
+                  ) : (
+                    <div className="h-6 w-6 rounded bg-pink-500/50" />
+                  )}
+                </div>
+                <div className="absolute bg-[rgba(255,123,212,0.1)] blur-[25px] filter left-1/2 rounded-[20px] size-12 top-1/2 translate-x-[-50%] translate-y-[-50%]" />
+              </div>
+              <h3 className="font-bold leading-[27px] text-[18px] text-white mb-3" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Growth
+              </h3>
+              <p className="font-normal leading-[22.75px] text-[#c3c8d9] text-[14px] mb-6" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Completely automate the promotion of any podcast.
+              </p>
+              <div className="flex items-baseline gap-2 mb-6">
+                <p className="font-bold leading-[36px] text-[30px] text-white" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  $17.99
+                </p>
+                <p className="font-normal leading-5 text-[#c3c8d9] text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  /month
+                </p>
+              </div>
+              <div className="flex flex-col gap-3 mb-6 flex-1">
+                <div className="flex items-start gap-3">
+                  <div className="shrink-0 size-5 mt-0.5">
+                    {!iconErrors["checkIcon9"] ? (
+                      <img 
+                        src={imgCheckIcon} 
+                        alt="" 
+                        className="block max-w-none size-full"
+                        onError={() => setIconErrors((prev) => ({ ...prev, checkIcon9: true }))}
+                      />
+                    ) : (
+                      <div className="h-5 w-5 rounded bg-green-500/50" />
+                    )}
+                  </div>
+                  <p className="font-normal leading-[22.75px] text-[#c3c8d9] text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Up to 25 employees
+                  </p>
+                </div>
+                <div className="flex items-start gap-3">
+                  <div className="shrink-0 size-5 mt-0.5">
+                    {!iconErrors["checkIcon10"] ? (
+                      <img 
+                        src={imgCheckIcon} 
+                        alt="" 
+                        className="block max-w-none size-full"
+                        onError={() => setIconErrors((prev) => ({ ...prev, checkIcon10: true }))}
+                      />
+                    ) : (
+                      <div className="h-5 w-5 rounded bg-green-500/50" />
+                    )}
+                  </div>
+                  <p className="font-normal leading-[22.75px] text-[#c3c8d9] text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    1 Admin
+                  </p>
+                </div>
+                <div className="flex items-start gap-3">
+                  <div className="shrink-0 size-5 mt-0.5">
+                    {!iconErrors["checkIcon11"] ? (
+                      <img 
+                        src={imgCheckIcon} 
+                        alt="" 
+                        className="block max-w-none size-full"
+                        onError={() => setIconErrors((prev) => ({ ...prev, checkIcon11: true }))}
+                      />
+                    ) : (
+                      <div className="h-5 w-5 rounded bg-green-500/50" />
+                    )}
+                  </div>
+                  <p className="font-normal leading-[22.75px] text-[#c3c8d9] text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Automated payroll
+                  </p>
+                </div>
+                <div className="flex items-start gap-3">
+                  <div className="shrink-0 size-5 mt-0.5">
+                    {!iconErrors["checkIcon12"] ? (
+                      <img 
+                        src={imgCheckIcon} 
+                        alt="" 
+                        className="block max-w-none size-full"
+                        onError={() => setIconErrors((prev) => ({ ...prev, checkIcon12: true }))}
+                      />
+                    ) : (
+                      <div className="h-5 w-5 rounded bg-green-500/50" />
+                    )}
+                  </div>
+                  <p className="font-normal leading-[22.75px] text-[#c3c8d9] text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Advanced reports
+                  </p>
+                </div>
+                <div className="flex items-start gap-3">
+                  <div className="shrink-0 size-5 mt-0.5">
+                    {!iconErrors["checkIcon13"] ? (
+                      <img 
+                        src={imgCheckIcon} 
+                        alt="" 
+                        className="block max-w-none size-full"
+                        onError={() => setIconErrors((prev) => ({ ...prev, checkIcon13: true }))}
+                      />
+                    ) : (
+                      <div className="h-5 w-5 rounded bg-green-500/50" />
+                    )}
+                  </div>
+                  <p className="font-normal leading-[22.75px] text-[#c3c8d9] text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Plus Everything in Starter
+                  </p>
+                </div>
+              </div>
+              <PurpleLiquidButton className="w-full" height={40} borderRadius={10}>
+                Select Plan
+              </PurpleLiquidButton>
+            </div>
+          </AnimatedBorder>
+
+          {/* Scale Card */}
+          <AnimatedBorder borderRadius="16px" duration={4} lightColor="rgba(195, 196, 197, 0.8)">
+            <div className="relative flex flex-col h-[510px] w-[302px] rounded-[16px] border border-[rgba(255,255,255,0.1)] bg-transparent p-6">
+              <div className="relative flex items-center justify-center h-12 w-12 rounded-full mb-4">
+                <div className="relative shrink-0 size-6 z-10">
+                  {!iconErrors["pricingIcon4"] ? (
+                    <img 
+                      src={imgPricingIcon4} 
+                      alt="" 
+                      className="block max-w-none size-full"
+                      onError={() => setIconErrors((prev) => ({ ...prev, pricingIcon4: true }))}
+                    />
+                  ) : (
+                    <div className="h-6 w-6 rounded bg-yellow-500/50" />
+                  )}
+                </div>
+                <div className="absolute bg-[rgba(240,177,0,0.1)] blur-[25px] filter left-1/2 rounded-[20px] size-12 top-1/2 translate-x-[-50%] translate-y-[-50%]" />
+              </div>
+              <h3 className="font-bold leading-[27px] text-[18px] text-[#f9faff] mb-3" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Scale
+              </h3>
+              <p className="font-normal leading-[22.75px] text-[#c3c8d9] text-[14px] mb-6" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Enterprise-grade features for growing teams.
+              </p>
+              <div className="flex items-baseline gap-2 mb-6">
+                <p className="font-bold leading-[36px] text-[30px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  $31.99
+                </p>
+                <p className="font-normal leading-5 text-[#c3c8d9] text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  /month
+                </p>
+              </div>
+              <div className="flex flex-col gap-3 mb-6 flex-1">
+                <div className="flex items-start gap-3">
+                  <div className="shrink-0 size-5 mt-0.5">
+                    {!iconErrors["checkIcon14"] ? (
+                      <img 
+                        src={imgCheckIcon} 
+                        alt="" 
+                        className="block max-w-none size-full"
+                        onError={() => setIconErrors((prev) => ({ ...prev, checkIcon14: true }))}
+                      />
+                    ) : (
+                      <div className="h-5 w-5 rounded bg-green-500/50" />
+                    )}
+                  </div>
+                  <p className="font-normal leading-[22.75px] text-[#c3c8d9] text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Up to 50 employees
+                  </p>
+                </div>
+                <div className="flex items-start gap-3">
+                  <div className="shrink-0 size-5 mt-0.5">
+                    {!iconErrors["checkIcon15"] ? (
+                      <img 
+                        src={imgCheckIcon} 
+                        alt="" 
+                        className="block max-w-none size-full"
+                        onError={() => setIconErrors((prev) => ({ ...prev, checkIcon15: true }))}
+                      />
+                    ) : (
+                      <div className="h-5 w-5 rounded bg-green-500/50" />
+                    )}
+                  </div>
+                  <p className="font-normal leading-[22.75px] text-[#c3c8d9] text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    1 Admin
+                  </p>
+                </div>
+                <div className="flex items-start gap-3">
+                  <div className="shrink-0 size-5 mt-0.5">
+                    {!iconErrors["checkIcon16"] ? (
+                      <img 
+                        src={imgCheckIcon} 
+                        alt="" 
+                        className="block max-w-none size-full"
+                        onError={() => setIconErrors((prev) => ({ ...prev, checkIcon16: true }))}
+                      />
+                    ) : (
+                      <div className="h-5 w-5 rounded bg-green-500/50" />
+                    )}
+                  </div>
+                  <p className="font-normal leading-[22.75px] text-[#c3c8d9] text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Priority support
+                  </p>
+                </div>
+                <div className="flex items-start gap-3">
+                  <div className="shrink-0 size-5 mt-0.5">
+                    {!iconErrors["checkIcon17"] ? (
+                      <img 
+                        src={imgCheckIcon} 
+                        alt="" 
+                        className="block max-w-none size-full"
+                        onError={() => setIconErrors((prev) => ({ ...prev, checkIcon17: true }))}
+                      />
+                    ) : (
+                      <div className="h-5 w-5 rounded bg-green-500/50" />
+                    )}
+                  </div>
+                  <p className="font-normal leading-[22.75px] text-[#c3c8d9] text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Advanced integrations
+                  </p>
+                </div>
+                <div className="flex items-start gap-3">
+                  <div className="shrink-0 size-5 mt-0.5">
+                    {!iconErrors["checkIcon18"] ? (
+                      <img 
+                        src={imgCheckIcon} 
+                        alt="" 
+                        className="block max-w-none size-full"
+                        onError={() => setIconErrors((prev) => ({ ...prev, checkIcon18: true }))}
+                      />
+                    ) : (
+                      <div className="h-5 w-5 rounded bg-green-500/50" />
+                    )}
+                  </div>
+                  <p className="font-normal leading-[22.75px] text-[#c3c8d9] text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Plus Everything in Growth
+                  </p>
+                </div>
+              </div>
+              <PurpleLiquidButton className="w-full" height={40} borderRadius={10}>
+                Select Plan
+              </PurpleLiquidButton>
+            </div>
+          </AnimatedBorder>
+        </div>
       </section>
 
       {/* Testimonials Section */}
