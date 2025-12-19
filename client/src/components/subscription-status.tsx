@@ -270,7 +270,9 @@ export function SubscriptionStatus() {
             <p className="text-xs font-medium text-[#f9faff] text-center leading-[24px] whitespace-nowrap" style={{ fontFamily: "'Aeonik'" }}>
               {upgradeMutation.isPending
                 ? "Processing..."
-                : `Upgrade to Paid Plan - $${tier1Plan?.monthlyPrice?.toFixed(2) || "29.99"}/month`}
+                : tier1Plan?.monthlyPrice
+                  ? `Upgrade to Paid Plan - $${tier1Plan.monthlyPrice.toFixed(2)}/month`
+                  : "Upgrade to Paid Plan"}
             </p>
           </div>
         </button>
