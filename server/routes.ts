@@ -2039,6 +2039,30 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         }
       }
       
+      // Set isAdjusted flag and populate auditMetadata for manual edits
+      updates.isAdjusted = true;
+      if (!updates.auditMetadata) {
+        updates.auditMetadata = {};
+      }
+      if (typeof updates.auditMetadata === 'object' && updates.auditMetadata !== null) {
+        updates.auditMetadata = {
+          ...updates.auditMetadata,
+          adjustedBy: req.user?.claims?.sub || req.user?.id || "system",
+          adjustedAt: new Date().toISOString(),
+          originalValues: {
+            clockIn: existing.clockIn,
+            clockOut: existing.clockOut,
+            attendanceStatus: (existing as any).attendanceStatus,
+          },
+        };
+      }
+      
+      // Set source field if not already set
+      if (!updates.source) {
+        updates.source = updates.biometricStatus === "manual" ? "manual" : 
+                        updates.biometricStatus === "success" ? "biometric" : "system";
+      }
+      
       const updated = await storage.updateAttendanceRecord(id, updates);
       
       // Determine new state and transition if needed
@@ -2062,7 +2086,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       
       // Emit event for real-time sync
       const { attendanceEventsService } = await import("./services/attendance-events-service");
-      attendanceEventsService.emitUpdated(id, companyId);
+      attendanceEventsService.emitUpdated(updated.id, companyId);
       
       res.json(updated);
     } catch (error: any) {

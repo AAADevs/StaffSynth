@@ -565,7 +565,7 @@ const DeviceSyncLogModel = mongoose.model('DeviceSyncLog', DeviceSyncLogSchema);
 function toPlainObject<T>(doc: any): T {
   if (!doc) return doc;
   // Use toObject with options to ensure all fields are included
-  return doc.toObject({
+  const plain = doc.toObject({
     // Include virtuals if any
     virtuals: false,
     // Include fields with default values even if not explicitly set
@@ -575,6 +575,29 @@ function toPlainObject<T>(doc: any): T {
     // Include all fields
     flattenMaps: true
   });
+  
+  // Ensure new schema fields are present with defaults for attendance records
+  if (plain && typeof plain === 'object' && 'clockIn' in plain) {
+    // This is an attendance record - ensure new fields have defaults
+    if (!('shiftStartDatetime' in plain)) plain.shiftStartDatetime = null;
+    if (!('shiftEndDatetime' in plain)) plain.shiftEndDatetime = null;
+    if (!('workDate' in plain)) plain.workDate = null;
+    if (!('source' in plain)) {
+      // Map from biometricStatus to source for backward compatibility
+      const biometricStatus = plain.biometricStatus;
+      if (biometricStatus === 'manual') {
+        plain.source = 'manual';
+      } else if (biometricStatus === 'success') {
+        plain.source = 'biometric';
+      } else {
+        plain.source = 'system';
+      }
+    }
+    if (!('isAdjusted' in plain)) plain.isAdjusted = false;
+    if (!('auditMetadata' in plain)) plain.auditMetadata = null;
+  }
+  
+  return plain as T;
 }
 
 export interface IStorage {
