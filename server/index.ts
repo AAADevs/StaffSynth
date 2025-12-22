@@ -71,65 +71,152 @@ import { backgroundJobService } from './services/background-job-service';
 async function startAttendanceSyncScheduler() {
   log("Starting automatic attendance sync scheduler...");
   
-  const runSync = async () => {
+  // Track consecutive failures per device for exponential backoff
+  const deviceFailureCounts = new Map<number, number>();
+  const MAX_CONSECUTIVE_FAILURES = 5;
+  const BACKOFF_MULTIPLIER = 2;
+  
+  // Sync a single device
+  const syncDevice = async (device: any) => {
     try {
-      // Get all active devices with attendance sync enabled
-      const devices = await storage.getBiometricDevices();
-      const activeDevices = devices.filter(
-        d => d.isActive && d.syncAttendanceLogs
-      );
-
-      if (activeDevices.length === 0) {
-        log("No active devices with attendance sync enabled", "warn");
+      // Check if device has too many consecutive failures (skip temporarily)
+      const failureCount = deviceFailureCounts.get(device.id) || 0;
+      if (failureCount >= MAX_CONSECUTIVE_FAILURES) {
+        const backoffMinutes = Math.min(30, Math.pow(BACKOFF_MULTIPLIER, failureCount - MAX_CONSECUTIVE_FAILURES));
+        log(`⏭ Skipping device ${device.deviceName} due to ${failureCount} consecutive failures (backoff: ${backoffMinutes} min)`, "warn");
         return;
       }
 
-      for (const device of activeDevices) {
-        try {
-          log(`Syncing attendance for device: ${device.deviceName} (${device.ipAddress})`);
-          const result = await biometricDeviceService.syncAttendanceLogs(device.id);
-          
-          if (result.success) {
-            if (result.recordsCreated > 0) {
-              log(`✓ Synced ${result.recordsCreated} new attendance records from ${device.deviceName}`);
-            }
-            if (result.recordsFailed > 0) {
-              log(`⚠ ${result.recordsFailed} records failed to sync from ${device.deviceName}`, "warn");
-              if (result.errors && result.errors.length > 0) {
-                log(`Errors: ${result.errors.slice(0, 3).join('; ')}`, "warn");
-              }
-            }
-          } else {
-            log(`⚠ Sync completed with ${result.recordsFailed} errors for ${device.deviceName}`, "warn");
-            if (result.errors && result.errors.length > 0) {
-              log(`Errors: ${result.errors.slice(0, 5).join('; ')}`, "warn");
-            }
+      log(`Syncing attendance for device: ${device.deviceName} (${device.ipAddress})`);
+      const result = await biometricDeviceService.syncAttendanceLogs(device.id);
+      
+      // Reset failure count on success
+      if (result.success) {
+        deviceFailureCounts.delete(device.id);
+        if (result.recordsCreated > 0) {
+          log(`✓ Synced ${result.recordsCreated} new attendance records from ${device.deviceName}`);
+        }
+        if (result.recordsFailed > 0) {
+          log(`⚠ ${result.recordsFailed} records failed to sync from ${device.deviceName}`, "warn");
+          if (result.errors && result.errors.length > 0) {
+            log(`Errors: ${result.errors.slice(0, 3).join('; ')}`, "warn");
           }
-        } catch (error: any) {
-          log(`✗ Error syncing device ${device.deviceName}: ${error.message}`, "error");
-          console.error("Sync error details:", error);
+        }
+      } else {
+        // Increment failure count
+        const currentFailures = deviceFailureCounts.get(device.id) || 0;
+        deviceFailureCounts.set(device.id, currentFailures + 1);
+        
+        log(`⚠ Sync completed with ${result.recordsFailed} errors for ${device.deviceName}`, "warn");
+        if (result.errors && result.errors.length > 0) {
+          log(`Errors: ${result.errors.slice(0, 5).join('; ')}`, "warn");
         }
       }
     } catch (error: any) {
-      log(`Error in attendance sync scheduler: ${error.message}`, "error");
-      console.error("Scheduler error:", error);
+      // Increment failure count on exception
+      const currentFailures = deviceFailureCounts.get(device.id) || 0;
+      deviceFailureCounts.set(device.id, currentFailures + 1);
+      
+      log(`✗ Error syncing device ${device.deviceName}: ${error.message}`, "error");
+      console.error("Sync error details:", error);
     }
   };
 
-  // Run sync immediately on startup
-  runSync();
+  // Check if device should sync based on syncMode and syncInterval
+  const shouldSyncDevice = (device: any): boolean => {
+    // Skip inactive devices or devices with sync disabled
+    if (!device.isActive || !device.syncAttendanceLogs) {
+      return false;
+    }
 
-  // Use different intervals based on sync mode
-  // Realtime: 30 seconds, Scheduled: use device's syncInterval or default 5 minutes
-  const realtimeInterval = 30 * 1000; // 30 seconds for real-time
-  const defaultScheduledInterval = 5 * 60 * 1000; // 5 minutes for scheduled
-  
-  // Run real-time sync every 30 seconds
+    // Skip manual mode devices (they should never auto-sync)
+    if (device.syncMode === 'manual') {
+      return false;
+    }
+
+    // For realtime mode, always sync (will be called every 30 seconds)
+    if (device.syncMode === 'realtime') {
+      return true;
+    }
+
+    // For scheduled mode, check if syncInterval has elapsed
+    if (device.syncMode === 'scheduled') {
+      const syncIntervalMs = (device.syncInterval || 300) * 1000; // Convert seconds to ms
+      const lastSyncTime = device.lastSyncAt ? new Date(device.lastSyncAt).getTime() : 0;
+      const now = Date.now();
+      const timeSinceLastSync = now - lastSyncTime;
+      
+      // Sync if never synced before or if interval has elapsed
+      return lastSyncTime === 0 || timeSinceLastSync >= syncIntervalMs;
+    }
+
+    // Default: treat as scheduled mode
+    const syncIntervalMs = (device.syncInterval || 300) * 1000;
+    const lastSyncTime = device.lastSyncAt ? new Date(device.lastSyncAt).getTime() : 0;
+    const now = Date.now();
+    const timeSinceLastSync = now - lastSyncTime;
+    
+    return lastSyncTime === 0 || timeSinceLastSync >= syncIntervalMs;
+  };
+
+  // Sync realtime devices (runs every 30 seconds)
+  const runRealtimeSync = async () => {
+    try {
+      const devices = await storage.getBiometricDevices();
+      const realtimeDevices = devices.filter(
+        d => d.isActive && d.syncAttendanceLogs && d.syncMode === 'realtime'
+      );
+
+      if (realtimeDevices.length === 0) {
+        return; // No realtime devices, skip silently
+      }
+
+      log(`Syncing ${realtimeDevices.length} realtime device(s)...`);
+      await Promise.all(realtimeDevices.map(device => syncDevice(device)));
+    } catch (error: any) {
+      log(`Error in realtime sync scheduler: ${error.message}`, "error");
+      console.error("Realtime sync error:", error);
+    }
+  };
+
+  // Sync scheduled devices (runs every minute to check intervals)
+  const runScheduledSync = async () => {
+    try {
+      const devices = await storage.getBiometricDevices();
+      const scheduledDevices = devices.filter(shouldSyncDevice);
+
+      if (scheduledDevices.length === 0) {
+        return; // No devices need syncing, skip silently
+      }
+
+      log(`Syncing ${scheduledDevices.length} scheduled device(s)...`);
+      await Promise.all(scheduledDevices.map(device => syncDevice(device)));
+    } catch (error: any) {
+      log(`Error in scheduled sync scheduler: ${error.message}`, "error");
+      console.error("Scheduled sync error:", error);
+    }
+  };
+
+  // Run initial sync on startup
+  runRealtimeSync();
+  runScheduledSync();
+
+  // Run realtime sync every 30 seconds
+  const realtimeInterval = 30 * 1000; // 30 seconds
   setInterval(() => {
-    runSync();
+    runRealtimeSync();
   }, realtimeInterval);
 
-  log(`✓ Attendance sync scheduler running (every ${realtimeInterval / 1000} seconds for real-time sync)`);
+  // Run scheduled sync check every minute (to check if intervals have elapsed)
+  const scheduledCheckInterval = 60 * 1000; // 1 minute
+  setInterval(() => {
+    runScheduledSync();
+  }, scheduledCheckInterval);
+
+  log(`✓ Attendance sync scheduler running:`);
+  log(`  - Realtime devices: every ${realtimeInterval / 1000} seconds`);
+  log(`  - Scheduled devices: checked every ${scheduledCheckInterval / 1000} seconds (respects device syncInterval)`);
+  log(`  - Manual mode devices: never auto-synced`);
   
   // Start background jobs
   log("Starting background jobs...");

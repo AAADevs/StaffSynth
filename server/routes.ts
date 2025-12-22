@@ -4423,25 +4423,34 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const companyId = req.user?.companyId;
       const devices = await storage.getBiometricDevices(companyId);
       
-      // Automatically check status for active devices if last check was more than 2 minutes ago
-      // This ensures status stays up-to-date without overwhelming the system
+      // Automatically check status for active devices if last check was more than 5 minutes ago
+      // Increased from 2 minutes to reduce load and avoid blocking device list response
       const now = Date.now();
-      const checkPromises = devices
-        .filter((device: any) => device.isActive && device.ipAddress)
-        .map(async (device: any) => {
+      const fiveMinutes = 5 * 60 * 1000;
+      
+      // Filter devices that need status check (only check a subset to avoid blocking)
+      const devicesNeedingCheck = devices
+        .filter((device: any) => {
+          if (!device.isActive || !device.ipAddress) return false;
           const lastSeenAt = device.lastSeenAt ? new Date(device.lastSeenAt).getTime() : 0;
           const timeSinceLastCheck = now - lastSeenAt;
-          const twoMinutes = 2 * 60 * 1000;
-          
-          // Only check if last check was more than 2 minutes ago
-          if (timeSinceLastCheck > twoMinutes || !device.lastSeenAt) {
+          // Only check if last check was more than 5 minutes ago or never checked
+          return timeSinceLastCheck > fiveMinutes || !device.lastSeenAt;
+        })
+        .slice(0, 5); // Limit to 5 devices per request to avoid blocking
+      
+      // Run checks in background (don't wait for them)
+      if (devicesNeedingCheck.length > 0) {
+        // Don't await - let this run in background
+        Promise.all(
+          devicesNeedingCheck.map(async (device: any) => {
             try {
-              // Use lightweight connectivity check first (faster than full testConnection)
+              // Use lightweight connectivity check (faster than full testConnection)
               const { checkDeviceConnectivity } = await import("./utils/network-check");
               const connectivityCheck = await checkDeviceConnectivity(
                 device.ipAddress,
                 device.port || 4370,
-                3000 // 3 second timeout for quick check
+                2000 // 2 second timeout for quick check (reduced from 3s)
               );
               
               // Update status based on connectivity check
@@ -4454,16 +4463,11 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
               // Silently fail - don't block device list response
               console.debug(`Failed to check status for device ${device.id}:`, e);
             }
-          }
+          })
+        ).catch((e) => {
+          // Ignore errors - this is background work
+          console.debug(`Some device status checks failed:`, e);
         });
-      
-      // Run checks in parallel and wait for them to complete
-      // This ensures status is updated before returning device list
-      try {
-        await Promise.all(checkPromises);
-      } catch (e) {
-        // Ignore individual check errors - don't block device list
-        console.debug(`Some device status checks failed:`, e);
       }
       
       // Refresh devices after status checks (get latest status)

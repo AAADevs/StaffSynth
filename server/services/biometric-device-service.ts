@@ -309,57 +309,94 @@ export class BiometricDeviceService {
         };
       }
 
-      // Connect to device
+      // Connect to device with retry logic
       console.log(`Connecting to device ${device.deviceName} at ${device.ipAddress}:${device.port}`);
       
       let zkDevice: any = null;
-      try {
-        zkDevice = new ZKLib(
-          device.ipAddress,
-          device.port,
-          device.timeout || 10000,
-          device.port
-        );
+      const retryCount = device.retryCount || 3;
+      const retryDelay = device.retryDelay || 1000;
+      let lastConnectError: any = null;
+      
+      // Retry connection with exponential backoff
+      for (let attempt = 0; attempt <= retryCount; attempt++) {
+        try {
+          if (attempt > 0) {
+            const backoffDelay = retryDelay * Math.pow(2, attempt - 1); // Exponential backoff
+            console.log(`Retry attempt ${attempt}/${retryCount} after ${backoffDelay}ms delay...`);
+            await new Promise(resolve => setTimeout(resolve, backoffDelay));
+          }
+          
+          zkDevice = new ZKLib(
+            device.ipAddress,
+            device.port,
+            device.timeout || 10000,
+            device.port
+          );
 
-        await zkDevice.createSocket();
-        console.log(`Successfully connected to device ${device.deviceName}`);
-        
-        // Update device status immediately after successful connection
-        try {
-          await storage.updateBiometricDevice(deviceId, {
-            isOnline: true,
-            lastSeenAt: new Date(),
-            connectionStatus: 'connected',
-          });
-        } catch (e) {
-          // Ignore update errors, continue with sync
-          console.warn(`Failed to update device status after connection: ${e}`);
+          await zkDevice.createSocket();
+          console.log(`Successfully connected to device ${device.deviceName}${attempt > 0 ? ` (after ${attempt} retries)` : ''}`);
+          
+          // Update device status immediately after successful connection
+          try {
+            await storage.updateBiometricDevice(deviceId, {
+              isOnline: true,
+              lastSeenAt: new Date(),
+              connectionStatus: 'connected',
+            });
+          } catch (e) {
+            // Ignore update errors, continue with sync
+            console.warn(`Failed to update device status after connection: ${e}`);
+          }
+          
+          // Connection successful, break out of retry loop
+          break;
+        } catch (connectError: any) {
+          lastConnectError = connectError;
+          const errorMsg = connectError?.message || connectError?.toString() || String(connectError);
+          
+          if (attempt < retryCount) {
+            console.warn(`Connection attempt ${attempt + 1}/${retryCount + 1} failed: ${errorMsg}. Retrying...`);
+          } else {
+            // Final attempt failed
+            console.error(`Failed to connect to device ${device.deviceName} at ${device.ipAddress}:${device.port} after ${retryCount + 1} attempts`);
+            console.error(`Final connection error: ${errorMsg}`);
+            
+            // Update device status to reflect connection failure
+            try {
+              await storage.updateBiometricDevice(deviceId, {
+                isOnline: false,
+                connectionStatus: 'disconnected',
+                lastSyncStatus: 'failed',
+                lastSyncError: `Connection failed after ${retryCount + 1} attempts: ${errorMsg}`,
+              });
+            } catch (e) {
+              // Ignore update errors
+            }
+            
+            // Return failure result instead of throwing
+            return {
+              success: false,
+              recordsProcessed: 0,
+              recordsCreated: 0,
+              recordsUpdated: 0,
+              recordsFailed: 0,
+              errors: [`Failed to connect to device after ${retryCount + 1} attempts: ${errorMsg}`],
+              duration: Date.now() - startTime,
+            };
+          }
         }
-      } catch (connectError: any) {
-        const errorMsg = connectError?.message || connectError?.toString() || String(connectError);
-        console.error(`Failed to connect to device ${device.deviceName} at ${device.ipAddress}:${device.port}`);
-        console.error(`Connection error: ${errorMsg}`);
-        
-        // Update device status to reflect connection failure
-        try {
-          await storage.updateBiometricDevice(deviceId, {
-            isOnline: false,
-            connectionStatus: 'disconnected',
-            lastSyncStatus: 'failed',
-            lastSyncError: `Connection failed: ${errorMsg}`,
-          });
-        } catch (e) {
-          // Ignore update errors
-        }
-        
-        // Return failure result instead of throwing
+      }
+      
+      // If we get here without a connection, something went wrong
+      if (!zkDevice) {
+        const errorMsg = lastConnectError?.message || 'Unknown connection error';
         return {
           success: false,
           recordsProcessed: 0,
           recordsCreated: 0,
           recordsUpdated: 0,
           recordsFailed: 0,
-          errors: [`Failed to connect to device: ${errorMsg}`],
+          errors: [`Failed to establish connection: ${errorMsg}`],
           duration: Date.now() - startTime,
         };
       }

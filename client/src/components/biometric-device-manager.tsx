@@ -57,6 +57,8 @@ import {
   Fingerprint,
   Network,
   Settings,
+  History,
+  X,
 } from "lucide-react";
 
 // Device models supported
@@ -155,6 +157,8 @@ export function BiometricDeviceManager() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingDevice, setEditingDevice] = useState<BiometricDevice | null>(null);
   const [testingDeviceId, setTestingDeviceId] = useState<number | null>(null);
+  const [syncingDeviceId, setSyncingDeviceId] = useState<number | null>(null);
+  const [logsDeviceId, setLogsDeviceId] = useState<number | null>(null);
 
   // Fetch devices
   const { data: devices = [], isLoading } = useQuery<BiometricDevice[]>({
@@ -332,6 +336,48 @@ export function BiometricDeviceManager() {
     },
   });
 
+  // Sync attendance
+  const syncAttendanceMutation = useMutation({
+    mutationFn: async (id: number) => {
+      setSyncingDeviceId(id);
+      const res = await apiRequest("POST", `/api/biometric-devices/${id}/sync-attendance`);
+      if (!res.ok) {
+        const errorText = await res.text();
+        let errorMessage = "Sync failed";
+        try {
+          const errorJson = JSON.parse(errorText);
+          errorMessage = errorJson.error || errorJson.message || errorMessage;
+        } catch {
+          errorMessage = errorText || errorMessage;
+        }
+        throw new Error(errorMessage);
+      }
+      return await res.json();
+    },
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
+      const successMsg = result.success 
+        ? `Synced successfully: ${result.recordsCreated} created, ${result.recordsUpdated} updated`
+        : `Sync completed with ${result.recordsFailed} failures`;
+      toast({
+        title: result.success ? "Sync Successful" : "Sync Completed with Errors",
+        description: successMsg,
+        variant: result.success ? "default" : "destructive",
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Sync Failed",
+        description: error.message || "Failed to sync attendance",
+        variant: "destructive",
+      });
+    },
+    onSettled: () => {
+      setSyncingDeviceId(null);
+    },
+  });
+
 
   const handleEdit = (device: BiometricDevice) => {
     setEditingDevice(device);
@@ -378,6 +424,14 @@ export function BiometricDeviceManager() {
 
   const handleTestConnection = (id: number) => {
     testConnectionMutation.mutate(id);
+  };
+
+  const handleSyncAttendance = (id: number) => {
+    syncAttendanceMutation.mutate(id);
+  };
+
+  const handleViewLogs = (id: number) => {
+    setLogsDeviceId(id);
   };
 
   const onSubmit = (data: DeviceFormData) => {
@@ -453,46 +507,88 @@ export function BiometricDeviceManager() {
               <Table>
                 <TableHeader>
                   <TableRow className="border-[rgba(38,52,83,0.5)]">
-                    <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Device Name</TableHead>
-                    <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Model</TableHead>
-                    <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>IP Address</TableHead>
-                    <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Status</TableHead>
-                    <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Last Sync</TableHead>
-                    <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Actions</TableHead>
+                    <TableHead className="text-[#c3c8d9] align-middle" style={{ fontFamily: "'Aeonik', sans-serif" }}>Device Name</TableHead>
+                    <TableHead className="text-[#c3c8d9] align-middle" style={{ fontFamily: "'Aeonik', sans-serif" }}>Model</TableHead>
+                    <TableHead className="text-[#c3c8d9] align-middle" style={{ fontFamily: "'Aeonik', sans-serif" }}>IP Address</TableHead>
+                    <TableHead className="text-[#c3c8d9] align-middle" style={{ fontFamily: "'Aeonik', sans-serif" }}>Status</TableHead>
+                    <TableHead className="text-[#c3c8d9] align-middle" style={{ fontFamily: "'Aeonik', sans-serif" }}>Sync Mode</TableHead>
+                    <TableHead className="text-[#c3c8d9] align-middle" style={{ fontFamily: "'Aeonik', sans-serif" }}>Last Sync</TableHead>
+                    <TableHead className="text-[#c3c8d9] align-middle" style={{ fontFamily: "'Aeonik', sans-serif" }}>Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {devices.map((device, index) => (
                     <TableRow key={device.id} className={`border-[rgba(38,52,83,0.5)] ${index % 2 === 0 ? 'bg-[rgba(38,52,83,0.3)]' : 'bg-[rgba(20,27,43,0.3)]'}`}>
-                      <TableCell className="font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      <TableCell className="font-medium text-[#f9faff] align-middle" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                         {device.deviceName}
                       </TableCell>
-                      <TableCell className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{device.deviceModel}</TableCell>
-                      <TableCell className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      <TableCell className="text-[#f9faff] align-middle" style={{ fontFamily: "'Aeonik', sans-serif" }}>{device.deviceModel}</TableCell>
+                      <TableCell className="text-[#f9faff] align-middle" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                         <div className="flex items-center gap-2">
-                          <Network className="w-4 h-4 text-[#b24cff]" />
-                          {device.ipAddress}:{device.port}
+                          <Network className="w-4 h-4 text-[#b24cff] flex-shrink-0" />
+                          <span>{device.ipAddress}:{device.port}</span>
                         </div>
                       </TableCell>
-                      <TableCell>{getStatusBadge(device)}</TableCell>
-                      <TableCell className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      <TableCell className="align-middle">
+                        <div className="flex items-center">
+                          {getStatusBadge(device)}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-[#f9faff] align-middle" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        <div className="flex flex-col gap-1 items-start">
+                          <Badge 
+                            className={
+                              device.syncMode === 'realtime' 
+                                ? "bg-[rgba(34,197,94,0.2)] text-[#22c55e] border-[rgba(34,197,94,0.3)]"
+                                : device.syncMode === 'scheduled'
+                                ? "bg-[rgba(59,130,246,0.2)] text-[#3b82f6] border-[rgba(59,130,246,0.3)]"
+                                : "bg-[rgba(38,52,83,0.5)] text-[#c3c8d9] border-[rgba(38,52,83,0.5)]"
+                            }
+                            style={{ fontFamily: "'Aeonik', sans-serif", fontSize: '10px', lineHeight: '1.2' }}
+                          >
+                            {device.syncMode || 'scheduled'}
+                          </Badge>
+                          {device.syncMode === 'scheduled' && device.syncInterval && (
+                            <span className="text-[10px] text-[#c3c8d9] leading-tight">
+                              Every {Math.floor(device.syncInterval / 60)}m
+                            </span>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-[#f9faff] align-middle" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                         {device.lastSyncAt ? (
-                          <div className="flex items-center gap-2 text-sm">
-                            <Clock className="w-4 h-4 text-[#c3c8d9]" />
-                            {new Date(device.lastSyncAt).toLocaleString()}
+                          <div className="flex flex-col gap-1 items-start">
+                            <div className="flex items-center gap-2 text-sm leading-tight">
+                              <Clock className="w-4 h-4 text-[#c3c8d9] flex-shrink-0" />
+                              <span>{new Date(device.lastSyncAt).toLocaleString()}</span>
+                            </div>
+                            {device.lastSyncStatus && (
+                              <Badge 
+                                className={
+                                  device.lastSyncStatus === 'success'
+                                    ? "bg-[rgba(34,197,94,0.2)] text-[#22c55e] border-[rgba(34,197,94,0.3)]"
+                                    : device.lastSyncStatus === 'partial'
+                                    ? "bg-[rgba(251,191,36,0.2)] text-[#fbbf24] border-[rgba(251,191,36,0.3)]"
+                                    : "bg-[rgba(255,62,122,0.2)] text-[#ff3e7a] border-[rgba(255,62,122,0.3)]"
+                                }
+                                style={{ fontFamily: "'Aeonik', sans-serif", fontSize: '10px', lineHeight: '1.2' }}
+                              >
+                                {device.lastSyncStatus}
+                              </Badge>
+                            )}
                           </div>
                         ) : (
                           <span className="text-[#c3c8d9]">Never</span>
                         )}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="align-middle">
                         <div className="flex items-center gap-2">
                           {/* Test Connection - Device-specific action */}
                           <Button
                             size="sm"
                             variant="outline"
                             onClick={() => handleTestConnection(device.id)}
-                            disabled={testingDeviceId === device.id}
+                            disabled={testingDeviceId === device.id || syncingDeviceId === device.id}
                             title="Test Connection"
                             className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] h-[32px] w-[32px] p-0"
                             style={{ fontFamily: "'Aeonik', sans-serif" }}
@@ -502,6 +598,33 @@ export function BiometricDeviceManager() {
                             ) : (
                               <Wifi className="w-4 h-4" />
                             )}
+                          </Button>
+                          {/* Sync Attendance - Device-specific action */}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handleSyncAttendance(device.id)}
+                            disabled={syncingDeviceId === device.id || testingDeviceId === device.id}
+                            title="Sync Attendance"
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] h-[32px] w-[32px] p-0"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          >
+                            {syncingDeviceId === device.id ? (
+                              <RefreshCw className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <RefreshCw className="w-4 h-4" />
+                            )}
+                          </Button>
+                          {/* View Sync Logs - Device-specific action */}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handleViewLogs(device.id)}
+                            title="View Sync Logs"
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] h-[32px] w-[32px] p-0"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          >
+                            <History className="w-4 h-4" />
                           </Button>
                           {/* Edit and Delete - Device management actions */}
                           <Button
@@ -550,7 +673,131 @@ export function BiometricDeviceManager() {
           }}
         />
       )}
+
+      {/* Sync Logs Dialog */}
+      {logsDeviceId && (
+        <SyncLogsDialog
+          deviceId={logsDeviceId}
+          deviceName={devices.find(d => d.id === logsDeviceId)?.deviceName || 'Device'}
+          open={logsDeviceId !== null}
+          onOpenChange={(open) => {
+            if (!open) setLogsDeviceId(null);
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+// Sync Logs Dialog Component
+function SyncLogsDialog({
+  deviceId,
+  deviceName,
+  open,
+  onOpenChange,
+}: {
+  deviceId: number;
+  deviceName: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const { data: logs = [], isLoading } = useQuery<any[]>({
+    queryKey: [`/api/biometric-devices/${deviceId}/sync-logs`],
+    queryFn: async () => {
+      const res = await apiRequest("GET", `/api/biometric-devices/${deviceId}/sync-logs?limit=100`);
+      if (!res.ok) throw new Error("Failed to fetch sync logs");
+      return await res.json();
+    },
+    enabled: open,
+  });
+
+  const getStatusBadge = (status: string) => {
+    if (status === 'success') {
+      return (
+        <Badge className="bg-[rgba(34,197,94,0.2)] text-[#22c55e] border-[rgba(34,197,94,0.3)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+          Success
+        </Badge>
+      );
+    }
+    if (status === 'partial') {
+      return (
+        <Badge className="bg-[rgba(251,191,36,0.2)] text-[#fbbf24] border-[rgba(251,191,36,0.3)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+          Partial
+        </Badge>
+      );
+    }
+    return (
+      <Badge className="bg-[rgba(255,62,122,0.2)] text-[#ff3e7a] border-[rgba(255,62,122,0.3)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+        Failed
+      </Badge>
+    );
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
+        <DialogHeader>
+          <DialogTitle className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            Sync Logs - {deviceName}
+          </DialogTitle>
+          <DialogDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            View synchronization history for this device
+          </DialogDescription>
+        </DialogHeader>
+        {isLoading ? (
+          <div className="text-center py-8">
+            <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Loading sync logs...</p>
+          </div>
+        ) : logs.length === 0 ? (
+          <div className="text-center py-8">
+            <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>No sync logs found</p>
+          </div>
+        ) : (
+          <div className="border border-[rgba(38,52,83,0.5)] rounded-[10px] overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow className="border-[rgba(38,52,83,0.5)]">
+                  <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Time</TableHead>
+                  <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Type</TableHead>
+                  <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Status</TableHead>
+                  <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Processed</TableHead>
+                  <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Created</TableHead>
+                  <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Updated</TableHead>
+                  <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Failed</TableHead>
+                  <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Duration</TableHead>
+                  <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Error</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {logs.map((log, index) => (
+                  <TableRow key={log.id || index} className={`border-[rgba(38,52,83,0.5)] ${index % 2 === 0 ? 'bg-[rgba(38,52,83,0.3)]' : 'bg-[rgba(20,27,43,0.3)]'}`}>
+                    <TableCell className="text-[#f9faff] text-sm" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      {log.completedAt ? new Date(log.completedAt).toLocaleString() : log.startedAt ? new Date(log.startedAt).toLocaleString() : 'N/A'}
+                    </TableCell>
+                    <TableCell className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      <Badge className="bg-[rgba(38,52,83,0.5)] text-[#c3c8d9] border-[rgba(38,52,83,0.5)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        {log.syncType || 'attendance'}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>{getStatusBadge(log.status)}</TableCell>
+                    <TableCell className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{log.recordsProcessed || 0}</TableCell>
+                    <TableCell className="text-[#22c55e]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{log.recordsCreated || 0}</TableCell>
+                    <TableCell className="text-[#3b82f6]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{log.recordsUpdated || 0}</TableCell>
+                    <TableCell className="text-[#ff3e7a]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{log.recordsFailed || 0}</TableCell>
+                    <TableCell className="text-[#c3c8d9] text-sm" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      {log.duration ? `${(log.duration / 1000).toFixed(1)}s` : 'N/A'}
+                    </TableCell>
+                    <TableCell className="text-[#c3c8d9] text-xs max-w-[200px] truncate" style={{ fontFamily: "'Aeonik', sans-serif" }} title={log.errorMessage}>
+                      {log.errorMessage || '-'}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 
