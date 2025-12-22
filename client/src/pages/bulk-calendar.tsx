@@ -13,16 +13,17 @@ import { fromCompanyTimezone, toCompanyTimezone } from "@/lib/timezone";
 import type { EmployeeWithDepartment, AttendanceRecord } from "@shared/schema";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 
-// Figma asset URLs
-const imgIcon = "https://www.figma.com/api/mcp/asset/c9114dd7-c0d1-48e8-9b69-923b38311121";
-const imgIcon1 = "https://www.figma.com/api/mcp/asset/55a42409-258e-4b8c-ac2e-802bf7126fe3";
-const imgIcon2 = "https://www.figma.com/api/mcp/asset/09cb25ec-3f92-432d-b858-88b98ca7aed4";
-const imgIcon3 = "https://www.figma.com/api/mcp/asset/4658668f-bdc9-4765-a73e-699f04b46544";
-const imgIcon4 = "https://www.figma.com/api/mcp/asset/a9e0d15a-8241-4369-a789-d3efd04eb0c6";
-const imgIcon5 = "https://www.figma.com/api/mcp/asset/82453b6a-218e-418c-8b88-1bbe011a7099";
-const imgIcon6 = "https://www.figma.com/api/mcp/asset/f090e537-f427-485d-9599-3e5f439b3800";
+// Figma asset URLs - Updated from design context
+const imgIcon = "https://www.figma.com/api/mcp/asset/fd8d7eb8-a749-4247-816d-68e96f3898bc"; // Calendar prev icon
+const imgIcon1 = "https://www.figma.com/api/mcp/asset/02579a4f-6817-49fc-9d6b-899b4d8aa705"; // Calendar next icon
+const imgIcon2 = "https://www.figma.com/api/mcp/asset/e18b46e1-f069-4dc4-84b7-19dcd3c54bf2"; // Calendar next small icon
+const imgIcon3 = "https://www.figma.com/api/mcp/asset/d0a99359-d30e-4af5-ad06-65a45c10778d"; // Present/Check icon
+const imgIcon4 = "https://www.figma.com/api/mcp/asset/ca367846-f4e4-48d8-a9d2-2a78056e8773"; // Half Day icon
+const imgIcon5 = "https://www.figma.com/api/mcp/asset/df9e888f-c4f5-407d-8886-b6a0355b9adb"; // Absent icon
+const imgIcon6 = "https://www.figma.com/api/mcp/asset/293b3c3c-9db6-4eb7-a7e1-d960abe44e0e"; // Paid Leave icon
 const imgIcon17 = "https://www.figma.com/api/mcp/asset/95389a67-4196-4ef3-8d7c-1113a64cd6b2";
 const imgIcon18 = "https://www.figma.com/api/mcp/asset/0b3f5b7d-14e5-4870-8e2c-a7c73387e45a";
+const imgVector762 = "https://www.figma.com/api/mcp/asset/34297eae-4a39-4faf-9b05-2aed7690a776"; // Divider line
 
 type AttendanceStatus = "present" | "absent" | "half_day" | "paid_leave" | null;
 
@@ -40,6 +41,16 @@ function getDateKey(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+// Helper function to convert 24-hour time to 12-hour AM/PM format
+function formatTime12Hour(time24: string): string {
+  if (!time24) return "";
+  const [hours, minutes] = time24.split(':');
+  const hour = parseInt(hours, 10);
+  const ampm = hour >= 12 ? 'PM' : 'AM';
+  const hour12 = hour % 12 || 12;
+  return `${hour12}:${minutes} ${ampm}`;
 }
 
 export default function BulkCalendar() {
@@ -289,7 +300,7 @@ export default function BulkCalendar() {
     const dateKey = getDateKey(date);
     const currentData = attendanceData.get(dateKey) || {
       date,
-      isPresent: null,
+      status: null,
       timeIn: "",
       timeOut: "",
     };
@@ -613,7 +624,7 @@ export default function BulkCalendar() {
                             <div className="bg-[rgba(8,13,31,0.8)] flex h-[44.88px] items-center justify-center relative rounded-[10px] w-full">
                               {!iconErrors["present"] ? (
                                 <img
-                                  src={imgIcon}
+                                  src={imgIcon3}
                                   alt="Present"
                                   className="block size-[24.48px]"
                                   onError={() => setIconErrors((prev) => ({ ...prev, present: true }))}
@@ -639,7 +650,7 @@ export default function BulkCalendar() {
                         const newMap = new Map(attendanceData);
                         calendarDays.forEach((day) => {
                           if (day && (!isWeekend(day) || isSuperAdmin)) {
-                            const dateKey = day.toISOString().split('T')[0];
+                            const dateKey = getDateKey(day);
                             newMap.set(dateKey, {
                               date: day,
                               status: "absent",
@@ -663,7 +674,7 @@ export default function BulkCalendar() {
                             <div className="bg-[rgba(8,13,31,0.8)] flex h-[44px] items-center justify-center relative rounded-[10px] w-full">
                               {!iconErrors["absent"] ? (
                                 <img
-                                  src={imgIcon1}
+                                  src={imgIcon5}
                                   alt="Absent"
                                   className="block size-[24px]"
                                   onError={() => setIconErrors((prev) => ({ ...prev, absent: true }))}
@@ -689,7 +700,7 @@ export default function BulkCalendar() {
                         const newMap = new Map(attendanceData);
                         calendarDays.forEach((day) => {
                           if (day && (!isWeekend(day) || isSuperAdmin)) {
-                            const dateKey = day.toISOString().split('T')[0];
+                            const dateKey = getDateKey(day);
                             newMap.set(dateKey, {
                               date: day,
                               status: "paid_leave",
@@ -713,7 +724,7 @@ export default function BulkCalendar() {
                             <div className="bg-[rgba(8,13,31,0.8)] flex h-[44px] items-center justify-center relative rounded-[10px] w-full">
                               {!iconErrors["paid_leave"] ? (
                                 <img
-                                  src={imgIcon2}
+                                  src={imgIcon6}
                                   alt="Paid leave"
                                   className="block size-[24px]"
                                   onError={() => setIconErrors((prev) => ({ ...prev, paid_leave: true }))}
@@ -739,7 +750,7 @@ export default function BulkCalendar() {
                         const newMap = new Map(attendanceData);
                         calendarDays.forEach((day) => {
                           if (day && (!isWeekend(day) || isSuperAdmin)) {
-                            const dateKey = day.toISOString().split('T')[0];
+                            const dateKey = getDateKey(day);
                             const currentData = attendanceData.get(dateKey);
                             newMap.set(dateKey, {
                               date: day,
@@ -764,7 +775,7 @@ export default function BulkCalendar() {
                             <div className="bg-[rgba(8,13,31,0.8)] flex h-[44px] items-center justify-center relative rounded-[10px] w-full">
                               {!iconErrors["half_day"] ? (
                                 <img
-                                  src={imgIcon3}
+                                  src={imgIcon4}
                                   alt="Half day"
                                   className="block size-[24px]"
                                   onError={() => setIconErrors((prev) => ({ ...prev, half_day: true }))}
@@ -804,7 +815,7 @@ export default function BulkCalendar() {
                         <div className="bg-[#050814] flex h-9 items-center justify-center rounded-[10px] w-full">
                           {!iconErrors["calendarPrev"] ? (
                             <img
-                              src={imgIcon4}
+                              src={imgIcon}
                               alt="Previous month"
                               className="block size-5"
                               onError={() => setIconErrors((prev) => ({ ...prev, calendarPrev: true }))}
@@ -828,7 +839,7 @@ export default function BulkCalendar() {
                         <div className="absolute flex items-center justify-center left-0 size-10 top-0">
                           {!iconErrors["calendarPrevSmall"] ? (
                             <img
-                              src={imgIcon5}
+                              src={imgIcon1}
                               alt="Previous month"
                               className="block size-5"
                               onError={() => setIconErrors((prev) => ({ ...prev, calendarPrevSmall: true }))}
@@ -847,7 +858,7 @@ export default function BulkCalendar() {
                         <div className="absolute flex items-center justify-center left-0 size-10 top-0">
                           {!iconErrors["calendarNextSmall"] ? (
                             <img
-                              src={imgIcon6}
+                              src={imgIcon2}
                               alt="Next month"
                               className="block size-5"
                               onError={() => setIconErrors((prev) => ({ ...prev, calendarNextSmall: true }))}
@@ -887,92 +898,241 @@ export default function BulkCalendar() {
                     const dayData = attendanceData.get(dateKey);
                     const isWeekendDay = isWeekend(day);
                     const canEdit = !isWeekendDay || isSuperAdmin;
+                    const status = dayData?.status;
 
-                          // Get button styling based on current status
-                          const getButtonStyle = () => {
-                            const status = dayData?.status;
-                            if (!status) {
-                              return {
-                                className: `relative overflow-clip rounded-[14px] h-[154px] ${
-                                  isWeekendDay ? "bg-[rgba(255,63,191,0.05)]" : "bg-[rgba(14,22,42,0.6)]"
-                                } border border-[rgba(38,52,83,0.5)] hover:opacity-80 transition-opacity`,
-                                text: day.getDate().toString(),
-                                textColor: "text-[#8a90a3]",
-                              };
-                            }
-                            if (status === "present") {
-                              return {
-                                className: "relative overflow-clip rounded-[14px] h-[154px] bg-[rgba(14,22,42,0.6)] border border-[rgba(38,52,83,0.5)] hover:opacity-80 transition-opacity",
-                                text: "Present",
-                                textColor: "text-green-400",
-                              };
-                            }
-                            if (status === "absent") {
-                              return {
-                                className: "relative overflow-clip rounded-[14px] h-[154px] bg-[rgba(14,22,42,0.6)] border border-[rgba(38,52,83,0.5)] hover:opacity-80 transition-opacity",
-                                text: "Absent",
-                                textColor: "text-red-400",
-                              };
-                            }
-                            if (status === "paid_leave") {
-                              return {
-                                className: "relative overflow-clip rounded-[14px] h-[154px] bg-[rgba(14,22,42,0.6)] border border-[rgba(38,52,83,0.5)] hover:opacity-80 transition-opacity",
-                                text: "PL",
-                                textColor: "text-purple-400",
-                              };
-                            }
-                            if (status === "half_day") {
-                              return {
-                                className: "relative overflow-clip rounded-[14px] h-[154px] bg-[rgba(14,22,42,0.6)] border border-[rgba(38,52,83,0.5)] hover:opacity-80 transition-opacity",
-                                text: "HD",
-                                textColor: "text-yellow-400",
-                              };
-                            }
-                            return {
-                              className: "relative overflow-clip rounded-[14px] h-[154px] bg-[rgba(14,22,42,0.6)] border border-[rgba(38,52,83,0.5)]",
-                              text: day.getDate().toString(),
-                              textColor: "text-[#8a90a3]",
-                            };
+                    // Get status badge info
+                    const getStatusBadge = () => {
+                      if (!status) return null;
+                      
+                      if (status === "present") {
+                        return {
+                          icon: imgIcon3,
+                          iconFallback: <Check className="w-4 h-4 text-white" />,
+                          text: "Present",
+                          gradient: "bg-gradient-to-b from-[rgba(47,140,255,0.5)] to-[rgba(118,180,255,0.5)] opacity-50",
+                          showTimes: true,
+                        };
+                      }
+                      if (status === "absent") {
+                        return {
+                          icon: imgIcon5,
+                          iconFallback: <X className="w-4 h-4 text-white" />,
+                          text: "Absent",
+                          gradient: "bg-gradient-to-b from-[rgba(255,63,191,0.5)] to-[rgba(255,123,212,0.5)] opacity-50",
+                          showTimes: false,
+                        };
+                      }
+                      if (status === "paid_leave") {
+                        return {
+                          icon: imgIcon6,
+                          iconFallback: <Briefcase className="w-4 h-4 text-white" />,
+                          text: "Paid Leave",
+                          gradient: "bg-gradient-to-b from-[rgba(178,76,255,0.5)] to-[rgba(208,140,255,0.5)] opacity-50",
+                          showTimes: false,
+                        };
+                      }
+                      if (status === "half_day") {
+                        return {
+                          icon: imgIcon4,
+                          iconFallback: <Sun className="w-4 h-4 text-yellow-300" />,
+                          text: "Half Day",
+                          gradient: "bg-gradient-to-b from-[rgba(217,172,49,0.5)] to-[rgba(255,232,54,0.5)] opacity-50",
+                          showTimes: true,
+                        };
+                      }
+                      return null;
                     };
 
-                          const buttonStyle = getButtonStyle();
+                    const statusBadge = getStatusBadge();
+                    const dayNumber = day.getDate();
 
                     return (
-                            <button
+                      <button
                         key={dateKey}
-                              onClick={() => cycleStatus(day)}
-                              disabled={!canEdit}
-                              className={buttonStyle.className}
-                              data-testid={`button-status-${dateKey}`}
-                          >
-                              <p className={`absolute font-['Aeonik',sans-serif] leading-7 left-1/2 not-italic text-lg text-center top-[63px] translate-x-[-50%] ${buttonStyle.textColor}`}>
-                                {buttonStyle.text}
-                              </p>
-                        {(dayData?.status === "present" || dayData?.status === "half_day") && (
-                                <div className="absolute bottom-2 left-2 right-2 space-y-1">
-                            <Input
-                              type="time"
-                              value={dayData.timeIn}
-                              onChange={(e) => handleTimeChange(day, 'timeIn', e.target.value)}
-                                    className="h-6 text-xs bg-[rgba(8,13,31,0.8)] border-[rgba(38,52,83,0.5)] text-[#f9faff]"
-                              placeholder="Time In"
-                              disabled={!canEdit}
-                                    onClick={(e) => e.stopPropagation()}
-                              data-testid={`input-timein-${dateKey}`}
-                            />
-                            <Input
-                              type="time"
-                              value={dayData.timeOut}
-                              onChange={(e) => handleTimeChange(day, 'timeOut', e.target.value)}
-                                    className="h-6 text-xs bg-[rgba(8,13,31,0.8)] border-[rgba(38,52,83,0.5)] text-[#f9faff]"
-                              placeholder="Time Out"
-                              disabled={!canEdit}
-                                    onClick={(e) => e.stopPropagation()}
-                              data-testid={`input-timeout-${dateKey}`}
-                            />
+                        onClick={() => cycleStatus(day)}
+                        disabled={!canEdit}
+                        className="group relative overflow-visible rounded-[14px] h-[154px] w-full border border-[rgba(38,52,83,0.5)] hover:opacity-80 transition-opacity"
+                        data-testid={`button-status-${dateKey}`}
+                        style={{ isolation: 'isolate' }}
+                      >
+                        {/* Base background */}
+                        <div className="absolute bg-[rgba(14,22,42,0.6)] left-0 rounded-[14px] size-[154px] top-0" />
+                        
+                        {/* Subtle gradient for default days */}
+                        {!status && (
+                          <div 
+                            className="absolute left-0 rounded-[14px] size-[154px] top-0" 
+                            style={{ backgroundImage: "linear-gradient(135deg, rgba(47, 140, 255, 0.01) 0%, rgba(0, 0, 0, 0) 100%)" }}
+                          />
+                        )}
+                        
+                        {/* Weekend overlay */}
+                        {isWeekendDay && (
+                          <div className="absolute bg-[rgba(255,63,191,0.05)] left-0 rounded-[14px] size-[154px] top-0" />
+                        )}
+                        
+                        {/* Status gradient overlay */}
+                        {statusBadge && (
+                          <div className={`absolute ${statusBadge.gradient} border border-[rgba(38,52,83,0.5)] border-solid left-0 rounded-[14px] size-[154px] top-0`} />
+                        )}
+                        
+                        {/* Status badge - different layout for Present/Half Day vs Absent/Paid Leave */}
+                        {statusBadge ? (
+                          <>
+                            {statusBadge.showTimes ? (
+                              /* Top-left badge for Present and Half Day */
+                              <>
+                                <div className="absolute content-stretch flex gap-[15px] items-center justify-center left-[15px] top-[14px]">
+                                  <div className="bg-[rgba(0,0,0,0)] content-stretch flex flex-col items-center justify-center p-[2.04px] relative rounded-[8px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] shrink-0 size-[32px]">
+                                    <div className="content-stretch flex items-center justify-center relative rounded-[8px] shrink-0 size-[30px]">
+                                      {status && !iconErrors[status] ? (
+                                        <img
+                                          alt={statusBadge.text}
+                                          className="block max-w-none size-[18px]"
+                                          src={statusBadge.icon}
+                                          onError={() => status && setIconErrors((prev) => ({ ...prev, [status]: true }))}
+                                        />
+                                      ) : (
+                                        <div className="size-[18px] flex items-center justify-center">
+                                          {statusBadge.iconFallback}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <p className="font-['Aeonik',sans-serif] leading-[28px] not-italic relative shrink-0 text-[#f9faff] text-[16px] text-center">
+                                    {statusBadge.text}
+                                  </p>
+                                </div>
+                                
+                                {/* Clock-in/Clock-out times (for Present and Half Day) - hide on hover when inputs show */}
+                                <div className="absolute content-stretch flex flex-col gap-[10px] items-start left-1/2 top-[66px] translate-x-[-50%] w-[125px] group-hover:opacity-0 transition-opacity">
+                                  <div className="content-stretch flex flex-col font-['Aeonik',sans-serif] items-start leading-[16px] not-italic relative shrink-0 w-[58px] whitespace-pre-wrap">
+                                    <p className="relative shrink-0 text-[#c4ffd0] text-[10px] w-full">
+                                      Clock-in
+                                    </p>
+                                    <p className="relative shrink-0 text-[#f9faff] text-[14px] w-full">
+                                      {dayData?.timeIn ? formatTime12Hour(dayData.timeIn) : "--:-- --"}
+                                    </p>
+                                  </div>
+                                  <div className="content-stretch flex flex-col font-['Aeonik',sans-serif] items-start leading-[16px] not-italic relative shrink-0 w-[56px] whitespace-pre-wrap">
+                                    <p className="relative shrink-0 text-[#92c3ff] text-[10px] w-full">
+                                      Clock-out
+                                    </p>
+                                    <p className="relative shrink-0 text-[#f9faff] text-[14px] w-full">
+                                      {dayData?.timeOut ? formatTime12Hour(dayData.timeOut) : "--:-- --"}
+                                    </p>
+                                  </div>
+                                </div>
+                              </>
+                            ) : (
+                              /* Centered badge for Absent/Paid Leave - single display */
+                              <div className="absolute content-stretch flex gap-[10px] items-center justify-center left-1/2 top-1/2 translate-x-[-50%] translate-y-[-50%]">
+                                <div className="bg-[rgba(0,0,0,0)] content-stretch flex flex-col items-center justify-center p-[2.4px] relative rounded-[10px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] shrink-0 size-[32px]">
+                                  <div className="content-stretch flex items-center justify-center relative rounded-[10px] shrink-0 size-[30px]">
+                                    {status && !iconErrors[status] ? (
+                                      <img
+                                        alt={statusBadge.text}
+                                        className="block max-w-none size-[16px]"
+                                        src={statusBadge.icon}
+                                        onError={() => status && setIconErrors((prev) => ({ ...prev, [status]: true }))}
+                                      />
+                                    ) : (
+                                      <div className="size-[16px] flex items-center justify-center">
+                                        {statusBadge.iconFallback}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                                <p className="font-['Aeonik',sans-serif] leading-[28px] not-italic relative shrink-0 text-[#f9faff] text-[16px] text-center">
+                                  {statusBadge.text}
+                                </p>
+                              </div>
+                            )}
+                            
+                            {/* Divider line for Present/Half Day */}
+                            {statusBadge?.showTimes && (
+                              <div className="absolute h-0 left-1/2 top-[calc(50%-21px)] translate-x-[-50%] translate-y-[-50%] w-[154px]">
+                                <div className="absolute inset-[-0.25px_0]">
+                                  <img alt="" className="block max-w-none size-full" src={imgVector762} />
+                                </div>
+                              </div>
+                            )}
+                            
+                            {/* Time input fields (editable) - shown on hover/click for Present/Half Day, replaces formatted display */}
+                            {statusBadge?.showTimes && dayData && (
+                              <div className="absolute flex flex-col gap-[8px] items-start left-1/2 top-[62px] translate-x-[-50%] w-[120px] opacity-0 group-hover:opacity-100 transition-all duration-200 z-20 pointer-events-none group-hover:pointer-events-auto">
+                                <div className="flex flex-col font-['Aeonik',sans-serif] items-start relative w-full">
+                                  <p className="shrink-0 text-[#c4ffd0] text-[10px] w-full mb-[2px] leading-[10px]">
+                                    Clock-in
+                                  </p>
+                                  <Input
+                                    type="time"
+                                    value={dayData.timeIn || ""}
+                                    onChange={(e) => handleTimeChange(day, 'timeIn', e.target.value)}
+                                    className="h-[28px] w-full min-w-0 text-xs bg-[rgba(8,13,31,0.98)] border-[rgba(38,52,83,0.6)] text-[#f9faff] rounded-md px-2 shadow-xl border"
+                                    placeholder="09:00"
+                                    disabled={!canEdit}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      const inputContainer = e.currentTarget.parentElement?.parentElement;
+                                      if (inputContainer) {
+                                        inputContainer.classList.remove('opacity-0');
+                                        inputContainer.classList.add('opacity-100', 'pointer-events-auto');
+                                      }
+                                    }}
+                                    onFocus={(e) => {
+                                      e.stopPropagation();
+                                      const inputContainer = e.currentTarget.parentElement?.parentElement;
+                                      if (inputContainer) {
+                                        inputContainer.classList.remove('opacity-0');
+                                        inputContainer.classList.add('opacity-100', 'pointer-events-auto');
+                                      }
+                                    }}
+                                    data-testid={`input-timein-${dateKey}`}
+                                  />
+                                </div>
+                                <div className="flex flex-col font-['Aeonik',sans-serif] items-start relative w-full">
+                                  <p className="shrink-0 text-[#92c3ff] text-[10px] w-full mb-[2px] leading-[10px]">
+                                    Clock-out
+                                  </p>
+                                  <Input
+                                    type="time"
+                                    value={dayData.timeOut || ""}
+                                    onChange={(e) => handleTimeChange(day, 'timeOut', e.target.value)}
+                                    className="h-[28px] w-full min-w-0 text-xs bg-[rgba(8,13,31,0.98)] border-[rgba(38,52,83,0.6)] text-[#f9faff] rounded-md px-2 shadow-xl border"
+                                    placeholder="17:00"
+                                    disabled={!canEdit}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      const inputContainer = e.currentTarget.parentElement?.parentElement;
+                                      if (inputContainer) {
+                                        inputContainer.classList.remove('opacity-0');
+                                        inputContainer.classList.add('opacity-100', 'pointer-events-auto');
+                                      }
+                                    }}
+                                    onFocus={(e) => {
+                                      e.stopPropagation();
+                                      const inputContainer = e.currentTarget.parentElement?.parentElement;
+                                      if (inputContainer) {
+                                        inputContainer.classList.remove('opacity-0');
+                                        inputContainer.classList.add('opacity-100', 'pointer-events-auto');
+                                      }
+                                    }}
+                                    data-testid={`input-timeout-${dateKey}`}
+                                  />
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          /* Default day number display */
+                          <div className="absolute h-[28px] left-1/2 top-[63px] translate-x-[-50%]">
+                            <p className="absolute font-['Aeonik',sans-serif] leading-[28px] left-1/2 not-italic text-[#8a90a3] text-[18px] text-center top-0 translate-x-[-50%]">
+                              {dayNumber}
+                            </p>
                           </div>
                         )}
-                            </button>
+                      </button>
                     );
                   })}
                       </div>
