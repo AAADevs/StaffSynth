@@ -1083,7 +1083,7 @@ export default function Attendance() {
                     const stateMachineState = (record as any).stateMachineState || "NO_RECORD";
                     const duration = record.clockOut 
                       ? calculateDuration(record.clockIn, record.clockOut)
-                      : attendanceStatus === "absent" || attendanceStatus === "paid_leave"
+                      : (attendanceStatus?.toLowerCase() === "absent" || attendanceStatus?.toLowerCase() === "paid_leave")
                         ? attendanceStatus
                         : "Active";
                     
@@ -1145,7 +1145,8 @@ export default function Attendance() {
                           >
                             {(() => {
                               const attendanceStatus = (record as any).attendanceStatus || "present";
-                              if (attendanceStatus === "absent" || attendanceStatus === "paid_leave") {
+                              const normalizedStatus = attendanceStatus?.toLowerCase() || "present";
+                              if (normalizedStatus === "absent" || normalizedStatus === "paid_leave") {
                                 return "—";
                               }
                               return formatInCompanyTimezone(new Date(record.clockIn), "hh:mm a", companyTimezone);
@@ -1159,7 +1160,8 @@ export default function Attendance() {
                             const attendanceStatus = (record as any).attendanceStatus || "present";
                             
                             // Show sleeping zzz icon if status is absent or paid_leave (regardless of clockOut)
-                            if (attendanceStatus === "absent" || attendanceStatus === "paid_leave") {
+                            const normalizedStatusForIcon = attendanceStatus?.toLowerCase() || "present";
+                            if (normalizedStatusForIcon === "absent" || normalizedStatusForIcon === "paid_leave") {
                               return (
                                 <div className="flex items-center justify-start">
                                   <div className="relative flex items-center gap-[2px]">
@@ -1250,7 +1252,8 @@ export default function Attendance() {
                           >
                             {(() => {
                               const attendanceStatus = (record as any).attendanceStatus || "present";
-                              if (attendanceStatus === "absent" || attendanceStatus === "paid_leave") {
+                              const normalizedStatusForClockOut = attendanceStatus?.toLowerCase() || "present";
+                              if (normalizedStatusForClockOut === "absent" || normalizedStatusForClockOut === "paid_leave") {
                                 return "—";
                               }
                               return record.clockOut ? formatInCompanyTimezone(new Date(record.clockOut), "hh:mm a", companyTimezone) : "—";
@@ -1262,6 +1265,8 @@ export default function Attendance() {
                         <div className="flex items-center justify-start">
                           {(() => {
                             const attendanceStatus = (record as any).attendanceStatus || "present";
+                            // Normalize status to lowercase for comparison
+                            const normalizedStatus = attendanceStatus?.toLowerCase() || "present";
                             const isClockedIn = record.biometricStatus === "success" && !record.clockOut;
                             const isClockedOut = record.clockOut !== null && record.clockOut !== undefined;
                             
@@ -1272,7 +1277,7 @@ export default function Attendance() {
                             const isHalfDay = hoursWorked >= 4.4 && hoursWorked <= 4.6; // Allow small margin for rounding
                             
                             // Show Absent or Paid Leave badge if status is absent or paid_leave (regardless of clockOut)
-                            if (attendanceStatus === "absent") {
+                            if (normalizedStatus === "absent") {
                               return (
                                 <div className="relative h-[28px] inline-flex items-center justify-center">
                                   <div className="relative bg-[rgba(255,62,122,0.2)] overflow-hidden rounded-full flex items-center justify-center px-[13px] py-[7px] whitespace-nowrap h-full">
@@ -1297,7 +1302,7 @@ export default function Attendance() {
                                   </div>
                                 </div>
                               );
-                            } else if (attendanceStatus === "paid_leave") {
+                            } else if (normalizedStatus === "paid_leave" || normalizedStatus === "paidleave") {
                               return (
                                 <div className="relative h-[28px] inline-flex items-center justify-center">
                                   <div className="relative bg-[rgba(168,85,247,0.2)] overflow-hidden rounded-full flex items-center justify-center px-[13px] py-[7px] whitespace-nowrap h-full">

@@ -2010,13 +2010,21 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
       if (attendanceStatus !== undefined) {
         updates.attendanceStatus = attendanceStatus;
+        // If changing to absent or paid_leave, ensure it's marked as manual edit
+        // These statuses are manual-only and cannot be set for biometric records
+        if ((attendanceStatus === 'absent' || attendanceStatus === 'paid_leave') && existing.biometricStatus === 'success') {
+          updates.biometricStatus = 'manual'; // Manual override of biometric record
+        }
       }
       if (biometricStatus !== undefined) {
         updates.biometricStatus = biometricStatus;
       }
       
       // If clock-out is being set, validate and reclassify based on hours
-      if (updates.clockOut && existing.clockIn) {
+      // Skip reclassification for absent/paid_leave as these are manual-only statuses
+      if (updates.clockOut && existing.clockIn && 
+          updates.attendanceStatus !== 'absent' && 
+          updates.attendanceStatus !== 'paid_leave') {
         const { attendanceValidationService } = await import("./services/attendance-validation-service");
         const validationData = {
           clockIn: existing.clockIn,
@@ -2037,6 +2045,12 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
               : reclassification.validatedData.notes;
           }
         }
+      }
+      
+      // For paid_leave and absent, ensure clockOut is null (these statuses don't have clock times)
+      if (updates.attendanceStatus === 'paid_leave' || updates.attendanceStatus === 'absent') {
+        updates.clockOut = null;
+        // Keep clockIn for record date reference, but these are manual-only statuses
       }
       
       // Set isAdjusted flag and populate auditMetadata for manual edits
@@ -2279,12 +2293,17 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
               companyId,
             };
             
+            // Ensure biometricStatus is set - if not provided, default to 'manual' for bulk calendar entries
+            if (!createData.biometricStatus) {
+              createData.biometricStatus = 'manual';
+            }
+            
             // Import validation service
             const { attendanceValidationService } = await import("./services/attendance-validation-service");
             
             // Determine if this is a biometric or manual record
             const isBiometric = createData.biometricStatus === 'success' && createData.deviceId && createData.deviceLogHash;
-            const isManual = createData.biometricStatus === 'manual';
+            const isManual = createData.biometricStatus === 'manual' || !isBiometric;
             
             let validation;
             

@@ -252,20 +252,35 @@ export class AttendanceStateMachineService {
     recordSnapshotAfter: any;
     metadata?: any;
   }): Promise<StateTransition> {
+    // Create transition record in MongoDB
+    // Define model dynamically if not already defined
+    const { mongoose } = await import("../db");
+    const AttendanceStateTransitionSchema = new mongoose.Schema({
+      id: { type: Number, required: true, unique: true },
+      attendanceRecordId: { type: Number, required: true },
+      fromState: { type: String },
+      toState: { type: String, required: true },
+      transitionReason: { type: String, required: true },
+      triggeredBy: { type: String, required: true },
+      triggeredByRole: { type: String },
+      recordSnapshotBefore: { type: mongoose.Schema.Types.Mixed },
+      recordSnapshotAfter: { type: mongoose.Schema.Types.Mixed },
+      metadata: { type: mongoose.Schema.Types.Mixed },
+      createdAt: { type: Date, default: Date.now }
+    });
+    
+    const AttendanceStateTransitionModel = mongoose.models.AttendanceStateTransition || 
+      mongoose.model("AttendanceStateTransition", AttendanceStateTransitionSchema);
+    
     // Get next ID
-    const nextId = await storage.getNextId(
-      (storage as any).AttendanceStateTransitionModel || (storage as any).models?.AttendanceStateTransition,
-      "id"
-    );
+    const nextId = await storage.getNextId(AttendanceStateTransitionModel, "id");
 
     const transitionData = {
       id: nextId,
       ...data,
       createdAt: new Date(),
     };
-
-    // Create transition record in MongoDB
-    const { AttendanceStateTransitionModel } = await import("../storage");
+    
     const transition = new AttendanceStateTransitionModel(transitionData);
     await transition.save();
 
