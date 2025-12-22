@@ -7,6 +7,9 @@ import * as crypto from 'crypto';
 import { storage } from '../storage';
 import type { AttendanceRecord, InsertAttendanceRecord } from '@shared/schema';
 import { attendanceValidationService } from './attendance-validation-service';
+import { shiftWindowService } from './shift-window-service';
+import { leaveService } from './leave-service';
+import { policyResolverService } from './policy-resolver-service';
 
 export interface DeviceConnectionResult {
   success: boolean;
@@ -576,9 +579,19 @@ export class BiometricDeviceService {
             const clockInTime = new Date(activeSession.clockIn).getTime();
             const logTimeMs = logTime.getTime();
             const timeDiff = logTimeMs - clockInTime;
-            const clockInDate = new Date(activeSession.clockIn).toDateString();
-            const clockOutDate = logTime.toDateString();
-            const isSameDay = clockInDate === clockOutDate;
+            
+            // Get employee's shift for shift window calculation
+            const employeeShift = employee.shiftId ? await storage.getShift(employee.shiftId) : null;
+            
+            // Use shift window service to determine if clock-out is in same shift window
+            // This properly handles overnight shifts (e.g., 6 PM - 3 AM)
+            const isClockOutInSameWindow = await shiftWindowService.isClockOutInSameWindow(
+              activeSession.clockIn,
+              logTime,
+              employeeShift,
+              companyId,
+              employee.id
+            );
             
             // Improved clock-out detection with better time validation
             const MIN_CLOCK_OUT_INTERVAL = 60000; // 1 minute minimum
@@ -587,7 +600,7 @@ export class BiometricDeviceService {
             const isDuplicateScan = Math.abs(timeDiff) < MIN_CLOCK_OUT_INTERVAL; // Within 1 minute = duplicate scan
             
             console.log(`  → Active session found: ID=${activeSession.id}, ClockIn=${activeSession.clockIn.toISOString()}`);
-            console.log(`  → Validation: sameDay=${isSameDay}, validClockOut=${isValidClockOut}, timeDiff=${timeDiff}ms, isDuplicateScan=${isDuplicateScan}`);
+            console.log(`  → Shift window check: clockOutInSameWindow=${isClockOutInSameWindow}, validClockOut=${isValidClockOut}, timeDiff=${timeDiff}ms, isDuplicateScan=${isDuplicateScan}`);
             
             if (isDuplicateScan && !isValidClockOut) {
               // This is a duplicate scan within 1 minute of clock in - skip it
@@ -595,7 +608,8 @@ export class BiometricDeviceService {
               continue;
             }
             
-            if (isValidClockOut && isSameDay) {
+            // Use shift window logic instead of same-day logic for overnight shifts
+            if (isValidClockOut && isClockOutInSameWindow) {
               // This is a valid clock out - update existing record
               try {
                 console.log(`  → UPDATING clock out for record ${activeSession.id}...`);
@@ -669,29 +683,48 @@ export class BiometricDeviceService {
                 }
               }
               continue; // Skip to next log - don't create new record
-            } else if (!isSameDay) {
-              // Active session exists but from a different day
-              // Close the previous session first
+            } else if (!isClockOutInSameWindow) {
+              // Active session exists but clock-out is outside the shift window
+              // This means the shift has ended (for overnight shifts, this happens after shift end time)
+              // Close the previous session at the shift end time
               try {
-                const clockInDate = new Date(activeSession.clockIn);
-                const endOfPreviousDay = new Date(clockInDate);
-                endOfPreviousDay.setHours(23, 59, 59, 999);
+                // Get shift window for the clock-in to determine proper shift end
+                const shiftWindow = await shiftWindowService.getShiftWindow(
+                  activeSession.clockIn,
+                  employeeShift,
+                  companyId,
+                  employee.id
+                );
+                
+                // Use shift end time instead of end of day for proper overnight shift handling
+                const shiftEndTime = shiftWindow.shiftEndDatetime;
                 
                 // Preserve manual attendanceStatus - don't overwrite manual entries
                 const existingStatus = (activeSession as any).attendanceStatus;
                 const isManualEntry = activeSession.biometricStatus === "manual";
                 
                 const closeData: any = {
-                  clockOut: endOfPreviousDay,
+                  clockOut: shiftEndTime,
                 };
                 
                 if (!isManualEntry) {
-                  // Only set status for biometric entries
-                  closeData.attendanceStatus = "present";
+                  // Use validation service to determine attendance status based on shift duration
+                  const statusValidation = await attendanceValidationService.validateAttendanceStatus({
+                    clockIn: activeSession.clockIn,
+                    clockOut: shiftEndTime,
+                    biometricStatus: activeSession.biometricStatus,
+                  }, { allowDefaults: true });
+                  
+                  if (statusValidation.validatedData?.attendanceStatus) {
+                    closeData.attendanceStatus = statusValidation.validatedData.attendanceStatus;
+                  } else {
+                    // Fallback to present if validation doesn't provide status
+                    closeData.attendanceStatus = "present";
+                  }
                 } else {
                   // Preserve manual status
                   closeData.attendanceStatus = existingStatus || "present";
-                  console.log(`  → Preserving manual attendanceStatus=${closeData.attendanceStatus} when closing previous day's session`);
+                  console.log(`  → Preserving manual attendanceStatus=${closeData.attendanceStatus} when closing previous shift window`);
                 }
                 
                 await storage.updateAttendanceRecord(activeSession.id, closeData);
@@ -700,13 +733,13 @@ export class BiometricDeviceService {
                 const { attendanceEventsService } = await import('./attendance-events-service');
                 attendanceEventsService.emitUpdated(activeSession.id, companyId);
                 
-                console.log(`  → Closed previous day's session`);
+                console.log(`  → Closed previous shift window session (shift ended at ${shiftEndTime.toISOString()})`);
               } catch (e) {
-                console.error(`  → Failed to close previous session: ${e}`);
+                console.error(`  → Failed to close previous shift window session: ${e}`);
               }
               // Continue to create new clock in below
             } else {
-              // Same day but invalid time - skip this log
+              // Clock-out is in same window but invalid time - skip this log
               console.log(`  → Invalid clock out time (diff: ${timeDiff}ms, valid: ${isValidClockOut}), skipping`);
               continue;
             }
@@ -726,7 +759,6 @@ export class BiometricDeviceService {
           }
           
           // Enhanced duplicate punch check for clock-ins
-          const { attendanceValidationService } = await import('./attendance-validation-service');
           const duplicateType = await attendanceValidationService.checkDuplicatePunch(
             employee.id,
             logTime,
@@ -739,9 +771,30 @@ export class BiometricDeviceService {
             continue;
           }
           
+          // Leave & Holiday Awareness: Check if employee is on leave or if it's a holiday/day-off
+          // Don't create biometric records for employees on leave or on holidays
+          const logDate = new Date(logTime);
+          const isOnLeave = await leaveService.isEmployeeOnLeave(
+            employee.id,
+            logDate,
+            companyId
+          );
+          
+          if (isOnLeave) {
+            console.log(`  → Employee ${employee.id} is on leave for ${logDate.toISOString().split('T')[0]}, skipping biometric record creation`);
+            continue;
+          }
+          
+          const isHoliday = await leaveService.isCompanyHoliday(logDate, companyId);
+          const isDayOff = await policyResolverService.isDayOff(companyId, logDate);
+          
+          if (isHoliday || isDayOff) {
+            console.log(`  → Date ${logDate.toISOString().split('T')[0]} is a ${isHoliday ? 'holiday' : 'day-off'} for company ${companyId}, skipping biometric record creation`);
+            continue;
+          }
+          
           // Check if there's already a manual record for this date/employee
           // Don't create biometric record if manual entry exists (manual takes precedence)
-          const logDate = new Date(logTime);
           const logDateStart = new Date(Date.UTC(
             logDate.getUTCFullYear(),
             logDate.getUTCMonth(),
@@ -777,6 +830,16 @@ export class BiometricDeviceService {
             
             console.log(`  → CREATING new clock in record... (companyId: ${companyId})`);
             
+            // Get shift window for this clock-in to set workDate and shift boundaries
+            // This ensures overnight shifts are properly grouped by shift window, not calendar date
+            const employeeShift = employee.shiftId ? await storage.getShift(employee.shiftId) : null;
+            const shiftWindow = await shiftWindowService.getShiftWindow(
+              logTime,
+              employeeShift,
+              companyId,
+              employee.id
+            );
+            
             // Validate biometric record before creating
             const recordData: InsertAttendanceRecord = {
               employeeId: employee.id,
@@ -785,6 +848,10 @@ export class BiometricDeviceService {
               deviceId: device.deviceId,
               deviceLogHash: deviceLogHash, // Store hash for future duplicate detection
               companyId: companyId, // Multi-tenant: company association (validated above)
+              // Set shift window fields for proper overnight shift handling
+              shiftStartDatetime: shiftWindow.shiftStartDatetime,
+              shiftEndDatetime: shiftWindow.shiftEndDatetime,
+              workDate: shiftWindow.workDate, // Policy-resolved work date (shift start date, not calendar date)
             } as any;
             
             const validation = await attendanceValidationService.validateBiometricRecord(recordData, {
@@ -799,6 +866,11 @@ export class BiometricDeviceService {
             // Use validated data
             const validatedRecord = validation.validatedData || recordData;
             validatedRecord.attendanceStatus = validatedRecord.attendanceStatus || 'present'; // Default for clock-in only
+            
+            // Ensure shift window fields are preserved from our calculation
+            validatedRecord.shiftStartDatetime = shiftWindow.shiftStartDatetime;
+            validatedRecord.shiftEndDatetime = shiftWindow.shiftEndDatetime;
+            validatedRecord.workDate = shiftWindow.workDate;
             
             const newRecord = await storage.createAttendanceRecord(validatedRecord as InsertAttendanceRecord, {
               validationResult: validation,

@@ -282,6 +282,7 @@ export class AttendanceValidationService {
     // Get minimum hours thresholds from company settings
     let minHoursForHalfDay = 4.0;
     let minHoursForPresent = 6.0;
+    let minShiftDurationHours = 0; // Configurable minimum shift duration threshold
     
     if (data.companyId) {
       try {
@@ -289,11 +290,27 @@ export class AttendanceValidationService {
         if (companySettings) {
           minHoursForHalfDay = companySettings.minHoursForHalfDay || 4.0;
           minHoursForPresent = companySettings.minHoursForPresent || 6.0;
+          minShiftDurationHours = (companySettings as any).minShiftDurationHours || 0;
         }
       } catch (error) {
         // Use defaults if settings fetch fails
         console.warn(`[Validation] Failed to fetch company settings for ${data.companyId}, using defaults`);
       }
+    }
+    
+    // Flag records below minimum shift duration threshold
+    if (minShiftDurationHours > 0 && hoursWorked < minShiftDurationHours && hoursWorked > 0) {
+      warnings.push(
+        `Shift duration (${hoursWorked.toFixed(2)}h) is below minimum threshold (${minShiftDurationHours}h). ` +
+        `Record flagged for review.`
+      );
+      logValidation('warn', `Minimum shift duration violation: ${hoursWorked.toFixed(2)}h < ${minShiftDurationHours}h`, {
+        employeeId: data.employeeId,
+        clockIn: data.clockIn,
+        clockOut: data.clockOut,
+        hoursWorked,
+        threshold: minShiftDurationHours,
+      });
     }
 
     const validatedData: Partial<InsertAttendanceRecord> = { ...data };

@@ -2040,19 +2040,29 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
       
       // Set isAdjusted flag and populate auditMetadata for manual edits
+      // Ensure complete audit trail with editor, timestamp, and reason
       updates.isAdjusted = true;
       if (!updates.auditMetadata) {
         updates.auditMetadata = {};
       }
       if (typeof updates.auditMetadata === 'object' && updates.auditMetadata !== null) {
+        const editorId = req.user?.claims?.sub || req.user?.id || "system";
+        const editorRole = req.user?.role || "unknown";
+        const editorName = req.user?.name || req.user?.email || editorId;
+        
         updates.auditMetadata = {
           ...updates.auditMetadata,
-          adjustedBy: req.user?.claims?.sub || req.user?.id || "system",
+          adjustedBy: editorId,
+          adjustedByRole: editorRole,
+          adjustedByName: editorName,
           adjustedAt: new Date().toISOString(),
+          adjustmentReason: req.body.adjustmentReason || req.body.reason || "Manual edit",
           originalValues: {
             clockIn: existing.clockIn,
             clockOut: existing.clockOut,
             attendanceStatus: (existing as any).attendanceStatus,
+            biometricStatus: existing.biometricStatus,
+            notes: (existing as any).notes,
           },
         };
       }
@@ -2120,6 +2130,11 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
       
       await storage.deleteAttendanceRecord(id);
+      
+      // Emit event for real-time sync
+      const { attendanceEventsService } = await import("./services/attendance-events-service");
+      attendanceEventsService.emitDeleted(id, companyId);
+      
       res.json({ success: true, message: "Attendance record deleted successfully" });
     } catch (error: any) {
       // Return 404 if record not found, otherwise 500
@@ -2526,9 +2541,23 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           }
 
           if (activeSession && !activeSession.clockOut) {
-            // Intelligent clock out logic
+            // Intelligent clock out logic with shift window support for overnight shifts
             const clockInTime = new Date(activeSession.clockIn).getTime();
             const timeDiff = logTimeMs - clockInTime;
+            
+            // Get employee's shift for shift window calculation
+            const employeeShift = employee.shiftId ? await storage.getShift(employee.shiftId) : null;
+            const { shiftWindowService } = await import("./services/shift-window-service");
+            
+            // Use shift window service to determine if clock-out is in same shift window
+            // This properly handles overnight shifts (e.g., 6 PM - 3 AM)
+            const isClockOutInSameWindow = await shiftWindowService.isClockOutInSameWindow(
+              activeSession.clockIn,
+              logTime,
+              employeeShift,
+              companyId,
+              employee.id
+            );
             
             // Check if this is a duplicate scan (within 1 minute of clock in)
             const isDuplicateScan = Math.abs(timeDiff) < 60000; // Within 1 minute = duplicate scan
@@ -2539,9 +2568,9 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
               continue;
             }
             
-            // If there's an active session and the new scan is after clock in, it's a clock out
-            // Always close the active session unless it's a duplicate
-            if (timeDiff > 0) {
+            // Use shift window logic: clock-out must be in same shift window as clock-in
+            // This prevents premature record creation for overnight shifts
+            if (timeDiff > 0 && isClockOutInSameWindow) {
               // This is a clock out - update existing record with device timestamp
               try {
                 // Use validation service to determine attendance status
@@ -2633,6 +2662,16 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             });
             
             if (!isDuplicate) {
+              // Get shift window for this clock-in to set workDate and shift boundaries
+              const employeeShift = employee.shiftId ? await storage.getShift(employee.shiftId) : null;
+              const { shiftWindowService } = await import("./services/shift-window-service");
+              const shiftWindow = await shiftWindowService.getShiftWindow(
+                logTime,
+                employeeShift,
+                companyId,
+                employee.id
+              );
+              
               // Validate biometric record before creating
               const recordData: any = {
                 employeeId: employee.id,
@@ -2642,6 +2681,10 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
                 companyId: companyId,
                 deviceId: device.deviceId,
                 notes: null,
+                // Set shift window fields for proper overnight shift handling
+                shiftStartDatetime: shiftWindow.shiftStartDatetime,
+                shiftEndDatetime: shiftWindow.shiftEndDatetime,
+                workDate: shiftWindow.workDate,
               };
               
               const validation = await attendanceValidationService.validateBiometricRecord(recordData, {
@@ -2656,6 +2699,11 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
               
               const validatedRecord = validation.validatedData || recordData;
               validatedRecord.attendanceStatus = validatedRecord.attendanceStatus || 'present';
+              
+              // Ensure shift window fields are preserved
+              validatedRecord.shiftStartDatetime = shiftWindow.shiftStartDatetime;
+              validatedRecord.shiftEndDatetime = shiftWindow.shiftEndDatetime;
+              validatedRecord.workDate = shiftWindow.workDate;
               
               await storage.createAttendanceRecord(validatedRecord, {
                 validationResult: validation,

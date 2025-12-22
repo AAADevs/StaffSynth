@@ -6,7 +6,7 @@
 import { storage } from '../storage';
 import { policyResolverService } from './policy-resolver-service';
 import { leaveService } from './leave-service';
-import { addDays, startOfDay, isAfter, isBefore } from 'date-fns';
+import { addDays, startOfDay, isAfter, isBefore, isSameDay } from 'date-fns';
 
 export interface InactivityCheckResult {
   checked: number;
@@ -15,6 +15,23 @@ export interface InactivityCheckResult {
 }
 
 class InactivityDetectionService {
+  /**
+   * Get inactivity threshold in hours (configurable per company, default 24)
+   */
+  private async getInactivityThreshold(companyId?: string): Promise<number> {
+    if (companyId) {
+      try {
+        const companySettings = await storage.getCompanySettings(companyId);
+        if (companySettings && (companySettings as any).inactivityThresholdHours) {
+          return (companySettings as any).inactivityThresholdHours;
+        }
+      } catch (e) {
+        // Ignore errors, use default
+      }
+    }
+    return 24; // Default 24 hours
+  }
+
   /**
    * Check and mark inactive employees as absent
    * @param companyId Optional company ID to limit check to specific company
@@ -27,11 +44,19 @@ class InactivityDetectionService {
     };
 
     try {
+      // Get inactivity threshold (configurable per company)
+      const inactivityThresholdHours = await this.getInactivityThreshold(companyId);
+      const inactivityThresholdMs = inactivityThresholdHours * 60 * 60 * 1000;
+      
+      console.log(`[Inactivity] Starting check for company ${companyId || 'all'}, threshold: ${inactivityThresholdHours} hours`);
+      
       // Get all employees (optionally filtered by company)
       const allEmployees = await storage.getEmployees(companyId);
       
       const now = new Date();
-      const twentyFourHoursAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+      const thresholdTime = new Date(now.getTime() - inactivityThresholdMs);
+      
+      console.log(`[Inactivity] Checking ${allEmployees.length} employees, threshold time: ${thresholdTime.toISOString()}`);
 
       for (const employee of allEmployees) {
         try {
@@ -61,8 +86,16 @@ class InactivityDetectionService {
             }
           }
           
-          // If no clock-out found or last clock-out is more than 24 hours ago
-          if (!lastClockOut || lastClockOut < twentyFourHoursAgo) {
+          // If no clock-out found or last clock-out is more than threshold hours ago
+          if (!lastClockOut || lastClockOut < thresholdTime) {
+            const hoursSinceLastActivity = lastClockOut 
+              ? (now.getTime() - lastClockOut.getTime()) / (1000 * 60 * 60)
+              : null;
+            
+            console.log(`[Inactivity] Employee ${employee.id} (${employee.firstName} ${employee.lastName}): ` +
+              `lastClockOut=${lastClockOut?.toISOString() || 'never'}, ` +
+              `hoursSinceActivity=${hoursSinceLastActivity?.toFixed(2) || 'N/A'}, ` +
+              `threshold=${inactivityThresholdHours}h`);
             // Calculate next working day
             const nextWorkingDay = await this.getNextWorkingDay(
               lastClockOut || twentyFourHoursAgo,
@@ -117,7 +150,7 @@ class InactivityDetectionService {
             
             const hasRecordForDay = existingRecordsArray.some(record => {
               const recordDate = new Date(record.clockIn);
-              return dateFnsIsSameDay(recordDate, nextWorkingDay);
+              return isSameDay(recordDate, nextWorkingDay);
             });
             
             if (hasRecordForDay) {
@@ -129,12 +162,14 @@ class InactivityDetectionService {
               const { attendanceValidationService } = await import('./attendance-validation-service');
               
               // Create absent record for next working day
+              // Mark as system-generated to distinguish from manual entries
               const absentRecord = {
                 employeeId: employee.id,
                 companyId: employee.companyId || companyId || '',
                 clockIn: startOfDay(nextWorkingDay),
                 clockOut: null,
-                biometricStatus: 'manual' as const,
+                biometricStatus: 'manual' as const, // Keep for backward compatibility
+                source: 'system' as const, // Explicit system source
                 attendanceStatus: 'absent' as const,
                 notes: 'Auto-marked absent: No activity detected for 24+ hours',
               };

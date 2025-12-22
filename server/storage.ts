@@ -1166,6 +1166,22 @@ export class DatabaseStorage implements IStorage {
   ): Promise<AttendanceRecord> {
     const id = await this.getNextId(AttendanceRecordModel);
     
+    // CRITICAL: Prevent automatic clock-ins without valid biometric activity or explicit manual/system rule
+    // Records must have EITHER:
+    // 1. Valid biometric event (deviceLogHash + deviceId + biometricStatus: 'success')
+    // 2. Explicit manual entry (biometricStatus: 'manual')
+    // 3. System-generated record (source: 'system' - for inactivity detection, auto-close, etc.)
+    const hasBiometricEvent = record.biometricStatus === 'success' && record.deviceId && record.deviceLogHash;
+    const isManualEntry = record.biometricStatus === 'manual';
+    const isSystemGenerated = (record as any).source === 'system';
+    
+    if (!hasBiometricEvent && !isManualEntry && !isSystemGenerated) {
+      const errorMsg = `[STORAGE CREATE] BLOCKED: Attempted to create attendance record without valid biometric event, manual entry, or system rule. ` +
+        `biometricStatus: ${record.biometricStatus}, deviceId: ${record.deviceId}, deviceLogHash: ${record.deviceLogHash}, source: ${(record as any).source}`;
+      console.error(errorMsg);
+      throw new Error('Attendance records can only be created with valid biometric events, explicit manual entries, or system-generated rules. No automatic clock-ins allowed.');
+    }
+    
     // Validation should be done at the service/route level before calling this method
     // This is a final safety check - if validation wasn't done, we'll do basic validation here
     if (!options?.skipValidation && !options?.validationResult) {
@@ -1195,6 +1211,12 @@ export class DatabaseStorage implements IStorage {
         // But we can do basic validation
         if (!record.attendanceStatus) {
           throw new Error('Manual records must have explicit attendanceStatus');
+        }
+      } else if (isSystemGenerated) {
+        // System-generated records (inactivity detection, auto-close) should have explicit attendanceStatus
+        if (!record.attendanceStatus) {
+          console.warn(`[STORAGE CREATE] System-generated record missing attendanceStatus, defaulting to 'absent'`);
+          record.attendanceStatus = 'absent';
         }
       } else {
         // Unknown type - require explicit validation
