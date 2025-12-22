@@ -97,8 +97,10 @@ class InactivityDetectionService {
               `hoursSinceActivity=${hoursSinceLastActivity?.toFixed(2) || 'N/A'}, ` +
               `threshold=${inactivityThresholdHours}h`);
             // Calculate next working day
+            // If no lastClockOut, use thresholdTime (when inactivity period started)
+            const referenceDate = lastClockOut || thresholdTime;
             const nextWorkingDay = await this.getNextWorkingDay(
-              lastClockOut || twentyFourHoursAgo,
+              referenceDate,
               employee.companyId || companyId || ''
             );
             

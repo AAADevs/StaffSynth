@@ -947,16 +947,15 @@ export default function BulkCalendar() {
                     const dayNumber = day.getDate();
 
                     return (
-                      <button
-                        key={dateKey}
-                        onClick={() => cycleStatus(day)}
-                        disabled={!canEdit}
-                        className="group relative overflow-visible rounded-[14px] h-[154px] w-full border border-[rgba(38,52,83,0.5)] hover:opacity-80 transition-opacity"
-                        data-testid={`button-status-${dateKey}`}
-                        style={{ isolation: 'isolate' }}
-                      >
-                        {/* Base background */}
-                        <div className="absolute bg-[rgba(14,22,42,0.6)] left-0 rounded-[14px] size-[154px] top-0" />
+                      <div className="group relative overflow-visible" key={dateKey}>
+                        <button
+                          onClick={() => cycleStatus(day)}
+                          disabled={!canEdit}
+                          className="relative overflow-hidden rounded-[14px] h-[154px] w-full border border-[rgba(38,52,83,0.5)] hover:opacity-80 transition-opacity"
+                          data-testid={`button-status-${dateKey}`}
+                        >
+                          {/* Base background */}
+                          <div className="absolute bg-[rgba(14,22,42,0.6)] left-0 rounded-[14px] size-[154px] top-0" />
                         
                         {/* Subtle gradient for default days */}
                         {!status && (
@@ -973,7 +972,7 @@ export default function BulkCalendar() {
                         
                         {/* Status gradient overlay */}
                         {statusBadge && (
-                          <div className={`absolute ${statusBadge.gradient} border border-[rgba(38,52,83,0.5)] border-solid left-0 rounded-[14px] size-[154px] top-0`} />
+                          <div className={`absolute ${statusBadge.gradient} left-0 rounded-[14px] size-[154px] top-0`} />
                         )}
                         
                         {/* Status badge - different layout for Present/Half Day vs Absent/Paid Leave */}
@@ -1048,81 +1047,6 @@ export default function BulkCalendar() {
                                 </p>
                               </div>
                             )}
-                            
-                            {/* Divider line for Present/Half Day */}
-                            {statusBadge?.showTimes && (
-                              <div className="absolute h-0 left-1/2 top-[calc(50%-21px)] translate-x-[-50%] translate-y-[-50%] w-[154px]">
-                                <div className="absolute inset-[-0.25px_0]">
-                                  <img alt="" className="block max-w-none size-full" src={imgVector762} />
-                                </div>
-                              </div>
-                            )}
-                            
-                            {/* Time input fields (editable) - shown on hover/click for Present/Half Day, replaces formatted display */}
-                            {statusBadge?.showTimes && dayData && (
-                              <div className="absolute content-stretch flex flex-col gap-[10px] items-start left-1/2 top-[66px] translate-x-[-50%] w-[125px] opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-10 pointer-events-none group-hover:pointer-events-auto">
-                                <div className="content-stretch flex flex-col font-['Aeonik',sans-serif] items-start leading-[16px] not-italic relative shrink-0 w-[58px] whitespace-pre-wrap">
-                                  <p className="relative shrink-0 text-[#c4ffd0] text-[10px] w-full">
-                                    Clock-in
-                                  </p>
-                                  <Input
-                                    type="time"
-                                    value={dayData.timeIn || ""}
-                                    onChange={(e) => handleTimeChange(day, 'timeIn', e.target.value)}
-                                    className="h-[28px] w-full min-w-0 text-xs bg-[rgba(8,13,31,0.98)] border-[rgba(38,52,83,0.6)] text-[#f9faff] rounded-md px-2 shadow-xl border"
-                                    placeholder="09:00"
-                                    disabled={!canEdit}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      const inputContainer = e.currentTarget.parentElement?.parentElement;
-                                      if (inputContainer) {
-                                        inputContainer.classList.remove('opacity-0');
-                                        inputContainer.classList.add('opacity-100', 'pointer-events-auto');
-                                      }
-                                    }}
-                                    onFocus={(e) => {
-                                      e.stopPropagation();
-                                      const inputContainer = e.currentTarget.parentElement?.parentElement;
-                                      if (inputContainer) {
-                                        inputContainer.classList.remove('opacity-0');
-                                        inputContainer.classList.add('opacity-100', 'pointer-events-auto');
-                                      }
-                                    }}
-                                    data-testid={`input-timein-${dateKey}`}
-                                  />
-                                </div>
-                                <div className="content-stretch flex flex-col font-['Aeonik',sans-serif] items-start leading-[16px] not-italic relative shrink-0 w-[56px] whitespace-pre-wrap">
-                                  <p className="relative shrink-0 text-[#92c3ff] text-[10px] w-full">
-                                    Clock-out
-                                  </p>
-                                  <Input
-                                    type="time"
-                                    value={dayData.timeOut || ""}
-                                    onChange={(e) => handleTimeChange(day, 'timeOut', e.target.value)}
-                                    className="h-[28px] w-full min-w-0 text-xs bg-[rgba(8,13,31,0.98)] border-[rgba(38,52,83,0.6)] text-[#f9faff] rounded-md px-2 shadow-xl border"
-                                    placeholder="17:00"
-                                    disabled={!canEdit}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      const inputContainer = e.currentTarget.parentElement?.parentElement;
-                                      if (inputContainer) {
-                                        inputContainer.classList.remove('opacity-0');
-                                        inputContainer.classList.add('opacity-100', 'pointer-events-auto');
-                                      }
-                                    }}
-                                    onFocus={(e) => {
-                                      e.stopPropagation();
-                                      const inputContainer = e.currentTarget.parentElement?.parentElement;
-                                      if (inputContainer) {
-                                        inputContainer.classList.remove('opacity-0');
-                                        inputContainer.classList.add('opacity-100', 'pointer-events-auto');
-                                      }
-                                    }}
-                                    data-testid={`input-timeout-${dateKey}`}
-                                  />
-                                </div>
-                              </div>
-                            )}
                           </>
                         ) : (
                           /* Default day number display */
@@ -1133,6 +1057,73 @@ export default function BulkCalendar() {
                           </div>
                         )}
                       </button>
+                      
+                      {/* Time input fields (editable) - shown on hover/click for Present/Half Day, replaces formatted display */}
+                      {statusBadge?.showTimes && dayData && (
+                        <div className="absolute content-stretch flex flex-col gap-[10px] items-start left-1/2 top-[66px] translate-x-[-50%] w-[125px] opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-20 pointer-events-none group-hover:pointer-events-auto">
+                          <div className="content-stretch flex flex-col font-['Aeonik',sans-serif] items-start leading-[16px] not-italic relative shrink-0 w-[58px] whitespace-pre-wrap">
+                            <p className="relative shrink-0 text-[#c4ffd0] text-[10px] w-full">
+                              Clock-in
+                            </p>
+                            <Input
+                              type="time"
+                              value={dayData.timeIn || ""}
+                              onChange={(e) => handleTimeChange(day, 'timeIn', e.target.value)}
+                              className="h-[28px] w-[58px] text-xs bg-[rgba(8,13,31,0.98)] border-[rgba(38,52,83,0.6)] text-[#f9faff] rounded-md px-2 shadow-xl border"
+                              placeholder="09:00"
+                              disabled={!canEdit}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const inputContainer = e.currentTarget.parentElement?.parentElement;
+                                if (inputContainer) {
+                                  inputContainer.classList.remove('opacity-0');
+                                  inputContainer.classList.add('opacity-100', 'pointer-events-auto');
+                                }
+                              }}
+                              onFocus={(e) => {
+                                e.stopPropagation();
+                                const inputContainer = e.currentTarget.parentElement?.parentElement;
+                                if (inputContainer) {
+                                  inputContainer.classList.remove('opacity-0');
+                                  inputContainer.classList.add('opacity-100', 'pointer-events-auto');
+                                }
+                              }}
+                              data-testid={`input-timein-${dateKey}`}
+                            />
+                          </div>
+                          <div className="content-stretch flex flex-col font-['Aeonik',sans-serif] items-start leading-[16px] not-italic relative shrink-0 w-[56px] whitespace-pre-wrap">
+                            <p className="relative shrink-0 text-[#92c3ff] text-[10px] w-full">
+                              Clock-out
+                            </p>
+                            <Input
+                              type="time"
+                              value={dayData.timeOut || ""}
+                              onChange={(e) => handleTimeChange(day, 'timeOut', e.target.value)}
+                              className="h-[28px] w-[56px] text-xs bg-[rgba(8,13,31,0.98)] border-[rgba(38,52,83,0.6)] text-[#f9faff] rounded-md px-2 shadow-xl border"
+                              placeholder="17:00"
+                              disabled={!canEdit}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const inputContainer = e.currentTarget.parentElement?.parentElement;
+                                if (inputContainer) {
+                                  inputContainer.classList.remove('opacity-0');
+                                  inputContainer.classList.add('opacity-100', 'pointer-events-auto');
+                                }
+                              }}
+                              onFocus={(e) => {
+                                e.stopPropagation();
+                                const inputContainer = e.currentTarget.parentElement?.parentElement;
+                                if (inputContainer) {
+                                  inputContainer.classList.remove('opacity-0');
+                                  inputContainer.classList.add('opacity-100', 'pointer-events-auto');
+                                }
+                              }}
+                              data-testid={`input-timeout-${dateKey}`}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
                     );
                   })}
                       </div>

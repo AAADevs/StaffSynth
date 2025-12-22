@@ -22,9 +22,11 @@ export function securityHeaders(req: Request, res: Response, next: NextFunction)
   // Content Security Policy
   // Note: 'unsafe-inline' and 'unsafe-eval' are required for React and some libraries
   // Consider tightening this in the future by using nonces or hashes
+  // Added https://static.cloudflareinsights.com for Cloudflare Web Analytics (if using Cloudflare proxy)
+  // If not using Cloudflare, you can remove this domain to tighten security
   res.setHeader(
     "Content-Security-Policy",
-    "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: https: blob: https://www.figma.com; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self';"
+    "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: https: blob: https://www.figma.com; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' ws: wss: https://static.cloudflareinsights.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self';"
   );
   
   // Referrer Policy
