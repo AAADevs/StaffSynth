@@ -1005,7 +1005,7 @@ export default function BulkCalendar() {
                                 </div>
                                 
                                 {/* Clock-in/Clock-out times (for Present and Half Day) - hide on hover when inputs show */}
-                                <div className="absolute content-stretch flex flex-col gap-[10px] items-start left-1/2 top-[66px] translate-x-[-50%] w-[125px] group-hover:opacity-0 transition-opacity">
+                                <div className="absolute content-stretch flex flex-col gap-[10px] items-start left-1/2 top-[66px] translate-x-[-50%] w-[125px] opacity-100 group-hover:opacity-0 group-hover:pointer-events-none transition-opacity duration-200">
                                   <div className="content-stretch flex flex-col font-['Aeonik',sans-serif] items-start leading-[16px] not-italic relative shrink-0 w-[58px] whitespace-pre-wrap">
                                     <p className="relative shrink-0 text-[#c4ffd0] text-[10px] w-full">
                                       Clock-in
@@ -1060,9 +1060,9 @@ export default function BulkCalendar() {
                             
                             {/* Time input fields (editable) - shown on hover/click for Present/Half Day, replaces formatted display */}
                             {statusBadge?.showTimes && dayData && (
-                              <div className="absolute flex flex-col gap-[8px] items-start left-1/2 top-[62px] translate-x-[-50%] w-[120px] opacity-0 group-hover:opacity-100 transition-all duration-200 z-20 pointer-events-none group-hover:pointer-events-auto">
-                                <div className="flex flex-col font-['Aeonik',sans-serif] items-start relative w-full">
-                                  <p className="shrink-0 text-[#c4ffd0] text-[10px] w-full mb-[2px] leading-[10px]">
+                              <div className="absolute content-stretch flex flex-col gap-[10px] items-start left-1/2 top-[66px] translate-x-[-50%] w-[125px] opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-10 pointer-events-none group-hover:pointer-events-auto">
+                                <div className="content-stretch flex flex-col font-['Aeonik',sans-serif] items-start leading-[16px] not-italic relative shrink-0 w-[58px] whitespace-pre-wrap">
+                                  <p className="relative shrink-0 text-[#c4ffd0] text-[10px] w-full">
                                     Clock-in
                                   </p>
                                   <Input
@@ -1091,8 +1091,8 @@ export default function BulkCalendar() {
                                     data-testid={`input-timein-${dateKey}`}
                                   />
                                 </div>
-                                <div className="flex flex-col font-['Aeonik',sans-serif] items-start relative w-full">
-                                  <p className="shrink-0 text-[#92c3ff] text-[10px] w-full mb-[2px] leading-[10px]">
+                                <div className="content-stretch flex flex-col font-['Aeonik',sans-serif] items-start leading-[16px] not-italic relative shrink-0 w-[56px] whitespace-pre-wrap">
+                                  <p className="relative shrink-0 text-[#92c3ff] text-[10px] w-full">
                                     Clock-out
                                   </p>
                                   <Input
