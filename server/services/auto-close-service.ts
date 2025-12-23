@@ -31,6 +31,13 @@ class AutoCloseService {
 
       for (const session of openSessions) {
         try {
+          // CRITICAL: Never auto-close manual entries - they have highest priority
+          const { isManualEntry } = await import('../constants/attendance-constants');
+          if (isManualEntry(session as any)) {
+            console.log(`[AutoClose] Skipping manual entry ${session.id} - manual entries cannot be auto-closed`);
+            continue; // Skip manual entries - they must be closed manually
+          }
+          
           const employee = await storage.getEmployee(session.employeeId);
           if (!employee) {
             result.errors.push(`Session ${session.id}: Employee not found`);
@@ -82,12 +89,16 @@ class AutoCloseService {
               ? `${existingNotes}\n${autoCloseNote}`
               : autoCloseNote;
 
-            // Update the record
+            // Update the record - ensure source is set to system
+            const { AttendanceSource } = await import('../constants/attendance-constants');
             const updated = await storage.updateAttendanceRecord(session.id, {
               clockOut: autoClockOut,
               attendanceStatus: attendanceStatus,
               notes: updatedNotes,
-            } as any);
+              source: AttendanceSource.SYSTEM, // Mark as system-generated
+            } as any, {
+              allowManualOverride: false, // Never allow system to override manual
+            });
 
             // Transition to AUTO_CLOSED state
             const { attendanceStateMachineService, AttendanceState, TransitionReason } = await import('./attendance-state-machine-service');

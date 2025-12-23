@@ -1995,9 +1995,16 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(403).json({ error: "You don't have permission to edit this record" });
       }
       
+      // CRITICAL: Check if existing record is manual - if so, only allow manual edits
+      const { isManualEntry, AttendanceSource, isManualOnlyStatus } = await import("./constants/attendance-constants");
+      const isExistingManual = isManualEntry(existing as any);
+      
       // Validate and update the record
       const { clockIn, clockOut, notes, attendanceStatus, biometricStatus } = req.body;
       const updates: any = {};
+      
+      // Determine if this is a manual edit (user is explicitly editing)
+      const isManualEdit = biometricStatus === 'manual' || (!biometricStatus && isExistingManual);
       
       if (clockIn) {
         updates.clockIn = new Date(clockIn);
@@ -2009,15 +2016,37 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         updates.notes = notes;
       }
       if (attendanceStatus !== undefined) {
+        // CRITICAL: Ensure paid_leave and absent are only set via manual edits
+        if (isManualOnlyStatus(attendanceStatus) && !isManualEdit) {
+          return res.status(400).json({ 
+            error: `${attendanceStatus} status can only be set via manual entry. This is a manual-only status.` 
+          });
+        }
+        
         updates.attendanceStatus = attendanceStatus;
         // If changing to absent or paid_leave, ensure it's marked as manual edit
         // These statuses are manual-only and cannot be set for biometric records
-        if ((attendanceStatus === 'absent' || attendanceStatus === 'paid_leave') && existing.biometricStatus === 'success') {
-          updates.biometricStatus = 'manual'; // Manual override of biometric record
+        if (isManualOnlyStatus(attendanceStatus)) {
+          updates.biometricStatus = 'manual'; // Manual override
+          updates.source = AttendanceSource.MANUAL; // Ensure source is manual
         }
       }
       if (biometricStatus !== undefined) {
         updates.biometricStatus = biometricStatus;
+        // Update source based on biometricStatus
+        if (biometricStatus === 'manual') {
+          updates.source = AttendanceSource.MANUAL;
+        } else if (biometricStatus === 'success') {
+          updates.source = AttendanceSource.BIOMETRIC;
+        } else {
+          updates.source = AttendanceSource.SYSTEM;
+        }
+      }
+      
+      // Ensure source is set
+      if (!updates.source) {
+        updates.source = isManualEdit ? AttendanceSource.MANUAL : 
+                        (existing.biometricStatus === 'success' ? AttendanceSource.BIOMETRIC : AttendanceSource.SYSTEM);
       }
       
       // If clock-out is being set, validate and reclassify based on hours
@@ -2087,7 +2116,11 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
                         updates.biometricStatus === "success" ? "biometric" : "system";
       }
       
-      const updated = await storage.updateAttendanceRecord(id, updates);
+      // Allow manual override if this is a manual edit
+      const updated = await storage.updateAttendanceRecord(id, updates, {
+        allowManualOverride: isManualEdit,
+        overrideReason: isManualEdit ? "Manual edit via PUT endpoint" : undefined,
+      });
       
       // Determine new state and transition if needed
       const { attendanceStateMachineService, AttendanceState, TransitionReason } = await import("./services/attendance-state-machine-service");
@@ -2244,11 +2277,23 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           }
 
           if (existingRecord) {
+            // CRITICAL: If existing record is manual and incoming is not manual, this is a manual edit
+            // Manual entries can only be updated by explicit manual edits (bulk calendar is manual)
+            const { isManualEntry, AttendanceSource } = await import("./constants/attendance-constants");
+            const isExistingManual = isManualEntry(existingRecord as any);
+            const isIncomingManual = validated.biometricStatus === 'manual' || !validated.biometricStatus;
+            
+            // If existing is manual and incoming is not explicitly manual, preserve manual status
+            if (isExistingManual && !isIncomingManual) {
+              console.log(`[BULK UPDATE] Existing record ${existingRecord.id} is manual. Preserving manual status.`);
+            }
+            
             // Update existing record - always set attendanceStatus from the incoming data
             const updateData: any = {
               clockIn: validated.clockIn,
               clockOut: validated.clockOut || null,
-              biometricStatus: validated.biometricStatus || "manual",
+              biometricStatus: isIncomingManual ? "manual" : (validated.biometricStatus || "manual"),
+              source: isIncomingManual ? AttendanceSource.MANUAL : AttendanceSource.BIOMETRIC,
             };
             
             // Explicitly set attendanceStatus - use provided value, don't default if it's explicitly set
@@ -2262,9 +2307,20 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
               console.log(`[UPDATE] No attendanceStatus provided, defaulting to "present" for record ${existingRecord.id}`);
             }
             
+            // CRITICAL: Ensure paid_leave and absent are only set explicitly (never auto-assigned)
+            const { AttendanceStatus, isManualOnlyStatus } = await import("./constants/attendance-constants");
+            if (isManualOnlyStatus(updateData.attendanceStatus) && !isIncomingManual) {
+              errors.push({ record, error: `${updateData.attendanceStatus} status can only be set via manual entry` });
+              continue;
+            }
+            
             console.log(`[UPDATE] Full updateData for record ${existingRecord.id}:`, JSON.stringify(updateData, null, 2));
             
-            const updated = await storage.updateAttendanceRecord(existingRecord.id, updateData);
+            // Allow manual override since this is coming from bulk calendar (manual edit)
+            const updated = await storage.updateAttendanceRecord(existingRecord.id, updateData, {
+              allowManualOverride: isIncomingManual,
+              overrideReason: isIncomingManual ? "Bulk calendar manual edit" : undefined,
+            });
             
             // Determine new state and transition if needed for updated records
             const { attendanceStateMachineService, AttendanceState, TransitionReason } = await import("./services/attendance-state-machine-service");
@@ -2298,12 +2354,23 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
               createData.biometricStatus = 'manual';
             }
             
+            // CRITICAL: Bulk calendar entries are always manual
+            const isManual = true; // Bulk calendar is always manual
+            const isBiometric = false; // Never biometric from bulk calendar
+            
+            // Ensure source is set to manual
+            const { AttendanceSource, isManualOnlyStatus } = await import("./constants/attendance-constants");
+            createData.source = AttendanceSource.MANUAL;
+            createData.biometricStatus = 'manual';
+            
+            // CRITICAL: Ensure paid_leave and absent are only set explicitly (never auto-assigned)
+            if (createData.attendanceStatus && isManualOnlyStatus(createData.attendanceStatus) && !isManual) {
+              errors.push({ record, error: `${createData.attendanceStatus} status can only be set via manual entry` });
+              continue;
+            }
+            
             // Import validation service
             const { attendanceValidationService } = await import("./services/attendance-validation-service");
-            
-            // Determine if this is a biometric or manual record
-            const isBiometric = createData.biometricStatus === 'success' && createData.deviceId && createData.deviceLogHash;
-            const isManual = createData.biometricStatus === 'manual' || !isBiometric;
             
             let validation;
             

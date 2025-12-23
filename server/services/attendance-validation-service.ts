@@ -140,10 +140,16 @@ export class AttendanceValidationService {
       errors.push('Manual records must have explicit attendanceStatus');
     }
 
-    // Validate attendance status values
-    const validStatuses = ['present', 'absent', 'half_day', 'paid_leave'];
+    // Validate attendance status values using centralized constants
+    const attendanceConstants = await import('../constants/attendance-constants');
+    const validStatuses = [attendanceConstants.AttendanceStatus.PRESENT, attendanceConstants.AttendanceStatus.HALF_DAY, attendanceConstants.AttendanceStatus.ABSENT, attendanceConstants.AttendanceStatus.PAID_LEAVE];
     if (data.attendanceStatus && !validStatuses.includes(data.attendanceStatus)) {
       errors.push(`Invalid attendanceStatus: ${data.attendanceStatus}. Must be one of: ${validStatuses.join(', ')}`);
+    }
+    
+    // CRITICAL: Ensure paid_leave and absent are only set explicitly (never auto-assigned)
+    if (data.attendanceStatus && attendanceConstants.isManualOnlyStatus(data.attendanceStatus) && data.biometricStatus !== 'manual') {
+      errors.push(`${data.attendanceStatus} status can only be set via manual entry. It cannot be auto-assigned.`);
     }
 
     if (!data.employeeId) {
@@ -341,22 +347,29 @@ export class AttendanceValidationService {
         } else if (hoursWorked <= 5.5) {
           warnings.push(`present status typically requires >5.5 hours, but got ${hoursWorked.toFixed(2)} hours`);
         }
-      } else if (data.attendanceStatus === 'absent' || data.attendanceStatus === 'paid_leave') {
-        // These statuses are manual-only and don't require hours validation
-        if (data.biometricStatus === 'success') {
-          errors.push(`${data.attendanceStatus} status cannot be set for biometric records`);
+      } else {
+        // Check if this is a manual-only status
+        const attendanceConstants = await import('../constants/attendance-constants');
+        if (attendanceConstants.isManualOnlyStatus(data.attendanceStatus)) {
+          // These statuses are manual-only and don't require hours validation
+          if (data.biometricStatus === 'success') {
+            errors.push(`${data.attendanceStatus} status cannot be set for biometric records`);
+          }
         }
       }
     } else if (options.allowDefaults) {
       // Auto-determine status based on hours and thresholds (for biometric records)
+      // CRITICAL: Never auto-assign paid_leave or absent - these are manual-only
+      const attendanceConstants = await import('../constants/attendance-constants');
       let autoStatus: string;
       if (hoursWorked >= minHoursForPresent) {
-        autoStatus = 'present';
+        autoStatus = attendanceConstants.AttendanceStatus.PRESENT;
       } else if (hoursWorked >= minHoursForHalfDay) {
-        autoStatus = 'half_day';
+        autoStatus = attendanceConstants.AttendanceStatus.HALF_DAY;
       } else {
         // Below minimum - default to half_day but flag warning
-        autoStatus = 'half_day';
+        // NEVER default to absent or paid_leave - those are manual-only
+        autoStatus = attendanceConstants.AttendanceStatus.HALF_DAY;
         warnings.push(
           `Hours worked (${hoursWorked.toFixed(2)}) below minimum threshold for half_day (${minHoursForHalfDay}).`
         );

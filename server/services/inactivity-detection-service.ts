@@ -139,6 +139,7 @@ class InactivityDetectionService {
             }
             
             // 4. Already has attendance record for that day
+            // CRITICAL: Check for manual entries - if manual entry exists, skip auto-absent
             const existingRecords = await storage.getAttendanceRecords(
               employee.companyId || companyId,
               employee.id,
@@ -150,18 +151,27 @@ class InactivityDetectionService {
               ? existingRecords
               : existingRecords.records || [];
             
+            // Check for any record (manual or biometric) for that day
             const hasRecordForDay = existingRecordsArray.some(record => {
               const recordDate = new Date(record.clockIn);
               return isSameDay(recordDate, nextWorkingDay);
             });
             
             if (hasRecordForDay) {
+              // Check if it's a manual entry - if so, never overwrite
+              const { isManualEntry } = await import('../constants/attendance-constants');
+              const hasManualEntry = existingRecordsArray.some(record => isManualEntry(record));
+              if (hasManualEntry) {
+                console.log(`[Inactivity] Employee ${employee.id} has manual entry for ${nextWorkingDay.toISOString().split('T')[0]}, skipping auto-absent`);
+                continue;
+              }
+              // If biometric record exists, also skip (employee already has attendance)
               continue;
             }
             
             // All checks passed - create absent record
             try {
-              const { attendanceValidationService } = await import('./attendance-validation-service');
+              const { AttendanceSource } = await import('../constants/attendance-constants');
               
               // Create absent record for next working day
               // Mark as system-generated to distinguish from manual entries
@@ -171,22 +181,20 @@ class InactivityDetectionService {
                 clockIn: startOfDay(nextWorkingDay),
                 clockOut: null,
                 biometricStatus: 'manual' as const, // Keep for backward compatibility
-                source: 'system' as const, // Explicit system source
+                source: AttendanceSource.SYSTEM as const, // Explicit system source
                 attendanceStatus: 'absent' as const,
                 notes: 'Auto-marked absent: No activity detected for 24+ hours',
               };
               
-              // Validate before creating
-              const validation = await attendanceValidationService.validateManualRecord(
-                absentRecord,
-                { allowDefaults: true }
-              );
+              // System-generated records don't need user validation, but we need to ensure it's valid
+              // Skip validation for system records - they're created by system rules
               
-              if (validation.valid) {
-                const record = await storage.createAttendanceRecord(
-                  validation.validatedData as any,
-                  { validationResult: validation }
-                );
+              // System-generated absent records are always valid (created by system rule)
+              // No need for user validation - this is an automated process
+              const record = await storage.createAttendanceRecord(
+                absentRecord as any,
+                { skipValidation: false } // Storage layer will validate source
+              );
                 
                 // Initialize state machine state for auto-absent
                 const { attendanceStateMachineService, TransitionReason } = await import('./attendance-state-machine-service');

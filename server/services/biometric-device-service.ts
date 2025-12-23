@@ -580,8 +580,22 @@ export class BiometricDeviceService {
             const logTimeMs = logTime.getTime();
             const timeDiff = logTimeMs - clockInTime;
             
-            // Get employee's shift for shift window calculation
-            const employeeShift = employee.shiftId ? await storage.getShift(employee.shiftId) : null;
+          // Get employee's shift for shift window calculation
+          // Explicitly handle undefined: if shiftId exists, fetch it; otherwise use null
+          // Normalize Shift type: description, clockInLateMargin, clockOutEarlyMargin can be undefined, convert to null
+          let employeeShift: { id: number; name: string; description: string | null; createdAt: Date; startTime: string; endTime: string; daysOfWeek: string[]; clockInLateMargin: number | null; clockOutEarlyMargin: number | null; } | null = null;
+          if (employee.shiftId !== null && employee.shiftId !== undefined) {
+            const fetchedShift = await storage.getShift(employee.shiftId);
+            if (fetchedShift) {
+              // Normalize all optional fields: undefined -> null
+              employeeShift = {
+                ...fetchedShift,
+                description: fetchedShift.description ?? null,
+                clockInLateMargin: fetchedShift.clockInLateMargin ?? null,
+                clockOutEarlyMargin: fetchedShift.clockOutEarlyMargin ?? null,
+              };
+            }
+          }
             
             // Use shift window service to determine if clock-out is in same shift window
             // This properly handles overnight shifts (e.g., 6 PM - 3 AM)
@@ -614,43 +628,59 @@ export class BiometricDeviceService {
               try {
                 console.log(`  → UPDATING clock out for record ${activeSession.id}...`);
                 
-                // Preserve manual attendanceStatus - don't overwrite manual entries
-                const existingStatus = (activeSession as any).attendanceStatus;
-                const isManualEntry = activeSession.biometricStatus === "manual";
+                // CRITICAL: Never overwrite manual entries - check before updating
+                const { isManualEntry } = await import('../constants/attendance-constants');
+                if (isManualEntry(activeSession as any)) {
+                  // This is a manual entry - skip biometric update entirely
+                  console.log(`  → SKIPPING: Active session ${activeSession.id} is a manual entry. Biometric sync cannot update manual entries.`);
+                  continue; // Skip this log - manual entry takes precedence
+                }
                 
                 // Only set attendanceStatus if it's a biometric entry (not manual)
-                // For manual entries, preserve the existing status
                 const updateData: any = {
                   clockOut: logTime,
                   deviceLogHash: deviceLogHash, // Mark this log as processed
+                  source: 'biometric', // Ensure source is set
                 };
                 
-                if (!isManualEntry) {
-                  // Use validation service to determine attendance status
-                  const statusValidation = await attendanceValidationService.validateAttendanceStatus({
-                    clockIn: activeSession.clockIn,
-                    clockOut: logTime,
-                    biometricStatus: activeSession.biometricStatus,
-                  }, { allowDefaults: true });
-                  
-                  if (statusValidation.validatedData?.attendanceStatus) {
-                    updateData.attendanceStatus = statusValidation.validatedData.attendanceStatus;
-                  } else {
-                    // Fallback to calculated status if validation doesn't provide one
-                    updateData.attendanceStatus = timeDiff >= 4.5 * 60 * 60 * 1000 && timeDiff <= 5.5 * 60 * 60 * 1000 ? "half_day" : "present";
-                  }
+                // Use validation service to determine attendance status for biometric records
+                // Normalize biometricStatus: never null, only set when applicable
+                const normalizedBiometricStatus: string | undefined = activeSession.biometricStatus || undefined;
+                const statusValidation = await attendanceValidationService.validateAttendanceStatus({
+                  clockIn: activeSession.clockIn,
+                  clockOut: logTime,
+                  biometricStatus: normalizedBiometricStatus,
+                }, { allowDefaults: true });
+                
+                // Use validation service result - do not calculate status here
+                // This service should not assign attendance states - validation service handles that
+                if (statusValidation.validatedData?.attendanceStatus) {
+                  updateData.attendanceStatus = statusValidation.validatedData.attendanceStatus;
                 } else {
-                  // Preserve manual status
-                  updateData.attendanceStatus = existingStatus || "present";
-                  console.log(`  → Preserving manual attendanceStatus=${updateData.attendanceStatus} (not overwriting manual entry)`);
+                  // If validation doesn't provide status, default to present
+                  // Status resolution is handled by validation service, not this ingestion service
+                  updateData.attendanceStatus = "present";
                 }
                 
-                const updateResult = await storage.updateAttendanceRecord(activeSession.id, updateData);
+                // Ensure source is set to biometric
+                updateData.source = 'biometric';
+                
+                const updateResult = await storage.updateAttendanceRecord(activeSession.id, updateData, {
+                  allowManualOverride: false, // Never allow biometric to override manual
+                });
                 
                 // Determine new state and transition if needed (clock-out should transition to PRESENT)
-                const { attendanceStateMachineService, AttendanceState, TransitionReason } = await import('./attendance-state-machine-service');
-                const newState = await attendanceStateMachineService.determineState(updateResult);
-                const currentState = (updateResult as any).stateMachineState as AttendanceState || AttendanceState.INCOMPLETE;
+                // Import state machine service - AttendanceState is an enum, use it correctly
+                const { attendanceStateMachineService, TransitionReason, AttendanceState } = await import('./attendance-state-machine-service');
+                // Normalize updateResult for determineState: ensure biometricStatus is not null
+                // determineState accepts Partial<AttendanceRecord>, normalize the record
+                const normalizedRecord: Partial<AttendanceRecord> = {
+                  ...updateResult,
+                  biometricStatus: (updateResult as any).biometricStatus ?? undefined,
+                };
+                const newState = await attendanceStateMachineService.determineState(normalizedRecord);
+                // AttendanceState is an enum - use the enum value directly, TypeScript infers correctly
+                const currentState = (updateResult as any).stateMachineState || AttendanceState.INCOMPLETE;
                 
                 // If state changed, transition it
                 if (newState !== currentState) {
@@ -689,9 +719,10 @@ export class BiometricDeviceService {
               // Close the previous session at the shift end time
               try {
                 // Get shift window for the clock-in to determine proper shift end
+                // employeeShift is already resolved above (null or Shift, never undefined)
                 const shiftWindow = await shiftWindowService.getShiftWindow(
                   activeSession.clockIn,
-                  employeeShift,
+                  employeeShift, // Already validated as Shift | null
                   companyId,
                   employee.id
                 );
@@ -699,35 +730,38 @@ export class BiometricDeviceService {
                 // Use shift end time instead of end of day for proper overnight shift handling
                 const shiftEndTime = shiftWindow.shiftEndDatetime;
                 
-                // Preserve manual attendanceStatus - don't overwrite manual entries
-                const existingStatus = (activeSession as any).attendanceStatus;
-                const isManualEntry = activeSession.biometricStatus === "manual";
+                // CRITICAL: Never overwrite manual entries - check before updating
+                const { isManualEntry } = await import('../constants/attendance-constants');
+                if (isManualEntry(activeSession as any)) {
+                  // This is a manual entry - skip biometric update entirely
+                  console.log(`  → SKIPPING: Active session ${activeSession.id} is a manual entry. Biometric sync cannot close manual entries.`);
+                  continue; // Skip closing this session - manual entry takes precedence
+                }
+                
+                // Use validation service to determine attendance status based on shift duration
+                // Normalize biometricStatus: never null, only set when applicable
+                const normalizedBiometricStatus: string | undefined = activeSession.biometricStatus || undefined;
+                const statusValidation = await attendanceValidationService.validateAttendanceStatus({
+                  clockIn: activeSession.clockIn,
+                  clockOut: shiftEndTime,
+                  biometricStatus: normalizedBiometricStatus,
+                }, { allowDefaults: true });
                 
                 const closeData: any = {
                   clockOut: shiftEndTime,
+                  source: 'biometric', // Ensure source is set
                 };
                 
-                if (!isManualEntry) {
-                  // Use validation service to determine attendance status based on shift duration
-                  const statusValidation = await attendanceValidationService.validateAttendanceStatus({
-                    clockIn: activeSession.clockIn,
-                    clockOut: shiftEndTime,
-                    biometricStatus: activeSession.biometricStatus,
-                  }, { allowDefaults: true });
-                  
-                  if (statusValidation.validatedData?.attendanceStatus) {
-                    closeData.attendanceStatus = statusValidation.validatedData.attendanceStatus;
-                  } else {
-                    // Fallback to present if validation doesn't provide status
-                    closeData.attendanceStatus = "present";
-                  }
+                if (statusValidation.validatedData?.attendanceStatus) {
+                  closeData.attendanceStatus = statusValidation.validatedData.attendanceStatus;
                 } else {
-                  // Preserve manual status
-                  closeData.attendanceStatus = existingStatus || "present";
-                  console.log(`  → Preserving manual attendanceStatus=${closeData.attendanceStatus} when closing previous shift window`);
+                  // Fallback to present if validation doesn't provide status
+                  closeData.attendanceStatus = "present";
                 }
                 
-                await storage.updateAttendanceRecord(activeSession.id, closeData);
+                await storage.updateAttendanceRecord(activeSession.id, closeData, {
+                  allowManualOverride: false, // Never allow biometric to override manual
+                });
                 
                 // Emit event for real-time sync
                 const { attendanceEventsService } = await import('./attendance-events-service');
@@ -793,31 +827,44 @@ export class BiometricDeviceService {
             continue;
           }
           
-          // Check if there's already a manual record for this date/employee
-          // Don't create biometric record if manual entry exists (manual takes precedence)
-          const logDateStart = new Date(Date.UTC(
-            logDate.getUTCFullYear(),
-            logDate.getUTCMonth(),
-            logDate.getUTCDate(),
-            0, 0, 0, 0
-          ));
-          const logDateEnd = new Date(Date.UTC(
-            logDate.getUTCFullYear(),
-            logDate.getUTCMonth(),
-            logDate.getUTCDate(),
-            23, 59, 59, 999
-          ));
+          // CRITICAL: Check for existing manual records using shift window, not just calendar date
+          // Manual entries have highest priority and must never be overwritten by biometric sync
+          // Explicitly handle undefined: if shiftId exists, fetch it; otherwise use null
+          // Normalize Shift type: description, clockInLateMargin, clockOutEarlyMargin can be undefined, convert to null
+          let employeeShift: { id: number; name: string; description: string | null; createdAt: Date; startTime: string; endTime: string; daysOfWeek: string[]; clockInLateMargin: number | null; clockOutEarlyMargin: number | null; } | null = null;
+          if (employee.shiftId !== null && employee.shiftId !== undefined) {
+            const fetchedShift = await storage.getShift(employee.shiftId);
+            if (fetchedShift) {
+              // Normalize all optional fields: undefined -> null
+              employeeShift = {
+                ...fetchedShift,
+                description: fetchedShift.description ?? null,
+                clockInLateMargin: fetchedShift.clockInLateMargin ?? null,
+                clockOutEarlyMargin: fetchedShift.clockOutEarlyMargin ?? null,
+              };
+            }
+          }
+          const shiftWindow = await shiftWindowService.getShiftWindow(
+            logTime,
+            employeeShift, // Already validated as Shift | null
+            companyId,
+            employee.id
+          );
           
+          // Check for manual records in the same shift window (handles overnight shifts correctly)
+          const { isManualEntry } = await import('../constants/attendance-constants');
           const existingManualRecord = existingRecords.find((rec: any) => {
             if (rec.employeeId !== employee.id) return false;
-            if (rec.biometricStatus !== "manual") return false; // Only check manual records
+            if (!isManualEntry(rec)) return false; // Only check manual records
+            
+            // Check if this record is in the same shift window
+            // For manual records, we check if clockIn falls within the shift window
             const recClockIn = new Date(rec.clockIn);
-            const recClockInUTC = new Date(recClockIn.toISOString());
-            return recClockInUTC >= logDateStart && recClockInUTC <= logDateEnd;
+            return recClockIn >= shiftWindow.shiftStartDatetime && recClockIn < shiftWindow.shiftEndDatetime;
           });
           
           if (existingManualRecord) {
-            console.log(`  → Manual record exists for this date (ID: ${existingManualRecord.id}, status: ${(existingManualRecord as any).attendanceStatus}), skipping biometric record creation to preserve manual entry`);
+            console.log(`  → Manual record exists for this shift window (ID: ${existingManualRecord.id}, status: ${(existingManualRecord as any).attendanceStatus}), skipping biometric record creation to preserve manual entry`);
             continue; // Skip creating biometric record - manual entry takes precedence
           }
           
@@ -830,31 +877,41 @@ export class BiometricDeviceService {
             
             console.log(`  → CREATING new clock in record... (companyId: ${companyId})`);
             
-            // Get shift window for this clock-in to set workDate and shift boundaries
-            // This ensures overnight shifts are properly grouped by shift window, not calendar date
-            const employeeShift = employee.shiftId ? await storage.getShift(employee.shiftId) : null;
-            const shiftWindow = await shiftWindowService.getShiftWindow(
-              logTime,
-              employeeShift,
-              companyId,
-              employee.id
-            );
+            // Shift window already calculated above for manual record check, reuse it
             
             // Validate biometric record before creating
-            const recordData: InsertAttendanceRecord = {
+            // CRITICAL: companyId must be explicitly resolved (not undefined)
+            if (!companyId || typeof companyId !== 'string' || companyId.trim() === '') {
+              throw new Error(`Invalid companyId: ${companyId}. Cannot create attendance record without valid companyId.`);
+            }
+            
+            const { AttendanceSource } = await import('../constants/attendance-constants');
+            
+            // Convert workDate from Date to string (YYYY-MM-DD format for date type)
+            const workDateString = shiftWindow.workDate.toISOString().split('T')[0];
+            
+            // Construct insert record with only required fields and fully resolved values
+            // CRITICAL: companyId must be explicitly typed as string (not optional)
+            const resolvedCompanyIdForRecord: string = companyId; // Type assertion: validated above
+            // Don't type as InsertAttendanceRecord yet to avoid optional companyId inference
+            const recordData = {
               employeeId: employee.id,
               clockIn: logTime,
-              biometricStatus: 'success',
+              biometricStatus: 'success' as const, // Explicitly set for biometric records
+              source: AttendanceSource.BIOMETRIC, // Explicit source tracking
               deviceId: device.deviceId,
               deviceLogHash: deviceLogHash, // Store hash for future duplicate detection
-              companyId: companyId, // Multi-tenant: company association (validated above)
+              companyId: resolvedCompanyIdForRecord, // Explicitly typed as string (required)
               // Set shift window fields for proper overnight shift handling
               shiftStartDatetime: shiftWindow.shiftStartDatetime,
               shiftEndDatetime: shiftWindow.shiftEndDatetime,
-              workDate: shiftWindow.workDate, // Policy-resolved work date (shift start date, not calendar date)
-            } as any;
+              workDate: workDateString, // Convert Date to string (YYYY-MM-DD)
+              // Set default attendance status (will be updated by validation if needed)
+              attendanceStatus: 'present' as const,
+            };
             
-            const validation = await attendanceValidationService.validateBiometricRecord(recordData, {
+            // Type assert recordData for validation (companyId is required here)
+            const validation = await attendanceValidationService.validateBiometricRecord(recordData as InsertAttendanceRecord, {
               checkDuplicates: true,
               allowDefaults: true, // Allow default 'present' status for clock-in only records
             });
@@ -863,23 +920,65 @@ export class BiometricDeviceService {
               throw new Error(`Validation failed: ${validation.errors.join('; ')}`);
             }
             
-            // Use validated data
-            const validatedRecord = validation.validatedData || recordData;
-            validatedRecord.attendanceStatus = validatedRecord.attendanceStatus || 'present'; // Default for clock-in only
+            // Use validated data - ensure all fields are properly typed
+            // CRITICAL: companyId must be explicitly resolved (not undefined)
+            if (!companyId || typeof companyId !== 'string' || companyId.trim() === '') {
+              throw new Error(`Invalid companyId: ${companyId}. Cannot create attendance record without valid companyId.`);
+            }
             
-            // Ensure shift window fields are preserved from our calculation
-            validatedRecord.shiftStartDatetime = shiftWindow.shiftStartDatetime;
-            validatedRecord.shiftEndDatetime = shiftWindow.shiftEndDatetime;
-            validatedRecord.workDate = shiftWindow.workDate;
+            // Build final record from validated data, ensuring companyId is explicitly set as string
+            // Note: InsertAttendanceRecord schema has companyId as optional, but we require it here
+            const validatedData = validation.validatedData || {};
             
-            const newRecord = await storage.createAttendanceRecord(validatedRecord as InsertAttendanceRecord, {
-              validationResult: validation,
-            });
+            // Construct final record: build explicitly to avoid type inference issues
+            // Exclude companyId from validatedData spread, then set it explicitly
+            const { companyId: _, ...validatedDataWithoutCompanyId } = validatedData as any;
+            
+            // Use the same resolved companyId from recordData to ensure consistency
+            // Build record explicitly field-by-field to avoid type inference issues with spreads
+            // CRITICAL: Set companyId explicitly as first property to establish it as required string
+            const recordToCreate = {
+              // CRITICAL: Set companyId first as required string (not optional)
+              companyId: resolvedCompanyIdForRecord,
+              // Base record fields (explicitly set to avoid spread type inference)
+              employeeId: recordData.employeeId,
+              clockIn: recordData.clockIn,
+              biometricStatus: recordData.biometricStatus,
+              source: recordData.source,
+              deviceId: recordData.deviceId,
+              deviceLogHash: recordData.deviceLogHash,
+              // Shift window fields
+              shiftStartDatetime: recordData.shiftStartDatetime,
+              shiftEndDatetime: recordData.shiftEndDatetime,
+              workDate: recordData.workDate,
+              // Attendance status
+              attendanceStatus: validatedData.attendanceStatus || recordData.attendanceStatus || 'present',
+              // Merge any additional validated data (excluding companyId which is already set above)
+              ...(validatedDataWithoutCompanyId.clockOut !== undefined ? { clockOut: validatedDataWithoutCompanyId.clockOut } : {}),
+              ...(validatedDataWithoutCompanyId.notes !== undefined ? { notes: validatedDataWithoutCompanyId.notes } : {}),
+              ...(validatedDataWithoutCompanyId.auditMetadata !== undefined ? { auditMetadata: validatedDataWithoutCompanyId.auditMetadata } : {}),
+            };
+            
+            // Type assertion: companyId is guaranteed to be string (validated and explicitly set)
+            // Use 'as unknown as' to bypass TypeScript's optional inference from schema
+            const validatedRecord = recordToCreate as unknown as InsertAttendanceRecord;
+            
+            // Additional type assertion at call site to ensure companyId is recognized as string
+            const newRecord = await storage.createAttendanceRecord(
+              validatedRecord as InsertAttendanceRecord & { companyId: string },
+              {
+                validationResult: validation,
+              }
+            );
             
             // Initialize state machine state for biometric clock-in
+            // Storage layer returns AttendanceRecord, but TypeScript may not infer all fields
+            // Use type assertion through unknown for safety as TypeScript suggests
             const { attendanceStateMachineService, TransitionReason } = await import('./attendance-state-machine-service');
+            const recordForStateMachine = newRecord as unknown as AttendanceRecord;
+            
             await attendanceStateMachineService.initializeState(
-              newRecord,
+              recordForStateMachine,
               TransitionReason.CLOCK_IN,
               { id: "system", role: "system" },
               { biometric: true, deviceId: device.deviceId }
