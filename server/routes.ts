@@ -53,6 +53,39 @@ async function hasAdminAccess(userId: string): Promise<boolean> {
   return false;
 }
 
+// Helper function to check if user can update company timezone (Super Admin or Company Admin only)
+async function canUpdateTimezone(userId: string, companyId: string): Promise<boolean> {
+  const user = await storage.getUser(userId);
+  if (!user) return false;
+  
+  const role = user.role || "";
+  const normalizedRole = role.toLowerCase().replace(/[\s-]/g, "_");
+  
+  // Super Admin can update any company's timezone
+  const isSuperAdmin = normalizedRole === "super_admin" || 
+                      role.toLowerCase() === "super admin" ||
+                      role.toLowerCase() === "super-admin" ||
+                      /super.*admin/i.test(role);
+  
+  if (isSuperAdmin) {
+    return true;
+  }
+  
+  // Company Admin can update their own company's timezone
+  // Check if user is Admin/Manager role and belongs to the same company
+  const isCompanyAdmin = (normalizedRole === "admin" || normalizedRole === "manager") &&
+                         user.companyId === companyId;
+  
+  if (isCompanyAdmin) {
+    return true;
+  }
+  
+  // Check custom roles for company admin permissions (optional enhancement)
+  // For now, only legacy roles are supported
+  
+  return false;
+}
+
 export async function registerRoutes(app: Express): Promise<Server> {
   // Setup authentication
   await setupAuth(app);
@@ -2128,10 +2161,11 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
                         updates.biometricStatus === "success" ? "biometric" : "system";
       }
       
-      // Allow manual override if this is a manual edit
+      // TENANT-SAFE: Allow manual override if this is a manual edit, include companyId
       const updated = await storage.updateAttendanceRecord(id, updates, {
         allowManualOverride: isManualEdit,
         overrideReason: isManualEdit ? "Manual edit via PUT endpoint" : undefined,
+        companyId, // TENANT-SAFE: Always provide companyId
       });
       
       // Determine new state and transition if needed
@@ -2149,7 +2183,8 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             id: req.user?.claims?.sub || "system",
             role: req.user?.role,
           },
-          { updates, originalState: currentState }
+          { updates, originalState: currentState },
+          companyId // TENANT-SAFE: Always provide companyId
         );
       }
       
@@ -2328,10 +2363,11 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             
             console.log(`[UPDATE] Full updateData for record ${existingRecord.id}:`, JSON.stringify(updateData, null, 2));
             
-            // Allow manual override since this is coming from bulk calendar (manual edit)
+            // TENANT-SAFE: Allow manual override since this is coming from bulk calendar (manual edit), include companyId
             const updated = await storage.updateAttendanceRecord(existingRecord.id, updateData, {
               allowManualOverride: isIncomingManual,
               overrideReason: isIncomingManual ? "Bulk calendar manual edit" : undefined,
+              companyId, // TENANT-SAFE: Always provide companyId
             });
             
             // Determine new state and transition if needed for updated records
@@ -2349,7 +2385,8 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
                   id: req.user?.claims?.sub || "system",
                   role: req.user?.role,
                 },
-                { updates: updateData, originalState: currentState, bulk: true }
+                { updates: updateData, originalState: currentState, bulk: true },
+                companyId // TENANT-SAFE: Always provide companyId
               );
             }
             
@@ -2480,10 +2517,21 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   });
 
   // Clock-out route
-  app.post("/api/attendance/:id/clock-out", async (req, res) => {
+  // TENANT-SAFE: Requires authentication and companyId for tenant isolation
+  app.post("/api/attendance/:id/clock-out", isAuthenticated, async (req: any, res) => {
     try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
       const id = parseInt(req.params.id, 10);
-      const record = await storage.clockOut(id);
+      if (isNaN(id)) {
+        return res.status(400).json({ error: "Invalid attendance record ID" });
+      }
+      
+      // TENANT-SAFE: companyId is required for tenant isolation
+      const record = await storage.clockOut(id, companyId);
       res.json(record);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -2623,11 +2671,14 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
                 const autoCloseNote = `Auto-closed: Shift exceeded maximum duration of ${maxDurationHours} hours (system-adjusted)`;
                 const updatedNotes = existingNotes ? `${existingNotes}\n${autoCloseNote}` : autoCloseNote;
                 
+                // TENANT-SAFE: Include companyId for tenant isolation
                 await storage.updateAttendanceRecord(activeSession.id, {
                   clockOut: autoClockOut,
                   attendanceStatus: attendanceStatus,
                   notes: updatedNotes,
-                } as any);
+                } as any, {
+                  companyId, // TENANT-SAFE: Always provide companyId
+                });
                 
                 console.log(`[AutoClose] Auto-closed session ${activeSession.id} for employee ${employee.id} before processing new event`);
                 // Continue to process new event below (will create new clock-in)
@@ -2682,10 +2733,13 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
                 const attendanceStatus = statusValidation.validatedData?.attendanceStatus || 
                   (hoursWorked >= 4.5 && hoursWorked <= 5.5 ? "half_day" : "present");
                 
+                // TENANT-SAFE: Include companyId for tenant isolation
                 await storage.updateAttendanceRecord(activeSession.id, {
                   clockOut: logTime,
                   attendanceStatus: attendanceStatus,
-                } as any);
+                } as any, {
+                  companyId, // TENANT-SAFE: Always provide companyId
+                });
                 
                 console.log(`✓ Clock OUT updated for employee ${employee.id}: Record ${activeSession.id}, ClockIn: ${new Date(activeSession.clockIn).toISOString()}, ClockOut: ${logTime.toISOString()}`);
                 created++;
@@ -2709,10 +2763,13 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
                   biometricStatus: activeSession.biometricStatus,
                 }, { allowDefaults: true });
                 
+                // TENANT-SAFE: Include companyId for tenant isolation
                 await storage.updateAttendanceRecord(activeSession.id, {
                   clockOut: clockOutTime,
                   attendanceStatus: statusValidation.validatedData?.attendanceStatus || "present",
-                } as any);
+                } as any, {
+                  companyId, // TENANT-SAFE: Always provide companyId
+                });
                 console.log(`Closed old session for employee ${employee.id} and creating new one`);
                 
                 // Create new clock in with validation
@@ -3393,10 +3450,13 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
                   attendanceStatus = "half_day";
                 }
                 
+                // TENANT-SAFE: Include companyId for tenant isolation
                 await storage.updateAttendanceRecord(activeSession.id, {
                   clockOut: logTime,
                   attendanceStatus: attendanceStatus,
-                } as any);
+                } as any, {
+                  companyId, // TENANT-SAFE: Always provide companyId
+                });
                 
                 console.log(`✓ Clock OUT updated for employee ${employee.id}: Record ${activeSession.id}, ClockIn: ${new Date(activeSession.clockIn).toISOString()}, ClockOut: ${logTime.toISOString()}`);
               } catch (updateError: any) {
@@ -3409,10 +3469,13 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
               console.log(`⚠ Active session exists but log time (${logTime.toISOString()}) is before clock in (${new Date(activeSession.clockIn).toISOString()}) - closing old session`);
               try {
                 const clockInDate = activeSession.clockIn instanceof Date ? activeSession.clockIn : new Date(activeSession.clockIn);
+                // TENANT-SAFE: Include companyId for tenant isolation
                 await storage.updateAttendanceRecord(activeSession.id, {
                   clockOut: new Date(clockInDate.getTime() + 8 * 60 * 60 * 1000), // Default 8 hours if no clock out
                   attendanceStatus: "present",
-                } as any);
+                } as any, {
+                  companyId, // TENANT-SAFE: Always provide companyId
+                });
                 console.log(`Closed old session for employee ${employee.id} and creating new one`);
                 
                 // Create new clock in with validation
@@ -4110,43 +4173,37 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
       
       // Check if user is trying to update timezone
+      let allowTimezoneUpdate = false;
       if (req.body.timezone !== undefined) {
-        // Only Super Admin can update timezone
+        // Only Super Admin or Company Admin can update timezone
         if (!currentUser) {
           return res.status(403).json({ error: "Forbidden: User not found" });
         }
         
-        const role = currentUser.role || "";
-        const normalizedRole = role.toLowerCase().replace(/[\s-]/g, "_");
-        const isSuperAdmin = normalizedRole === "super_admin" || 
-                            role.toLowerCase() === "super admin" ||
-                            role.toLowerCase() === "super-admin" ||
-                            /super.*admin/i.test(role);
+        allowTimezoneUpdate = await canUpdateTimezone(userId, companyId);
         
-        if (!isSuperAdmin) {
-          return res.status(403).json({ error: "Forbidden: Only Super Admin can update company timezone" });
+        if (!allowTimezoneUpdate) {
+          return res.status(403).json({ error: "Forbidden: Only Super Admin or Company Admin can update company timezone" });
+        }
+        
+        // Validate timezone format
+        try {
+          Intl.DateTimeFormat(undefined, { timeZone: req.body.timezone });
+        } catch (e) {
+          return res.status(400).json({ error: "Invalid timezone format. Must be a valid IANA timezone identifier (e.g., 'America/New_York', 'Asia/Karachi', 'UTC')" });
         }
       }
       
-      // Get existing settings to preserve timezone if user is not Super Admin
+      // Get existing settings to preserve timezone if user is not authorized
       const existingSettings = await storage.getCompanySettings(companyId);
       const updateData = { ...req.body };
       
-      // If user is not Super Admin and trying to update timezone, remove it from update
-      if (req.body.timezone !== undefined) {
-        const role = currentUser?.role || "";
-        const normalizedRole = role.toLowerCase().replace(/[\s-]/g, "_");
-        const isSuperAdmin = normalizedRole === "super_admin" || 
-                            role.toLowerCase() === "super admin" ||
-                            role.toLowerCase() === "super-admin" ||
-                            /super.*admin/i.test(role);
-        
-        if (!isSuperAdmin) {
-          // Remove timezone from update data, keep existing timezone
-          delete updateData.timezone;
-          if (existingSettings?.timezone) {
-            updateData.timezone = existingSettings.timezone;
-          }
+      // If user is not authorized to update timezone, remove it from update
+      if (req.body.timezone !== undefined && !allowTimezoneUpdate) {
+        // Remove timezone from update data, keep existing timezone
+        delete updateData.timezone;
+        if (existingSettings?.timezone) {
+          updateData.timezone = existingSettings.timezone;
         }
       }
       
@@ -4212,7 +4269,15 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
       
       const validated = insertCompanySettingsSchema.parse(updateData);
-      const settings = await storage.upsertCompanySettings(validated, companyId);
+      // Pass userId and timezone update permission to storage for audit logging
+      const settings = await storage.upsertCompanySettings(
+        validated, 
+        companyId,
+        { 
+          userId: userId,
+          allowTimezoneUpdate: allowTimezoneUpdate || undefined
+        }
+      );
       
       // Invalidate policy cache if policy fields were updated
       if (isUpdatingPolicy) {

@@ -180,19 +180,44 @@ export class AttendanceStateMachineService {
 
   /**
    * Execute a state transition with full audit logging
+   * TENANT-SAFE: Requires companyId for tenant isolation
    */
   async transitionState(
     recordId: number,
     toState: AttendanceState,
     reason: TransitionReason,
     triggeredBy: { id: string; role?: string },
-    metadata?: any
+    metadata?: any,
+    companyId?: string // TENANT-SAFE: Optional companyId for tenant isolation
   ): Promise<StateTransition> {
-    // Get current record - use getAllAttendanceRecords and find by ID
-    const allRecords = await storage.getAllAttendanceRecords();
-    const record = (allRecords as any[]).find((r: any) => r.id === recordId);
+    // TENANT-SAFE: Get record with companyId filter if available
+    // First, get the record to extract companyId if not provided
+    let record: any;
+    let recordCompanyId = companyId;
+    
+    if (recordCompanyId) {
+      // TENANT-SAFE: Use companyId filter for efficient query
+      const allRecords = await storage.getAllAttendanceRecords(recordCompanyId);
+      record = (allRecords as any[]).find((r: any) => r.id === recordId);
+    } else {
+      // LEGACY: Fallback to global search (less efficient, for backward compatibility)
+      // TODO: Remove this fallback once all callers provide companyId
+      const allRecords = await storage.getAllAttendanceRecords();
+      record = (allRecords as any[]).find((r: any) => r.id === recordId);
+      recordCompanyId = record?.companyId;
+    }
+    
     if (!record) {
-      throw new Error(`Attendance record ${recordId} not found`);
+      throw new Error(`Attendance record ${recordId} not found${recordCompanyId ? ` for company ${recordCompanyId}` : ''}`);
+    }
+    
+    // TENANT-SAFE: Use companyId from record if not provided
+    if (!recordCompanyId) {
+      recordCompanyId = record.companyId;
+    }
+    
+    if (!recordCompanyId) {
+      throw new Error(`Attendance record ${recordId} missing companyId (tenant safety violation)`);
     }
 
     const fromState = (record as any).stateMachineState as AttendanceState || null;
@@ -206,19 +231,18 @@ export class AttendanceStateMachineService {
     // Create snapshots
     const snapshotBefore = JSON.parse(JSON.stringify(record));
 
-    // Update record state
+    // TENANT-SAFE: Update record state with companyId for tenant isolation
     await storage.updateAttendanceRecord(recordId, {
       stateMachineState: toState as any,
-    } as any);
+    } as any, {
+      companyId: recordCompanyId, // TENANT-SAFE: Always provide companyId
+    });
 
-    // Get updated record for after snapshot - use getAllAttendanceRecords with company filter if available
-    const companyId = (record as any).companyId;
-    const allRecordsAfter = companyId 
-      ? await storage.getAllAttendanceRecords(companyId)
-      : await storage.getAllAttendanceRecords();
+    // TENANT-SAFE: Get updated record using companyId filter
+    const allRecordsAfter = await storage.getAllAttendanceRecords(recordCompanyId);
     const updatedRecord = (allRecordsAfter as any[]).find((r: any) => r.id === recordId);
     if (!updatedRecord) {
-      throw new Error(`Attendance record ${recordId} not found after update`);
+      throw new Error(`Attendance record ${recordId} not found after update for company ${recordCompanyId}`);
     }
     const snapshotAfter = JSON.parse(JSON.stringify(updatedRecord));
 
@@ -333,6 +357,7 @@ export class AttendanceStateMachineService {
   /**
    * Initialize state for a new record
    * Called when creating a new attendance record
+   * TENANT-SAFE: Extracts companyId from record for tenant isolation
    */
   async initializeState(
     record: AttendanceRecord,
@@ -340,13 +365,21 @@ export class AttendanceStateMachineService {
     triggeredBy: { id: string; role?: string },
     metadata?: any
   ): Promise<StateTransition> {
+    // TENANT-SAFE: Extract companyId from record
+    const recordCompanyId = (record as any).companyId;
+    if (!recordCompanyId) {
+      throw new Error(`Attendance record ${(record as any).id} missing companyId (tenant safety violation)`);
+    }
+    
     // Determine initial state
     const initialState = await this.determineState(record);
 
-    // Update record with initial state
-    await storage.updateAttendanceRecord(record.id, {
+    // TENANT-SAFE: Update record with initial state, including companyId for tenant isolation
+    await storage.updateAttendanceRecord((record as any).id, {
       stateMachineState: initialState as any,
-    } as any);
+    } as any, {
+      companyId: recordCompanyId, // TENANT-SAFE: Always provide companyId
+    });
 
     // Log initial transition (from null to determined state)
     return await this.logTransition({

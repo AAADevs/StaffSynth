@@ -489,15 +489,13 @@ export class BiometricDeviceService {
           console.log(`\n[${recordsProcessed}] Processing log: deviceTime=${deviceLogTime}, companyTZ=${companyTimezone}, UTC=${logTime.toISOString()}, biometricId=${biometricUserId}, hash=${deviceLogHash}`);
           
           // CRITICAL: Check if this exact log has already been processed
-          // Check for existing record with this hash
-          const existingRecords = await storage.getAllAttendanceRecords(companyId);
-          const existingRecord = existingRecords.find((rec: any) => 
-            rec.deviceLogHash === deviceLogHash
-          );
+          // TENANT-SAFE: Use direct MongoDB query with companyId + deviceLogHash for idempotency
+          // This uses the unique index { deviceLogHash: 1, companyId: 1 } for fast, tenant-safe lookup
+          const existingRecord = await storage.findAttendanceByDeviceLogHash(deviceLogHash, companyId);
           
           if (existingRecord) {
-            console.log(`  → Skipping already processed log: ${deviceLogHash}`);
-            continue; // Skip this log - already processed
+            console.log(`  → Skipping already processed log: ${deviceLogHash} (record ID: ${existingRecord.id})`);
+            continue; // Skip this log - already processed (idempotent)
           }
           
           // Find employee using multiple matching strategies
@@ -665,8 +663,10 @@ export class BiometricDeviceService {
                 // Ensure source is set to biometric
                 updateData.source = 'biometric';
                 
+                // TENANT-SAFE: Include companyId for tenant isolation
                 const updateResult = await storage.updateAttendanceRecord(activeSession.id, updateData, {
                   allowManualOverride: false, // Never allow biometric to override manual
+                  companyId, // TENANT-SAFE: Always provide companyId
                 });
                 
                 // Determine new state and transition if needed (clock-out should transition to PRESENT)
@@ -689,7 +689,8 @@ export class BiometricDeviceService {
                     newState,
                     TransitionReason.CLOCK_OUT,
                     { id: "system", role: "system" },
-                    { biometric: true, deviceId: device.deviceId }
+                    { biometric: true, deviceId: device.deviceId },
+                    companyId // TENANT-SAFE: Always provide companyId
                   );
                 }
                 
@@ -759,8 +760,10 @@ export class BiometricDeviceService {
                   closeData.attendanceStatus = "present";
                 }
                 
+                // TENANT-SAFE: Include companyId for tenant isolation
                 await storage.updateAttendanceRecord(activeSession.id, closeData, {
                   allowManualOverride: false, // Never allow biometric to override manual
+                  companyId, // TENANT-SAFE: Always provide companyId
                 });
                 
                 // Emit event for real-time sync
@@ -782,15 +785,8 @@ export class BiometricDeviceService {
           }
           
           // No active session or previous session was closed - create new clock in
-          // Final duplicate check using deviceLogHash (already checked above, but double-check for race conditions)
-          const duplicateCheck = existingRecords.find((rec: any) => 
-            rec.deviceLogHash === deviceLogHash
-          );
-          
-          if (duplicateCheck) {
-            console.log(`  → Duplicate log detected (hash: ${deviceLogHash}), skipping`);
-            continue;
-          }
+          // Note: Duplicate check by deviceLogHash already performed at line 494 using indexed MongoDB query
+          // No need for redundant in-memory scan here
           
           // Enhanced duplicate punch check for clock-ins
           const duplicateType = await attendanceValidationService.checkDuplicatePunch(
@@ -852,9 +848,12 @@ export class BiometricDeviceService {
           );
           
           // Check for manual records in the same shift window (handles overnight shifts correctly)
+          // TENANT-SAFE: Query records for this company and employee to check for manual entries
           const { isManualEntry } = await import('../constants/attendance-constants');
-          const existingManualRecord = existingRecords.find((rec: any) => {
-            if (rec.employeeId !== employee.id) return false;
+          const allCompanyRecords = await storage.getAllAttendanceRecords(companyId);
+          const employeeRecords = allCompanyRecords.filter(rec => rec.employeeId === employee.id);
+          
+          const existingManualRecord = employeeRecords.find((rec: any) => {
             if (!isManualEntry(rec)) return false; // Only check manual records
             
             // Check if this record is in the same shift window

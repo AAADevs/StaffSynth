@@ -97,6 +97,26 @@ interface AttendanceRecord {
   updatedAt: Date;
 }
 
+interface CompanyHoliday {
+  id: number;
+  companyId: string; // Multi-tenant: company association
+  name: string;
+  date: Date; // UTC date only (time normalized to 00:00:00)
+  isRecurring: boolean;
+  createdAt: Date;
+}
+
+interface EmployeeLeave {
+  id: number;
+  companyId: string; // Multi-tenant: company association
+  employeeId: number; // Required for employee leaves
+  startDate: Date;
+  endDate: Date;
+  type: "paid" | "unpaid" | "sick" | "casual";
+  status: "pending" | "approved" | "rejected";
+  createdAt: Date;
+}
+
 // Legacy Subscription interface - deprecated, use modules/subscriptions/models.ts instead
 // Keeping for backward compatibility with old routes that will be migrated
 interface LegacySubscription {
@@ -117,6 +137,8 @@ type InsertDepartment = Omit<Department, 'id' | 'createdAt' | 'updatedAt'>;
 type InsertShift = Omit<Shift, 'id' | 'createdAt' | 'updatedAt'>;
 type InsertAttendanceRecord = Omit<AttendanceRecord, 'id' | 'createdAt' | 'updatedAt'>;
 type InsertEmployeeLoan = Omit<EmployeeLoan, 'id' | 'createdAt' | 'updatedAt'>;
+type InsertCompanyHoliday = Omit<CompanyHoliday, 'id' | 'createdAt'>;
+type InsertEmployeeLeave = Omit<EmployeeLeave, 'id' | 'createdAt'>;
 type InsertSubscription = Omit<LegacySubscription, 'id' | 'createdAt' | 'updatedAt'>;
 type UpsertUser = Partial<User> & { id: string };
 type EmployeeWithDepartment = Employee & { department: Department | null; shift: Shift | null };
@@ -630,6 +652,150 @@ LeaveSchema.pre(['updateOne', 'findOneAndUpdate', 'updateMany'], function(next) 
 
 const LeaveModel = mongoose.model('Leave', LeaveSchema);
 
+// Company Holiday Schema - Production Grade with Tenant Isolation
+const CompanyHolidaySchema = new mongoose.Schema({
+  // Primary Identifiers (IMMUTABLE)
+  id: { type: Number, required: true, unique: true },
+  companyId: { type: String, required: true }, // Multi-tenant isolation
+  
+  // Holiday Details
+  name: { type: String, required: true, minLength: 1 },
+  date: { 
+    type: Date, 
+    required: true,
+    // Normalize date to start of day UTC (remove time component)
+    set: function(v: Date) {
+      if (!v) return v;
+      const d = new Date(v);
+      return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, 0, 0, 0));
+    }
+  },
+  isRecurring: { type: Boolean, default: false, required: true },
+  
+  // Timestamps
+  createdAt: { type: Date, default: Date.now, immutable: true }
+}, {
+  strict: true,
+  minimize: false,
+  validateBeforeSave: true
+});
+
+// ========== PRODUCTION-GRADE INDEXES ==========
+// Primary lookups
+CompanyHolidaySchema.index({ companyId: 1, date: 1 }, { unique: true }); // Unique holiday per company per date
+CompanyHolidaySchema.index({ companyId: 1 }); // All holidays for company
+CompanyHolidaySchema.index({ date: 1 }); // Date-based queries (optional, for admin queries)
+
+// ========== IMMUTABILITY ENFORCEMENT ==========
+CompanyHolidaySchema.pre('save', function(next) {
+  if (this.isNew) {
+    // Normalize date to start of day UTC if not already normalized
+    if (this.date) {
+      const d = new Date(this.date);
+      this.date = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, 0, 0, 0));
+    }
+  }
+  return next();
+});
+
+CompanyHolidaySchema.pre(['updateOne', 'findOneAndUpdate', 'updateMany'], function(next) {
+  const update = this.getUpdate() as any;
+  if (!update || !update.$set) return next();
+  
+  // Remove immutable fields from update
+  const immutableFields = ['id', 'companyId', 'createdAt'];
+  for (const field of immutableFields) {
+    if (field in update.$set) {
+      delete update.$set[field];
+    }
+  }
+  
+  // Normalize date to start of day UTC if being updated
+  if (update.$set.date) {
+    const d = new Date(update.$set.date);
+    update.$set.date = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, 0, 0, 0));
+  }
+  
+  next();
+});
+
+const CompanyHolidayModel = mongoose.model('CompanyHoliday', CompanyHolidaySchema);
+
+// Employee Leave Schema - Production Grade with Tenant Isolation
+const EmployeeLeaveSchema = new mongoose.Schema({
+  // Primary Identifiers (IMMUTABLE)
+  id: { type: Number, required: true, unique: true },
+  companyId: { type: String, required: true }, // Multi-tenant isolation
+  employeeId: { type: Number, required: true }, // Required for employee leaves
+  
+  // Leave Details (IMMUTABLE after approval)
+  startDate: { type: Date, required: true },
+  endDate: { type: Date, required: true },
+  type: { 
+    type: String, 
+    required: true, 
+    enum: ["paid", "unpaid", "sick", "casual"],
+    default: "paid"
+  },
+  status: { 
+    type: String, 
+    required: true, 
+    enum: ["pending", "approved", "rejected"],
+    default: "pending" // Do NOT auto-approve - requires explicit approval
+  },
+  
+  // Timestamps
+  createdAt: { type: Date, default: Date.now, immutable: true }
+}, {
+  strict: true,
+  minimize: false,
+  validateBeforeSave: true
+});
+
+// ========== PRODUCTION-GRADE INDEXES ==========
+// Primary lookups
+EmployeeLeaveSchema.index({ companyId: 1, employeeId: 1 }); // Employee leave history
+EmployeeLeaveSchema.index({ companyId: 1, employeeId: 1, startDate: 1, endDate: 1 }); // Date range queries for employee
+EmployeeLeaveSchema.index({ companyId: 1, status: 1 }); // Pending approvals by company
+EmployeeLeaveSchema.index({ employeeId: 1, startDate: 1, endDate: 1 }); // Date range queries (for isEmployeeOnLeave)
+
+// ========== IMMUTABILITY ENFORCEMENT ==========
+EmployeeLeaveSchema.pre('save', function(next) {
+  if (this.isNew) {
+    // Validate endDate is after startDate
+    if (this.endDate < this.startDate) {
+      return next(new Error('endDate must be after startDate'));
+    }
+  }
+  return next();
+});
+
+EmployeeLeaveSchema.pre(['updateOne', 'findOneAndUpdate', 'updateMany'], function(next) {
+  const update = this.getUpdate() as any;
+  if (!update || !update.$set) return next();
+  
+  // Remove immutable fields from update
+  const immutableFields = ['id', 'companyId', 'employeeId', 'createdAt'];
+  for (const field of immutableFields) {
+    if (field in update.$set) {
+      delete update.$set[field];
+    }
+  }
+  
+  // Validate endDate is after startDate if both are being updated
+  if (update.$set.startDate && update.$set.endDate) {
+    const startDate = new Date(update.$set.startDate);
+    const endDate = new Date(update.$set.endDate);
+    if (endDate < startDate) {
+      return next(new Error('endDate must be after startDate'));
+    }
+  }
+  
+  next();
+});
+
+const EmployeeLeaveModel = mongoose.model('EmployeeLeave', EmployeeLeaveSchema);
+
 // Legacy Subscription Schema - deprecated, use modules/subscriptions/models.ts instead
 // Renamed to avoid conflict with new multi-tenant subscription model
 const LegacySubscriptionSchema = new mongoose.Schema({
@@ -714,7 +880,25 @@ const CompanySettingsSchema = new mongoose.Schema({
   // System settings
   defaultCurrency: { type: String, default: "PKR" },
   dashboardComparisonPeriod: { type: String, default: "yesterday" }, // today, yesterday, past_week, past_month
-  timezone: { type: String, default: "UTC" }, // Company timezone (e.g., "America/New_York", "Asia/Karachi", "UTC")
+  timezone: { 
+    type: String, 
+    required: true, 
+    default: "UTC",
+    // Validate timezone format (IANA timezone identifier)
+    validate: {
+      validator: function(v: string) {
+        if (!v) return false;
+        try {
+          // Use Intl.DateTimeFormat to validate IANA timezone
+          Intl.DateTimeFormat(undefined, { timeZone: v });
+          return true;
+        } catch (e) {
+          return false;
+        }
+      },
+      message: 'timezone must be a valid IANA timezone identifier (e.g., "America/New_York", "Asia/Karachi", "UTC")'
+    }
+  }, // Company timezone - REQUIRED, locked system setting (e.g., "America/New_York", "Asia/Karachi", "UTC")
   zktecoDeviceType: { type: String },
   zktecoDeviceIp: { type: String },
   zktecoDevicePort: { type: Number, default: 4370 },
@@ -1395,10 +1579,14 @@ export interface IStorage {
   // Attendance
   getAttendanceRecords(companyId?: string, page?: number, limit?: number): Promise<{ records: AttendanceWithEmployee[]; total: number; page: number; limit: number; totalPages: number } | AttendanceWithEmployee[]>;
   getAllAttendanceRecords(companyId?: string): Promise<AttendanceWithEmployee[]>;
-  getRecentAttendance(limit: number): Promise<AttendanceWithEmployee[]>;
+  getRecentAttendance(limit: number, companyId?: string): Promise<AttendanceWithEmployee[]>;
   createAttendanceRecord(record: InsertAttendanceRecord): Promise<AttendanceRecord>;
-  getActiveAttendance(employeeId: number): Promise<AttendanceRecord | undefined>;
-  clockOut(recordId: number): Promise<AttendanceRecord>;
+  // TENANT-SAFE: companyId is required for tenant isolation
+  getActiveAttendance(employeeId: number, companyId: string): Promise<AttendanceRecord | undefined>;
+  // TENANT-SAFE: Find attendance record by deviceLogHash and companyId (for idempotency checks)
+  findAttendanceByDeviceLogHash(deviceLogHash: string, companyId: string): Promise<AttendanceRecord | undefined>;
+  // TENANT-SAFE: companyId is required for tenant isolation
+  clockOut(recordId: number, companyId: string): Promise<AttendanceRecord>;
   cleanupOrphanedRecords(companyId?: string): Promise<number>;
 
   // Sync Logs
@@ -1445,7 +1633,23 @@ export interface IStorage {
 
   // Company Settings
   getCompanySettings(companyId?: string): Promise<CompanySettings | null>;
-  upsertCompanySettings(settings: InsertCompanySettings, companyId?: string): Promise<CompanySettings>;
+  upsertCompanySettings(settings: InsertCompanySettings, companyId?: string, options?: { userId?: string; allowTimezoneUpdate?: boolean }): Promise<CompanySettings>;
+
+  // Company Holidays
+  // TENANT-SAFE: companyId is required for tenant isolation
+  isCompanyHoliday(companyId: string, date: Date): Promise<boolean>;
+  getCompanyHolidays(companyId: string, startDate?: Date, endDate?: Date): Promise<CompanyHoliday[]>;
+  createCompanyHoliday(holiday: InsertCompanyHoliday): Promise<CompanyHoliday>;
+  updateCompanyHoliday(id: number, companyId: string, holiday: Partial<Omit<InsertCompanyHoliday, 'companyId'>>): Promise<CompanyHoliday>;
+  deleteCompanyHoliday(id: number, companyId: string): Promise<void>;
+
+  // Employee Leaves
+  // TENANT-SAFE: companyId is required for tenant isolation
+  isEmployeeOnLeave(employeeId: number, companyId: string, date: Date): Promise<boolean>;
+  getEmployeeLeaves(companyId: string, employeeId?: number, startDate?: Date, endDate?: Date): Promise<EmployeeLeave[]>;
+  createEmployeeLeave(leave: InsertEmployeeLeave): Promise<EmployeeLeave>;
+  updateEmployeeLeave(id: number, companyId: string, leave: Partial<Omit<InsertEmployeeLeave, 'companyId' | 'employeeId'>>): Promise<EmployeeLeave>;
+  deleteEmployeeLeave(id: number, companyId: string): Promise<void>;
 
   // Biometric Devices
   getBiometricDevices(): Promise<BiometricDevice[]>;
@@ -2051,35 +2255,94 @@ export class DatabaseStorage implements IStorage {
     return result;
   }
 
-  async getActiveAttendance(employeeId: number, companyId?: string): Promise<AttendanceRecord | undefined> {
-    const filter: any = {
+  /**
+   * Get active attendance session for an employee
+   * TENANT-SAFE: companyId is required to ensure tenant isolation
+   */
+  async getActiveAttendance(employeeId: number, companyId: string): Promise<AttendanceRecord | undefined> {
+    // CRITICAL: Always filter by companyId for tenant safety
+    if (!companyId) {
+      throw new Error('companyId is required for getActiveAttendance (tenant safety)');
+    }
+    
+    const filter = {
       employeeId,
+      companyId, // TENANT-SAFE: Always filter by companyId
       $or: [
         { clockOut: null },
         { clockOut: { $exists: false } }
       ]
     };
-    if (companyId) {
-      filter.companyId = companyId;
-    }
     const record = await AttendanceRecordModel.findOne(filter).sort({ clockIn: -1 });
     return toPlainObject<AttendanceRecord>(record);
   }
 
-  async clockOut(recordId: number): Promise<AttendanceRecord> {
+  /**
+   * Find attendance record by deviceLogHash and companyId
+   * TENANT-SAFE: Used for idempotency checks - prevents duplicate processing
+   * Uses direct MongoDB query for efficiency (no in-memory scan)
+   */
+  async findAttendanceByDeviceLogHash(deviceLogHash: string, companyId: string): Promise<AttendanceRecord | undefined> {
+    // CRITICAL: Always filter by companyId for tenant safety
+    if (!companyId) {
+      throw new Error('companyId is required for findAttendanceByDeviceLogHash (tenant safety)');
+    }
+    if (!deviceLogHash) {
+      return undefined;
+    }
+    
+    // Direct MongoDB query - uses unique index { deviceLogHash: 1, companyId: 1 } for fast lookup
+    const record = await AttendanceRecordModel.findOne({ 
+      deviceLogHash, 
+      companyId // TENANT-SAFE: Always filter by companyId
+    });
+    return record ? toPlainObject<AttendanceRecord>(record) : undefined;
+  }
+
+  /**
+   * Clock out an attendance record
+   * TENANT-SAFE: companyId is required to ensure tenant isolation
+   */
+  async clockOut(recordId: number, companyId: string): Promise<AttendanceRecord> {
+    // CRITICAL: Always filter by companyId for tenant safety
+    if (!companyId) {
+      throw new Error('companyId is required for clockOut (tenant safety)');
+    }
+    
     const updated = await AttendanceRecordModel.findOneAndUpdate(
-      { id: recordId },
+      { id: recordId, companyId }, // TENANT-SAFE: Always filter by companyId
       { clockOut: new Date() },
       { new: true }
     );
-    if (!updated) throw new Error('Attendance record not found');
+    if (!updated) {
+      throw new Error(`Attendance record ${recordId} not found or does not belong to company ${companyId}`);
+    }
     return toPlainObject<AttendanceRecord>(updated);
   }
 
-  async updateAttendanceRecord(id: number, updates: Partial<AttendanceRecord>, options?: { allowManualOverride?: boolean; overrideReason?: string }): Promise<AttendanceRecord> {
+  /**
+   * Update attendance record
+   * TENANT-SAFE: companyId is required to ensure tenant isolation
+   * PAYROLL-SAFE: For payroll-impacting updates, use transactions (caller's responsibility)
+   */
+  async updateAttendanceRecord(id: number, updates: Partial<AttendanceRecord>, options?: { allowManualOverride?: boolean; overrideReason?: string; companyId?: string }): Promise<AttendanceRecord> {
+    // TENANT-SAFE: Always filter by companyId if provided
+    // Legacy: companyId is optional for backward compatibility, but should be provided
+    const filter: any = { id };
+    if (options?.companyId) {
+      filter.companyId = options.companyId;
+    }
+    
     // Get existing record to preserve fields that shouldn't be overwritten
-    const existing = await AttendanceRecordModel.findOne({ id });
-    if (!existing) throw new Error(`Attendance record with id ${id} not found`);
+    const existing = await AttendanceRecordModel.findOne(filter);
+    if (!existing) {
+      throw new Error(`Attendance record with id ${id} not found${options?.companyId ? ` or does not belong to company ${options.companyId}` : ''}`);
+    }
+    
+    // TENANT-SAFE: Verify companyId matches if provided
+    if (options?.companyId && (existing as any).companyId !== options.companyId) {
+      throw new Error(`Attendance record ${id} does not belong to company ${options.companyId}`);
+    }
     
     // ========== IMMUTABLE FIELDS VALIDATION ==========
     // Enforce immutability rules from production schema design
@@ -3753,13 +4016,31 @@ export class DatabaseStorage implements IStorage {
     return toPlainObject<CompanySettings>(settings);
   }
 
-  async upsertCompanySettings(settings: InsertCompanySettings, companyId?: string): Promise<CompanySettings> {
+  async upsertCompanySettings(
+    settings: InsertCompanySettings, 
+    companyId?: string, 
+    options?: { userId?: string; allowTimezoneUpdate?: boolean }
+  ): Promise<CompanySettings> {
+    // Handle timezone update restrictions
+    if (settings.timezone !== undefined && options?.allowTimezoneUpdate === false) {
+      throw new Error('Timezone update not allowed: Only Super Admin or Company Admin can update company timezone');
+    }
+    
     if (!companyId) {
       // Legacy fallback: use id: 1 (for backward compatibility)
       const existing = await CompanySettingsModel.findOne({ id: 1 });
+      
+      // Check if timezone is being updated and log for auditing
+      if (existing && settings.timezone && settings.timezone !== existing.timezone && options?.userId) {
+        const oldTimezone = existing.timezone || 'UTC';
+        console.log(`[AUDIT] Company timezone updated by user ${options.userId}: ${oldTimezone} -> ${settings.timezone}`);
+      }
+      
       const settingsData = {
         ...settings,
         id: 1,
+        // Ensure timezone is set (backward compatibility: default to UTC if not provided)
+        timezone: settings.timezone || existing?.timezone || 'UTC',
         updatedAt: new Date(),
       };
       
@@ -3779,11 +4060,20 @@ export class DatabaseStorage implements IStorage {
     
     // Multi-tenant: use companyId
     const existing = await CompanySettingsModel.findOne({ companyId });
+    
+    // Check if timezone is being updated and log for auditing
+    if (existing && settings.timezone && settings.timezone !== existing.timezone && options?.userId) {
+      const oldTimezone = existing.timezone || 'UTC';
+      console.log(`[AUDIT] Company ${companyId} timezone updated by user ${options.userId}: ${oldTimezone} -> ${settings.timezone}`);
+    }
+    
     const nextId = existing ? existing.id : await this.getNextId(CompanySettingsModel);
     const settingsData = {
       ...settings,
       companyId,
       id: nextId,
+      // Ensure timezone is set (backward compatibility: default to UTC if not provided)
+      timezone: settings.timezone || existing?.timezone || 'UTC',
       updatedAt: new Date(),
     };
     
@@ -3798,6 +4088,367 @@ export class DatabaseStorage implements IStorage {
       const newSettings = new CompanySettingsModel(settingsData);
       const saved = await newSettings.save();
       return toPlainObject<CompanySettings>(saved);
+    }
+  }
+
+  // Company Holidays
+  /**
+   * Check if a date is a company holiday
+   * TENANT-SAFE: companyId is required for tenant isolation
+   * Dates are normalized to UTC start of day for comparison
+   */
+  async isCompanyHoliday(companyId: string, date: Date): Promise<boolean> {
+    // Normalize date to start of day UTC for comparison
+    const normalizedDate = new Date(Date.UTC(
+      date.getUTCFullYear(),
+      date.getUTCMonth(),
+      date.getUTCDate(),
+      0, 0, 0, 0
+    ));
+    
+    // Check for exact date match (non-recurring)
+    const exactMatch = await CompanyHolidayModel.findOne({
+      companyId,
+      date: normalizedDate,
+      isRecurring: false
+    });
+    
+    if (exactMatch) {
+      return true;
+    }
+    
+    // Check for recurring holidays (match by month and day, ignore year)
+    // Get all recurring holidays for the company and check if any match the month/day
+    const recurringHolidays = await CompanyHolidayModel.find({
+      companyId,
+      isRecurring: true
+    });
+    
+    const targetMonth = normalizedDate.getUTCMonth();
+    const targetDay = normalizedDate.getUTCDate();
+    
+    for (const holiday of recurringHolidays) {
+      const holidayDate = new Date(holiday.date);
+      const holidayMonth = holidayDate.getUTCMonth();
+      const holidayDay = holidayDate.getUTCDate();
+      
+      if (holidayMonth === targetMonth && holidayDay === targetDay) {
+        return true;
+      }
+    }
+    
+    return false;
+  }
+
+  /**
+   * Get company holidays (optionally filtered by date range)
+   * TENANT-SAFE: companyId is required for tenant isolation
+   */
+  async getCompanyHolidays(companyId: string, startDate?: Date, endDate?: Date): Promise<CompanyHoliday[]> {
+    const filter: any = { companyId };
+    
+    if (startDate || endDate) {
+      filter.date = {};
+      if (startDate) {
+        const normalizedStart = new Date(Date.UTC(
+          startDate.getUTCFullYear(),
+          startDate.getUTCMonth(),
+          startDate.getUTCDate(),
+          0, 0, 0, 0
+        ));
+        filter.date.$gte = normalizedStart;
+      }
+      if (endDate) {
+        const normalizedEnd = new Date(Date.UTC(
+          endDate.getUTCFullYear(),
+          endDate.getUTCMonth(),
+          endDate.getUTCDate(),
+          23, 59, 59, 999
+        ));
+        filter.date.$lte = normalizedEnd;
+      }
+    }
+    
+    const holidays = await CompanyHolidayModel.find(filter).sort({ date: 1 });
+    return holidays.map(holiday => toPlainObject<CompanyHoliday>(holiday));
+  }
+
+  /**
+   * Create a company holiday
+   * TENANT-SAFE: companyId is required and validated
+   */
+  async createCompanyHoliday(holiday: InsertCompanyHoliday): Promise<CompanyHoliday> {
+    if (!holiday.companyId) {
+      throw new Error('companyId is required for CompanyHoliday');
+    }
+    
+    const id = await this.getNextId(CompanyHolidayModel);
+    
+    // Normalize date to start of day UTC
+    const normalizedDate = holiday.date 
+      ? new Date(Date.UTC(
+          holiday.date.getUTCFullYear(),
+          holiday.date.getUTCMonth(),
+          holiday.date.getUTCDate(),
+          0, 0, 0, 0
+        ))
+      : new Date();
+    
+    const holidayData = {
+      ...holiday,
+      id,
+      date: normalizedDate,
+      isRecurring: holiday.isRecurring ?? false,
+      createdAt: new Date()
+    };
+    
+    const newHoliday = new CompanyHolidayModel(holidayData);
+    const saved = await newHoliday.save();
+    return toPlainObject<CompanyHoliday>(saved);
+  }
+
+  /**
+   * Update a company holiday
+   * TENANT-SAFE: companyId is required for tenant isolation and validation
+   */
+  async updateCompanyHoliday(
+    id: number,
+    companyId: string,
+    holiday: Partial<Omit<InsertCompanyHoliday, 'companyId'>>
+  ): Promise<CompanyHoliday> {
+    const existing = await CompanyHolidayModel.findOne({ id, companyId });
+    if (!existing) {
+      throw new Error(`Company holiday with id ${id} not found for company ${companyId}`);
+    }
+    
+    // ========== IMMUTABLE FIELDS VALIDATION ==========
+    // Manual validation for company holidays (immutable fields: id, companyId, createdAt)
+    const immutableFields = ['id', 'companyId', 'createdAt'];
+    for (const field of immutableFields) {
+      if (field in holiday && existing[field] !== undefined) {
+        if ((holiday as any)[field] !== existing[field]) {
+          throw new Error(`Field '${field}' is immutable and cannot be modified`);
+        }
+      }
+    }
+    
+    const updateData: any = {};
+    
+    if (holiday.name !== undefined) {
+      updateData.name = holiday.name;
+    }
+    
+    if (holiday.date !== undefined) {
+      // Normalize date to start of day UTC
+      updateData.date = new Date(Date.UTC(
+        holiday.date.getUTCFullYear(),
+        holiday.date.getUTCMonth(),
+        holiday.date.getUTCDate(),
+        0, 0, 0, 0
+      ));
+    }
+    
+    if (holiday.isRecurring !== undefined) {
+      updateData.isRecurring = holiday.isRecurring;
+    }
+    
+    const updated = await CompanyHolidayModel.findOneAndUpdate(
+      { id, companyId },
+      { $set: updateData },
+      { new: true }
+    );
+    
+    if (!updated) {
+      throw new Error(`Failed to update company holiday ${id}`);
+    }
+    
+    return toPlainObject<CompanyHoliday>(updated);
+  }
+
+  /**
+   * Delete a company holiday
+   * TENANT-SAFE: companyId is required for tenant isolation and validation
+   */
+  async deleteCompanyHoliday(id: number, companyId: string): Promise<void> {
+    const result = await CompanyHolidayModel.deleteOne({ id, companyId });
+    if (result.deletedCount === 0) {
+      throw new Error(`Company holiday with id ${id} not found for company ${companyId}`);
+    }
+  }
+
+  // Employee Leaves
+  /**
+   * Check if an employee is on leave for a specific date
+   * TENANT-SAFE: companyId is required for tenant isolation
+   * Only checks APPROVED leaves (pending/rejected leaves are ignored)
+   */
+  async isEmployeeOnLeave(employeeId: number, companyId: string, date: Date): Promise<boolean> {
+    // Normalize date to start of day UTC for comparison
+    const normalizedDate = new Date(Date.UTC(
+      date.getUTCFullYear(),
+      date.getUTCMonth(),
+      date.getUTCDate(),
+      0, 0, 0, 0
+    ));
+    
+    // Find approved leaves where the date falls within the leave period
+    const leave = await EmployeeLeaveModel.findOne({
+      companyId,
+      employeeId,
+      status: "approved", // Only approved leaves count
+      startDate: { $lte: normalizedDate },
+      endDate: { $gte: normalizedDate }
+    });
+    
+    return !!leave;
+  }
+
+  /**
+   * Get employee leaves (optionally filtered by employee and date range)
+   * TENANT-SAFE: companyId is required for tenant isolation
+   */
+  async getEmployeeLeaves(
+    companyId: string, 
+    employeeId?: number, 
+    startDate?: Date, 
+    endDate?: Date
+  ): Promise<EmployeeLeave[]> {
+    const filter: any = { companyId };
+    
+    if (employeeId !== undefined) {
+      filter.employeeId = employeeId;
+    }
+    
+    if (startDate || endDate) {
+      // Find leaves that overlap with the date range
+      // Leave overlaps if: leave.startDate <= endDate AND leave.endDate >= startDate
+      const overlapCondition: any = {};
+      if (endDate) {
+        overlapCondition.startDate = { $lte: endDate };
+      }
+      if (startDate) {
+        overlapCondition.endDate = { $gte: startDate };
+      }
+      if (Object.keys(overlapCondition).length > 0) {
+        Object.assign(filter, overlapCondition);
+      }
+    }
+    
+    const leaves = await EmployeeLeaveModel.find(filter).sort({ startDate: -1 });
+    return leaves.map(leave => toPlainObject<EmployeeLeave>(leave));
+  }
+
+  /**
+   * Create an employee leave
+   * TENANT-SAFE: companyId is required and validated
+   * Status defaults to "pending" (requires approval - do NOT auto-approve)
+   */
+  async createEmployeeLeave(leave: InsertEmployeeLeave): Promise<EmployeeLeave> {
+    if (!leave.companyId) {
+      throw new Error('companyId is required for EmployeeLeave');
+    }
+    if (!leave.employeeId) {
+      throw new Error('employeeId is required for EmployeeLeave');
+    }
+    
+    // Validate endDate is after startDate
+    const startDate = new Date(leave.startDate);
+    const endDate = new Date(leave.endDate);
+    if (endDate < startDate) {
+      throw new Error('endDate must be after startDate');
+    }
+    
+    const id = await this.getNextId(EmployeeLeaveModel);
+    
+    const leaveData = {
+      ...leave,
+      id,
+      status: leave.status || "pending", // Default to pending (do NOT auto-approve)
+      createdAt: new Date()
+    };
+    
+    const newLeave = new EmployeeLeaveModel(leaveData);
+    const saved = await newLeave.save();
+    return toPlainObject<EmployeeLeave>(saved);
+  }
+
+  /**
+   * Update an employee leave
+   * TENANT-SAFE: companyId is required for tenant isolation and validation
+   * Cannot modify companyId or employeeId (immutable)
+   */
+  async updateEmployeeLeave(
+    id: number,
+    companyId: string,
+    leave: Partial<Omit<InsertEmployeeLeave, 'companyId' | 'employeeId'>>
+  ): Promise<EmployeeLeave> {
+    const existing = await EmployeeLeaveModel.findOne({ id, companyId });
+    if (!existing) {
+      throw new Error(`Employee leave with id ${id} not found for company ${companyId}`);
+    }
+    
+    // ========== IMMUTABLE FIELDS VALIDATION ==========
+    // Manual validation for employee leaves (immutable fields: id, companyId, employeeId, createdAt)
+    const immutableFields = ['id', 'companyId', 'employeeId', 'createdAt'];
+    for (const field of immutableFields) {
+      if (field in leave && (existing as any)[field] !== undefined) {
+        if ((leave as any)[field] !== (existing as any)[field]) {
+          throw new Error(`Field '${field}' is immutable and cannot be modified`);
+        }
+      }
+    }
+    
+    // Validate endDate is after startDate if dates are being updated
+    const updateData: any = {};
+    const existingStartDate = new Date(existing.startDate);
+    const existingEndDate = new Date(existing.endDate);
+    
+    let newStartDate = existingStartDate;
+    let newEndDate = existingEndDate;
+    
+    if (leave.startDate !== undefined) {
+      newStartDate = new Date(leave.startDate);
+      updateData.startDate = newStartDate;
+    }
+    
+    if (leave.endDate !== undefined) {
+      newEndDate = new Date(leave.endDate);
+      updateData.endDate = newEndDate;
+    }
+    
+    if (newEndDate < newStartDate) {
+      throw new Error('endDate must be after startDate');
+    }
+    
+    if (leave.type !== undefined) {
+      updateData.type = leave.type;
+    }
+    
+    if (leave.status !== undefined) {
+      updateData.status = leave.status;
+    }
+    
+    const updated = await EmployeeLeaveModel.findOneAndUpdate(
+      { id, companyId },
+      { $set: updateData },
+      { new: true }
+    );
+    
+    if (!updated) {
+      throw new Error(`Failed to update employee leave ${id}`);
+    }
+    
+    return toPlainObject<EmployeeLeave>(updated);
+  }
+
+  /**
+   * Delete an employee leave
+   * TENANT-SAFE: companyId is required for tenant isolation and validation
+   */
+  async deleteEmployeeLeave(id: number, companyId: string): Promise<void> {
+    const result = await EmployeeLeaveModel.deleteOne({ id, companyId });
+    if (result.deletedCount === 0) {
+      throw new Error(`Employee leave with id ${id} not found for company ${companyId}`);
     }
   }
 

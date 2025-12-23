@@ -91,6 +91,12 @@ class AutoCloseService {
 
             // Update the record - ensure source is set to system
             const { AttendanceSource } = await import('../constants/attendance-constants');
+            // TENANT-SAFE: Extract companyId from session
+            const sessionCompanyId = (session as any).companyId;
+            if (!sessionCompanyId) {
+              throw new Error(`Session ${session.id} missing companyId (tenant safety violation)`);
+            }
+            
             const updated = await storage.updateAttendanceRecord(session.id, {
               clockOut: autoClockOut,
               attendanceStatus: attendanceStatus,
@@ -98,6 +104,7 @@ class AutoCloseService {
               source: AttendanceSource.SYSTEM, // Mark as system-generated
             } as any, {
               allowManualOverride: false, // Never allow system to override manual
+              companyId: sessionCompanyId, // TENANT-SAFE: Always provide companyId
             });
 
             // Transition to AUTO_CLOSED state
@@ -107,7 +114,8 @@ class AutoCloseService {
               AttendanceState.AUTO_CLOSED,
               TransitionReason.AUTO_CLOSE,
               { id: "system", role: "system" },
-              { maxDurationHours, actualDuration: hoursWorked }
+              { maxDurationHours, actualDuration: hoursWorked },
+              sessionCompanyId // TENANT-SAFE: Always provide companyId
             );
 
             // Emit event for real-time sync

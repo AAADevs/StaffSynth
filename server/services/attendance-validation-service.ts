@@ -517,12 +517,19 @@ export class AttendanceValidationService {
   /**
    * Checks for duplicate deviceLogHash (for biometric records)
    */
+  /**
+   * Check for duplicate deviceLogHash
+   * TENANT-SAFE: Uses direct MongoDB query with companyId + deviceLogHash for efficiency
+   * Relies on unique index { deviceLogHash: 1, companyId: 1 } for fast lookup
+   */
   private async checkDuplicateHash(deviceLogHash: string, companyId: string): Promise<boolean> {
     try {
-      const allRecords = await storage.getAllAttendanceRecords(companyId);
-      return allRecords.some((rec: any) => rec.deviceLogHash === deviceLogHash);
+      // TENANT-SAFE: Use direct MongoDB query instead of loading all records
+      const existing = await storage.findAttendanceByDeviceLogHash(deviceLogHash, companyId);
+      return existing !== undefined;
     } catch (error) {
       // If check fails, assume no duplicate (fail open for availability)
+      console.error('[VALIDATION] Error checking duplicate hash:', error);
       return false;
     }
   }
