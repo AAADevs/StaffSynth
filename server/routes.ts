@@ -53,6 +53,36 @@ async function hasAdminAccess(userId: string): Promise<boolean> {
   return false;
 }
 
+// Helper function to check if user can manage company holidays (Super Admin or Company Admin only)
+async function canManageCompanyHolidays(userId: string, companyId: string): Promise<boolean> {
+  const user = await storage.getUser(userId);
+  if (!user) return false;
+  
+  const role = user.role || "";
+  const normalizedRole = role.toLowerCase().replace(/[\s-]/g, "_");
+  
+  // Super Admin can manage any company's holidays
+  const isSuperAdmin = normalizedRole === "super_admin" || 
+                      role.toLowerCase() === "super admin" ||
+                      role.toLowerCase() === "super-admin" ||
+                      /super.*admin/i.test(role);
+  
+  if (isSuperAdmin) {
+    return true;
+  }
+  
+  // Company Admin can manage their own company's holidays
+  // Check if user is Admin/Manager role and belongs to the same company
+  const isCompanyAdmin = (normalizedRole === "admin" || normalizedRole === "manager") &&
+                         user.companyId === companyId;
+  
+  if (isCompanyAdmin) {
+    return true;
+  }
+  
+  return false;
+}
+
 // Helper function to check if user can update company timezone (Super Admin or Company Admin only)
 async function canUpdateTimezone(userId: string, companyId: string): Promise<boolean> {
   const user = await storage.getUser(userId);
@@ -4330,6 +4360,147 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       res.json({ ...boundaries, companyId });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Company Holidays API Routes
+  // GET /api/company-holidays - Get all holidays for company
+  app.get("/api/company-holidays", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const { startDate, endDate } = req.query;
+      const start = startDate ? new Date(startDate) : undefined;
+      const end = endDate ? new Date(endDate) : undefined;
+
+      const holidays = await storage.getCompanyHolidays(companyId, start, end);
+      res.json(holidays);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // POST /api/company-holidays - Create a new holiday
+  app.post("/api/company-holidays", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const userId = req.user?.claims?.sub;
+      if (!userId) {
+        return res.status(403).json({ error: "User not authenticated" });
+      }
+
+      // Check if user can manage company holidays
+      const canManage = await canManageCompanyHolidays(userId, companyId);
+      if (!canManage) {
+        return res.status(403).json({ error: "Forbidden: Only Super Admin or Company Admin can create company holidays" });
+      }
+
+      const { name, date, isRecurring } = req.body;
+
+      if (!name || !date) {
+        return res.status(400).json({ error: "name and date are required" });
+      }
+
+      const holidayDate = new Date(date);
+      if (isNaN(holidayDate.getTime())) {
+        return res.status(400).json({ error: "Invalid date format" });
+      }
+
+      const holiday = await storage.createCompanyHoliday({
+        companyId,
+        name,
+        date: holidayDate,
+        isRecurring: isRecurring || false
+      });
+
+      console.log(`[AUDIT] Company ${companyId} holiday created by user ${userId}: ${name} on ${date}`);
+      res.json(holiday);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  // PUT /api/company-holidays/:id - Update a holiday
+  app.put("/api/company-holidays/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const userId = req.user?.claims?.sub;
+      if (!userId) {
+        return res.status(403).json({ error: "User not authenticated" });
+      }
+
+      // Check if user can manage company holidays
+      const canManage = await canManageCompanyHolidays(userId, companyId);
+      if (!canManage) {
+        return res.status(403).json({ error: "Forbidden: Only Super Admin or Company Admin can update company holidays" });
+      }
+
+      const holidayId = parseInt(req.params.id);
+      if (isNaN(holidayId)) {
+        return res.status(400).json({ error: "Invalid holiday ID" });
+      }
+
+      const { name, date, isRecurring } = req.body;
+      const updateData: any = {};
+
+      if (name !== undefined) updateData.name = name;
+      if (date !== undefined) {
+        const holidayDate = new Date(date);
+        if (isNaN(holidayDate.getTime())) {
+          return res.status(400).json({ error: "Invalid date format" });
+        }
+        updateData.date = holidayDate;
+      }
+      if (isRecurring !== undefined) updateData.isRecurring = isRecurring;
+
+      const updated = await storage.updateCompanyHoliday(holidayId, companyId, updateData);
+      console.log(`[AUDIT] Company ${companyId} holiday ${holidayId} updated by user ${userId}`);
+      res.json(updated);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  // DELETE /api/company-holidays/:id - Delete a holiday
+  app.delete("/api/company-holidays/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const userId = req.user?.claims?.sub;
+      if (!userId) {
+        return res.status(403).json({ error: "User not authenticated" });
+      }
+
+      // Check if user can manage company holidays
+      const canManage = await canManageCompanyHolidays(userId, companyId);
+      if (!canManage) {
+        return res.status(403).json({ error: "Forbidden: Only Super Admin or Company Admin can delete company holidays" });
+      }
+
+      const holidayId = parseInt(req.params.id);
+      if (isNaN(holidayId)) {
+        return res.status(400).json({ error: "Invalid holiday ID" });
+      }
+
+      await storage.deleteCompanyHoliday(holidayId, companyId);
+      console.log(`[AUDIT] Company ${companyId} holiday ${holidayId} deleted by user ${userId}`);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
     }
   });
 

@@ -4095,14 +4095,24 @@ export class DatabaseStorage implements IStorage {
   /**
    * Check if a date is a company holiday
    * TENANT-SAFE: companyId is required for tenant isolation
-   * Dates are normalized to UTC start of day for comparison
+   * Dates are interpreted using company timezone
    */
   async isCompanyHoliday(companyId: string, date: Date): Promise<boolean> {
-    // Normalize date to start of day UTC for comparison
+    // Get company timezone
+    const settings = await this.getCompanySettings(companyId);
+    const timezone = settings?.timezone || 'UTC';
+    
+    // Import timezone utilities
+    const { toZonedTime } = await import('date-fns-tz');
+    
+    // Convert date to company timezone to get the calendar date
+    const zonedDate = toZonedTime(date, timezone);
+    
+    // Normalize to start of day in company timezone, then convert to UTC for storage comparison
     const normalizedDate = new Date(Date.UTC(
-      date.getUTCFullYear(),
-      date.getUTCMonth(),
-      date.getUTCDate(),
+      zonedDate.getFullYear(),
+      zonedDate.getMonth(),
+      zonedDate.getDate(),
       0, 0, 0, 0
     ));
     
@@ -4176,23 +4186,37 @@ export class DatabaseStorage implements IStorage {
   /**
    * Create a company holiday
    * TENANT-SAFE: companyId is required and validated
+   * Date is interpreted using company timezone (date-only, no time component)
    */
   async createCompanyHoliday(holiday: InsertCompanyHoliday): Promise<CompanyHoliday> {
     if (!holiday.companyId) {
       throw new Error('companyId is required for CompanyHoliday');
     }
     
+    // Get company timezone
+    const settings = await this.getCompanySettings(holiday.companyId);
+    const timezone = settings?.timezone || 'UTC';
+    
+    // Import timezone utilities
+    const { toZonedTime } = await import('date-fns-tz');
+    
     const id = await this.getNextId(CompanyHolidayModel);
     
-    // Normalize date to start of day UTC
-    const normalizedDate = holiday.date 
-      ? new Date(Date.UTC(
-          holiday.date.getUTCFullYear(),
-          holiday.date.getUTCMonth(),
-          holiday.date.getUTCDate(),
-          0, 0, 0, 0
-        ))
-      : new Date();
+    // Normalize date: interpret input date in company timezone, then store as UTC start of day
+    let normalizedDate: Date;
+    if (holiday.date) {
+      // Convert input date to company timezone to get the calendar date
+      const zonedDate = toZonedTime(holiday.date, timezone);
+      // Store as UTC start of day for the calendar date in company timezone
+      normalizedDate = new Date(Date.UTC(
+        zonedDate.getFullYear(),
+        zonedDate.getMonth(),
+        zonedDate.getDate(),
+        0, 0, 0, 0
+      ));
+    } else {
+      normalizedDate = new Date();
+    }
     
     const holidayData = {
       ...holiday,
@@ -4239,11 +4263,19 @@ export class DatabaseStorage implements IStorage {
     }
     
     if (holiday.date !== undefined) {
-      // Normalize date to start of day UTC
+      // Get company timezone
+      const settings = await this.getCompanySettings(companyId);
+      const timezone = settings?.timezone || 'UTC';
+      
+      // Import timezone utilities
+      const { toZonedTime } = await import('date-fns-tz');
+      
+      // Normalize date: interpret input date in company timezone, then store as UTC start of day
+      const zonedDate = toZonedTime(holiday.date, timezone);
       updateData.date = new Date(Date.UTC(
-        holiday.date.getUTCFullYear(),
-        holiday.date.getUTCMonth(),
-        holiday.date.getUTCDate(),
+        zonedDate.getFullYear(),
+        zonedDate.getMonth(),
+        zonedDate.getDate(),
         0, 0, 0, 0
       ));
     }

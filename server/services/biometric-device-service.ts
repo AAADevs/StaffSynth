@@ -815,11 +815,19 @@ export class BiometricDeviceService {
             continue;
           }
           
-          const isHoliday = await leaveService.isCompanyHoliday(logDate, companyId);
+          // Check if date is a company holiday (uses company timezone for evaluation)
+          let isHoliday = false;
+          try {
+            isHoliday = await storage.isCompanyHoliday(companyId, logDate);
+          } catch (error: any) {
+            console.warn(`  → Holiday check failed for company ${companyId} on ${logDate.toISOString().split('T')[0]}: ${error.message}`);
+            isHoliday = false; // Fail-safe: treat as not a holiday if check fails
+          }
+          
           const isDayOff = await policyResolverService.isDayOff(companyId, logDate);
           
           if (isHoliday || isDayOff) {
-            console.log(`  → Date ${logDate.toISOString().split('T')[0]} is a ${isHoliday ? 'holiday' : 'day-off'} for company ${companyId}, skipping biometric record creation`);
+            console.log(`  → Date ${logDate.toISOString().split('T')[0]} is a ${isHoliday ? 'company holiday' : 'day-off'} for company ${companyId}, skipping biometric record creation`);
             continue;
           }
           

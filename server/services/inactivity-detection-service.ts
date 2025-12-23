@@ -162,12 +162,18 @@ class InactivityDetectionService {
               continue;
             }
             
-            // 3. Company holiday
-            const isHoliday = await leaveService.isCompanyHoliday(
-              nextWorkingDay,
-              employeeCompanyId
-            );
+            // 3. Company holiday - skip marking absent if it's a company holiday
+            // Use company timezone for date evaluation (handled by storage.isCompanyHoliday)
+            let isHoliday = false;
+            try {
+              isHoliday = await storage.isCompanyHoliday(employeeCompanyId, nextWorkingDay);
+            } catch (error: any) {
+              // If holiday check fails, log warning but continue (fail-safe)
+              console.warn(`[Inactivity] Holiday check failed for company ${employeeCompanyId} on ${nextWorkingDay.toISOString().split('T')[0]}: ${error.message}. Treating as NOT a holiday.`);
+              isHoliday = false;
+            }
             if (isHoliday) {
+              console.log(`[Inactivity] Skipping absence for employee ${employee.id} - ${nextWorkingDay.toISOString().split('T')[0]} is a company holiday`);
               continue;
             }
             

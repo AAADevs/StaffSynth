@@ -47,9 +47,12 @@ class LeaveService {
 
   /**
    * Check if a date is a company holiday
+   * NOTE: This method is deprecated - use storage.isCompanyHoliday(companyId, date) directly
+   * Kept for backward compatibility
    */
   async isCompanyHoliday(date: Date, companyId: string): Promise<boolean> {
-    return await storage.isCompanyHoliday(date, companyId);
+    // CORRECTED: storage.isCompanyHoliday expects (companyId, date) not (date, companyId)
+    return await storage.isCompanyHoliday(companyId, date);
   }
 
   /**
