@@ -106,7 +106,8 @@ export function UnifiedBiometricManager() {
       }
       return await res.json();
     },
-    refetchInterval: 20000,
+    // No refetchInterval - updates come via Change Streams SSE
+    refetchOnWindowFocus: true, // Keep for safety
   });
 
   const primaryDevice = devices.find(d => d.isActive) || devices[0];

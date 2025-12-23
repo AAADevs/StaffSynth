@@ -1567,12 +1567,17 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       res.setHeader("Connection", "keep-alive");
       res.setHeader("X-Accel-Buffering", "no"); // Disable nginx buffering
 
-      // Send initial connection message
-      res.write(`data: ${JSON.stringify({ type: "connected", companyId })}\n\n`);
+      // Import unified events service
+      const { unifiedEventsService } = await import("./services/unified-events-service");
 
-      // Listen for attendance events
-      const { attendanceEventsService } = await import("./services/attendance-events-service");
-      
+      // Send initial connection message
+      res.write(`data: ${JSON.stringify({ 
+        type: "connected", 
+        companyId,
+        changeStreamsAvailable: unifiedEventsService.isChangeStreamsAvailable()
+      })}\n\n`);
+
+      // Event handler that filters by companyId
       const eventHandler = (eventData: any) => {
         // Only send events for the user's company
         if (eventData.companyId === companyId) {
@@ -1580,15 +1585,22 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         }
       };
 
-      attendanceEventsService.on("attendance.created", eventHandler);
-      attendanceEventsService.on("attendance.updated", eventHandler);
-      attendanceEventsService.on("attendance.deleted", eventHandler);
+      // Listen to all relevant events from unified events service
+      unifiedEventsService.on("attendance.created", eventHandler);
+      unifiedEventsService.on("attendance.updated", eventHandler);
+      unifiedEventsService.on("attendance.deleted", eventHandler);
+      unifiedEventsService.on("device.status.changed", eventHandler);
+      unifiedEventsService.on("device.sync.completed", eventHandler);
+      unifiedEventsService.on("device.sync.status.changed", eventHandler);
 
       // Clean up on client disconnect
       req.on("close", () => {
-        attendanceEventsService.off("attendance.created", eventHandler);
-        attendanceEventsService.off("attendance.updated", eventHandler);
-        attendanceEventsService.off("attendance.deleted", eventHandler);
+        unifiedEventsService.off("attendance.created", eventHandler);
+        unifiedEventsService.off("attendance.updated", eventHandler);
+        unifiedEventsService.off("attendance.deleted", eventHandler);
+        unifiedEventsService.off("device.status.changed", eventHandler);
+        unifiedEventsService.off("device.sync.completed", eventHandler);
+        unifiedEventsService.off("device.sync.status.changed", eventHandler);
         res.end();
       });
     } catch (error: any) {

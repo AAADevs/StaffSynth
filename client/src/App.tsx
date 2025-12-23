@@ -10,6 +10,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Bell } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
+import { useEffect } from "react";
+import { startChangeStreamEventSource, stopChangeStreamEventSource } from "@/lib/change-streams-events";
 
 import Landing from "@/pages/landing";
 import Dashboard from "@/pages/dashboard";
@@ -111,7 +113,8 @@ function AuthenticatedLayout() {
       }
       return await res.json();
     },
-    refetchInterval: 20000, // Refetch every 20 seconds
+    // No refetchInterval - updates come via Change Streams SSE
+    refetchOnWindowFocus: true, // Keep for safety
   });
 
   // Check if primary device (or any active device) is online
@@ -320,6 +323,18 @@ function AuthenticatedLayout() {
 function AppContent() {
   const { isAuthenticated, isLoading } = useAuth();
   const [isInvitationRoute] = useRoute("/accept-invitation");
+
+  // Initialize Change Stream event source when authenticated
+  useEffect(() => {
+    if (isAuthenticated && !isInvitationRoute) {
+      startChangeStreamEventSource(queryClient);
+      
+      // Cleanup on unmount
+      return () => {
+        stopChangeStreamEventSource();
+      };
+    }
+  }, [isAuthenticated, isInvitationRoute]);
 
   // Always show accept-invitation as standalone page (no layout)
   // Router now handles this route first, so it will render without layout

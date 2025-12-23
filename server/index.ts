@@ -272,6 +272,16 @@ async function killProcessOnPort(port: number): Promise<void> {
     await connectDB();
     log("MongoDB connected successfully");
 
+    // Initialize change streams (after MongoDB connection)
+    try {
+      const { unifiedEventsService } = await import("./services/unified-events-service");
+      await unifiedEventsService.initialize();
+      log("✓ Change streams initialized");
+    } catch (error: any) {
+      log(`Warning: Change streams not available: ${error.message}`, "warn");
+      log("  Falling back to manual event emission");
+    }
+
     // Initialize subscription plans if they don't exist
     try {
       const { subscriptionPlanService } = await import("./modules/subscription-plans/service");
@@ -368,6 +378,16 @@ async function killProcessOnPort(port: number): Promise<void> {
     // Graceful shutdown handlers
     const gracefulShutdown = (signal: string) => {
       log(`Received ${signal}. Shutting down gracefully...`);
+      
+      // Shutdown change streams
+      try {
+        const { unifiedEventsService } = require("./services/unified-events-service");
+        unifiedEventsService.shutdown();
+        log("Change streams shut down");
+      } catch (error: any) {
+        // Ignore if service not available
+      }
+      
       server.close(() => {
         log("Server closed successfully");
         process.exit(0);

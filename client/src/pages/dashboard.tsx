@@ -104,7 +104,8 @@ export default function Dashboard() {
     : user?.profileImageUrl;
   const { data: stats, isLoading: statsLoading } = useQuery<StatsData>({
     queryKey: ["/api/stats"],
-    refetchInterval: 30000,
+    // No refetchInterval - updates come via Change Streams SSE
+    refetchOnWindowFocus: true, // Keep for safety
   });
 
   const { data: attendanceData, isLoading: attendanceLoading } = useQuery<{
@@ -129,7 +130,8 @@ export default function Dashboard() {
       }
       return data;
     },
-    refetchInterval: 10000,
+    // No refetchInterval - updates come via Change Streams SSE
+    refetchOnWindowFocus: true, // Keep for safety
   });
 
   const { data: employees, isLoading: employeesLoading } = useQuery<Employee[]>({
@@ -147,7 +149,8 @@ export default function Dashboard() {
       if (!res.ok) throw new Error("Failed to fetch active sessions");
       return await res.json();
     },
-    refetchInterval: 10000, // Refetch every 10 seconds to keep it real-time
+    // No refetchInterval - updates come via Change Streams SSE
+    refetchOnWindowFocus: true, // Keep for safety
   });
 
   // Fetch biometric devices to check connection status
@@ -167,7 +170,8 @@ export default function Dashboard() {
       }
       return await res.json();
     },
-    refetchInterval: 20000, // Refetch every 20 seconds
+    // No refetchInterval - updates come via Change Streams SSE
+    refetchOnWindowFocus: true, // Keep for safety
   });
 
   // Check if primary device (or any active device) is online

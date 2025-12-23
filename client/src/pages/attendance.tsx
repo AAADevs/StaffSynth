@@ -128,7 +128,8 @@ export default function Attendance() {
       }
       return data;
     },
-    refetchInterval: 15000, // Refetch every 15 seconds for real-time updates
+    // No refetchInterval - updates come via Change Streams SSE
+    refetchOnWindowFocus: true, // Keep for safety
   });
 
   const attendance = attendanceData?.records || [];
@@ -159,7 +160,8 @@ export default function Attendance() {
       const data = await res.json();
       return { records: data.records || [] };
     },
-    refetchInterval: 15000,
+    // No refetchInterval - updates come via Change Streams SSE
+    refetchOnWindowFocus: true, // Keep for safety
   });
 
   // Get employees with active sessions

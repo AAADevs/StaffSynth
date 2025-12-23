@@ -89,7 +89,8 @@ export default function Reports() {
   // Fetch overall stats (same as dashboard)
   const { data: stats, isLoading: statsLoading } = useQuery({
     queryKey: ["/api/stats"],
-    refetchInterval: 30000,
+    // No refetchInterval - updates come via Change Streams SSE
+    refetchOnWindowFocus: true, // Keep for safety
   });
 
   // Fetch report data - overall or employee-specific
@@ -114,7 +115,8 @@ export default function Reports() {
       const res = await apiRequest("GET", url);
       return await res.json();
     },
-    refetchInterval: 30000,
+    // No refetchInterval - updates come via Change Streams SSE
+    refetchOnWindowFocus: true, // Keep for safety
     enabled: reportPeriod !== "custom" || (customDateRange.from !== undefined && customDateRange.to !== undefined),
   });
 
