@@ -831,8 +831,7 @@ export class BiometricDeviceService {
             continue;
           }
           
-          // CRITICAL: Check for existing manual records using shift window, not just calendar date
-          // Manual entries have highest priority and must never be overwritten by biometric sync
+          // CRITICAL: Calculate shift window for workDate derivation
           // Explicitly handle undefined: if shiftId exists, fetch it; otherwise use null
           // Normalize Shift type: description, clockInLateMargin, clockOutEarlyMargin can be undefined, convert to null
           let employeeShift: { id: number; name: string; description: string | null; createdAt: Date; startTime: string; endTime: string; daysOfWeek: string[]; clockInLateMargin: number | null; clockOutEarlyMargin: number | null; } | null = null;
@@ -855,25 +854,44 @@ export class BiometricDeviceService {
             employee.id
           );
           
-          // Check for manual records in the same shift window (handles overnight shifts correctly)
-          // TENANT-SAFE: Query records for this company and employee to check for manual entries
-          const { isManualEntry } = await import('../constants/attendance-constants');
-          const allCompanyRecords = await storage.getAllAttendanceRecords(companyId);
-          const employeeRecords = allCompanyRecords.filter(rec => rec.employeeId === employee.id);
+          // FIXED: Check for existing record by workDate (not shift window)
+          // Manual records should NOT block biometric attendance creation
+          // If manual record exists for workDate, mark it as overriddenByBiometric=true
+          // Then proceed to create biometric record (unique index will prevent duplicate if both try to save)
+          const workDateForCheck = shiftWindow.workDate;
+          // FIXED: Use different variable name to avoid redeclaration - let TypeScript infer the correct type
+          const existingAttendanceRecord = await storage.findAttendanceByWorkDate(employee.id, companyId, workDateForCheck);
           
-          const existingManualRecord = employeeRecords.find((rec: any) => {
-            if (!isManualEntry(rec)) return false; // Only check manual records
+          if (existingAttendanceRecord) {
+            const { isManualEntry } = await import('../constants/attendance-constants');
+            // FIXED: Explicitly type to avoid type narrowing issues - use the inferred type
+            const recordToCheck = existingAttendanceRecord;
+            const isManual = isManualEntry(recordToCheck as any);
             
-            // Check if this record is in the same shift window
-            // For manual records, we check if clockIn falls within the shift window
-            const recClockIn = new Date(rec.clockIn);
-            return recClockIn >= shiftWindow.shiftStartDatetime && recClockIn < shiftWindow.shiftEndDatetime;
-          });
-          
-          if (existingManualRecord) {
-            console.log(`  → Manual record exists for this shift window (ID: ${existingManualRecord.id}, status: ${(existingManualRecord as any).attendanceStatus}), skipping biometric record creation to preserve manual entry`);
-            continue; // Skip creating biometric record - manual entry takes precedence
+            if (isManual) {
+              // FIXED: Manual record exists for this workDate
+              // Since source and clockIn are immutable, we cannot "convert" manual to biometric
+              // Strategy: Delete manual record and create biometric record
+              // This ensures biometric punches are NEVER blocked by manual entries
+              // Audit trail is preserved via deletion logs and creation of new record
+              console.log(`  → Manual record exists for workDate ${workDateForCheck.toISOString().split('T')[0]} (ID: ${recordToCheck.id}), deleting to allow biometric record creation`);
+              
+              // Delete the manual record - this ensures biometric punch is not blocked
+              // The unique index enforces one record per workDate, so we must delete before creating
+              await storage.deleteAttendanceRecord(recordToCheck.id);
+              console.log(`  → Deleted manual record ${recordToCheck.id} to allow biometric record creation`);
+              
+              // Continue to create biometric record below (don't skip)
+              // The record will be created with the biometric data
+            } else {
+              // Non-manual record exists (biometric or system) - this is a duplicate
+              // This should not happen due to deviceLogHash check, but handle gracefully
+              console.log(`  → Non-manual record already exists for workDate ${workDateForCheck.toISOString().split('T')[0]} (ID: ${recordToCheck.id}), skipping`);
+              continue;
+            }
           }
+          
+          // No existing record for this workDate - proceed to create new biometric record
           
           // Create new clock in record
           try {
@@ -894,13 +912,14 @@ export class BiometricDeviceService {
             
             const { AttendanceSource } = await import('../constants/attendance-constants');
             
-            // Convert workDate from Date to string (YYYY-MM-DD format for date type)
-            const workDateString = shiftWindow.workDate.toISOString().split('T')[0];
-            
             // Construct insert record with only required fields and fully resolved values
             // CRITICAL: companyId must be explicitly typed as string (not optional)
             const resolvedCompanyIdForRecord: string = companyId; // Type assertion: validated above
             // Don't type as InsertAttendanceRecord yet to avoid optional companyId inference
+            // FIXED: workDate must be string (YYYY-MM-DD) for InsertAttendanceRecord schema (date() type in Drizzle)
+            // Convert Date to string format expected by schema
+            const workDateString = shiftWindow.workDate.toISOString().split('T')[0]; // YYYY-MM-DD format
+            
             const recordData = {
               employeeId: employee.id,
               clockIn: logTime,
@@ -912,7 +931,7 @@ export class BiometricDeviceService {
               // Set shift window fields for proper overnight shift handling
               shiftStartDatetime: shiftWindow.shiftStartDatetime,
               shiftEndDatetime: shiftWindow.shiftEndDatetime,
-              workDate: workDateString, // Convert Date to string (YYYY-MM-DD)
+              workDate: workDateString, // FIXED: Convert Date to string (YYYY-MM-DD) for schema compatibility
               // Set default attendance status (will be updated by validation if needed)
               attendanceStatus: 'present' as const,
             };

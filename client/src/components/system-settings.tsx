@@ -24,10 +24,18 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { DollarSign, Trash2, AlertTriangle, BarChart3, UserX, Shield, Clock, Calendar } from "lucide-react";
+import { DollarSign, Trash2, AlertTriangle, BarChart3, UserX, Shield, Clock, Calendar, Plus, Edit, CalendarDays } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import { format } from "date-fns";
 
 type CurrentUser = {
   id: string;
@@ -80,6 +88,24 @@ type CompanySettings = {
   [key: string]: any;
 };
 
+// Holiday form schema
+const holidayFormSchema = z.object({
+  name: z.string().min(1, "Holiday name is required"),
+  date: z.string().min(1, "Date is required"),
+  isRecurring: z.boolean().default(false),
+});
+
+type HolidayFormData = z.infer<typeof holidayFormSchema>;
+
+type CompanyHoliday = {
+  id: number;
+  companyId: string;
+  name: string;
+  date: string; // ISO date string
+  isRecurring: boolean;
+  createdAt: string;
+};
+
 export function SystemSettings() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -87,6 +113,10 @@ export function SystemSettings() {
   const [pendingData, setPendingData] = useState<FormData | null>(null);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [showDeleteSuperAdminConfirm, setShowDeleteSuperAdminConfirm] = useState(false);
+  
+  // Company Holidays state
+  const [showHolidayModal, setShowHolidayModal] = useState(false);
+  const [editingHoliday, setEditingHoliday] = useState<any>(null);
 
   // Fetch current user to determine role-based access
   const { data: currentUser } = useQuery<CurrentUser | null>({
@@ -100,6 +130,8 @@ export function SystemSettings() {
 
   const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
   const isSuperAdmin = normalizedRole === "super_admin";
+  const isCompanyAdmin = normalizedRole === "admin" || normalizedRole === "manager" || normalizedRole === "company_admin";
+  const canManageHolidays = isSuperAdmin || isCompanyAdmin;
 
   // Use schema with timezone only for Super Admin
   const formSchema = isSuperAdmin ? formSchemaWithTimezone : baseFormSchema;
@@ -371,6 +403,148 @@ export function SystemSettings() {
 
   const confirmDeleteSuperAdmin = () => {
     deleteSuperAdminMutation.mutate();
+  };
+
+  // Company Holidays queries and mutations
+  const { data: holidays = [], isLoading: loadingHolidays, refetch: refetchHolidays } = useQuery<CompanyHoliday[]>({
+    queryKey: ["/api/company-holidays"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/company-holidays");
+      if (!res.ok) {
+        if (res.status === 403) {
+          return [];
+        }
+        throw new Error("Failed to fetch holidays");
+      }
+      return await res.json();
+    },
+    enabled: canManageHolidays && !!currentUser,
+  });
+
+  const holidayForm = useForm<HolidayFormData>({
+    resolver: zodResolver(holidayFormSchema),
+    defaultValues: {
+      name: "",
+      date: "",
+      isRecurring: false,
+    },
+  });
+
+  const createHolidayMutation = useMutation({
+    mutationFn: async (data: HolidayFormData) => {
+      const res = await apiRequest("POST", "/api/company-holidays", data);
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to create holiday");
+      }
+      return await res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/company-holidays"] });
+      toast({
+        title: "Holiday created",
+        description: "Company holiday has been added successfully.",
+      });
+      setShowHolidayModal(false);
+      holidayForm.reset();
+      setEditingHoliday(null);
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to create holiday",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const updateHolidayMutation = useMutation({
+    mutationFn: async ({ id, data }: { id: number; data: HolidayFormData }) => {
+      const res = await apiRequest("PUT", `/api/company-holidays/${id}`, data);
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to update holiday");
+      }
+      return await res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/company-holidays"] });
+      toast({
+        title: "Holiday updated",
+        description: "Company holiday has been updated successfully.",
+      });
+      setShowHolidayModal(false);
+      holidayForm.reset();
+      setEditingHoliday(null);
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to update holiday",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const deleteHolidayMutation = useMutation({
+    mutationFn: async (id: number) => {
+      const res = await apiRequest("DELETE", `/api/company-holidays/${id}`);
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to delete holiday");
+      }
+      return await res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/company-holidays"] });
+      toast({
+        title: "Holiday deleted",
+        description: "Company holiday has been deleted successfully.",
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to delete holiday",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const handleAddHoliday = () => {
+    setEditingHoliday(null);
+    holidayForm.reset({
+      name: "",
+      date: "",
+      isRecurring: false,
+    });
+    setShowHolidayModal(true);
+  };
+
+  const handleEditHoliday = (holiday: CompanyHoliday) => {
+    setEditingHoliday(holiday);
+    // Format date for input (YYYY-MM-DD)
+    const dateStr = holiday.date.split('T')[0];
+    holidayForm.reset({
+      name: holiday.name,
+      date: dateStr,
+      isRecurring: holiday.isRecurring,
+    });
+    setShowHolidayModal(true);
+  };
+
+  const handleDeleteHoliday = (id: number) => {
+    if (confirm("Are you sure you want to delete this holiday? This action cannot be undone.")) {
+      deleteHolidayMutation.mutate(id);
+    }
+  };
+
+  const handleHolidaySubmit = (data: HolidayFormData) => {
+    if (editingHoliday) {
+      updateHolidayMutation.mutate({ id: editingHoliday.id, data });
+    } else {
+      createHolidayMutation.mutate(data);
+    }
   };
 
   // Always show the form, even if loading or error
@@ -649,6 +823,89 @@ export function SystemSettings() {
             </div>
           )}
 
+          {/* Company Holidays (Super Admin and Company Admin only) */}
+          {canManageHolidays && (
+            <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+              <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center gap-2">
+                  <CalendarDays className="w-5 h-5 text-[#b24cff]" />
+                  <h3 className="text-[14px] leading-[20px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+                    Company Holidays
+                  </h3>
+                </div>
+                <Button
+                  type="button"
+                  onClick={handleAddHoliday}
+                  className="h-[32px] px-3 bg-[#b24cff] hover:bg-[#9d3fe6] text-white"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
+                >
+                  <Plus className="w-4 h-4 mr-1.5" />
+                  Add Holiday
+                </Button>
+              </div>
+              <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Manage company holidays. Employees will not be marked absent on these dates. Holidays are interpreted using your company timezone.
+              </p>
+              <div className="pt-4">
+                {loadingHolidays ? (
+                  <div className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Loading holidays...
+                  </div>
+                ) : holidays.length === 0 ? (
+                  <div className="text-sm text-[#c3c8d9] py-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    No holidays configured. Click "Add Holiday" to add a company holiday.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {holidays.map((holiday) => (
+                      <div
+                        key={holiday.id}
+                        className="flex items-center justify-between p-3 bg-[rgba(8,13,31,0.6)] border border-[rgba(38,52,83,0.5)] rounded-lg"
+                      >
+                        <div className="flex-1">
+                          <div className="flex items-center gap-3">
+                            <div className="text-sm font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                              {holiday.name}
+                            </div>
+                            {holiday.isRecurring && (
+                              <span className="text-xs px-2 py-0.5 bg-[rgba(178,76,255,0.2)] text-[#b24cff] rounded" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                                Recurring
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-[#c3c8d9] mt-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                            {format(new Date(holiday.date), "MMMM dd, yyyy")}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleEditHoliday(holiday)}
+                            className="h-8 w-8 p-0 hover:bg-[rgba(178,76,255,0.1)]"
+                          >
+                            <Edit className="w-4 h-4 text-[#c3c8d9]" />
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleDeleteHoliday(holiday.id)}
+                            disabled={deleteHolidayMutation.isPending}
+                            className="h-8 w-8 p-0 hover:bg-[rgba(255,62,122,0.1)]"
+                          >
+                            <Trash2 className="w-4 h-4 text-[#ff3e7a]" />
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Super Admin Account Management (Super Admin only) */}
           {isSuperAdmin && (
             <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(255,62,122,0.3)] p-6">
@@ -856,6 +1113,117 @@ export function SystemSettings() {
           />
         </>
       )}
+
+      {/* Company Holiday Modal */}
+      <Dialog open={showHolidayModal} onOpenChange={setShowHolidayModal}>
+        <DialogContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+          <DialogHeader>
+            <DialogTitle className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              {editingHoliday ? "Edit Holiday" : "Add Company Holiday"}
+            </DialogTitle>
+            <DialogDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              {editingHoliday
+                ? "Update the holiday details below."
+                : "Add a new company holiday. Employees will not be marked absent on this date."}
+            </DialogDescription>
+          </DialogHeader>
+          <Form {...holidayForm}>
+            <form onSubmit={holidayForm.handleSubmit(handleHolidaySubmit)} className="space-y-4 mt-4">
+              <FormField
+                control={holidayForm.control}
+                name="name"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      Holiday Name
+                    </FormLabel>
+                    <FormControl>
+                      <Input
+                        {...field}
+                        className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]"
+                        style={{ fontFamily: "'Aeonik', sans-serif" }}
+                        placeholder="e.g., New Year's Day"
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={holidayForm.control}
+                name="date"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      Date
+                    </FormLabel>
+                    <FormControl>
+                      <Input
+                        {...field}
+                        type="date"
+                        className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]"
+                        style={{ fontFamily: "'Aeonik', sans-serif" }}
+                      />
+                    </FormControl>
+                    <FormDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      The date will be interpreted using your company timezone.
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={holidayForm.control}
+                name="isRecurring"
+                render={({ field }) => (
+                  <FormItem className="flex flex-row items-start space-x-3 space-y-0 rounded-md border border-[rgba(38,52,83,0.5)] p-4 bg-[rgba(8,13,31,0.6)]">
+                    <FormControl>
+                      <Checkbox
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                        className="border-[rgba(38,52,83,0.5)] data-[state=checked]:bg-[#b24cff] data-[state=checked]:border-[#b24cff]"
+                      />
+                    </FormControl>
+                    <div className="space-y-1 leading-none">
+                      <FormLabel className="text-[#c3c8d9] cursor-pointer" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        Recurring Holiday
+                      </FormLabel>
+                      <FormDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        Check this if the holiday occurs every year on the same date (e.g., Christmas).
+                      </FormDescription>
+                    </div>
+                  </FormItem>
+                )}
+              />
+              <div className="flex justify-end gap-2 pt-4">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setShowHolidayModal(false);
+                    holidayForm.reset();
+                    setEditingHoliday(null);
+                  }}
+                  className="border-[rgba(38,52,83,0.5)] text-[#c3c8d9] hover:bg-[rgba(14,22,42,0.6)]"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
+                >
+                  Cancel
+                </Button>
+                <PurpleLiquidButton
+                  type="submit"
+                  disabled={createHolidayMutation.isPending || updateHolidayMutation.isPending}
+                >
+                  {createHolidayMutation.isPending || updateHolidayMutation.isPending
+                    ? "Saving..."
+                    : editingHoliday
+                    ? "Update Holiday"
+                    : "Add Holiday"}
+                </PurpleLiquidButton>
+              </div>
+            </form>
+          </Form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

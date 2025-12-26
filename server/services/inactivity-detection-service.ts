@@ -1,6 +1,8 @@
 /**
  * Inactivity Detection Service
- * Checks for employees with no activity for 24+ hours and marks them absent
+ * NOTE: This service no longer creates absent records.
+ * Absence is derived at query-time. Never persist absent rows.
+ * This service is kept for backward compatibility but does not create attendance records.
  */
 
 import { storage } from '../storage';
@@ -177,81 +179,37 @@ class InactivityDetectionService {
               continue;
             }
             
-            // 4. Already has attendance record for that day
-            // CRITICAL: Check for manual entries - if manual entry exists, skip auto-absent
-            const existingRecordsForDay = employeeRecords.filter(record => {
-              const recordDate = new Date(record.clockIn);
-              return isSameDay(recordDate, nextWorkingDay);
-            });
+            // 4. FIXED: Check for existing attendance record by workDate (idempotency)
+            // Use workDate instead of clockIn date for accurate day comparison
+            // Derive workDate for nextWorkingDay using company timezone
+            const { toZonedTime } = await import('date-fns-tz');
+            const companySettings = await storage.getCompanySettings(employeeCompanyId);
+            const companyTimezone = companySettings?.timezone || 'UTC';
             
-            if (existingRecordsForDay.length > 0) {
-              // Check if it's a manual entry - if so, never overwrite
-              const { isManualEntry } = await import('../constants/attendance-constants');
-              const hasManualEntry = existingRecordsForDay.some(record => {
-                // Handle null biometricStatus by converting to undefined
-                const recordForCheck = {
-                  ...record,
-                  biometricStatus: record.biometricStatus ?? undefined,
-                  source: (record as any).source
-                };
-                return isManualEntry(recordForCheck);
-              });
-              
-              if (hasManualEntry) {
-                console.log(`[Inactivity] Employee ${employee.id} has manual entry for ${nextWorkingDay.toISOString().split('T')[0]}, skipping auto-absent`);
-                continue;
-              }
-              // If biometric record exists, also skip (employee already has attendance)
+            // Convert nextWorkingDay to company timezone to derive workDate
+            const zonedNextWorkingDay = toZonedTime(nextWorkingDay, companyTimezone);
+            const workDateForNextWorkingDay = new Date(Date.UTC(
+              zonedNextWorkingDay.getFullYear(),
+              zonedNextWorkingDay.getMonth(),
+              zonedNextWorkingDay.getDate(),
+              0, 0, 0, 0
+            ));
+            
+            // Check if record already exists for this workDate (idempotency check)
+            const existingRecord = await storage.findAttendanceByWorkDate(employee.id, employeeCompanyId, workDateForNextWorkingDay);
+            if (existingRecord) {
+              // Record already exists for this workDate - skip (idempotent)
+              // This prevents duplicate absent records if job runs multiple times
+              console.log(`[Inactivity] Employee ${employee.id} already has attendance record for workDate ${workDateForNextWorkingDay.toISOString().split('T')[0]} (record ID: ${existingRecord.id}), skipping auto-absent (idempotent)`);
               continue;
             }
             
-            // All checks passed - create absent record
-            try {
-              const { AttendanceSource } = await import('../constants/attendance-constants');
-              
-              // Create absent record for next working day
-              // Mark as system-generated to distinguish from manual entries
-              const absentRecord = {
-                employeeId: employee.id,
-                companyId: employeeCompanyId,
-                clockIn: startOfDay(nextWorkingDay),
-                clockOut: null,
-                biometricStatus: 'manual' as const, // Keep for backward compatibility
-                source: AttendanceSource.SYSTEM, // Explicit system source (not const assertion on enum)
-                attendanceStatus: 'absent' as const,
-                notes: 'Auto-marked absent: No activity detected for 24+ hours',
-              };
-              
-              // System-generated records don't need user validation, but we need to ensure it's valid
-              // Skip validation for system records - they're created by system rules
-              
-              // System-generated absent records are always valid (created by system rule)
-              // No need for user validation - this is an automated process
-              const record = await storage.createAttendanceRecord(
-                absentRecord as any,
-                { skipValidation: false } // Storage layer will validate source
-              );
-              
-              // Initialize state machine state for auto-absent
-              // Map record to expected type for initializeState
-              const { attendanceStateMachineService, TransitionReason } = await import('./attendance-state-machine-service');
-              const recordForStateMachine = record as any;
-              await attendanceStateMachineService.initializeState(
-                recordForStateMachine,
-                TransitionReason.AUTO_ABSENT,
-                { id: "system", role: "system" },
-                { inactivity: true, lastClockOut: lastClockOut }
-              );
-              
-              // Emit event for real-time sync
-              const { attendanceEventsService } = await import('./attendance-events-service');
-              attendanceEventsService.emitCreated(record.id, employeeCompanyId);
-              
-              result.marked++;
-              console.log(`[Inactivity] Marked employee ${employee.id} as absent for ${nextWorkingDay.toISOString().split('T')[0]}`);
-            } catch (createError: any) {
-              result.errors.push(`Employee ${employee.id}: Failed to create absent record - ${createError.message}`);
-            }
+            // REMOVED: Absent record creation
+            // Absence is derived at query-time. Never persist absent rows.
+            // Employees without attendance records for a workDate are considered absent when queried.
+            // No attendance record is created for absent employees - absence is calculated in stats/reports.
+            console.log(`[Inactivity] Employee ${employee.id} has been inactive but no absent record created (absence is derived, not persisted)`);
+            // Note: result.marked is intentionally not incremented as we're no longer creating records
           }
         } catch (employeeError: any) {
           result.errors.push(`Employee ${employee.id}: ${employeeError.message}`);

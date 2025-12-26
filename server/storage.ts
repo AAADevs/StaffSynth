@@ -428,7 +428,7 @@ const AttendanceRecordSchema = new mongoose.Schema({
   // Shift Window Calculation (IMMUTABLE - calculated at creation)
   shiftStartDatetime: { type: Date, default: null }, // Policy-resolved shift start
   shiftEndDatetime: { type: Date, default: null }, // Policy-resolved shift end
-  workDate: { type: Date, default: null }, // Policy-resolved work date (not calendar date)
+  workDate: { type: Date, default: null }, // Canonical work date: date(clockIn in company timezone) - always set during creation
   
   // Source & Status Tracking
   source: { 
@@ -442,6 +442,9 @@ const AttendanceRecordSchema = new mongoose.Schema({
     type: String, 
     enum: ["present", "absent", "half_day", "paid_leave"],
     default: "present"
+    // NOTE: "absent" should NEVER be persisted. Absence is derived at query-time.
+    // AttendanceRecord collection must ONLY contain clock-in/clock-out data (biometric or manual source).
+    // "Absent", "Half Day", "Present" must be DERIVED, never stored.
   },
   stateMachineState: { 
     type: String, 
@@ -449,6 +452,7 @@ const AttendanceRecordSchema = new mongoose.Schema({
     default: "NO_RECORD"
   },
   isAdjusted: { type: Boolean, default: false }, // Explicit flag for adjusted records
+  overriddenByBiometric: { type: Boolean, default: false }, // Flag: manual record overridden by biometric attendance
   
   // Device Tracking (IMMUTABLE for biometric records)
   deviceId: { type: String, default: null },
@@ -483,7 +487,9 @@ const AttendanceRecordSchema = new mongoose.Schema({
 // Primary lookups
 AttendanceRecordSchema.index({ companyId: 1, employeeId: 1 }); // Employee attendance within company
 AttendanceRecordSchema.index({ companyId: 1, workDate: 1 }); // Daily attendance reports
-AttendanceRecordSchema.index({ companyId: 1, employeeId: 1, workDate: 1 }); // Specific employee on specific date
+// CRITICAL: Unique index ensures one attendance record per (companyId, employeeId, workDate)
+// This prevents duplicate absents across pages and enforces data integrity
+AttendanceRecordSchema.index({ companyId: 1, employeeId: 1, workDate: 1 }, { unique: true });
 
 // Shift window queries
 AttendanceRecordSchema.index({ shiftStartDatetime: 1 }); // Overnight shift queries
@@ -1583,8 +1589,14 @@ export interface IStorage {
   createAttendanceRecord(record: InsertAttendanceRecord): Promise<AttendanceRecord>;
   // TENANT-SAFE: companyId is required for tenant isolation
   getActiveAttendance(employeeId: number, companyId: string): Promise<AttendanceRecord | undefined>;
+  // TENANT-SAFE: Get all active attendance sessions (clockOut = null) for a company
+  getActiveAttendances(companyId: string): Promise<AttendanceWithEmployee[]>;
+  // Backfill workDate for existing attendance records
+  backfillWorkDate(companyId?: string): Promise<{ updated: number; skipped: number; errors: number }>;
   // TENANT-SAFE: Find attendance record by deviceLogHash and companyId (for idempotency checks)
   findAttendanceByDeviceLogHash(deviceLogHash: string, companyId: string): Promise<AttendanceRecord | undefined>;
+  // TENANT-SAFE: Find attendance record by workDate (for uniqueness checks)
+  findAttendanceByWorkDate(employeeId: number, companyId: string, workDate: Date): Promise<AttendanceRecord | undefined>;
   // TENANT-SAFE: companyId is required for tenant isolation
   clockOut(recordId: number, companyId: string): Promise<AttendanceRecord>;
   cleanupOrphanedRecords(companyId?: string): Promise<number>;
@@ -1694,6 +1706,62 @@ export class DatabaseStorage implements IStorage {
   private async getNextId(model: any, field: string = 'id'): Promise<number> {
     const result = await model.findOne().sort({ [field]: -1 });
     return result ? result[field] + 1 : 1;
+  }
+
+  /**
+   * Derive workDate (date-only) from clockIn using company timezone
+   * TENANT-SAFE: companyId is required for tenant isolation
+   * This establishes a canonical workDate for attendance records
+   */
+  private async deriveWorkDate(clockIn: Date, companyId: string): Promise<Date> {
+    // Get company timezone
+    const settings = await this.getCompanySettings(companyId);
+    const timezone = settings?.timezone || 'UTC';
+    
+    // Import timezone utilities
+    const { toZonedTime } = await import('date-fns-tz');
+    
+    // Convert clockIn to company timezone
+    const zonedClockIn = toZonedTime(clockIn, timezone);
+    
+    // Extract date-only (start of day in company timezone, then convert to UTC)
+    const workDate = new Date(Date.UTC(
+      zonedClockIn.getFullYear(),
+      zonedClockIn.getMonth(),
+      zonedClockIn.getDate(),
+      0, 0, 0, 0
+    ));
+    
+    return workDate;
+  }
+
+  /**
+   * Get today's workDate in company timezone (UTC date representing start of today in company timezone)
+   * TENANT-SAFE: companyId is required for tenant isolation
+   */
+  private async getTodayWorkDate(companyId: string): Promise<Date> {
+    // Get company timezone
+    const settings = await this.getCompanySettings(companyId);
+    const timezone = settings?.timezone || 'UTC';
+    
+    // Import timezone utilities
+    const { toZonedTime } = await import('date-fns-tz');
+    
+    // Get current UTC time
+    const now = new Date();
+    
+    // Convert to company timezone
+    const zonedNow = toZonedTime(now, timezone);
+    
+    // Extract date-only (start of day in company timezone, then convert to UTC)
+    const workDate = new Date(Date.UTC(
+      zonedNow.getFullYear(),
+      zonedNow.getMonth(),
+      zonedNow.getDate(),
+      0, 0, 0, 0
+    ));
+    
+    return workDate;
   }
 
   // Employees
@@ -2036,6 +2104,13 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Attendance
+  /**
+   * Get attendance records with pagination
+   * CRITICAL: Returns ONLY real attendance records from database.
+   * Does NOT generate synthetic absent entries per date or per page.
+   * Absence should be calculated separately for stats only.
+   * TENANT-SAFE: Filters by companyId if provided
+   */
   async getAttendanceRecords(companyId?: string, page?: number, limit?: number): Promise<{ records: AttendanceWithEmployee[]; total: number; page: number; limit: number; totalPages: number } | AttendanceWithEmployee[]> {
     const filter = companyId ? { companyId } : {};
     
@@ -2044,16 +2119,17 @@ export class DatabaseStorage implements IStorage {
       return this.getAllAttendanceRecords(companyId);
     }
     
-    // Get total count for pagination
+    // Get total count for pagination - based on REAL records only
     const total = await AttendanceRecordModel.countDocuments(filter);
     
-    // Calculate pagination
+    // Calculate pagination - based on REAL records only
     const pageNum = page || 1;
     const limitNum = limit || 50;
     const skip = (pageNum - 1) * limitNum;
     const totalPages = Math.ceil(total / limitNum);
     
-    // Get paginated records - explicitly select attendanceStatus to ensure it's included
+    // Get paginated records - ONLY real database records, no synthetic entries
+    // Explicitly select attendanceStatus to ensure it's included
     const records = await AttendanceRecordModel.find(filter)
       .select('+attendanceStatus') // Explicitly include attendanceStatus
       .sort({ clockIn: -1 })
@@ -2087,8 +2163,16 @@ export class DatabaseStorage implements IStorage {
     };
   }
 
+  /**
+   * Get all attendance records
+   * CRITICAL: Returns ONLY real attendance records from database.
+   * Does NOT generate synthetic absent entries.
+   * Absence is derived at query-time. Never persist absent rows.
+   * TENANT-SAFE: Filters by companyId if provided
+   */
   async getAllAttendanceRecords(companyId?: string): Promise<AttendanceWithEmployee[]> {
     const filter = companyId ? { companyId } : {};
+    // Get ONLY real database records - no synthetic entries
     // Explicitly select attendanceStatus to ensure it's included
     const records = await AttendanceRecordModel.find(filter)
       .select('+attendanceStatus')
@@ -2113,8 +2197,16 @@ export class DatabaseStorage implements IStorage {
     });
   }
 
+  /**
+   * Get recent attendance records
+   * CRITICAL: Returns ONLY real attendance records from database.
+   * Does NOT generate synthetic absent entries.
+   * Absence is derived at query-time. Never persist absent rows.
+   * TENANT-SAFE: Filters by companyId if provided
+   */
   async getRecentAttendance(limit: number, companyId?: string): Promise<AttendanceWithEmployee[]> {
     const filter = companyId ? { companyId } : {};
+    // Get ONLY real database records - no synthetic entries
     // Get more records than needed to account for deduplication
     const records = await AttendanceRecordModel.find(filter).sort({ clockIn: -1 }).limit(limit * 3);
     
@@ -2143,11 +2235,22 @@ export class DatabaseStorage implements IStorage {
       .slice(0, limit);
   }
 
+  /**
+   * Create an attendance record
+   * NOTE: Absence is derived at query-time. Never persist absent rows.
+   * This method will reject attempts to create records with attendanceStatus='absent'.
+   */
   async createAttendanceRecord(
     record: InsertAttendanceRecord,
     options?: { skipValidation?: boolean; validationResult?: any }
   ): Promise<AttendanceRecord> {
     const id = await this.getNextId(AttendanceRecordModel);
+    
+    // CRITICAL: Reject attempts to create records with attendanceStatus='absent'
+    // Absence is derived at query-time. Never persist absent rows.
+    if (record.attendanceStatus === 'absent') {
+      throw new Error('Cannot create attendance record with attendanceStatus="absent". Absence is derived at query-time, not persisted.');
+    }
     
     // CRITICAL: Prevent automatic clock-ins without valid biometric activity or explicit manual/system rule
     // Records must have EITHER:
@@ -2196,11 +2299,14 @@ export class DatabaseStorage implements IStorage {
           throw new Error('Manual records must have explicit attendanceStatus');
         }
       } else if (isSystemGenerated) {
-        // System-generated records (inactivity detection, auto-close) should have explicit attendanceStatus
+        // System-generated records (auto-close, etc.) should have explicit attendanceStatus
+        // REMOVED: No longer defaulting to 'absent' - absence is derived, never persisted
         if (!record.attendanceStatus) {
-          console.warn(`[STORAGE CREATE] System-generated record missing attendanceStatus, defaulting to 'absent'`);
-          record.attendanceStatus = 'absent';
+          // Default to 'present' for system-generated records (they should have clock-in/clock-out data)
+          record.attendanceStatus = 'present';
         }
+        // NOTE: System-generated records should NEVER have attendanceStatus='absent'
+        // Absence is derived at query-time. Never persist absent rows.
       } else {
         // Unknown type - require explicit validation
         console.warn(`[STORAGE CREATE] Record with unknown biometricStatus: ${record.biometricStatus}. Validation should be done at route level.`);
@@ -2238,8 +2344,29 @@ export class DatabaseStorage implements IStorage {
       recordData.deviceLogHash = crypto.createHash('sha256').update(hashInput).digest('hex');
     }
     
+    // CRITICAL: Always set workDate from clockIn using company timezone
+    // This establishes workDate as the canonical date field for attendance records
+    // workDate is REQUIRED and must be derived if not provided
+    if (!recordData.workDate || recordData.workDate === null || recordData.workDate === undefined) {
+      if (!recordData.companyId) {
+        throw new Error('companyId is required to derive workDate');
+      }
+      recordData.workDate = await this.deriveWorkDate(recordData.clockIn, recordData.companyId);
+    }
+    // Normalize workDate to start of day UTC for consistent storage
+    const workDateNormalized = new Date(recordData.workDate);
+    recordData.workDate = new Date(Date.UTC(
+      workDateNormalized.getUTCFullYear(),
+      workDateNormalized.getUTCMonth(),
+      workDateNormalized.getUTCDate(),
+      0, 0, 0, 0
+    ));
+    
     console.log(`[STORAGE CREATE] Creating record with data:`, JSON.stringify(recordData, null, 2));
     
+    // NOTE: Unique index on (companyId, employeeId, workDate) enforces one record per workDate
+    // This prevents duplicate absents and ensures data integrity
+    // If duplicate exists, MongoDB will throw E11000 error which is handled by caller
     const newRecord = new AttendanceRecordModel(recordData);
     const saved = await newRecord.save();
     
@@ -2278,6 +2405,145 @@ export class DatabaseStorage implements IStorage {
   }
 
   /**
+   * Get all active attendance sessions (clockOut = null) for a company
+   * TENANT-SAFE: companyId is required to ensure tenant isolation
+   * This ensures open sessions are always visible regardless of date filters
+   */
+  async getActiveAttendances(companyId: string): Promise<AttendanceWithEmployee[]> {
+    // CRITICAL: Always filter by companyId for tenant safety
+    if (!companyId) {
+      throw new Error('companyId is required for getActiveAttendances (tenant safety)');
+    }
+    
+    const filter = {
+      companyId, // TENANT-SAFE: Always filter by companyId
+      $or: [
+        { clockOut: null },
+        { clockOut: { $exists: false } }
+      ]
+    };
+    
+    // Get all active attendance records
+    const records = await AttendanceRecordModel.find(filter)
+      .select('+attendanceStatus')
+      .sort({ clockIn: -1 });
+    
+    // Get employees for this company
+    const employees = await EmployeeModel.find({ companyId });
+    const employeeMap = new Map();
+    employees.forEach(emp => employeeMap.set(emp.id, toPlainObject<Employee>(emp)));
+    
+    return records.map(record => {
+      const plain = toPlainObject<AttendanceRecord>(record);
+      return {
+        ...plain,
+        employee: employeeMap.get(record.employeeId) || null
+      };
+    });
+  }
+
+  /**
+   * Backfill workDate for existing attendance records
+   * TENANT-SAFE: If companyId is provided, only updates records for that company
+   * workDate = date(clockIn in company timezone)
+   */
+  async backfillWorkDate(companyId?: string): Promise<{ updated: number; skipped: number; errors: number }> {
+    const filter: any = {};
+    if (companyId) {
+      filter.companyId = companyId;
+    }
+    
+    // Find all records without workDate or with null workDate
+    const recordsToUpdate = await AttendanceRecordModel.find({
+      ...filter,
+      $or: [
+        { workDate: null },
+        { workDate: { $exists: false } }
+      ]
+    });
+    
+    console.log(`[Backfill] Found ${recordsToUpdate.length} attendance records to backfill workDate${companyId ? ` for company ${companyId}` : ''}`);
+    
+    let updated = 0;
+    let skipped = 0;
+    let errors = 0;
+    
+    // Group records by companyId for efficient timezone lookups
+    const recordsByCompany = new Map<string, typeof recordsToUpdate>();
+    for (const record of recordsToUpdate) {
+      const cid = (record as any).companyId;
+      if (!cid) {
+        console.warn(`[Backfill] Record ${record.id} missing companyId, skipping`);
+        skipped++;
+        continue;
+      }
+      
+      if (!recordsByCompany.has(cid)) {
+        recordsByCompany.set(cid, []);
+      }
+      recordsByCompany.get(cid)!.push(record);
+    }
+    
+    // Process records by company
+    for (const [cid, companyRecords] of recordsByCompany.entries()) {
+      try {
+        // Get company timezone once per company
+        const settings = await this.getCompanySettings(cid);
+        const timezone = settings?.timezone || 'UTC';
+        
+        // Import timezone utilities
+        const { toZonedTime } = await import('date-fns-tz');
+        
+        // Update each record in this company
+        for (const record of companyRecords) {
+          try {
+            const clockIn = (record as any).clockIn;
+            if (!clockIn) {
+              console.warn(`[Backfill] Record ${record.id} missing clockIn, skipping`);
+              skipped++;
+              continue;
+            }
+            
+            // Convert clockIn to company timezone
+            const zonedClockIn = toZonedTime(clockIn, timezone);
+            
+            // Extract date-only (start of day in company timezone, then convert to UTC)
+            const workDate = new Date(Date.UTC(
+              zonedClockIn.getFullYear(),
+              zonedClockIn.getMonth(),
+              zonedClockIn.getDate(),
+              0, 0, 0, 0
+            ));
+            
+            // Update record
+            await AttendanceRecordModel.updateOne(
+              { id: (record as any).id },
+              { $set: { workDate } }
+            );
+            
+            updated++;
+            
+            if (updated % 100 === 0) {
+              console.log(`[Backfill] Updated ${updated} records...`);
+            }
+          } catch (error: any) {
+            console.error(`[Backfill] Error updating record ${(record as any).id}:`, error.message);
+            errors++;
+          }
+        }
+      } catch (error: any) {
+        console.error(`[Backfill] Error processing company ${cid}:`, error.message);
+        // Mark all records in this company as errors
+        errors += companyRecords.length;
+      }
+    }
+    
+    console.log(`[Backfill] Completed! Updated: ${updated}, Skipped: ${skipped}, Errors: ${errors}`);
+    
+    return { updated, skipped, errors };
+  }
+
+  /**
    * Find attendance record by deviceLogHash and companyId
    * TENANT-SAFE: Used for idempotency checks - prevents duplicate processing
    * Uses direct MongoDB query for efficiency (no in-memory scan)
@@ -2295,6 +2561,37 @@ export class DatabaseStorage implements IStorage {
     const record = await AttendanceRecordModel.findOne({ 
       deviceLogHash, 
       companyId // TENANT-SAFE: Always filter by companyId
+    });
+    return record ? toPlainObject<AttendanceRecord>(record) : undefined;
+  }
+
+  /**
+   * Find attendance record by workDate (for uniqueness checks)
+   * TENANT-SAFE: Ensures one attendance record per (companyId, employeeId, workDate)
+   * Uses unique index { companyId: 1, employeeId: 1, workDate: 1 } for fast lookup
+   */
+  async findAttendanceByWorkDate(employeeId: number, companyId: string, workDate: Date): Promise<AttendanceRecord | undefined> {
+    // CRITICAL: Always filter by companyId for tenant safety
+    if (!companyId) {
+      throw new Error('companyId is required for findAttendanceByWorkDate (tenant safety)');
+    }
+    if (!workDate) {
+      return undefined;
+    }
+    
+    // Normalize workDate to start of day UTC for consistent comparison
+    const normalizedWorkDate = new Date(Date.UTC(
+      workDate.getUTCFullYear(),
+      workDate.getUTCMonth(),
+      workDate.getUTCDate(),
+      0, 0, 0, 0
+    ));
+    
+    // Direct MongoDB query - uses unique index for fast lookup
+    const record = await AttendanceRecordModel.findOne({ 
+      employeeId,
+      companyId, // TENANT-SAFE: Always filter by companyId
+      workDate: normalizedWorkDate
     });
     return record ? toPlainObject<AttendanceRecord>(record) : undefined;
   }
@@ -2517,10 +2814,20 @@ export class DatabaseStorage implements IStorage {
     };
   }> {
     try {
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const tomorrow = new Date(today);
-      tomorrow.setDate(tomorrow.getDate() + 1);
+      // Get today's workDate in company timezone (if companyId provided)
+      // Otherwise use UTC
+      let todayWorkDate: Date;
+      if (companyId) {
+        todayWorkDate = await this.getTodayWorkDate(companyId);
+      } else {
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        todayWorkDate = today;
+      }
+      
+      // Calculate tomorrow's workDate for range queries
+      const tomorrowWorkDate = new Date(todayWorkDate);
+      tomorrowWorkDate.setDate(tomorrowWorkDate.getDate() + 1);
 
       // Get comparison period from settings (legacy: no companyId filter for stats)
       const settings = await this.getCompanySettings(companyId);
@@ -2583,13 +2890,17 @@ export class DatabaseStorage implements IStorage {
       const presentTodayEmployeeIds = new Set(presentTodayRecords.map(r => r.employeeId));
       const presentToday = presentTodayEmployeeIds.size;
 
-      // Count DISTINCT employees explicitly marked as absent today
-      const absentRecords = await AttendanceRecordModel.find({
+      // Calculate absent: employees WITHOUT any attendance record for today's workDate
+      // An employee is absent ONLY if NO record exists for that employee + workDate
+      // Use workDate exclusively (not clockIn) and respect company timezone
+      const employeesWithRecordsToday = await AttendanceRecordModel.distinct('employeeId', {
         ...attendanceEmployeeFilter,
-        clockIn: { $gte: today, $lt: tomorrow },
-        attendanceStatus: "absent"
-      }).distinct('employeeId');
-      const absentToday = absentRecords.length;
+        workDate: todayWorkDate
+      });
+      const employeesWithRecordsTodaySet = new Set(employeesWithRecordsToday);
+      
+      // Absent = total employees - employees with records for today's workDate
+      const absentToday = Math.max(0, totalEmployees - employeesWithRecordsTodaySet.size);
 
       // Count active sessions: clocked in (clockOut is null), biometricStatus is success, and not absent/paid_leave
       // Match the table logic: isClockedIn = record.biometricStatus === "success" && !record.clockOut
@@ -2616,52 +2927,54 @@ export class DatabaseStorage implements IStorage {
 
       switch (comparisonPeriod) {
         case "today":
-          comparisonStart = new Date(today);
-          comparisonEnd = new Date(tomorrow);
+          comparisonStart = new Date(todayWorkDate);
+          comparisonEnd = new Date(tomorrowWorkDate);
           comparisonLabel = "today";
           break;
         case "yesterday":
-          comparisonStart = new Date(today);
+          comparisonStart = new Date(todayWorkDate);
           comparisonStart.setDate(comparisonStart.getDate() - 1);
-          comparisonEnd = new Date(today);
+          comparisonEnd = new Date(todayWorkDate);
           comparisonLabel = "yesterday";
           break;
         case "past_week":
-          comparisonStart = new Date(today);
+          comparisonStart = new Date(todayWorkDate);
           comparisonStart.setDate(comparisonStart.getDate() - 7);
-          comparisonEnd = new Date(today);
+          comparisonEnd = new Date(todayWorkDate);
           comparisonLabel = "past week";
           break;
         case "past_month":
-          comparisonStart = new Date(today);
+          comparisonStart = new Date(todayWorkDate);
           comparisonStart.setMonth(comparisonStart.getMonth() - 1);
-          comparisonEnd = new Date(today);
+          comparisonEnd = new Date(todayWorkDate);
           comparisonLabel = "past month";
           break;
         default:
-          comparisonStart = new Date(today);
+          comparisonStart = new Date(todayWorkDate);
           comparisonStart.setDate(comparisonStart.getDate() - 1);
-          comparisonEnd = new Date(today);
+          comparisonEnd = new Date(todayWorkDate);
           comparisonLabel = "yesterday";
       }
 
-      // Calculate comparison stats - count distinct employees who were present (had attendance records)
-      // For comparison period, we count employees who clocked in during that period (even if they clocked out)
+      // Calculate comparison stats - use workDate for comparison period
+      // Get workDate range for comparison period (convert comparison dates to workDate format)
+      // For each day in comparison period, count employees with records
       const comparisonPresentRecords = await AttendanceRecordModel.distinct('employeeId', {
         ...attendanceEmployeeFilter,
-        clockIn: { $gte: comparisonStart, $lt: comparisonEnd },
+        workDate: { $gte: comparisonStart, $lt: comparisonEnd },
         attendanceStatus: { $nin: ["absent", "paid_leave"] }
       });
       const comparisonPresent = comparisonPresentRecords.length;
 
-      const comparisonAbsentRecords = await AttendanceRecordModel.find({
-        ...attendanceEmployeeFilter,
-        clockIn: { $gte: comparisonStart, $lt: comparisonEnd },
-        attendanceStatus: "absent"
-      }).distinct('employeeId');
-      const comparisonAbsent = comparisonAbsentRecords.length;
-
       const comparisonTotalEmployees = await EmployeeModel.countDocuments(employeeFilter);
+
+      // Calculate comparison absent: employees WITHOUT records in comparison period
+      // Get all employees with ANY record in comparison period (regardless of status)
+      const comparisonEmployeesWithRecords = await AttendanceRecordModel.distinct('employeeId', {
+        ...attendanceEmployeeFilter,
+        workDate: { $gte: comparisonStart, $lt: comparisonEnd }
+      });
+      const comparisonAbsent = Math.max(0, comparisonTotalEmployees - comparisonEmployeesWithRecords.length);
 
       return {
         totalEmployees,
@@ -2939,34 +3252,55 @@ export class DatabaseStorage implements IStorage {
 
     // Generate daily attendance chart data
     const attendanceChartData: any[] = [];
-    // Map to track employee attendance per day: dateKey -> Set of employeeIds who are present
+    // Map to track employee attendance per day: dateKey -> Set of employeeIds who have records
+    // Use workDate exclusively (not clockIn) and respect company timezone
     const dailyPresentEmployees = new Map<string, Set<number>>();
-    // Map to track explicitly absent employees per day: dateKey -> Set of employeeIds marked absent
-    const dailyAbsentEmployees = new Map<string, Set<number>>();
     
     // Initialize all days in period
     const currentDate = new Date(startDate);
     while (currentDate <= endDate) {
       const dateKey = currentDate.toISOString().split('T')[0];
       dailyPresentEmployees.set(dateKey, new Set());
-      dailyAbsentEmployees.set(dateKey, new Set());
       currentDate.setDate(currentDate.getDate() + 1);
     }
 
-    // Process records: count present and explicitly absent employees per day
+    // Process records: use workDate exclusively (not clockIn)
+    // Count employees with records per day using workDate
     records.forEach(record => {
-      const dateKey = new Date(record.clockIn).toISOString().split('T')[0];
+      // Use workDate if available, otherwise derive from clockIn using company timezone
+      let workDate: Date;
+      if ((record as any).workDate) {
+        workDate = new Date((record as any).workDate);
+      } else if (companyId) {
+        // Fallback: derive workDate from clockIn (for records without workDate)
+        // This should not happen if workDate backfill was run, but handle gracefully
+        const clockIn = new Date(record.clockIn);
+        // Use a synchronous approximation (start of day UTC) - for exact calculation, would need async
+        // In practice, workDate should always be set
+        workDate = new Date(Date.UTC(
+          clockIn.getUTCFullYear(),
+          clockIn.getUTCMonth(),
+          clockIn.getUTCDate(),
+          0, 0, 0, 0
+        ));
+      } else {
+        // No companyId - use UTC date
+        const clockIn = new Date(record.clockIn);
+        workDate = new Date(Date.UTC(
+          clockIn.getUTCFullYear(),
+          clockIn.getUTCMonth(),
+          clockIn.getUTCDate(),
+          0, 0, 0, 0
+        ));
+      }
+      
+      const dateKey = workDate.toISOString().split('T')[0];
       const attendanceStatus = (record as any).attendanceStatus || "present"; // Default to present if not set
       
-      if (attendanceStatus === "absent") {
-        // Explicitly marked as absent
-        const absentSet = dailyAbsentEmployees.get(dateKey);
-        if (absentSet) {
-          absentSet.add(record.employeeId);
-        }
-      } else {
-        // Present (includes "present", "half_day", "paid_leave", or any other status that's not "absent")
-        // This includes biometric records that were manually edited - they're still present
+      // Track employees with records (present, half_day, paid_leave)
+      // Note: We don't track "absent" records here - absent is calculated as employees WITHOUT records
+      if (attendanceStatus !== "absent") {
+        // Present (includes "present", "half_day", "paid_leave")
         const presentSet = dailyPresentEmployees.get(dateKey);
         if (presentSet) {
           presentSet.add(record.employeeId);
@@ -2975,19 +3309,20 @@ export class DatabaseStorage implements IStorage {
     });
 
     // Convert to chart format
+    // Calculate absent for each day: employees WITHOUT any record for that workDate
     dailyPresentEmployees.forEach((presentSet, dateKey) => {
-      const absentSet = dailyAbsentEmployees.get(dateKey) || new Set();
       const presentCount = presentSet.size;
       
-      // Absent count = only employees explicitly marked as absent
-      // Do not count employees with no records as absent (they might not have clocked in yet)
-      const absentCount = absentSet.size;
+      // Absent count = total employees - employees with records for this workDate
+      // An employee is absent ONLY if NO record exists for that employee + workDate
+      // Use workDate exclusively and respect company timezone
+      const absentCount = Math.max(0, totalEmployees - presentCount);
       
       const date = new Date(dateKey);
       attendanceChartData.push({
         name: date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
         present: presentCount,
-        absent: Math.max(0, absentCount)
+        absent: absentCount
       });
     });
 

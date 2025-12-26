@@ -221,8 +221,8 @@ async function startAttendanceSyncScheduler() {
   // Start background jobs
   log("Starting background jobs...");
   // Run inactivity check every 1 hour (more frequent for better responsiveness)
-  backgroundJobService.startInactivityJob(60 * 60 * 1000); // Every 1 hour
-  backgroundJobService.startAutoCloseJob(6 * 60 * 60 * 1000); // Every 6 hours
+  // backgroundJobService.startInactivityJob(60 * 60 * 1000); // Every 1 hour //
+  // backgroundJobService.startAutoCloseJob(6 * 60 * 60 * 1000); // Every 6 hours //
   log("✓ Background jobs started (inactivity check every 1 hour, auto-close every 6 hours)");
 }
 

@@ -1680,13 +1680,18 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   app.get("/api/attendance", isAuthenticated, async (req: any, res) => {
     try {
       const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
       const { employeeId, month, year, page, limit, activeOnly } = req.query;
 
       // Parse pagination parameters
       const pageNum = page ? parseInt(page as string, 10) : 1;
       const limitNum = limit ? parseInt(limit as string, 10) : 50;
 
-      // Get paginated records
+      // Get paginated records - ONLY real attendance records, no synthetic absent entries
+      // Pagination is based on real records only
       let result = await storage.getAttendanceRecords(companyId, pageNum, limitNum);
 
       // Ensure result is paginated format (not array)
@@ -1700,6 +1705,18 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           totalPages: Math.ceil(result.length / limitNum)
         });
         return;
+      }
+
+      // CRITICAL: Always include active sessions (clockOut = null) regardless of date filters
+      // This ensures manual open sessions can be resolved from UI
+      const activeSessions = await storage.getActiveAttendances(companyId);
+      const activeSessionIds = new Set(activeSessions.map((r: any) => r.id));
+
+      // Merge active sessions into result records (they may not be in paginated results)
+      const existingIds = new Set(result.records.map((r: any) => r.id));
+      const missingActiveSessions = activeSessions.filter((r: any) => !existingIds.has(r.id));
+      if (missingActiveSessions.length > 0) {
+        result.records = [...missingActiveSessions, ...result.records];
       }
 
       // Filter for active sessions only (clockOut is null or undefined)
@@ -1724,11 +1741,17 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
 
       // Filter by month and year if provided
+      // IMPORTANT: Active sessions (clockOut = null) are always included, excluded from date filtering
       if (month !== undefined && year !== undefined) {
         const targetMonth = parseInt(month as string, 10);
         const targetYear = parseInt(year as string, 10);
 
         result.records = result.records.filter((r: any) => {
+          // Always include active sessions regardless of date
+          if (activeSessionIds.has(r.id)) {
+            return true;
+          }
+          // Apply date filter for closed sessions
           const clockInDate = new Date(r.clockIn);
           return clockInDate.getMonth() === targetMonth && clockInDate.getFullYear() === targetYear;
         });
@@ -1954,6 +1977,14 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const isBiometric = recordData.biometricStatus === 'success' && recordData.deviceId && recordData.deviceLogHash;
       const isManual = recordData.biometricStatus === 'manual';
       
+      // CRITICAL: Reject attempts to create records with attendanceStatus='absent'
+      // Absence is derived at query-time. Never persist absent rows.
+      if (recordData.attendanceStatus === 'absent') {
+        return res.status(400).json({ 
+          error: 'Cannot create attendance record with attendanceStatus="absent". Absence is derived at query-time, not persisted.' 
+        });
+      }
+      
       let validation;
       
       if (isBiometric) {
@@ -2124,11 +2155,11 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
                         (existing.biometricStatus === 'success' ? AttendanceSource.BIOMETRIC : AttendanceSource.SYSTEM);
       }
       
-      // If clock-out is being set, validate and reclassify based on hours
-      // Skip reclassification for absent/paid_leave as these are manual-only statuses
-      if (updates.clockOut && existing.clockIn && 
-          updates.attendanceStatus !== 'absent' && 
-          updates.attendanceStatus !== 'paid_leave') {
+        // If clock-out is being set, validate and reclassify based on hours
+        // Skip reclassification for paid_leave as these are manual-only statuses
+        // NOTE: 'absent' is no longer a valid status (absence is derived, not persisted)
+        if (updates.clockOut && existing.clockIn && 
+            updates.attendanceStatus !== 'paid_leave') {
         const { attendanceValidationService } = await import("./services/attendance-validation-service");
         const validationData = {
           clockIn: existing.clockIn,
@@ -2151,8 +2182,16 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         }
       }
       
-      // For paid_leave and absent, ensure clockOut is null (these statuses don't have clock times)
-      if (updates.attendanceStatus === 'paid_leave' || updates.attendanceStatus === 'absent') {
+      // CRITICAL: Prevent updating records to attendanceStatus='absent'
+      // Absence is derived at query-time. Never persist absent rows.
+      if (updates.attendanceStatus === 'absent') {
+        return res.status(400).json({ 
+          error: 'Cannot update attendance record to attendanceStatus="absent". Absence is derived at query-time, not persisted.' 
+        });
+      }
+      
+      // For paid_leave, ensure clockOut is null (these statuses don't have clock times)
+      if (updates.attendanceStatus === 'paid_leave') {
         updates.clockOut = null;
         // Keep clockIn for record date reference, but these are manual-only statuses
       }
@@ -2486,6 +2525,13 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             }
             
             // Explicitly set attendanceStatus - use validated value or default to present
+            // CRITICAL: Reject attempts to create records with attendanceStatus='absent'
+            // Absence is derived at query-time. Never persist absent rows.
+            if (createData.attendanceStatus === 'absent') {
+              errors.push({ record, error: 'Cannot create attendance record with attendanceStatus="absent". Absence is derived at query-time, not persisted.' });
+              continue;
+            }
+            
             if (!createData.attendanceStatus) {
               if (isBiometric) {
                 createData.attendanceStatus = "present"; // Default for biometric clock-in only

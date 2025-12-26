@@ -131,6 +131,8 @@ export class AttendanceStateMachineService {
     // This is typically determined before record creation, so if we're here, it's likely not a day-off
 
     // Check clock-in and clock-out
+    // NOTE: 'absent' status is no longer persisted (absence is derived at query-time)
+    // This check is kept for backward compatibility with existing data only
     if (record.clockIn && record.clockOut) {
       // Has both clock-in and clock-out
       return AttendanceState.PRESENT;
@@ -138,10 +140,10 @@ export class AttendanceStateMachineService {
       // Has clock-in but no clock-out
       return AttendanceState.INCOMPLETE;
     } else if (!record.clockIn) {
-      // No clock-in - could be absent or no record
-      // If attendanceStatus is absent, it's ABSENT, otherwise NO_RECORD
+      // No clock-in - should be NO_RECORD (absence is derived, not persisted)
+      // Legacy check for backward compatibility only
       if ((record as any).attendanceStatus === "absent") {
-        return AttendanceState.ABSENT;
+        return AttendanceState.ABSENT; // Legacy state - should not occur in new records
       }
       return AttendanceState.NO_RECORD;
     }
