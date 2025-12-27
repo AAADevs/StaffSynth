@@ -13,58 +13,77 @@ import { attendanceDayService } from './attendance-day-service';
 
 /**
  * Compute daily attendance for a specific company and date
- * This is called by the daily job scheduler
+ * @deprecated Use finalizeAttendanceForCompany instead
+ * This function is kept for backward compatibility but delegates to finalizeAttendanceForCompany
  * 
  * @param companyId Company ID
- * @param date Date to compute attendance for (typically yesterday)
+ * @param date Date to compute attendance for
  */
 export async function computeDailyAttendance(
   companyId: string,
   date: Date
 ): Promise<void> {
+  // Delegate to finalizeAttendanceForCompany
+  return finalizeAttendanceForCompany(companyId, date);
+}
+
+/**
+ * Run daily attendance finalization for a specific company and date
+ * 
+ * CRITICAL: This is the ONLY place where AttendanceDay records are created
+ * Do NOT create AttendanceDay records during real-time attendance record creation/updates
+ * 
+ * Logic:
+ * - If attendance record exists → Present / Half Day
+ * - If approved leave exists → Leave
+ * - Else → Absent
+ * 
+ * Ensures exactly ONE AttendanceDay per employee per date
+ */
+export async function finalizeAttendanceForCompany(
+  companyId: string,
+  targetDate: Date
+): Promise<void> {
   try {
-    console.log(`[DailyAttendanceJob] Computing attendance for company ${companyId} on ${date.toISOString().split('T')[0]}`);
+    console.log(`[DailyAttendanceJob] Finalizing attendance for company ${companyId} on ${targetDate.toISOString().split('T')[0]}`);
     
     // Get all active employees for this company
     const employees = await storage.getEmployees(companyId);
     const activeEmployees = employees.filter(emp => emp.status === 'active');
     
-    // Compute AttendanceDay for each employee
-    // attendanceDayService.recomputeAttendanceDay is idempotent and safe to call multiple times
+    // Finalize AttendanceDay for each employee
+    // attendanceDayService.recomputeAttendanceDay is idempotent and ensures exactly ONE per employee per date
     for (const employee of activeEmployees) {
       try {
-        await attendanceDayService.recomputeAttendanceDay(companyId, employee.id, date);
+        await attendanceDayService.recomputeAttendanceDay(companyId, employee.id, targetDate);
       } catch (error: any) {
         console.error(
-          `[DailyAttendanceJob] Failed to compute attendance for employee ${employee.id} on ${date.toISOString().split('T')[0]}:`,
+          `[DailyAttendanceJob] Failed to finalize attendance for employee ${employee.id} on ${targetDate.toISOString().split('T')[0]}:`,
           error.message
         );
         // Continue with other employees
       }
     }
     
-    console.log(`[DailyAttendanceJob] Completed computing attendance for company ${companyId} on ${date.toISOString().split('T')[0]}`);
+    console.log(`[DailyAttendanceJob] Completed finalizing attendance for company ${companyId} on ${targetDate.toISOString().split('T')[0]}`);
   } catch (error: any) {
-    console.error(`[DailyAttendanceJob] Error computing attendance for company ${companyId}:`, error);
+    console.error(`[DailyAttendanceJob] Error finalizing attendance for company ${companyId}:`, error);
     throw error;
   }
 }
 
 /**
- * Run daily attendance computation for all companies
- * Typically called at end of day (e.g., 11:59 PM) to compute attendance for the day
+ * Run daily attendance finalization for all companies
+ * Called at 11:59 PM company timezone to finalize attendance for the day
+ * 
+ * CRITICAL: This is the ONLY place where AttendanceDay records are created automatically
+ * Do NOT create AttendanceDay records during real-time attendance record creation/updates
  */
 export async function runDailyAttendanceJob(): Promise<void> {
   try {
-    console.log('[DailyAttendanceJob] Starting daily attendance computation job...');
-    
-    // Compute attendance for yesterday (end of day job runs at 11:59 PM)
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    yesterday.setHours(0, 0, 0, 0);
+    console.log('[DailyAttendanceJob] Starting daily attendance finalization job...');
     
     // Get all unique company IDs from employees
-    // This is a workaround - ideally we'd have a getCompanies() method
     const allEmployees = await storage.getEmployees();
     const companyIds = new Set<string>();
     allEmployees.forEach(emp => {
@@ -74,23 +93,37 @@ export async function runDailyAttendanceJob(): Promise<void> {
     });
     
     if (companyIds.size === 0) {
-      console.warn('[DailyAttendanceJob] No companies found. Skipping daily attendance computation.');
+      console.warn('[DailyAttendanceJob] No companies found. Skipping daily attendance finalization.');
       return;
     }
     
-    // Compute attendance for each company
+    // Finalize attendance for each company (for today in each company's timezone)
     for (const companyId of companyIds) {
       try {
-        await computeDailyAttendance(companyId, yesterday);
+        // Get today's date in company timezone
+        const companySettings = await storage.getCompanySettings(companyId);
+        const timezone = companySettings?.timezone || 'UTC';
+        const { toZonedTime } = await import('date-fns-tz');
+        const now = new Date();
+        const zonedNow = toZonedTime(now, timezone);
+        const todayWorkDate = new Date(Date.UTC(
+          zonedNow.getFullYear(),
+          zonedNow.getMonth(),
+          zonedNow.getDate(),
+          0, 0, 0, 0
+        ));
+        
+        // Finalize attendance for today (job runs at 11:59 PM, so finalize today)
+        await finalizeAttendanceForCompany(companyId, todayWorkDate);
       } catch (error: any) {
-        console.error(`[DailyAttendanceJob] Failed to compute attendance for company ${companyId}:`, error);
+        console.error(`[DailyAttendanceJob] Failed to finalize attendance for company ${companyId}:`, error);
         // Continue with other companies
       }
     }
     
-    console.log('[DailyAttendanceJob] Daily attendance computation job completed');
+    console.log('[DailyAttendanceJob] Daily attendance finalization job completed');
   } catch (error: any) {
-    console.error('[DailyAttendanceJob] Error in daily attendance job:', error);
+    console.error('[DailyAttendanceJob] Error in daily attendance finalization job:', error);
     throw error;
   }
 }

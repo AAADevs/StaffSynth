@@ -94,41 +94,92 @@ class AttendanceDayService {
   }
   
   /**
-   * Recompute and upsert AttendanceDay for a specific (companyId, employeeId, workDate)
+   * Finalize and upsert AttendanceDay for a specific (companyId, employeeId, workDate)
+   * 
+   * This is the ONLY function that creates/updates AttendanceDay records.
+   * It is called ONLY during:
+   * - Daily finalization job (11:59 PM company timezone)
+   * - Admin-triggered manual finalization
+   * 
+   * CRITICAL: Do NOT call this during real-time attendance record creation/updates
+   * 
+   * Logic:
+   * - If attendance record exists → Present / Half Day (based on hours worked)
+   * - If approved leave exists → Leave
+   * - Else → Absent
+   * 
    * This is idempotent - can be called multiple times safely
+   * Ensures exactly ONE AttendanceDay per employee per date (enforced by unique index)
    */
   async recomputeAttendanceDay(
     companyId: string,
     employeeId: number,
     workDate: Date
   ): Promise<AttendanceDaySummary> {
-    // Normalize workDate to start of day
-    const normalizedDate = new Date(workDate);
-    normalizedDate.setHours(0, 0, 0, 0);
+    // Normalize workDate to start of day in company timezone
+    const companySettings = await storage.getCompanySettings(companyId);
+    const timezone = companySettings?.timezone || 'UTC';
+    const { toZonedTime } = await import('date-fns-tz');
     
-    // Get attendance record for this (companyId, employeeId, workDate)
-    // Note: Due to unique index, only one record can exist per workDate
-    const record = await storage.findAttendanceByWorkDate(employeeId, companyId, normalizedDate);
+    // Normalize workDate to start of day in company timezone, then convert to UTC
+    const zonedDate = toZonedTime(workDate, timezone);
+    const normalizedDate = new Date(Date.UTC(
+      zonedDate.getFullYear(),
+      zonedDate.getMonth(),
+      zonedDate.getDate(),
+      0, 0, 0, 0
+    ));
     
-    // Compute summary from the record (if it exists)
-    const earliestClockIn = record?.clockIn ? new Date(record.clockIn) : null;
-    const latestClockOut = record?.clockOut ? new Date(record.clockOut) : null;
+    // Get ALL attendance records for this (companyId, employeeId, workDate)
+    // Multiple records may exist (e.g., multiple clock-ins/outs, overrides)
+    const allRecordsForDate = await storage.getAllAttendanceRecords(companyId);
+    const records = allRecordsForDate.filter((r: any) => {
+      if (r.employeeId !== employeeId) return false;
+      const recordWorkDate = (r as any).workDate;
+      if (!recordWorkDate) return false;
+      const recordWorkDateObj = new Date(recordWorkDate);
+      // Compare normalized dates
+      return recordWorkDateObj.getTime() === normalizedDate.getTime();
+    });
     
-    // Calculate total worked minutes
+    // Filter out any records with attendanceStatus='absent' (should not exist, but filter for safety)
+    const validRecords = records.filter((r: any) => (r as any).attendanceStatus !== 'absent');
+    
+    // Compute summary from all records
+    let earliestClockIn: Date | null = null;
+    let latestClockOut: Date | null = null;
     let totalWorkedMinutes = 0;
-    if (record?.clockIn && record?.clockOut) {
-      totalWorkedMinutes = Math.round((new Date(record.clockOut).getTime() - new Date(record.clockIn).getTime()) / (1000 * 60));
+    
+    for (const record of validRecords) {
+      if (record.clockIn) {
+        const clockIn = new Date(record.clockIn);
+        if (!earliestClockIn || clockIn < earliestClockIn) {
+          earliestClockIn = clockIn;
+        }
+      }
+      if (record.clockOut) {
+        const clockOut = new Date(record.clockOut);
+        if (!latestClockOut || clockOut > latestClockOut) {
+          latestClockOut = clockOut;
+        }
+      }
+      // Calculate worked minutes for this record
+      if (record.clockIn && record.clockOut) {
+        const minutes = Math.round((new Date(record.clockOut).getTime() - new Date(record.clockIn).getTime()) / (1000 * 60));
+        totalWorkedMinutes += minutes;
+      }
     }
     
-    const allRecords = record ? [record] : [];
+    // Compute status using finalization logic:
+    // - If attendance record exists → Present / Half Day
+    // - If approved leave exists → Leave
+    // - Else → Absent
+    const status = await this.computeStatus(companyId, employeeId, normalizedDate, validRecords);
     
-    // Compute status
-    const status = await this.computeStatus(companyId, employeeId, normalizedDate, allRecords);
+    // Get source priority (biometric > manual > system)
+    const sourcePriority = this.getSourcePriority(validRecords);
     
-    // Get source priority
-    const sourcePriority = this.getSourcePriority(allRecords);
-    
-    // Upsert AttendanceDay
+    // Upsert AttendanceDay (ensures exactly ONE per employee per date via unique index)
     const attendanceDay = await storage.upsertAttendanceDay({
       companyId,
       employeeId,
@@ -138,7 +189,7 @@ class AttendanceDayService {
       lastClockOut: latestClockOut,
       totalWorkedMinutes,
       sourcePriority,
-      recordCount: allRecords.length,
+      recordCount: validRecords.length,
     });
     
     return attendanceDay;

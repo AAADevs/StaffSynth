@@ -232,44 +232,77 @@ async function startAttendanceSyncScheduler() {
 }
 
 /**
- * Start daily attendance computation job
- * Runs at 11:59 PM each day to compute attendance for the day
+ * Start daily attendance finalization job
+ * Runs at 11:59 PM company timezone each day to finalize attendance for the day
+ * 
+ * CRITICAL: This is the ONLY place where AttendanceDay records are created
+ * Do NOT create AttendanceDay records during real-time attendance record creation/updates
+ * 
  * ESM-safe: Uses dynamic import, not require
  */
 async function startDailyAttendanceJob(): Promise<void> {
-  log("Starting daily attendance computation job...");
+  log("Starting daily attendance finalization job scheduler...");
   
   // Dynamic ES import (ESM-safe, no require)
   const { runDailyAttendanceJob } = await import('./services/daily-attendance-job');
   
-  // Calculate time until next 11:59 PM
-  const now = new Date();
-  const nextRun = new Date();
-  nextRun.setHours(23, 59, 0, 0);
-  if (nextRun <= now) {
-    // If it's already past 11:59 PM, schedule for tomorrow
-    nextRun.setDate(nextRun.getDate() + 1);
-  }
-  
-  const msUntilNextRun = nextRun.getTime() - now.getTime();
-  
-  log(`Daily attendance job scheduled for ${nextRun.toISOString()} (in ${Math.round(msUntilNextRun / 1000 / 60)} minutes)`);
-  
-  // Schedule first run
-  setTimeout(() => {
-    runDailyAttendanceJob().catch((error: any) => {
-      log(`Error in daily attendance job: ${error.message}`, "error");
-    });
-    
-    // Then run every 24 hours
-    setInterval(() => {
-      runDailyAttendanceJob().catch((error: any) => {
-        log(`Error in daily attendance job: ${error.message}`, "error");
+  // Schedule job to run every minute and check if it's 11:59 PM in any company's timezone
+  // This ensures we respect each company's timezone
+  // CRITICAL: Finalization runs at 11:59 PM company timezone to finalize attendance for the day
+  setInterval(async () => {
+    try {
+      const now = new Date();
+      
+      // Get all companies and check if it's 11:59 PM in their timezone
+      const { storage } = await import('./storage');
+      const { finalizeAttendanceForCompany } = await import('./services/daily-attendance-job');
+      const allEmployees = await storage.getEmployees();
+      const companyIds = new Set<string>();
+      allEmployees.forEach(emp => {
+        if (emp.companyId) {
+          companyIds.add(emp.companyId);
+        }
       });
-    }, 24 * 60 * 60 * 1000); // 24 hours
-  }, msUntilNextRun);
+      
+      // Track which companies have been finalized this minute (prevent duplicate runs)
+      const finalizedThisMinute = new Set<string>();
+      
+      // Check each company's timezone
+      for (const companyId of companyIds) {
+        try {
+          const companySettings = await storage.getCompanySettings(companyId);
+          const timezone = companySettings?.timezone || 'UTC';
+          const { toZonedTime } = await import('date-fns-tz');
+          const zonedNow = toZonedTime(now, timezone);
+          
+          // Check if it's 11:59 PM in company timezone
+          if (zonedNow.getHours() === 23 && zonedNow.getMinutes() === 59) {
+            if (!finalizedThisMinute.has(companyId)) {
+              log(`[DailyAttendanceJob] Triggering finalization for company ${companyId} at 11:59 PM ${timezone}`);
+              
+              // Get today's date in company timezone
+              const todayWorkDate = new Date(Date.UTC(
+                zonedNow.getFullYear(),
+                zonedNow.getMonth(),
+                zonedNow.getDate(),
+                0, 0, 0, 0
+              ));
+              
+              // Finalize attendance for today
+              await finalizeAttendanceForCompany(companyId, todayWorkDate);
+              finalizedThisMinute.add(companyId);
+            }
+          }
+        } catch (error: any) {
+          log(`[DailyAttendanceJob] Error checking timezone for company ${companyId}: ${error.message}`, "error");
+        }
+      }
+    } catch (error: any) {
+      log(`[DailyAttendanceJob] Error in scheduler check: ${error.message}`, "error");
+    }
+  }, 60 * 1000); // Check every minute
   
-  log("✓ Daily attendance computation job scheduled (runs at 11:59 PM daily)");
+  log("✓ Daily attendance finalization job scheduled (checks every minute for 11:59 PM in company timezones)");
 }
 
 /**

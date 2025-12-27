@@ -2049,6 +2049,13 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         });
       }
       
+      // CRITICAL: Remove attendanceStatus from payload - it will be derived from clockIn/clockOut duration
+      // Only allow paid_leave to be explicitly set (manual-only status)
+      const requestedStatus = recordData.attendanceStatus;
+      if (requestedStatus && requestedStatus !== 'paid_leave') {
+        delete recordData.attendanceStatus; // Remove from payload - will be derived
+      }
+      
       let validation;
       
       if (isBiometric) {
@@ -2080,12 +2087,23 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         Object.assign(recordData, validation.validatedData);
       }
       
-      // Ensure attendanceStatus is set
-      if (!recordData.attendanceStatus) {
-        if (isBiometric) {
-          recordData.attendanceStatus = "present"; // Default for biometric clock-in only
-        } else {
-          return res.status(400).json({ error: "attendanceStatus is required for manual records" });
+      // Derive attendanceStatus from clockIn/clockOut duration
+      // Only if not already set to paid_leave (manual-only status)
+      if (!recordData.attendanceStatus || recordData.attendanceStatus !== 'paid_leave') {
+        const { deriveAttendanceStatus } = await import('./services/attendance-status-derivation');
+        try {
+          const derivedStatus = await deriveAttendanceStatus({
+            clockIn: recordData.clockIn,
+            clockOut: recordData.clockOut,
+            companyId: companyId
+          });
+          
+          // Set derived status (or default to "present" if clockOut not set yet)
+          recordData.attendanceStatus = derivedStatus || 'present';
+        } catch (error: any) {
+          // If derivation fails, default to "present"
+          console.warn(`[POST /api/attendance] Failed to derive status: ${error.message}, defaulting to "present"`);
+          recordData.attendanceStatus = 'present';
         }
       }
       
@@ -2187,14 +2205,38 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         if (clockIn) overrideData.clockIn = new Date(clockIn);
         if (clockOut !== undefined) overrideData.clockOut = clockOut ? new Date(clockOut) : null;
         if (notes !== undefined) overrideData.notes = notes;
+        // CRITICAL: Remove attendanceStatus from payload - it will be derived from clockIn/clockOut duration
+        // Only allow paid_leave to be explicitly set (manual-only status)
         if (attendanceStatus !== undefined) {
-          // CRITICAL: Prevent setting absent status
           if (attendanceStatus === 'absent') {
             return res.status(400).json({ 
               error: 'Cannot set attendanceStatus="absent". Absence is derived at query-time, not persisted.' 
             });
           }
-          overrideData.attendanceStatus = attendanceStatus;
+          // Only allow paid_leave to be explicitly set
+          if (attendanceStatus === 'paid_leave') {
+            overrideData.attendanceStatus = attendanceStatus;
+          }
+          // For other statuses, derive from duration
+        }
+        
+        // Derive attendanceStatus from clockIn/clockOut duration if not paid_leave
+        if (!overrideData.attendanceStatus || overrideData.attendanceStatus !== 'paid_leave') {
+          const { deriveAttendanceStatus } = await import('./services/attendance-status-derivation');
+          try {
+            const derivedStatus = await deriveAttendanceStatus({
+              clockIn: overrideData.clockIn || existing.clockIn,
+              clockOut: overrideData.clockOut !== undefined ? overrideData.clockOut : existing.clockOut,
+              companyId: companyId
+            });
+            
+            // Set derived status (or default to "present" if clockOut not set yet)
+            overrideData.attendanceStatus = derivedStatus || 'present';
+          } catch (error: any) {
+            // If derivation fails, default to "present"
+            console.warn(`[PUT /api/attendance/:id] Failed to derive status: ${error.message}, defaulting to "present"`);
+            overrideData.attendanceStatus = 'present';
+          }
         }
         
         const changedBy = {
@@ -2212,19 +2254,10 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           );
           
           // Recompute AttendanceDay after creating override
-          try {
-            const { attendanceDayService } = await import("./services/attendance-day-service");
-            const workDate = overrideRecord.workDate || overrideRecord.clockIn;
-            if (workDate && overrideRecord.employeeId) {
-              await attendanceDayService.recomputeAttendanceDay(
-                companyId,
-                overrideRecord.employeeId,
-                new Date(workDate)
-              );
-            }
-          } catch (error: any) {
-            console.error(`[OVERRIDE] Failed to recompute AttendanceDay: ${error.message}`);
-          }
+          // CRITICAL: Do NOT auto-generate AttendanceDay in real-time
+          // AttendanceDay records are created ONLY during daily finalization (11:59 PM company timezone)
+          // or via admin-triggered manual action
+          // Override records will be reflected in AttendanceDay during next finalization
           
           // Emit event for real-time sync
           const { attendanceEventsService } = await import("./services/attendance-events-service");
@@ -2253,22 +2286,31 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       if (notes !== undefined) {
         updates.notes = notes;
       }
+      
+      // CRITICAL: Remove attendanceStatus from payload - it will be derived from clockIn/clockOut duration
+      // Only allow paid_leave to be explicitly set (manual-only status)
       if (attendanceStatus !== undefined) {
-        // CRITICAL: Ensure paid_leave and absent are only set via manual edits
-        if (isManualOnlyStatus(attendanceStatus) && !isManualEdit) {
+        if (attendanceStatus === 'absent') {
           return res.status(400).json({ 
-            error: `${attendanceStatus} status can only be set via manual entry. This is a manual-only status.` 
+            error: 'Cannot set attendanceStatus="absent". Absence is derived at query-time, not persisted.' 
           });
         }
-        
-        updates.attendanceStatus = attendanceStatus;
-        // If changing to absent or paid_leave, ensure it's marked as manual edit
-        // These statuses are manual-only and cannot be set for biometric records
-        if (isManualOnlyStatus(attendanceStatus)) {
+        // Only allow paid_leave to be explicitly set
+        if (attendanceStatus === 'paid_leave') {
+          // CRITICAL: Ensure paid_leave is only set via manual edits
+          if (!isManualEdit) {
+            return res.status(400).json({ 
+              error: 'paid_leave status can only be set via manual entry. This is a manual-only status.' 
+            });
+          }
+          updates.attendanceStatus = attendanceStatus;
           updates.biometricStatus = 'manual'; // Manual override
           updates.source = AttendanceSource.MANUAL; // Ensure source is manual
+          updates.clockOut = null; // For paid_leave, ensure clockOut is null
         }
+        // For other statuses, derive from duration
       }
+      
       if (biometricStatus !== undefined) {
         updates.biometricStatus = biometricStatus;
         // Update source based on biometricStatus
@@ -2287,45 +2329,26 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
                         (existing.biometricStatus === 'success' ? AttendanceSource.BIOMETRIC : AttendanceSource.SYSTEM);
       }
       
-        // If clock-out is being set, validate and reclassify based on hours
-        // Skip reclassification for paid_leave as these are manual-only statuses
-        // NOTE: 'absent' is no longer a valid status (absence is derived, not persisted)
-        if (updates.clockOut && existing.clockIn && 
-            updates.attendanceStatus !== 'paid_leave') {
-        const { attendanceValidationService } = await import("./services/attendance-validation-service");
-        const validationData = {
-          clockIn: existing.clockIn,
-          clockOut: updates.clockOut,
-          attendanceStatus: updates.attendanceStatus || existing.attendanceStatus,
-          companyId: companyId,
-        };
-        
-        // Reclassify based on hours if needed
-        const reclassification = await attendanceValidationService.reclassifyByHours(validationData, companyId);
-        if (reclassification.validatedData) {
-          if (reclassification.validatedData.attendanceStatus) {
-            updates.attendanceStatus = reclassification.validatedData.attendanceStatus;
-          }
-          if (reclassification.validatedData.notes) {
-            updates.notes = updates.notes 
-              ? `${updates.notes}\n${reclassification.validatedData.notes}`
-              : reclassification.validatedData.notes;
-          }
+      // Derive attendanceStatus from clockIn/clockOut duration if not paid_leave
+      if (!updates.attendanceStatus || updates.attendanceStatus !== 'paid_leave') {
+        const { deriveAttendanceStatus } = await import('./services/attendance-status-derivation');
+        try {
+          const finalClockIn = updates.clockIn ? new Date(updates.clockIn) : existing.clockIn;
+          const finalClockOut = updates.clockOut !== undefined ? (updates.clockOut ? new Date(updates.clockOut) : null) : existing.clockOut;
+          
+          const derivedStatus = await deriveAttendanceStatus({
+            clockIn: finalClockIn,
+            clockOut: finalClockOut,
+            companyId: companyId
+          });
+          
+          // Set derived status (or default to "present" if clockOut not set yet)
+          updates.attendanceStatus = derivedStatus || 'present';
+        } catch (error: any) {
+          // If derivation fails, default to "present"
+          console.warn(`[PUT /api/attendance/:id] Failed to derive status: ${error.message}, defaulting to "present"`);
+          updates.attendanceStatus = 'present';
         }
-      }
-      
-      // CRITICAL: Prevent updating records to attendanceStatus='absent'
-      // Absence is derived at query-time. Never persist absent rows.
-      if (updates.attendanceStatus === 'absent') {
-        return res.status(400).json({ 
-          error: 'Cannot update attendance record to attendanceStatus="absent". Absence is derived at query-time, not persisted.' 
-        });
-      }
-      
-      // For paid_leave, ensure clockOut is null (these statuses don't have clock times)
-      if (updates.attendanceStatus === 'paid_leave') {
-        updates.clockOut = null;
-        // Keep clockIn for record date reference, but these are manual-only statuses
       }
       
       // Set isAdjusted flag and populate auditMetadata for manual edits
@@ -3215,6 +3238,61 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         error: "Failed to process pushed attendance logs",
         details: process.env.NODE_ENV === "development" ? error.message : undefined,
       });
+    }
+  });
+
+  // Manual attendance finalization endpoint (admin only)
+  app.post("/api/attendance/finalize", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+      
+      // Check if user is admin (super_admin or admin role)
+      const normalizedRole = req.user?.role?.toLowerCase().replace(/[\s-]/g, "_");
+      const isAdmin = normalizedRole === "super_admin" || normalizedRole === "super admin" || normalizedRole === "admin";
+      if (!isAdmin) {
+        return res.status(403).json({ error: "Only admins can trigger attendance finalization" });
+      }
+      
+      const { targetDate, companyId: targetCompanyId } = req.body;
+      
+      // Use targetCompanyId if provided (for super_admin), otherwise use user's companyId
+      const finalCompanyId = targetCompanyId || companyId;
+      
+      // Parse targetDate or use today
+      let dateToFinalize: Date;
+      if (targetDate) {
+        dateToFinalize = new Date(targetDate);
+      } else {
+        // Get today's date in company timezone
+        const companySettings = await storage.getCompanySettings(finalCompanyId);
+        const timezone = companySettings?.timezone || 'UTC';
+        const { toZonedTime } = await import('date-fns-tz');
+        const now = new Date();
+        const zonedNow = toZonedTime(now, timezone);
+        dateToFinalize = new Date(Date.UTC(
+          zonedNow.getFullYear(),
+          zonedNow.getMonth(),
+          zonedNow.getDate(),
+          0, 0, 0, 0
+        ));
+      }
+      
+      // Finalize attendance for the specified date
+      const { finalizeAttendanceForCompany } = await import('./services/daily-attendance-job');
+      await finalizeAttendanceForCompany(finalCompanyId, dateToFinalize);
+      
+      res.json({
+        success: true,
+        message: `Attendance finalized for company ${finalCompanyId} on ${dateToFinalize.toISOString().split('T')[0]}`,
+        companyId: finalCompanyId,
+        date: dateToFinalize.toISOString().split('T')[0]
+      });
+    } catch (error: any) {
+      console.error("Error in manual attendance finalization:", error);
+      res.status(500).json({ error: error.message || "Failed to finalize attendance" });
     }
   });
 

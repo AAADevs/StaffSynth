@@ -45,6 +45,7 @@ import type { AttendanceWithEmployee, Employee } from "@shared/schema";
 import jsPDF from "jspdf";
 import { autoTable } from "jspdf-autotable";
 import { AttendanceHeatmap } from "@/components/attendance-heatmap";
+import { AttendanceOverrideModal } from "@/components/attendance-override-modal";
 export default function Attendance() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -77,6 +78,7 @@ export default function Attendance() {
     clockIn: string;
     clockOut: string;
   } | null>(null);
+  const [overrideRecord, setOverrideRecord] = useState<AttendanceWithEmployee | null>(null);
   const [expandedEmployeeId, setExpandedEmployeeId] = useState<number | null>(null);
   const hasInitializedRef = useRef(false);
   
@@ -701,19 +703,30 @@ export default function Attendance() {
   };
 
   const handleEditClick = (record: AttendanceWithEmployee) => {
-    setEditingRecord(record);
-    // Convert UTC dates to company timezone for display
-    const clockInUTC = new Date(record.clockIn);
-    const clockOutUTC = record.clockOut ? new Date(record.clockOut) : null;
+    // Check if record is biometric or system-generated
+    const isBiometric = record.source === 'biometric' || 
+                       (record.biometricStatus === 'success' && record.deviceId && record.deviceLogHash);
+    const isSystemGenerated = record.source === 'system';
     
-    // Convert to company timezone and format as local datetime string
-    const clockInCompanyTz = toCompanyTimezone(clockInUTC, companyTimezone);
-    const clockOutCompanyTz = clockOutUTC ? toCompanyTimezone(clockOutUTC, companyTimezone) : null;
-    
-    setEditFormData({
-      clockIn: formatLocalDateTime(clockInCompanyTz),
-      clockOut: clockOutCompanyTz ? formatLocalDateTime(clockOutCompanyTz) : "",
-    });
+    if (isBiometric || isSystemGenerated) {
+      // For biometric or system-generated records, show override modal
+      setOverrideRecord(record);
+    } else {
+      // For non-biometric records, open edit dialog directly
+      setEditingRecord(record);
+      // Convert UTC dates to company timezone for display
+      const clockInUTC = new Date(record.clockIn);
+      const clockOutUTC = record.clockOut ? new Date(record.clockOut) : null;
+      
+      // Convert to company timezone and format as local datetime string
+      const clockInCompanyTz = toCompanyTimezone(clockInUTC, companyTimezone);
+      const clockOutCompanyTz = clockOutUTC ? toCompanyTimezone(clockOutUTC, companyTimezone) : null;
+      
+      setEditFormData({
+        clockIn: formatLocalDateTime(clockInCompanyTz),
+        clockOut: clockOutCompanyTz ? formatLocalDateTime(clockOutCompanyTz) : "",
+      });
+    }
   };
 
   const handleEditSubmit = () => {
@@ -727,12 +740,15 @@ export default function Attendance() {
     const clockInUTC = fromCompanyTimezone(clockInCompanyTz, companyTimezone);
     const clockOutUTC = clockOutCompanyTz ? fromCompanyTimezone(clockOutCompanyTz, companyTimezone) : null;
     
+    // CRITICAL: Remove attendanceStatus from payload - it will be derived from clockIn/clockOut duration
+    const updateData: any = {
+      clockIn: clockInUTC.toISOString(),
+      clockOut: clockOutUTC ? clockOutUTC.toISOString() : null,
+    };
+    
     editMutation.mutate({
       id: editingRecord.id,
-      data: {
-        clockIn: clockInUTC.toISOString(),
-        clockOut: clockOutUTC ? clockOutUTC.toISOString() : null,
-      },
+      data: updateData,
     });
   };
 
@@ -1978,7 +1994,10 @@ export default function Attendance() {
                   <div className="flex gap-[10px] items-center justify-center">
                     <button
                       type="button"
-                      onClick={() => setEditingRecord(null)}
+                      onClick={() => {
+                        setEditingRecord(null);
+                        setEditFormData(null);
+                      }}
                       className="relative h-[46px] w-[163px] bg-transparent border-0 rounded-[14px] text-xs hover:opacity-80 transition-opacity overflow-hidden shadow-[inset_0_0_10px_rgba(255,62,122,0.1)] disabled:opacity-50 disabled:cursor-not-allowed"
                       style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
                     >
@@ -2039,6 +2058,32 @@ export default function Attendance() {
         onConfirm={handleDeleteConfirm}
         title="Delete Attendance Record"
         description="Are you sure you want to delete this attendance record? This action cannot be undone."
+      />
+
+      {/* Attendance Override Modal */}
+      <AttendanceOverrideModal
+        open={!!overrideRecord}
+        onOpenChange={(open) => {
+          if (!open) {
+            setOverrideRecord(null);
+          }
+        }}
+        record={overrideRecord}
+        onSuccess={() => {
+          queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
+          queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+          toast({
+            title: "Success",
+            description: "Override record created successfully",
+          });
+        }}
+        onError={(error) => {
+          toast({
+            title: "Override Failed",
+            description: error || "Failed to create override record",
+            variant: "destructive",
+          });
+        }}
       />
     </div>
   );

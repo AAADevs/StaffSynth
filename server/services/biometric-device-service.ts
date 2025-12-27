@@ -870,26 +870,68 @@ export class BiometricDeviceService {
       
       console.log(`Fetched ${deviceLogs.length} attendance logs from device ${device.deviceName}`);
 
+      // Get company timezone BEFORE filtering (needed for timestamp conversion)
+      const companySettings = await storage.getCompanySettings(companyId);
+      const companyTimezone = companySettings?.timezone || device.timezone || 'UTC';
+      console.log(`Using timezone: ${companyTimezone} for company ${companyId}`);
+
       // Get last sync time to only sync new records
       // Use a 1 minute buffer to catch any records that might have been missed
+      // lastSyncAt is stored in UTC, so we compare against UTC timestamps
       const lastSyncTime = device.lastSyncAt 
         ? new Date(new Date(device.lastSyncAt).getTime() - 60000) // 1 minute before last sync
         : new Date(0);
       
-      console.log(`Last sync time: ${lastSyncTime.toISOString()}, filtering logs after this time`);
+      console.log(`Last sync time (UTC): ${lastSyncTime.toISOString()}, filtering logs after this time`);
 
+      // CRITICAL: Device timestamps are in company timezone, but lastSyncTime is in UTC
+      // We must convert device timestamps to UTC before comparison
       // Filter logs by sync time and sort chronologically (oldest first)
       // CRITICAL: Strict chronological ordering ensures clock-ins are processed before clock-outs
       // IDEMPOTENCY: Processing in strict chronological order prevents race conditions
       deviceLogs = deviceLogs
+        .map((log: any) => {
+          // Convert device timestamp from company timezone to UTC for comparison
+          const deviceLogTime = log.recordTime || log.timestamp;
+          if (!deviceLogTime) {
+            return { ...log, _utcTime: null, _originalTime: null };
+          }
+          
+          // Parse device time (assumed to be in company timezone)
+          const deviceTime = typeof deviceLogTime === 'string' 
+            ? new Date(deviceLogTime) 
+            : deviceLogTime instanceof Date
+            ? deviceLogTime
+            : new Date(deviceLogTime);
+          
+          // Validate parsed date
+          if (isNaN(deviceTime.getTime())) {
+            console.warn(`Invalid device timestamp: ${deviceLogTime}`);
+            return { ...log, _utcTime: null, _originalTime: deviceLogTime };
+          }
+          
+          // Convert from company timezone to UTC for comparison with lastSyncTime
+          const utcTime = fromZonedTime(deviceTime, companyTimezone);
+          
+          return { ...log, _utcTime: utcTime, _originalTime: deviceLogTime };
+        })
         .filter((log: any) => {
-          const logTime = new Date(log.recordTime || log.timestamp);
-          return logTime.getTime() > lastSyncTime.getTime();
+          // Filter out logs without valid timestamps
+          if (!log._utcTime) {
+            console.warn(`Skipping log with invalid timestamp: ${log._originalTime}`);
+            return false;
+          }
+          // Compare UTC timestamps
+          const isNew = log._utcTime.getTime() > lastSyncTime.getTime();
+          if (!isNew) {
+            console.log(`Skipping log: deviceTime=${log._originalTime} (UTC: ${log._utcTime.toISOString()}) <= lastSyncTime (${lastSyncTime.toISOString()})`);
+          }
+          return isNew;
         })
         .sort((a: any, b: any) => {
-          const timeA = new Date(a.recordTime || a.timestamp).getTime();
-          const timeB = new Date(b.recordTime || b.timestamp).getTime();
-          // Primary sort: by timestamp (strict chronological order - oldest first)
+          // Primary sort: by UTC timestamp (strict chronological order - oldest first)
+          const timeA = a._utcTime.getTime();
+          const timeB = b._utcTime.getTime();
           if (timeA !== timeB) {
             return timeA - timeB; // Sort ascending (oldest first)
           }
@@ -897,6 +939,11 @@ export class BiometricDeviceService {
           const verifyModeA = a.verifyMode || a.verify || 1;
           const verifyModeB = b.verifyMode || b.verify || 1;
           return verifyModeA - verifyModeB;
+        })
+        .map((log: any) => {
+          // Remove temporary fields used for filtering/sorting
+          const { _utcTime, _originalTime, ...cleanLog } = log;
+          return cleanLog;
         });
       
       console.log(`Processing ${deviceLogs.length} new logs in strict chronological order (oldest first)`);
@@ -911,11 +958,6 @@ export class BiometricDeviceService {
       if (employeesWithBiometricId.length > 0) {
         console.log(`Employee biometricIds: ${employeesWithBiometricId.map(e => `${e.firstName} ${e.lastName}=${e.biometricId}`).join(', ')}`);
       }
-
-      // Get company timezone for time conversion
-      const companySettings = await storage.getCompanySettings(companyId);
-      const companyTimezone = companySettings?.timezone || device.timezone || 'UTC';
-      console.log(`Using timezone: ${companyTimezone} for company ${companyId}`);
 
       // Process logs one by one in strict chronological order
       // This ensures clock-ins are created before clock-outs are processed

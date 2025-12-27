@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Save, RefreshCw, Check, X, Briefcase, Sun, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,6 +12,8 @@ import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { fromCompanyTimezone, toCompanyTimezone } from "@/lib/timezone";
 import type { EmployeeWithDepartment, AttendanceRecord } from "@shared/schema";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { AttendanceOverrideModal } from "@/components/attendance-override-modal";
+import type { AttendanceWithEmployee } from "@shared/schema";
 
 // Figma asset URLs - Updated from design context
 const imgIcon = "https://www.figma.com/api/mcp/asset/fd8d7eb8-a749-4247-816d-68e96f3898bc"; // Calendar prev icon
@@ -67,6 +69,7 @@ export default function BulkCalendar() {
   const [showSaveConfirm, setShowSaveConfirm] = useState(false);
   const [selectedBulkStatus, setSelectedBulkStatus] = useState<AttendanceStatus | null>(null);
   const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
+  const [overrideRecord, setOverrideRecord] = useState<AttendanceWithEmployee | null>(null);
 
   // Fetch current user to check if super admin
   const { data: currentUser } = useQuery<any>({
@@ -179,12 +182,13 @@ export default function BulkCalendar() {
                                        (record as any).attendance_status || 
                                        "present";
       
-      // For absent/paid_leave, they might have clockIn at 00:00, so handle time display
+      // CRITICAL: "absent" should not exist in records (absence is derived at query-time)
+      // Only show times for present/half_day/paid_leave
       let timeIn = "";
       let timeOut = "";
       
-      if (status === "absent" || status === "paid_leave") {
-        // For absent/paid_leave, times are not meaningful, but we need to show something
+      if (status === "paid_leave") {
+        // For paid_leave, times are not meaningful, but we need to show something
         // Use empty strings to match the UI behavior
         timeIn = "";
         timeOut = "";
@@ -384,18 +388,26 @@ export default function BulkCalendar() {
       
       for (const data of recordsToSave) {
         try {
+          // CRITICAL: "absent" cannot be created (absence is derived at query-time)
+          // Only allow present, half_day, or paid_leave
+          if (data.status === "absent") {
+            results.failed++;
+            results.errors.push(`Cannot create record with status "absent" for ${getDateKey(data.date)}. Absence is derived at query-time.`);
+            continue;
+          }
+          
           // Prepare time values
           let timeIn: string;
           let timeOut: string | null = null;
           
-          if (data.status === "absent" || data.status === "paid_leave") {
+          if (data.status === "paid_leave") {
             timeIn = "00:00";
             timeOut = null;
           } else if (data.status === "half_day") {
             timeIn = data.timeIn || "09:00";
             timeOut = data.timeOut || "13:30";
           } else {
-            // present
+            // present (default)
             timeIn = data.timeIn || "09:00";
             timeOut = data.timeOut || "17:00";
           }
@@ -426,16 +438,48 @@ export default function BulkCalendar() {
             ? fromCompanyTimezone(clockOutDate, companyTimezone)
             : clockOutDate;
           
-          const recordData = {
+          // CRITICAL: Remove attendanceStatus from payload - it will be derived from clockIn/clockOut duration
+          // Only allow paid_leave to be explicitly set (manual-only status)
+          const recordData: any = {
             employeeId: selectedEmployeeId,
             clockIn: clockInUTC.toISOString(),
             clockOut: clockOutUTC ? clockOutUTC.toISOString() : null,
             biometricStatus: "manual",
-            attendanceStatus: data.status || "present",
           };
+          
+          // Only set attendanceStatus if it's paid_leave (manual-only status)
+          if (data.status === "paid_leave") {
+            recordData.attendanceStatus = "paid_leave";
+          }
+          // For other statuses (present, half_day), status will be derived from duration
+          // For absent, it cannot be created (absence is derived at query-time)
           
           // If recordId exists, update the record; otherwise create new
           if (data.recordId) {
+            // Check if existing record is biometric or system-generated - if so, require override modal
+            // First, fetch the existing record to check if it's biometric/system
+            const existingRecordResponse = await apiRequest("GET", `/api/attendance?employeeId=${selectedEmployeeId}`);
+            if (existingRecordResponse.ok) {
+              const existingRecords = await existingRecordResponse.json();
+              const existingRecord = existingRecords.records?.find((r: any) => r.id === data.recordId);
+              
+              if (existingRecord) {
+                const isBiometric = existingRecord.source === 'biometric' || 
+                                   (existingRecord.biometricStatus === 'success' && existingRecord.deviceId && existingRecord.deviceLogHash);
+                const isSystemGenerated = existingRecord.source === 'system';
+                
+                if (isBiometric || isSystemGenerated) {
+                  // For biometric or system-generated records, we need to use override modal
+                  // Store the record and trigger the modal - skip this record for now
+                  // User will handle it via the modal
+                  setOverrideRecord(existingRecord as AttendanceWithEmployee);
+                  results.failed++;
+                  results.errors.push(`Record ${data.recordId} requires override. Please use the override modal that will appear.`);
+                  continue;
+                }
+              }
+            }
+            
             const response = await apiRequest("PUT", `/api/attendance/${data.recordId}`, recordData);
             if (response.ok) {
               results.updated++;
@@ -1152,6 +1196,32 @@ export default function BulkCalendar() {
         title="Save Bulk Attendance"
         description={`Are you sure you want to save ${Array.from(attendanceData.values()).filter(d => d.status).length} attendance records for ${employees?.find(e => e.id === selectedEmployeeId)?.firstName} ${employees?.find(e => e.id === selectedEmployeeId)?.lastName}? This will create or update multiple attendance records.`}
         confirmText="Save Records"
+      />
+
+      {/* Attendance Override Modal */}
+      <AttendanceOverrideModal
+        open={!!overrideRecord}
+        onOpenChange={(open) => {
+          if (!open) {
+            setOverrideRecord(null);
+          }
+        }}
+        record={overrideRecord}
+        onSuccess={() => {
+          queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
+          queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+          toast({
+            title: "Success",
+            description: "Override record created successfully",
+          });
+        }}
+        onError={(error) => {
+          toast({
+            title: "Override Failed",
+            description: error || "Failed to create override record",
+            variant: "destructive",
+          });
+        }}
       />
     </div>
   );

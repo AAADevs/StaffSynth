@@ -2551,22 +2551,10 @@ export class DatabaseStorage implements IStorage {
       console.error(`[STORAGE CREATE] WARNING: attendanceStatus mismatch! Expected: ${recordData.attendanceStatus}, Got: ${savedStatus}`);
     }
     
-    // CRITICAL: Recompute AttendanceDay after creating attendance record
-    // This ensures the cached summary is always up-to-date
-    try {
-      const { attendanceDayService } = await import('./services/attendance-day-service');
-      const workDate = (result as any).workDate || (result as any).clockIn;
-      if (workDate && (result as any).companyId && (result as any).employeeId) {
-        await attendanceDayService.recomputeAttendanceDay(
-          (result as any).companyId,
-          (result as any).employeeId,
-          new Date(workDate)
-        );
-      }
-    } catch (error: any) {
-      // Don't fail record creation if AttendanceDay recomputation fails
-      console.error(`[STORAGE CREATE] Failed to recompute AttendanceDay: ${error.message}`);
-    }
+    // CRITICAL: Do NOT auto-generate AttendanceDay in real-time
+    // AttendanceDay records are created ONLY during daily finalization (11:59 PM company timezone)
+    // or via admin-triggered manual action
+    // This ensures controlled finalization and prevents real-time absent generation
     
     return result;
   }
@@ -3165,23 +3153,10 @@ export class DatabaseStorage implements IStorage {
       }
     }
     
-    // CRITICAL: Recompute AttendanceDay after updating attendance record
-    // This ensures the cached summary is always up-to-date
-    try {
-      const { attendanceDayService } = await import('./services/attendance-day-service');
-      const workDate = (result as any).workDate || (result as any).clockIn;
-      const companyId = options?.companyId || (result as any).companyId;
-      if (workDate && companyId && (result as any).employeeId) {
-        await attendanceDayService.recomputeAttendanceDay(
-          companyId,
-          (result as any).employeeId,
-          new Date(workDate)
-        );
-      }
-    } catch (error: any) {
-      // Don't fail record update if AttendanceDay recomputation fails
-      console.error(`[STORAGE UPDATE] Failed to recompute AttendanceDay: ${error.message}`);
-    }
+    // CRITICAL: Do NOT auto-generate AttendanceDay in real-time
+    // AttendanceDay records are created ONLY during daily finalization (11:59 PM company timezone)
+    // or via admin-triggered manual action
+    // This ensures controlled finalization and prevents real-time absent generation
     
     return result;
   }
