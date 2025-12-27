@@ -225,18 +225,22 @@ async function startAttendanceSyncScheduler() {
   // backgroundJobService.startAutoCloseJob(6 * 60 * 60 * 1000); // Every 6 hours //
   log("✓ Background jobs started (inactivity check every 1 hour, auto-close every 6 hours)");
   
-  // Start daily attendance computation job
-  startDailyAttendanceJob();
+  // Start daily attendance computation job (ESM-safe async call)
+  startDailyAttendanceJob().catch((error: any) => {
+    log(`Error starting daily attendance job: ${error.message}`, "error");
+  });
 }
 
 /**
  * Start daily attendance computation job
  * Runs at 11:59 PM each day to compute attendance for the day
+ * ESM-safe: Uses dynamic import, not require
  */
-function startDailyAttendanceJob(): void {
+async function startDailyAttendanceJob(): Promise<void> {
   log("Starting daily attendance computation job...");
   
-  const { runDailyAttendanceJob } = require('./services/daily-attendance-job');
+  // Dynamic ES import (ESM-safe, no require)
+  const { runDailyAttendanceJob } = await import('./services/daily-attendance-job');
   
   // Calculate time until next 11:59 PM
   const now = new Date();
@@ -439,12 +443,12 @@ async function killProcessOnPort(port: number): Promise<void> {
     });
 
     // Graceful shutdown handlers
-    const gracefulShutdown = (signal: string) => {
+    const gracefulShutdown = async (signal: string) => {
       log(`Received ${signal}. Shutting down gracefully...`);
       
-      // Shutdown change streams
+      // Shutdown change streams (ESM-safe dynamic import)
       try {
-        const { unifiedEventsService } = require("./services/unified-events-service");
+        const { unifiedEventsService } = await import("./services/unified-events-service");
         unifiedEventsService.shutdown();
         log("Change streams shut down");
       } catch (error: any) {

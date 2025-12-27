@@ -142,28 +142,44 @@ export async function validateDatabaseIndexes(): Promise<InvariantCheckResult> {
     const attendanceCollection = db.collection('attendancerecords');
     const attendanceIndexes = await attendanceCollection.indexes();
     
-    // Required indexes for AttendanceRecord
+    // Required indexes for AttendanceRecord (by key pattern, not name)
+    // NOTE: (companyId, employeeId, workDate) is NOT unique - multiple records per employee per date are allowed
     const requiredAttendanceIndexes = [
-      { key: { companyId: 1, employeeId: 1, workDate: 1 }, unique: true },
-      { key: { companyId: 1, employeeId: 1 } },
-      { key: { companyId: 1, workDate: 1 } },
-      { key: { deviceLogHash: 1, companyId: 1 }, unique: true },
+      { key: { companyId: 1, employeeId: 1, workDate: 1 }, unique: false, informational: true }, // Non-unique index for query performance
+      { key: { companyId: 1, employeeId: 1 }, unique: false },
+      { key: { companyId: 1, workDate: 1 }, unique: false },
+      { key: { deviceLogHash: 1, companyId: 1 }, unique: true }, // Unique for idempotency
     ];
     
     for (const requiredIndex of requiredAttendanceIndexes) {
-      const indexKey = JSON.stringify(requiredIndex.key);
-      const found = attendanceIndexes.find((idx: any) => 
-        JSON.stringify(idx.key) === indexKey
-      );
+      const requiredKeyPattern = JSON.stringify(requiredIndex.key);
+      
+      // Find index by key pattern (not by name)
+      const found = attendanceIndexes.find((idx: any) => {
+        const idxKeyPattern = JSON.stringify(idx.key);
+        return idxKeyPattern === requiredKeyPattern;
+      });
       
       if (!found) {
-        const errorMsg = `[STARTUP VALIDATION] Missing required index on attendancerecords: ${indexKey}`;
+        const errorMsg = `[STARTUP VALIDATION] Missing required index on attendancerecords with key pattern: ${requiredKeyPattern}`;
         errors.push(errorMsg);
         console.error(errorMsg);
-      } else if (requiredIndex.unique && !found.unique) {
-        const errorMsg = `[STARTUP VALIDATION] Index on attendancerecords ${indexKey} exists but is not unique (should be unique)`;
-        errors.push(errorMsg);
-        console.error(errorMsg);
+      } else {
+        // For informational indexes (like date index), just log that it exists
+        if (requiredIndex.informational) {
+          console.log(`[STARTUP VALIDATION] ℹ Index on attendancerecords with key pattern ${requiredKeyPattern} exists (name: ${found.name}, may differ) - informational`);
+        } else if (requiredIndex.unique && !found.unique) {
+          // Validate uniqueness if required (only for deviceLogHash)
+          const errorMsg = `[STARTUP VALIDATION] Index on attendancerecords with key pattern ${requiredKeyPattern} exists (name: ${found.name}) but is not unique (should be unique)`;
+          errors.push(errorMsg);
+          console.error(errorMsg);
+        } else if (requiredIndex.unique && found.unique) {
+          // Index exists with correct uniqueness
+          console.log(`[STARTUP VALIDATION] ✓ Index on attendancerecords with key pattern ${requiredKeyPattern} exists and is unique (name: ${found.name}, may differ)`);
+        } else {
+          // Index exists (non-unique, as expected)
+          console.log(`[STARTUP VALIDATION] ✓ Index on attendancerecords with key pattern ${requiredKeyPattern} exists (name: ${found.name}, may differ)`);
+        }
       }
     }
     
@@ -171,28 +187,40 @@ export async function validateDatabaseIndexes(): Promise<InvariantCheckResult> {
     const attendanceDayCollection = db.collection('attendancedays');
     const attendanceDayIndexes = await attendanceDayCollection.indexes();
     
-    // Required indexes for AttendanceDay
+    // Required indexes for AttendanceDay (by key pattern, not name)
     const requiredAttendanceDayIndexes = [
       { key: { companyId: 1, employeeId: 1, workDate: 1 }, unique: true },
-      { key: { companyId: 1, workDate: 1 } },
-      { key: { companyId: 1, employeeId: 1 } },
-      { key: { companyId: 1, status: 1, workDate: 1 } },
+      { key: { companyId: 1, workDate: 1 }, unique: false },
+      { key: { companyId: 1, employeeId: 1 }, unique: false },
+      { key: { companyId: 1, status: 1, workDate: 1 }, unique: false },
     ];
     
     for (const requiredIndex of requiredAttendanceDayIndexes) {
-      const indexKey = JSON.stringify(requiredIndex.key);
-      const found = attendanceDayIndexes.find((idx: any) => 
-        JSON.stringify(idx.key) === indexKey
-      );
+      const requiredKeyPattern = JSON.stringify(requiredIndex.key);
+      
+      // Find index by key pattern (not by name)
+      const found = attendanceDayIndexes.find((idx: any) => {
+        const idxKeyPattern = JSON.stringify(idx.key);
+        return idxKeyPattern === requiredKeyPattern;
+      });
       
       if (!found) {
-        const errorMsg = `[STARTUP VALIDATION] Missing required index on attendancedays: ${indexKey}`;
+        const errorMsg = `[STARTUP VALIDATION] Missing required index on attendancedays with key pattern: ${requiredKeyPattern}`;
         errors.push(errorMsg);
         console.error(errorMsg);
-      } else if (requiredIndex.unique && !found.unique) {
-        const errorMsg = `[STARTUP VALIDATION] Index on attendancedays ${indexKey} exists but is not unique (should be unique)`;
-        errors.push(errorMsg);
-        console.error(errorMsg);
+      } else {
+        // Validate uniqueness if required
+        if (requiredIndex.unique && !found.unique) {
+          const errorMsg = `[STARTUP VALIDATION] Index on attendancedays with key pattern ${requiredKeyPattern} exists (name: ${found.name}) but is not unique (should be unique)`;
+          errors.push(errorMsg);
+          console.error(errorMsg);
+        } else if (requiredIndex.unique && found.unique) {
+          // Index exists with correct uniqueness
+          console.log(`[STARTUP VALIDATION] ✓ Index on attendancedays with key pattern ${requiredKeyPattern} exists and is unique (name: ${found.name}, may differ)`);
+        } else {
+          // Index exists (non-unique, as expected)
+          console.log(`[STARTUP VALIDATION] ✓ Index on attendancedays with key pattern ${requiredKeyPattern} exists (name: ${found.name}, may differ)`);
+        }
       }
     }
     
