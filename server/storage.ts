@@ -158,6 +158,8 @@ type DeviceSyncLog = any;
 type InsertDeviceSyncLog = any;
 type DeviceUnmappedLog = any;
 type InsertDeviceUnmappedLog = any;
+type AttendanceDay = any;
+type InsertAttendanceDay = any;
 
 // MongoDB Schemas
 const UserSchema = new mongoose.Schema({
@@ -1554,9 +1556,56 @@ DeviceSyncLogSchema.index({ companyId: 1, status: 1, startedAt: -1 }); // Failed
 DeviceSyncLogSchema.index({ startedAt: -1 }); // Chronological sync logs
 DeviceSyncLogSchema.index({ companyId: 1, syncType: 1, startedAt: -1 }); // Type-specific sync history
 
+// AttendanceDay Schema - Cached summary per (companyId, employeeId, workDate)
+// CRITICAL: Only ONE logical attendance day may exist per (companyId, employeeId, workDate)
+const AttendanceDaySchema = new mongoose.Schema({
+  // Primary Identifiers (IMMUTABLE)
+  id: { type: Number, required: true, unique: true },
+  companyId: { type: String, required: true },
+  employeeId: { type: Number, required: true },
+  workDate: { type: Date, required: true }, // Policy-resolved work date (not calendar date)
+  
+  // Derived status (present / absent / half_day / leave / holiday)
+  status: { 
+    type: String, 
+    required: true,
+    enum: ["present", "absent", "half_day", "paid_leave", "holiday"],
+    default: "absent"
+  },
+  
+  // Time tracking (from attendance records)
+  firstClockIn: { type: Date, default: null }, // Earliest clock-in for this day
+  lastClockOut: { type: Date, default: null }, // Latest clock-out for this day
+  totalWorkedMinutes: { type: Number, default: 0 }, // Total minutes worked across all sessions
+  
+  // Source priority (biometric > manual > system)
+  sourcePriority: { 
+    type: String, 
+    required: true,
+    enum: ["biometric", "manual", "system"],
+    default: "system"
+  },
+  
+  // Metadata
+  recordCount: { type: Number, default: 0 }, // Number of attendance records for this day
+  computedAt: { type: Date, default: Date.now }, // When this summary was last computed
+  updatedAt: { type: Date, default: Date.now }
+}, {
+  strict: true,
+  minimize: false,
+  validateBeforeSave: true
+});
+
+// CRITICAL: Unique index ensures one AttendanceDay per (companyId, employeeId, workDate)
+AttendanceDaySchema.index({ companyId: 1, employeeId: 1, workDate: 1 }, { unique: true });
+AttendanceDaySchema.index({ companyId: 1, workDate: 1 }); // Daily reports
+AttendanceDaySchema.index({ companyId: 1, employeeId: 1 }); // Employee history
+AttendanceDaySchema.index({ companyId: 1, status: 1, workDate: 1 }); // Status-based queries
+
 const BiometricDeviceModel = mongoose.model('BiometricDevice', BiometricDeviceSchema);
 const DeviceSyncLogModel = mongoose.model('DeviceSyncLog', DeviceSyncLogSchema);
 const DeviceUnmappedLogModel = mongoose.model('DeviceUnmappedLog', DeviceUnmappedLogSchema);
+const AttendanceDayModel = mongoose.model('AttendanceDay', AttendanceDaySchema);
 
 // Helper function to convert Mongoose document to plain object
 function toPlainObject<T>(doc: any): T {
@@ -1712,8 +1761,17 @@ export interface IStorage {
   findEmployeeByEmployeeId(employeeId: string): Promise<Employee | undefined>;
   
   // Device Sync Logs
-  getDeviceSyncLogs(deviceId?: number, limit?: number): Promise<DeviceSyncLog[]>;
+  getDeviceSyncLogs(deviceId?: number, limit?: number, companyId?: string): Promise<DeviceSyncLog[]>;
   createDeviceSyncLog(log: InsertDeviceSyncLog): Promise<DeviceSyncLog>;
+  
+  // Device Unmapped Logs
+  getDeviceUnmappedLogs(deviceId?: number, companyId?: string, limit?: number): Promise<DeviceUnmappedLog[]>;
+  createDeviceUnmappedLog(log: InsertDeviceUnmappedLog): Promise<DeviceUnmappedLog>;
+  
+  // AttendanceDay - Cached summary per (companyId, employeeId, workDate)
+  getAttendanceDay(companyId: string, employeeId: number, workDate: Date): Promise<AttendanceDay | undefined>;
+  getAttendanceDays(companyId: string, employeeId?: number, startDate?: Date, endDate?: Date): Promise<AttendanceDay[]>;
+  upsertAttendanceDay(day: InsertAttendanceDay): Promise<AttendanceDay>;
 
   // Security/Sessions
   getUserSessions(userId: string): Promise<any[]>;
@@ -2448,6 +2506,23 @@ export class DatabaseStorage implements IStorage {
       console.error(`[STORAGE CREATE] WARNING: attendanceStatus mismatch! Expected: ${recordData.attendanceStatus}, Got: ${savedStatus}`);
     }
     
+    // CRITICAL: Recompute AttendanceDay after creating attendance record
+    // This ensures the cached summary is always up-to-date
+    try {
+      const { attendanceDayService } = await import('./services/attendance-day-service');
+      const workDate = (result as any).workDate || (result as any).clockIn;
+      if (workDate && (result as any).companyId && (result as any).employeeId) {
+        await attendanceDayService.recomputeAttendanceDay(
+          (result as any).companyId,
+          (result as any).employeeId,
+          new Date(workDate)
+        );
+      }
+    } catch (error: any) {
+      // Don't fail record creation if AttendanceDay recomputation fails
+      console.error(`[STORAGE CREATE] Failed to recompute AttendanceDay: ${error.message}`);
+    }
+    
     return result;
   }
 
@@ -3013,8 +3088,26 @@ export class DatabaseStorage implements IStorage {
         );
       } catch (error) {
         // Non-critical: log but don't fail
-        console.warn(`[INTEGRITY] Failed to log integrity check for record ${id}:`, error);
+        console.warn(`[INTEGRITY] Failed to log integrity check for record ${id}:`, error        );
       }
+    }
+    
+    // CRITICAL: Recompute AttendanceDay after updating attendance record
+    // This ensures the cached summary is always up-to-date
+    try {
+      const { attendanceDayService } = await import('./services/attendance-day-service');
+      const workDate = (result as any).workDate || (result as any).clockIn;
+      const companyId = options?.companyId || (result as any).companyId;
+      if (workDate && companyId && (result as any).employeeId) {
+        await attendanceDayService.recomputeAttendanceDay(
+          companyId,
+          (result as any).employeeId,
+          new Date(workDate)
+        );
+      }
+    } catch (error: any) {
+      // Don't fail record update if AttendanceDay recomputation fails
+      console.error(`[STORAGE UPDATE] Failed to recompute AttendanceDay: ${error.message}`);
     }
     
     return result;
@@ -5362,15 +5455,85 @@ export class DatabaseStorage implements IStorage {
 
   async createDeviceUnmappedLog(log: InsertDeviceUnmappedLog): Promise<DeviceUnmappedLog> {
     const id = await this.getNextId(DeviceUnmappedLogModel);
-    const logData = {
-      ...log,
-      id,
-      createdAt: new Date(),
-    };
-    
+    const logData = { ...log, id, createdAt: new Date() };
     const newLog = new DeviceUnmappedLogModel(logData);
     const saved = await newLog.save();
     return toPlainObject<DeviceUnmappedLog>(saved);
+  }
+  
+  // AttendanceDay methods
+  async getAttendanceDay(companyId: string, employeeId: number, workDate: Date): Promise<AttendanceDay | undefined> {
+    // Normalize workDate to start of day for comparison
+    const normalizedDate = new Date(workDate);
+    normalizedDate.setHours(0, 0, 0, 0);
+    
+    const day = await AttendanceDayModel.findOne({
+      companyId,
+      employeeId,
+      workDate: normalizedDate
+    });
+    
+    return day ? toPlainObject<AttendanceDay>(day) : undefined;
+  }
+  
+  async getAttendanceDays(companyId: string, employeeId?: number, startDate?: Date, endDate?: Date): Promise<AttendanceDay[]> {
+    const query: any = { companyId };
+    if (employeeId) query.employeeId = employeeId;
+    if (startDate || endDate) {
+      query.workDate = {};
+      if (startDate) {
+        const normalizedStart = new Date(startDate);
+        normalizedStart.setHours(0, 0, 0, 0);
+        query.workDate.$gte = normalizedStart;
+      }
+      if (endDate) {
+        const normalizedEnd = new Date(endDate);
+        normalizedEnd.setHours(23, 59, 59, 999);
+        query.workDate.$lte = normalizedEnd;
+      }
+    }
+    
+    const days = await AttendanceDayModel.find(query).sort({ workDate: -1 });
+    return days.map(day => toPlainObject<AttendanceDay>(day));
+  }
+  
+  async upsertAttendanceDay(day: any): Promise<AttendanceDay> {
+    // Normalize workDate to start of day
+    const normalizedWorkDate = new Date(day.workDate);
+    normalizedWorkDate.setHours(0, 0, 0, 0);
+    
+    const dayData: any = {
+      ...day,
+      workDate: normalizedWorkDate,
+      updatedAt: new Date(),
+    };
+    
+    // Check if day already exists
+    const existing = await AttendanceDayModel.findOne({
+      companyId: day.companyId,
+      employeeId: day.employeeId,
+      workDate: normalizedWorkDate
+    });
+    
+    if (existing) {
+      // Update existing
+      Object.assign(existing, dayData);
+      if (!dayData.computedAt) {
+        existing.computedAt = new Date();
+      }
+      const saved = await existing.save();
+      return toPlainObject<AttendanceDay>(saved);
+    } else {
+      // Create new
+      const id = await this.getNextId(AttendanceDayModel);
+      const newDay = new AttendanceDayModel({
+        ...dayData,
+        id,
+        computedAt: new Date(),
+      });
+      const saved = await newDay.save();
+      return toPlainObject<AttendanceDay>(saved);
+    }
   }
 
   // Security/Sessions (simplified for now)

@@ -78,6 +78,38 @@ export const attendanceRecords = pgTable("attendance_records", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
+// AttendanceDay table - Cached summary per (companyId, employeeId, workDate)
+// CRITICAL: Only ONE logical attendance day may exist per (companyId, employeeId, workDate)
+// This is a derived, cached summary computed from attendance records (events)
+export const attendanceDays = pgTable("attendance_days", {
+  id: serial("id").primaryKey(),
+  companyId: varchar("company_id", { length: 255 }).notNull(),
+  employeeId: integer("employee_id").references(() => employees.id).notNull(),
+  workDate: date("work_date").notNull(), // Policy-resolved work date (not calendar date)
+  
+  // Derived status (present / absent / half_day / leave / holiday)
+  status: text("status").notNull(), // present, absent, half_day, paid_leave, holiday
+  
+  // Time tracking (from attendance records)
+  firstClockIn: timestamp("first_clock_in"), // Earliest clock-in for this day
+  lastClockOut: timestamp("last_clock_out"), // Latest clock-out for this day
+  totalWorkedMinutes: integer("total_worked_minutes").default(0), // Total minutes worked across all sessions
+  
+  // Source priority (biometric > manual > system)
+  sourcePriority: text("source_priority").notNull().default("system"), // biometric, manual, system
+  
+  // Metadata
+  recordCount: integer("record_count").default(0), // Number of attendance records for this day
+  computedAt: timestamp("computed_at").defaultNow().notNull(), // When this summary was last computed
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  // CRITICAL: Unique index ensures one AttendanceDay per (companyId, employeeId, workDate)
+  sql`UNIQUE(${table.companyId}, ${table.employeeId}, ${table.workDate})`,
+  index("IDX_attendance_days_company_employee").on(table.companyId, table.employeeId),
+  index("IDX_attendance_days_work_date").on(table.workDate),
+  index("IDX_attendance_days_status").on(table.status),
+]);
+
 // Attendance state transitions audit table
 export const attendanceStateTransitions = pgTable("attendance_state_transitions", {
   id: serial("id").primaryKey(),
