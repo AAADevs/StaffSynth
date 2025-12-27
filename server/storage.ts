@@ -156,6 +156,8 @@ type BiometricDevice = any;
 type InsertBiometricDevice = any;
 type DeviceSyncLog = any;
 type InsertDeviceSyncLog = any;
+type DeviceUnmappedLog = any;
+type InsertDeviceUnmappedLog = any;
 
 // MongoDB Schemas
 const UserSchema = new mongoose.Schema({
@@ -453,6 +455,7 @@ const AttendanceRecordSchema = new mongoose.Schema({
   },
   isAdjusted: { type: Boolean, default: false }, // Explicit flag for adjusted records
   overriddenByBiometric: { type: Boolean, default: false }, // Flag: manual record overridden by biometric attendance
+  autoClosedReason: { type: String, default: null }, // Reason for auto-closing (e.g., "MANUAL_OVERRIDE_CUTOFF", "SHIFT_END_GRACE_PERIOD")
   
   // Device Tracking (IMMUTABLE for biometric records)
   deviceId: { type: String, default: null },
@@ -1457,6 +1460,35 @@ BiometricDeviceSchema.pre(['updateOne', 'findOneAndUpdate', 'updateMany'], funct
 });
 
 // Device Sync Log Schema - Production Grade with Error Tracking
+const DeviceUnmappedLogSchema = new mongoose.Schema({
+  // Primary Identifiers (IMMUTABLE)
+  id: { type: Number, required: true, unique: true },
+  deviceId: { type: Number, required: true },
+  companyId: { type: String, required: true }, // Multi-tenant isolation
+  
+  // Unmapped biometric data
+  biometricId: { type: String, required: true }, // Biometric ID from device that couldn't be matched
+  deviceUserName: { type: String }, // Name from device (if available)
+  logTime: { type: Date, required: true }, // When the log was recorded
+  verifyMode: { type: Number }, // Clock-in/out mode
+  
+  // Metadata
+  deviceLogHash: { type: String }, // Hash of the original device log
+  reason: { type: String }, // Why it couldn't be matched (e.g., "NO_BIOMETRIC_ID", "EMPLOYEE_NOT_FOUND", "COMPANY_MISMATCH")
+  
+  // Timestamps
+  createdAt: { type: Date, default: Date.now, immutable: true },
+}, {
+  strict: true,
+  minimize: false
+});
+
+// ========== PRODUCTION-GRADE INDEXES ==========
+DeviceUnmappedLogSchema.index({ deviceId: 1, companyId: 1 }); // Device unmapped logs
+DeviceUnmappedLogSchema.index({ companyId: 1, createdAt: -1 }); // Recent unmapped logs for company
+DeviceUnmappedLogSchema.index({ biometricId: 1, companyId: 1 }); // Lookup by biometric ID
+DeviceUnmappedLogSchema.index({ deviceLogHash: 1, companyId: 1 }); // Prevent duplicate logging
+
 const DeviceSyncLogSchema = new mongoose.Schema({
   // Primary Identifiers (IMMUTABLE)
   id: { type: Number, required: true, unique: true },
@@ -1524,6 +1556,7 @@ DeviceSyncLogSchema.index({ companyId: 1, syncType: 1, startedAt: -1 }); // Type
 
 const BiometricDeviceModel = mongoose.model('BiometricDevice', BiometricDeviceSchema);
 const DeviceSyncLogModel = mongoose.model('DeviceSyncLog', DeviceSyncLogSchema);
+const DeviceUnmappedLogModel = mongoose.model('DeviceUnmappedLog', DeviceUnmappedLogSchema);
 
 // Helper function to convert Mongoose document to plain object
 function toPlainObject<T>(doc: any): T {
@@ -1668,7 +1701,7 @@ export interface IStorage {
   deleteEmployeeLeave(id: number, companyId: string): Promise<void>;
 
   // Biometric Devices
-  getBiometricDevices(): Promise<BiometricDevice[]>;
+  getBiometricDevices(companyId?: string): Promise<BiometricDevice[]>;
   getBiometricDevice(id: number): Promise<BiometricDevice | undefined>;
   getBiometricDeviceByDeviceId(deviceId: string): Promise<BiometricDevice | undefined>;
   createBiometricDevice(device: InsertBiometricDevice): Promise<BiometricDevice>;
@@ -5309,6 +5342,35 @@ export class DatabaseStorage implements IStorage {
     const newLog = new DeviceSyncLogModel(logData);
     const saved = await newLog.save();
     return toPlainObject<DeviceSyncLog>(saved);
+  }
+
+  async getDeviceUnmappedLogs(deviceId?: number, companyId?: string, limit: number = 100): Promise<DeviceUnmappedLog[]> {
+    const query: any = {};
+    if (deviceId) {
+      query.deviceId = deviceId;
+    }
+    if (companyId) {
+      query.companyId = companyId;
+    }
+    
+    const logs = await DeviceUnmappedLogModel.find(query)
+      .sort({ createdAt: -1 })
+      .limit(limit);
+    
+    return logs.map(log => toPlainObject<DeviceUnmappedLog>(log));
+  }
+
+  async createDeviceUnmappedLog(log: InsertDeviceUnmappedLog): Promise<DeviceUnmappedLog> {
+    const id = await this.getNextId(DeviceUnmappedLogModel);
+    const logData = {
+      ...log,
+      id,
+      createdAt: new Date(),
+    };
+    
+    const newLog = new DeviceUnmappedLogModel(logData);
+    const saved = await newLog.save();
+    return toPlainObject<DeviceUnmappedLog>(saved);
   }
 
   // Security/Sessions (simplified for now)

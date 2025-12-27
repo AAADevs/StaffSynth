@@ -36,6 +36,80 @@ export interface SyncResult {
 
 export class BiometricDeviceService {
   /**
+   * Check if a manual attendance record is past the cutoff (shiftEnd + gracePeriod)
+   * Manual records older than cutoff can be auto-closed or overridden by biometric
+   * @param record Manual attendance record
+   * @param currentTime Current time (for comparison)
+   * @param shiftWindow Shift window for the record's clock-in
+   * @param employeeShift Employee's shift configuration
+   * @returns true if record is past cutoff, false otherwise
+   */
+  private async isManualRecordPastCutoff(
+    record: any,
+    currentTime: Date,
+    shiftWindow: any,
+    employeeShift: { clockOutEarlyMargin: number | null } | null
+  ): Promise<boolean> {
+    // Get grace period (default 15 minutes if not configured)
+    const gracePeriodMinutes = employeeShift?.clockOutEarlyMargin ?? 15;
+    const gracePeriodMs = gracePeriodMinutes * 60 * 1000;
+    
+    // Calculate cutoff time: shiftEnd + gracePeriod
+    const shiftEndTime = shiftWindow.shiftEndDatetime.getTime();
+    const cutoffTime = shiftEndTime + gracePeriodMs;
+    const currentTimeMs = currentTime.getTime();
+    
+    // Record is past cutoff if current time is after cutoff
+    return currentTimeMs > cutoffTime;
+  }
+
+  /**
+   * Auto-close a manual attendance record that is past cutoff
+   * Sets flags: overriddenByBiometric=true, autoClosedReason="MANUAL_OVERRIDE_CUTOFF"
+   * @param recordId Record ID to auto-close
+   * @param shiftEndTime Shift end time to use as clock-out
+   * @param companyId Company ID for tenant safety
+   */
+  private async autoCloseManualRecord(
+    recordId: number,
+    shiftEndTime: Date,
+    companyId: string
+  ): Promise<void> {
+    try {
+      const { attendanceValidationService } = await import('./attendance-validation-service');
+      const record = await storage.getAttendanceRecord(recordId);
+      if (!record) {
+        console.warn(`  → Cannot auto-close: Record ${recordId} not found`);
+        return;
+      }
+      
+      // Validate attendance status for auto-closed record
+      const statusValidation = await attendanceValidationService.validateAttendanceStatus({
+        clockIn: record.clockIn,
+        clockOut: shiftEndTime,
+        biometricStatus: record.biometricStatus,
+      }, { allowDefaults: true });
+      
+      const updateData: any = {
+        clockOut: shiftEndTime,
+        overriddenByBiometric: true,
+        autoClosedReason: 'MANUAL_OVERRIDE_CUTOFF',
+        attendanceStatus: statusValidation.validatedData?.attendanceStatus || 'present',
+      };
+      
+      await storage.updateAttendanceRecord(recordId, updateData, {
+        allowManualOverride: true, // Allow override for auto-closing old manual records
+        overrideReason: 'Auto-closing manual record past cutoff to allow biometric sync',
+        companyId,
+      });
+      
+      console.log(`  → Auto-closed manual record ${recordId} (past cutoff: shiftEnd + gracePeriod)`);
+    } catch (error: any) {
+      console.error(`  → Failed to auto-close manual record ${recordId}: ${error.message}`);
+    }
+  }
+
+  /**
    * Extract client IP from Express request (handles proxies/Cloudflare)
    * Supports req.ip and x-forwarded-for header
    */
@@ -879,6 +953,29 @@ export class BiometricDeviceService {
           recordsProcessed++;
           console.log(`\n[${recordsProcessed}] Processing log: deviceTime=${deviceLogTime}, companyTZ=${companyTimezone}, UTC=${logTime.toISOString()}, biometricId=${biometricUserId}, hash=${deviceLogHash}`);
           
+          // ========== HARDENED RULE #1: biometricId MUST exist ==========
+          // Biometric logs MUST be processed ONLY if biometricId exists
+          if (!biometricUserId || biometricUserId.trim() === '') {
+            // Log as ignored (no biometricId)
+            try {
+              await storage.createDeviceUnmappedLog({
+                deviceId: deviceId,
+                companyId: companyId,
+                biometricId: '', // Empty biometricId
+                deviceUserName: deviceUserName || null,
+                logTime: logTime,
+                verifyMode: verifyMode,
+                deviceLogHash: deviceLogHash,
+                reason: 'NO_BIOMETRIC_ID',
+              });
+            } catch (e) {
+              // Ignore log errors
+            }
+            
+            console.log(`  → IGNORED: Log has no biometricId, skipping attendance creation`);
+            continue; // Skip logs without biometricId
+          }
+          
           // ========== IDEMPOTENCY CHECK #1: deviceLogHash (globally unique per company) ==========
           // CRITICAL: Check if this exact log has already been processed BEFORE any database operations
           // TENANT-SAFE: Use direct MongoDB query with companyId + deviceLogHash for idempotency
@@ -891,60 +988,88 @@ export class BiometricDeviceService {
             continue; // Skip silently - already processed (idempotent)
           }
           
-          // Find employee using multiple matching strategies
+          // ========== HARDENED RULE #2: Employee matching with company validation ==========
+          // Find employee using ONLY biometricId matching (strict matching)
+          // Filter employees by company FIRST to ensure company isolation
+          const companyEmployees = employees.filter(emp => emp.companyId === companyId);
+          
           let employee = null;
           
-          // Strategy 1: Match by exact biometricId
+          // Strategy 1: Match by exact biometricId (ONLY within same company)
           if (biometricUserId) {
-            employee = employees.find(emp => emp.biometricId === biometricUserId);
+            employee = companyEmployees.find(emp => emp.biometricId === biometricUserId);
           }
           
-          // Strategy 2: Match by employeeId (exact match)
+          // Strategy 2: Match by employeeId (exact match, ONLY within same company)
           if (!employee && biometricUserId) {
-            employee = employees.find(emp => emp.employeeId === biometricUserId);
+            employee = companyEmployees.find(emp => emp.employeeId === biometricUserId);
           }
           
           // Strategy 3: Match by extracting numeric part from employeeId (e.g., "EMP0001" -> "1")
+          // ONLY within same company
           if (!employee && biometricUserId) {
             const numericBiometricId = biometricUserId.replace(/\D/g, ''); // Extract only digits
             if (numericBiometricId) {
-              employee = employees.find(emp => {
+              employee = companyEmployees.find(emp => {
                 const empNumericId = emp.employeeId.replace(/\D/g, ''); // Extract digits from employeeId
                 return empNumericId === numericBiometricId;
               });
             }
           }
           
-          // Strategy 4: Match by name (if device provides name)
-          if (!employee && deviceUserName) {
-            const nameParts = deviceUserName.trim().split(/\s+/);
-            if (nameParts.length > 0) {
-              const firstName = nameParts[0].toLowerCase();
-              employee = employees.find(emp => 
-                emp.firstName.toLowerCase() === firstName ||
-                `${emp.firstName} ${emp.lastName}`.toLowerCase().trim() === deviceUserName.toLowerCase().trim()
-              );
-            }
-          }
-          
+          // ========== HARDENED RULE #3: If biometricId exists but no employee found, create unmapped log ==========
           if (!employee) {
+            // Create DeviceUnmappedLog entry for audit trail
+            try {
+              await storage.createDeviceUnmappedLog({
+                deviceId: deviceId,
+                companyId: companyId,
+                biometricId: biometricUserId,
+                deviceUserName: deviceUserName || null,
+                logTime: logTime,
+                verifyMode: verifyMode,
+                deviceLogHash: deviceLogHash,
+                reason: 'EMPLOYEE_NOT_FOUND',
+              });
+            } catch (e) {
+              // Ignore log errors, but log warning
+              console.warn(`  ⚠ Failed to create unmapped log entry: ${e}`);
+            }
+            
             recordsFailed++;
-            const errorMsg = `Employee not found: biometricId=${biometricUserId}, name=${deviceUserName || '(empty)'}. Tip: Ensure employees have matching biometricId set, or sync users from device first.`;
+            const errorMsg = `[UNMAPPED] Employee not found for biometricId=${biometricUserId}, name=${deviceUserName || '(empty)'}, companyId=${companyId}. Logged to DeviceUnmappedLog.`;
             errors.push(errorMsg);
             console.warn(`  ⚠ ${errorMsg}`);
-            continue;
+            continue; // Do NOT attempt attendance creation
           }
           
-          console.log(`  → Matched employee: ${employee.firstName} ${employee.lastName} (ID: ${employee.id})`);
-          
-          // Validate employee belongs to the same company as the device
+          // ========== HARDENED RULE #4: Employee MUST belong to same company (double-check) ==========
+          // This should never happen if we filtered correctly above, but add as safety check
           if (!employee.companyId || employee.companyId !== companyId) {
+            // Create DeviceUnmappedLog entry for security audit
+            try {
+              await storage.createDeviceUnmappedLog({
+                deviceId: deviceId,
+                companyId: companyId,
+                biometricId: biometricUserId,
+                deviceUserName: deviceUserName || null,
+                logTime: logTime,
+                verifyMode: verifyMode,
+                deviceLogHash: deviceLogHash,
+                reason: 'COMPANY_MISMATCH',
+              });
+            } catch (e) {
+              // Ignore log errors
+            }
+            
             recordsFailed++;
-            const errorMsg = `Employee ${employee.id} (${employee.firstName} ${employee.lastName}) belongs to a different company. Device companyId: ${companyId}, Employee companyId: ${employee.companyId || 'missing'}`;
+            const errorMsg = `[SECURITY REJECTED] Employee ${employee.id} (${employee.firstName} ${employee.lastName}) belongs to different company. Device companyId: ${companyId}, Employee companyId: ${employee.companyId || 'missing'}. Logged to DeviceUnmappedLog.`;
             errors.push(errorMsg);
-            console.error(`  ✗ ERROR: ${errorMsg}`);
-            continue;
+            console.error(`  ✗ ${errorMsg}`);
+            continue; // Do NOT attempt attendance creation
           }
+          
+          console.log(`  → [VALID] Matched employee: ${employee.firstName} ${employee.lastName} (ID: ${employee.id}, companyId: ${employee.companyId})`);
           
           // Use the validated companyId (device's companyId, which matches employee's companyId)
           const recordCompanyId = companyId;
@@ -1043,12 +1168,39 @@ export class BiometricDeviceService {
                   continue; // Skip this log - payroll lock takes precedence
                 }
                 
-                // CRITICAL: Never overwrite manual entries - check before updating
+                // CRITICAL: Check if manual entry is past cutoff (shiftEnd + gracePeriod)
                 const { isManualEntry } = await import('../constants/attendance-constants');
                 if (isManualEntry(activeSession as any)) {
-                  // This is a manual entry - skip biometric update entirely
-                  console.log(`  → SKIPPING: Active session ${activeSession.id} is a manual entry. Biometric sync cannot update manual entries.`);
-                  continue; // Skip this log - manual entry takes precedence
+                  // Get shift window for the manual record's clock-in
+                  const manualShiftWindow = await shiftWindowService.getShiftWindow(
+                    activeSession.clockIn,
+                    employeeShift,
+                    companyId,
+                    employee.id
+                  );
+                  
+                  // Check if manual record is past cutoff
+                  const isPastCutoff = await this.isManualRecordPastCutoff(
+                    activeSession,
+                    logTime,
+                    manualShiftWindow,
+                    employeeShift
+                  );
+                  
+                  if (isPastCutoff) {
+                    // Manual record is past cutoff - auto-close it and proceed with biometric update
+                    console.log(`  → Manual record ${activeSession.id} is past cutoff (shiftEnd + gracePeriod), auto-closing...`);
+                    await this.autoCloseManualRecord(
+                      activeSession.id,
+                      manualShiftWindow.shiftEndDatetime,
+                      companyId
+                    );
+                    // Continue to process biometric clock-out below
+                  } else {
+                    // Manual entry is still within cutoff - skip biometric update
+                    console.log(`  → SKIPPING: Active session ${activeSession.id} is a manual entry (within cutoff). Manual entry takes precedence.`);
+                    continue; // Skip this log - manual entry takes precedence
+                  }
                 }
                 
                 // CRITICAL: For cross-day/night shifts, workDate must remain unchanged
@@ -1164,12 +1316,32 @@ export class BiometricDeviceService {
                   continue; // Skip closing this session - payroll lock takes precedence
                 }
                 
-                // CRITICAL: Never overwrite manual entries - check before updating
+                // CRITICAL: Check if manual entry is past cutoff (shiftEnd + gracePeriod)
                 const { isManualEntry } = await import('../constants/attendance-constants');
                 if (isManualEntry(activeSession as any)) {
-                  // This is a manual entry - skip biometric update entirely
-                  console.log(`  → SKIPPING: Active session ${activeSession.id} is a manual entry. Biometric sync cannot close manual entries.`);
-                  continue; // Skip closing this session - manual entry takes precedence
+                  // Reuse shiftWindow already calculated above (line 1302)
+                  // Check if manual record is past cutoff
+                  const isPastCutoff = await this.isManualRecordPastCutoff(
+                    activeSession,
+                    logTime,
+                    shiftWindow, // Reuse shiftWindow from above
+                    employeeShift
+                  );
+                  
+                  if (isPastCutoff) {
+                    // Manual record is past cutoff - auto-close it and proceed with shift end closure
+                    console.log(`  → Manual record ${activeSession.id} is past cutoff (shiftEnd + gracePeriod), auto-closing...`);
+                    await this.autoCloseManualRecord(
+                      activeSession.id,
+                      shiftWindow.shiftEndDatetime,
+                      companyId
+                    );
+                    // Continue to close at shift end time below
+                  } else {
+                    // Manual entry is still within cutoff - skip biometric update
+                    console.log(`  → SKIPPING: Active session ${activeSession.id} is a manual entry (within cutoff). Manual entry takes precedence.`);
+                    continue; // Skip closing this session - manual entry takes precedence
+                  }
                 }
                 
                 // Use validation service to determine attendance status based on shift duration
@@ -1330,20 +1502,61 @@ export class BiometricDeviceService {
             const isManual = isManualEntry(recordToCheck as any);
             
             if (isManual) {
-              // FIXED: Manual record exists for this workDate
-              // Since source and clockIn are immutable, we cannot "convert" manual to biometric
-              // Strategy: Delete manual record and create biometric record
-              // This ensures biometric punches are NEVER blocked by manual entries
-              // Audit trail is preserved via deletion logs and creation of new record
-              console.log(`  → Manual record exists for workDate ${workDateForDedup.toISOString().split('T')[0]} (ID: ${recordToCheck.id}), deleting to allow biometric record creation`);
+              // Get shift window for the manual record's clock-in to check cutoff
+              const manualShiftWindow = await shiftWindowService.getShiftWindow(
+                recordToCheck.clockIn,
+                employeeShift,
+                companyId,
+                employee.id
+              );
               
-              // Delete the manual record - this ensures biometric punch is not blocked
-              // The unique index enforces one record per workDate, so we must delete before creating
-              await storage.deleteAttendanceRecord(recordToCheck.id);
-              console.log(`  → Deleted manual record ${recordToCheck.id} to allow biometric record creation`);
+              // Check if manual record is past cutoff (shiftEnd + gracePeriod)
+              const isPastCutoff = await this.isManualRecordPastCutoff(
+                recordToCheck,
+                logTime, // Current biometric log time
+                manualShiftWindow,
+                employeeShift
+              );
               
-              // Continue to create biometric record below (don't skip)
-              // The record will be created with the biometric data
+              if (isPastCutoff) {
+                // Manual record is past cutoff - auto-close it and mark as overridden
+                console.log(`  → Manual record ${recordToCheck.id} is past cutoff (shiftEnd + gracePeriod), auto-closing and marking as overridden`);
+                
+                await this.autoCloseManualRecord(
+                  recordToCheck.id,
+                  manualShiftWindow.shiftEndDatetime,
+                  companyId
+                );
+                
+                // Delete the auto-closed manual record to allow biometric record creation
+                // The unique index enforces one record per workDate, so we must delete before creating
+                await storage.deleteAttendanceRecord(recordToCheck.id);
+                console.log(`  → Deleted auto-closed manual record ${recordToCheck.id} to allow biometric record creation`);
+                
+                // Continue to create biometric record below (don't skip)
+                // The record will be created with the biometric data
+              } else {
+                // Manual record is still within cutoff - it takes precedence
+                // Mark it as overridden but don't delete (biometric is source of truth after cutoff)
+                console.log(`  → Manual record ${recordToCheck.id} exists but is within cutoff. Marking as overridden but preserving.`);
+                
+                try {
+                  await storage.updateAttendanceRecord(recordToCheck.id, {
+                    overriddenByBiometric: true,
+                    autoClosedReason: null, // Not auto-closed, just marked as overridden
+                  }, {
+                    allowManualOverride: true,
+                    overrideReason: 'Marking manual record as overridden by biometric (within cutoff, preserving record)',
+                    companyId,
+                  });
+                } catch (e) {
+                  console.warn(`  → Failed to mark manual record as overridden: ${e}`);
+                }
+                
+                // Skip creating new biometric record - manual record takes precedence within cutoff
+                console.log(`  → Skipping biometric record creation - manual record within cutoff takes precedence`);
+                continue;
+              }
             } else {
               // Non-manual record exists (biometric or system) - this is a duplicate
               // This should not happen due to deviceLogHash check, but handle gracefully

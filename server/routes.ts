@@ -3206,40 +3206,245 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
     }
   });
 
-  app.get("/api/device/diagnostics", async (req, res) => {
+  app.get("/api/device/diagnostics", isAuthenticated, async (req: any, res) => {
     try {
-      // Get the first active device from biometric_devices table
-      const devices = await storage.getBiometricDevices();
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
+      // Get company-scoped devices
+      const devices = await storage.getBiometricDevices(companyId);
       const activeDevice = devices.find(d => d.isActive) || devices[0];
       
+      if (!activeDevice) {
+        return res.json({
+          configured: false,
+          configDetails: null,
+          connectivity: { canConnect: false, error: "No active biometric device found for this company" },
+          deviceInfo: null,
+          staticIpValidation: {
+            enabled: false,
+            status: "NOT_CONFIGURED",
+            message: "No device configured"
+          },
+          lastRejectedSync: null,
+          lastSuccessfulTcpHandshake: null,
+          employeeMapping: {
+            completeness: 0,
+            totalEmployees: 0,
+            employeesWithBiometricId: 0,
+            unmappedLogsCount: 0
+          },
+          schedulerHealth: {
+            isRunning: false,
+            lastRealtimeSync: null,
+            lastScheduledSync: null,
+            devicesInRealtimeMode: 0,
+            devicesInScheduledMode: 0,
+            devicesInManualMode: 0
+          },
+          recommendations: ["No active biometric device configured for this company"]
+        });
+      }
+      
+      // Run basic connectivity diagnostics (read-only, no status updates)
+      let basicDiagnostics: any = null;
       if (activeDevice && activeDevice.ipAddress) {
-        // Use the configured device IP/port
+        // Use the configured device IP/port for diagnostics only
         zktecoService.updateDeviceConfig(
           activeDevice.ipAddress,
           activeDevice.port,
           activeDevice.deviceModel || activeDevice.deviceType
         );
+        basicDiagnostics = await zktecoService.runDiagnostics();
       }
       
-      const diagnostics = await zktecoService.runDiagnostics();
+      // ========== STATIC IP VALIDATION STATUS ==========
+      const companySettings = await storage.getCompanySettings(companyId);
+      const allowedStaticIps = companySettings?.allowedStaticIps || [];
+      const staticIpValidation = {
+        enabled: allowedStaticIps.length > 0,
+        configuredIps: allowedStaticIps,
+        deviceIp: activeDevice.ipAddress || null,
+        status: "NOT_CONFIGURED" as "NOT_CONFIGURED" | "VALID" | "INVALID" | "NO_DEVICE_IP",
+        message: ""
+      };
       
-      // Update stored device status based on diagnostics
-      if (activeDevice) {
-        try {
-          await storage.updateBiometricDevice(activeDevice.id, {
-            isOnline: diagnostics.connectivity.canConnect,
-            lastSeenAt: diagnostics.connectivity.canConnect ? new Date() : activeDevice.lastSeenAt,
-            connectionStatus: diagnostics.connectivity.canConnect ? 'connected' : 'disconnected',
-            firmwareVersion: diagnostics.deviceInfo?.firmwareVersion || activeDevice.firmwareVersion,
-            serialNumber: diagnostics.deviceInfo?.serialNumber || activeDevice.serialNumber,
-          });
-        } catch (updateError) {
-          // Don't fail diagnostics if status update fails
-          console.debug(`Failed to update device status from diagnostics:`, updateError);
-        }
+      if (!activeDevice.ipAddress) {
+        staticIpValidation.status = "NO_DEVICE_IP";
+        staticIpValidation.message = "Device IP address not configured";
+      } else if (allowedStaticIps.length === 0) {
+        staticIpValidation.status = "NOT_CONFIGURED";
+        staticIpValidation.message = "Static IP validation not configured (no restrictions)";
+      } else {
+        // Normalize IPs for comparison
+        const normalizeIP = (ip: string): string => {
+          const ipOnly = ip.split(':')[0];
+          return ipOnly.replace(/^::ffff:/, '');
+        };
+        
+        const deviceIpNormalized = normalizeIP(activeDevice.ipAddress);
+        const isAllowed = allowedStaticIps.some((allowedIp: string) => {
+          if (!allowedIp || typeof allowedIp !== 'string') return false;
+          return normalizeIP(allowedIp.trim()) === deviceIpNormalized;
+        });
+        
+        staticIpValidation.status = isAllowed ? "VALID" : "INVALID";
+        staticIpValidation.message = isAllowed 
+          ? `Device IP (${deviceIpNormalized}) is in allowed list`
+          : `Device IP (${deviceIpNormalized}) is NOT in allowed list. Allowed IPs: ${allowedStaticIps.join(', ')}`;
       }
       
-      res.json(diagnostics);
+      // ========== LAST REJECTED SYNC REASON ==========
+      const syncLogs = await storage.getDeviceSyncLogs(activeDevice.id, 10, companyId);
+      const lastRejectedSync = syncLogs
+        .filter(log => log.status === 'failed' || (log as any).success === false)
+        .sort((a, b) => {
+          const timeA = (a as any).startedAt || (a as any).completedAt || new Date(0);
+          const timeB = (b as any).startedAt || (b as any).completedAt || new Date(0);
+          return new Date(timeB).getTime() - new Date(timeA).getTime();
+        })[0] || null;
+      
+      const lastRejectedSyncInfo = lastRejectedSync ? {
+        timestamp: (lastRejectedSync as any).startedAt || (lastRejectedSync as any).completedAt || null,
+        reason: (lastRejectedSync as any).errorMessage || "Unknown error",
+        syncType: (lastRejectedSync as any).syncType || "unknown",
+        recordsProcessed: (lastRejectedSync as any).recordsProcessed || 0,
+        recordsFailed: (lastRejectedSync as any).recordsFailed || 0,
+      } : null;
+      
+      // ========== LAST SUCCESSFUL TCP HANDSHAKE ==========
+      const lastSuccessfulTcpHandshake = activeDevice.lastSeenAt 
+        ? {
+            timestamp: activeDevice.lastSeenAt,
+            connectionStatus: activeDevice.connectionStatus || "unknown",
+            isOnline: activeDevice.isOnline || false,
+          }
+        : null;
+      
+      // ========== EMPLOYEE MAPPING COMPLETENESS ==========
+      const employees = await storage.getEmployees(companyId);
+      const activeEmployees = employees.filter(emp => emp.status === 'active');
+      const employeesWithBiometricId = activeEmployees.filter(emp => emp.biometricId && emp.biometricId.trim() !== '');
+      const unmappedLogs = await storage.getDeviceUnmappedLogs(activeDevice.id, companyId, 100);
+      const recentUnmappedCount = unmappedLogs.filter(log => {
+        const logTime = new Date((log as any).logTime || (log as any).createdAt);
+        const daysAgo = (Date.now() - logTime.getTime()) / (1000 * 60 * 60 * 24);
+        return daysAgo <= 7; // Last 7 days
+      }).length;
+      
+      const employeeMapping = {
+        completeness: activeEmployees.length > 0 
+          ? Math.round((employeesWithBiometricId.length / activeEmployees.length) * 100)
+          : 0,
+        totalEmployees: activeEmployees.length,
+        employeesWithBiometricId: employeesWithBiometricId.length,
+        unmappedLogsCount: recentUnmappedCount,
+      };
+      
+      // ========== SCHEDULER HEALTH ==========
+      const allCompanyDevices = await storage.getBiometricDevices(companyId);
+      const realtimeDevices = allCompanyDevices.filter(d => d.isActive && d.syncMode === 'realtime');
+      const scheduledDevices = allCompanyDevices.filter(d => d.isActive && d.syncMode === 'scheduled');
+      const manualDevices = allCompanyDevices.filter(d => d.isActive && d.syncMode === 'manual');
+      
+      // Get most recent sync times
+      const allSyncLogs = await storage.getDeviceSyncLogs(undefined, 50, companyId);
+      const successfulSyncs = allSyncLogs.filter(log => 
+        (log as any).status === 'success' || ((log as any).success === true)
+      ).sort((a, b) => {
+        const timeA = (a as any).startedAt || (a as any).completedAt || new Date(0);
+        const timeB = (b as any).startedAt || (b as any).completedAt || new Date(0);
+        return new Date(timeB).getTime() - new Date(timeA).getTime();
+      });
+      
+      const lastRealtimeSync = successfulSyncs
+        .filter(log => {
+          const device = allCompanyDevices.find(d => d.id === (log as any).deviceId);
+          return device?.syncMode === 'realtime';
+        })[0] || null;
+      
+      const lastScheduledSync = successfulSyncs
+        .filter(log => {
+          const device = allCompanyDevices.find(d => d.id === (log as any).deviceId);
+          return device?.syncMode === 'scheduled';
+        })[0] || null;
+      
+      const schedulerHealth = {
+        isRunning: true, // Scheduler is always running if server is up
+        lastRealtimeSync: lastRealtimeSync ? {
+          timestamp: (lastRealtimeSync as any).startedAt || (lastRealtimeSync as any).completedAt,
+          deviceId: (lastRealtimeSync as any).deviceId,
+          recordsProcessed: (lastRealtimeSync as any).recordsProcessed || 0,
+        } : null,
+        lastScheduledSync: lastScheduledSync ? {
+          timestamp: (lastScheduledSync as any).startedAt || (lastScheduledSync as any).completedAt,
+          deviceId: (lastScheduledSync as any).deviceId,
+          recordsProcessed: (lastScheduledSync as any).recordsProcessed || 0,
+        } : null,
+        devicesInRealtimeMode: realtimeDevices.length,
+        devicesInScheduledMode: scheduledDevices.length,
+        devicesInManualMode: manualDevices.length,
+        realtimeIntervalSeconds: 30,
+        scheduledCheckIntervalSeconds: 60,
+      };
+      
+      // Build enhanced diagnostics response
+      const enhancedDiagnostics = {
+        // Basic diagnostics (from zktecoService)
+        configured: basicDiagnostics?.configured ?? false,
+        configDetails: basicDiagnostics?.configDetails || {
+          ip: activeDevice.ipAddress,
+          port: activeDevice.port,
+          deviceName: activeDevice.deviceName,
+          deviceId: activeDevice.deviceId,
+          syncMode: activeDevice.syncMode,
+          syncInterval: activeDevice.syncInterval,
+        },
+        connectivity: basicDiagnostics?.connectivity || {
+          canConnect: activeDevice.isOnline || false,
+          responseTime: null,
+          error: activeDevice.lastSyncError || null,
+        },
+        deviceInfo: basicDiagnostics?.deviceInfo || {
+          firmwareVersion: activeDevice.firmwareVersion,
+          serialNumber: activeDevice.serialNumber,
+          deviceName: activeDevice.deviceName,
+        },
+        
+        // Enhanced diagnostics
+        staticIpValidation,
+        lastRejectedSync: lastRejectedSyncInfo,
+        lastSuccessfulTcpHandshake,
+        employeeMapping,
+        schedulerHealth,
+        
+        // Recommendations
+        recommendations: [
+          ...(basicDiagnostics?.recommendations || []),
+          ...(staticIpValidation.status === "INVALID" ? [
+            `Static IP validation failed: ${staticIpValidation.message}. Update company settings or device IP.`
+          ] : []),
+          ...(employeeMapping.completeness < 80 ? [
+            `Employee mapping completeness is ${employeeMapping.completeness}%. ${employeeMapping.employeesWithBiometricId}/${employeeMapping.totalEmployees} employees have biometricId configured.`,
+            employeeMapping.unmappedLogsCount > 0 
+              ? `${employeeMapping.unmappedLogsCount} unmapped biometric logs in the last 7 days. Review DeviceUnmappedLogs.`
+              : null
+          ].filter(Boolean) : []),
+          ...(lastRejectedSyncInfo ? [
+            `Last sync failed: ${lastRejectedSyncInfo.reason} (${lastRejectedSyncInfo.syncType}, ${lastRejectedSyncInfo.recordsFailed} records failed)`
+          ] : []),
+          ...(!lastSuccessfulTcpHandshake ? [
+            "No successful TCP handshake recorded. Device may be offline or unreachable."
+          ] : []),
+          ...(schedulerHealth.devicesInRealtimeMode === 0 && schedulerHealth.devicesInScheduledMode === 0 ? [
+            "No devices configured for automatic syncing. All devices are in manual mode."
+          ] : []),
+        ].filter(Boolean),
+      };
+      
+      res.json(enhancedDiagnostics);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }

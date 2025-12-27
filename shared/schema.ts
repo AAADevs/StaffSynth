@@ -68,6 +68,8 @@ export const attendanceRecords = pgTable("attendance_records", {
   attendanceStatus: text("attendance_status").default("present"), // present, absent, half_day, paid_leave
   stateMachineState: text("state_machine_state").default("NO_RECORD"), // NO_RECORD, PRESENT, ABSENT, INCOMPLETE, AUTO_CLOSED, ADJUSTED, LEAVE, HOLIDAY_DAYOFF
   isAdjusted: boolean("is_adjusted").default(false), // Explicit flag for adjusted records
+  overriddenByBiometric: boolean("overridden_by_biometric").default(false), // Flag: manual record overridden by biometric attendance
+  autoClosedReason: text("auto_closed_reason"), // Reason for auto-closing (e.g., "MANUAL_OVERRIDE_CUTOFF", "SHIFT_END_GRACE_PERIOD")
   deviceId: varchar("device_id", { length: 50 }),
   deviceLogHash: varchar("device_log_hash", { length: 255 }), // Unique hash for device log to prevent duplicates
   notes: text("notes"),
