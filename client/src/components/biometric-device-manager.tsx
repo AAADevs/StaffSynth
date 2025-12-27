@@ -357,14 +357,41 @@ export function BiometricDeviceManager() {
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] });
       queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
-      const successMsg = result.success 
-        ? `Synced successfully: ${result.recordsCreated} created, ${result.recordsUpdated} updated`
-        : `Sync completed with ${result.recordsFailed} failures`;
-      toast({
-        title: result.success ? "Sync Successful" : "Sync Completed with Errors",
-        description: successMsg,
-        variant: result.success ? "default" : "destructive",
-      });
+      
+      // Check if no new logs detected (success but no records created/updated)
+      const hasNewRecords = (result.recordsCreated || 0) > 0 || (result.recordsUpdated || 0) > 0;
+      
+      if (result.success && !hasNewRecords && (result.recordsProcessed || 0) === 0) {
+        // No new logs detected - show neutral info message
+        toast({
+          title: "No new logs detected",
+          description: "No new biometric logs detected yet. Please wait a few seconds and retry.",
+          variant: "default",
+        });
+      } else if (result.success && result.recordsFailed === 0) {
+        // SUCCESS: success === true AND recordsFailed === 0
+        toast({
+          title: "Sync completed successfully",
+          description: `Synced successfully: ${result.recordsCreated || 0} created, ${result.recordsUpdated || 0} updated`,
+          variant: "default",
+        });
+      } else if (result.success && result.recordsFailed > 0) {
+        // WARNING: success === true AND recordsFailed > 0
+        toast({
+          title: "Sync completed with warnings",
+          description: `Sync completed with ${result.recordsFailed} failure(s). ${result.recordsCreated || 0} created, ${result.recordsUpdated || 0} updated.`,
+          variant: "default",
+        });
+      } else {
+        // ERROR: success === false
+        toast({
+          title: "Sync failed",
+          description: result.errors && result.errors.length > 0 
+            ? `Sync failed: ${result.errors.slice(0, 3).join('; ')}`
+            : "Failed to sync attendance",
+          variant: "destructive",
+        });
+      }
     },
     onError: (error: any) => {
       toast({
@@ -576,9 +603,17 @@ export function BiometricDeviceManager() {
                                 {device.lastSyncStatus}
                               </Badge>
                             )}
+                            <p className="text-xs text-[#8b8fa3] mt-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                              Biometric devices may take up to 60 seconds to register logs.
+                            </p>
                           </div>
                         ) : (
-                          <span className="text-[#c3c8d9]">Never</span>
+                          <div className="flex flex-col gap-1 items-start">
+                            <span className="text-[#c3c8d9]">Never</span>
+                            <p className="text-xs text-[#8b8fa3] mt-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                              Biometric devices may take up to 60 seconds to register logs.
+                            </p>
+                          </div>
                         )}
                       </TableCell>
                       <TableCell className="align-middle">

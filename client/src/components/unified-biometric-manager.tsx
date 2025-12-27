@@ -209,21 +209,64 @@ export function UnifiedBiometricManager() {
 
   const deviceSyncMutation = useMutation({
     mutationFn: async (deviceId: number) => {
-      return await apiRequest("POST", `/api/biometric-devices/${deviceId}/sync-attendance`);
+      const res = await apiRequest("POST", `/api/biometric-devices/${deviceId}/sync-attendance`);
+      if (!res.ok) {
+        const errorText = await res.text();
+        let errorMessage = "Sync failed";
+        try {
+          const errorJson = JSON.parse(errorText);
+          errorMessage = errorJson.error || errorJson.message || errorMessage;
+        } catch {
+          errorMessage = errorText || errorMessage;
+        }
+        throw new Error(errorMessage);
+      }
+      return await res.json();
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] });
       queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
       queryClient.invalidateQueries({ queryKey: ["/api/device/employee-sync-status"] });
-      toast({
-        title: "Sync Complete",
-        description: "Attendance data synced from biometric device",
-      });
+      
+      // Check if no new logs detected (success but no records created/updated)
+      const hasNewRecords = (result.recordsCreated || 0) > 0 || (result.recordsUpdated || 0) > 0;
+      
+      if (result.success && !hasNewRecords && (result.recordsProcessed || 0) === 0) {
+        // No new logs detected - show neutral info message
+        toast({
+          title: "No new logs detected",
+          description: "No new biometric logs detected yet. Please wait a few seconds and retry.",
+          variant: "default",
+        });
+      } else if (result.success && result.recordsFailed === 0) {
+        // SUCCESS: success === true AND recordsFailed === 0
+        toast({
+          title: "Sync completed successfully",
+          description: `Synced successfully: ${result.recordsCreated || 0} created, ${result.recordsUpdated || 0} updated`,
+          variant: "default",
+        });
+      } else if (result.success && result.recordsFailed > 0) {
+        // WARNING: success === true AND recordsFailed > 0
+        toast({
+          title: "Sync completed with warnings",
+          description: `Sync completed with ${result.recordsFailed} failure(s). ${result.recordsCreated || 0} created, ${result.recordsUpdated || 0} updated.`,
+          variant: "default",
+        });
+      } else {
+        // ERROR: success === false
+        toast({
+          title: "Sync failed",
+          description: result.errors && result.errors.length > 0 
+            ? `Sync failed: ${result.errors.slice(0, 3).join('; ')}`
+            : "Failed to sync attendance",
+          variant: "destructive",
+        });
+      }
     },
-    onError: () => {
+    onError: (error: any) => {
       toast({
-        title: "Sync Failed",
-        description: "Failed to sync with biometric device",
+        title: "Sync failed",
+        description: error.message || "Failed to sync with biometric device",
         variant: "destructive",
       });
     },

@@ -1690,9 +1690,60 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const pageNum = page ? parseInt(page as string, 10) : 1;
       const limitNum = limit ? parseInt(limit as string, 10) : 50;
 
-      // CRITICAL: Always include active sessions (clockOut = null) regardless of date filters
-      // This ensures manual open sessions can be resolved from UI
-      const activeSessions = await storage.getActiveAttendances(companyId);
+      // CRITICAL: Use centralized attendance state service for active sessions
+      // Active sessions are filtered by workDate === today (company timezone) in the service
+      const { computeAttendanceState } = await import('./services/attendance-state-service');
+      const attendanceState = await computeAttendanceState({ companyId });
+      
+      // Get active session records for today only (filtered by workDate === today)
+      // Use the same logic as the centralized service
+      const companySettings = await storage.getCompanySettings(companyId);
+      const timezone = companySettings?.timezone || 'UTC';
+      const { toZonedTime } = await import('date-fns-tz');
+      const now = new Date();
+      const zonedNow = toZonedTime(now, timezone);
+      const todayWorkDate = new Date(Date.UTC(
+        zonedNow.getFullYear(),
+        zonedNow.getMonth(),
+        zonedNow.getDate(),
+        0, 0, 0, 0
+      ));
+      const tomorrowWorkDate = new Date(todayWorkDate);
+      tomorrowWorkDate.setDate(tomorrowWorkDate.getDate() + 1);
+      const todayStart = new Date(todayWorkDate);
+      const todayEnd = new Date(tomorrowWorkDate);
+      todayEnd.setMilliseconds(todayEnd.getMilliseconds() - 1);
+      
+      const activeSessionsQuery: any = {
+        companyId,
+        clockIn: { $ne: null, $exists: true },
+        $or: [{ clockOut: null }, { clockOut: { $exists: false } }],
+        attendanceStatus: { $ne: 'absent' },
+        workDate: todayWorkDate,
+        $and: [
+          {
+            $or: [
+              { payrollLocked: { $ne: true } },
+              { payrollLocked: { $exists: false } }
+            ]
+          },
+          {
+            $or: [
+              { source: { $ne: 'manual' } },
+              { clockOut: { $ne: null, $exists: true } },
+              {
+                source: 'manual',
+                clockOut: { $in: [null] },
+                createdAt: { $gte: todayStart, $lte: todayEnd }
+              }
+            ]
+          }
+        ]
+      };
+      
+      const mongoose = await import('mongoose');
+      const AttendanceRecordModel = mongoose.model('AttendanceRecord');
+      const activeSessions = await AttendanceRecordModel.find(activeSessionsQuery);
       const activeSessionIds = new Set(activeSessions.map((r: any) => r.id));
 
       // Get all real attendance records (we'll filter and paginate after merging with virtual absents)
@@ -1721,9 +1772,20 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
 
       // Filter for active sessions only (clockOut is null or undefined)
+      // CRITICAL: When activeOnly=true, only return active sessions for today (workDate === today)
+      // This ensures consistency with the centralized attendance state service
       if (activeOnly === 'true') {
         allRecords = allRecords.filter((r: any) => {
-          return r.clockOut === null || r.clockOut === undefined;
+          // Must be active (no clockOut)
+          if (r.clockOut !== null && r.clockOut !== undefined) return false;
+          
+          // Must have workDate and it must be today (company timezone)
+          const recordWorkDate = (r as any).workDate;
+          if (!recordWorkDate) return false;
+          
+          const recordWorkDateObj = new Date(recordWorkDate);
+          // Compare workDate with today (both normalized to UTC representing start of day in company timezone)
+          return recordWorkDateObj.getTime() === todayWorkDate.getTime();
         });
       }
 

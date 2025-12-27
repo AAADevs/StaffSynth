@@ -3345,69 +3345,19 @@ export class DatabaseStorage implements IStorage {
 
       const totalEmployees = await EmployeeModel.countDocuments(employeeFilter);
       
-      // CRITICAL: Read from AttendanceDay instead of computing on-the-fly
-      // AttendanceDay is computed at end of day via scheduled job
-      // GET requests must NEVER mutate data or compute absents
+      // CRITICAL: Use centralized attendance state service
+      // This ensures consistency across all endpoints (stats, attendance logs, reports, heatmaps)
       let presentToday = 0;
       let absentToday = 0;
       let activeSessions = 0;
       
       if (companyId) {
-        // Read from AttendanceDay for today
-        const todayAttendanceDays = await this.getAttendanceDays(companyId, undefined, todayWorkDate, todayWorkDate);
-        
-        // Count present: status "present" or "half_day"
-        presentToday = todayAttendanceDays.filter(d => d.status === "present" || d.status === "half_day").length;
-        
-        // Count absent: status "absent" (computed at end of day)
-        absentToday = todayAttendanceDays.filter(d => d.status === "absent").length;
-        
-        // Count active sessions: ONLY from AttendanceRecords with strict criteria
-        // Requirements:
-        // - clockIn IS NOT NULL
-        // - clockOut IS NULL
-        // - attendanceStatus != 'absent'
-        // - workDate = today (company timezone)
-        // - payrollLocked != true
-        // - Manual entries without clockOut are included ONLY if created today
-        const todayStart = new Date(todayWorkDate);
-        const todayEnd = new Date(tomorrowWorkDate);
-        todayEnd.setMilliseconds(todayEnd.getMilliseconds() - 1);
-        
-        const activeSessionsQuery: any = {
-          companyId,
-          clockIn: { $ne: null, $exists: true }, // clockIn IS NOT NULL
-          $or: [
-            { clockOut: null },
-            { clockOut: { $exists: false } }
-          ], // clockOut IS NULL
-          attendanceStatus: { $ne: 'absent' }, // attendanceStatus != 'absent'
-          workDate: todayWorkDate, // workDate = today (company timezone)
-          $and: [
-            // payrollLocked != true
-            {
-              $or: [
-                { payrollLocked: { $ne: true } },
-                { payrollLocked: { $exists: false } }
-              ]
-            },
-            // Manual entries without clockOut: only include if created today
-            {
-              $or: [
-                { source: { $ne: 'manual' } }, // Non-manual entries
-                { clockOut: { $ne: null, $exists: true } }, // Manual entries with clockOut
-                { // Manual entries without clockOut created today
-                  source: 'manual',
-                  clockOut: { $in: [null] },
-                  createdAt: { $gte: todayStart, $lte: todayEnd }
-                }
-              ]
-            }
-          ]
-        };
-        
-        const activeSessionsRecords = await AttendanceRecordModel.find(activeSessionsQuery).select('employeeId');
-        activeSessions = activeSessionsRecords.length;
+        // Use centralized attendance state service
+        const { computeAttendanceState } = await import('./services/attendance-state-service');
+        const attendanceState = await computeAttendanceState({ companyId });
+        presentToday = attendanceState.presentToday;
+        absentToday = attendanceState.absentToday;
+        activeSessions = attendanceState.activeSessions;
       } else {
         // Fallback for legacy: calculate from database (should not happen in production)
         const presentTodayRecords = await AttendanceRecordModel.find({
@@ -3503,18 +3453,21 @@ export class DatabaseStorage implements IStorage {
           comparisonLabel = "yesterday";
       }
 
-      // Calculate comparison stats using computed attendance logic
-      // For comparison period, we need to compute attendance for each day in the range
-      // For simplicity, compute for the start date of the comparison period
+      // Calculate comparison stats using centralized attendance state service
+      // For comparison period, compute for the start date of the comparison period
       let comparisonPresent = 0;
       let comparisonAbsent = 0;
       const comparisonTotalEmployees = await EmployeeModel.countDocuments(employeeFilter);
       
       if (companyId) {
-        // Read from AttendanceDay for comparison date
-        const comparisonAttendanceDays = await this.getAttendanceDays(companyId, undefined, comparisonStart, comparisonStart);
-        comparisonPresent = comparisonAttendanceDays.filter(d => d.status === "present" || d.status === "half_day").length;
-        comparisonAbsent = comparisonAttendanceDays.filter(d => d.status === "absent").length;
+        // Use centralized attendance state service for comparison period
+        const { computeAttendanceState } = await import('./services/attendance-state-service');
+        const comparisonState = await computeAttendanceState({
+          companyId,
+          targetDate: comparisonStart
+        });
+        comparisonPresent = comparisonState.presentToday;
+        comparisonAbsent = comparisonState.absentToday;
       } else {
         // Fallback for legacy: calculate from database (should not happen in production)
         const comparisonPresentRecords = await AttendanceRecordModel.distinct('employeeId', {

@@ -165,11 +165,10 @@ export default function Attendance() {
   });
 
   // Get employees with active sessions
-  const activeSessions = (activeSessionsData?.records || []).filter(
-    (record: AttendanceWithEmployee) => {
-      return record.clockOut === null || record.clockOut === undefined;
-    }
-  );
+  // CRITICAL: Frontend should only render values returned by APIs
+  // The backend API already filters active sessions by workDate === today (company timezone)
+  // No frontend-side filtering or computation needed
+  const activeSessions = activeSessionsData?.records || [];
 
   // Group by employeeId and get only the most recent active session per employee
   const employeeSessionsMap = new Map<number, AttendanceWithEmployee>();

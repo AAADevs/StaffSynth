@@ -272,11 +272,13 @@ export default function Dashboard() {
       : <ChevronDown className="w-3 h-3" />;
   };
   
-  // Get employees with active sessions (only those that haven't clocked out)
-  // Show ALL active sessions regardless of when they started
+  // Get employees with active sessions
+  // CRITICAL: Frontend should only render values returned by APIs
+  // The backend API already filters active sessions by workDate === today (company timezone)
+  // No frontend-side filtering or computation needed
   const activeSessions = (activeSessionsData?.records || []).filter(
     (record: AttendanceWithEmployee) => {
-      // Must be active (no clockOut)
+      // Backend already filters by workDate === today, so we only need to check clockOut
       return record.clockOut === null || record.clockOut === undefined;
     }
   );
