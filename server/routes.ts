@@ -1691,6 +1691,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const limitNum = limit ? parseInt(limit as string, 10) : 50;
 
       // Get paginated records - ONLY real attendance records, no synthetic absent entries
+      // CRITICAL: APIs NEVER return absent records. Absence is computed separately, not stored or returned as records.
       // Pagination is based on real records only
       let result = await storage.getAttendanceRecords(companyId, pageNum, limitNum);
 
@@ -1762,6 +1763,10 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         }
       }
 
+      // CRITICAL: Filter out any records with attendanceStatus='absent' (should not exist, but filter for safety)
+      // APIs NEVER return absent records. Absence is computed separately, not stored or returned as records.
+      result.records = result.records.filter((r: any) => r.attendanceStatus !== 'absent');
+
       // Ensure records are sorted by clockIn date/time (newest first) after filtering
       // This is critical to maintain sort order after client-side filtering
       result.records.sort((a: any, b: any) => {
@@ -1790,7 +1795,10 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const companyId = req.user?.companyId;
       const limit = parseInt(req.query.limit as string, 10) || 10;
       const records = await storage.getRecentAttendance(limit, companyId);
-      res.json(records);
+      // CRITICAL: Filter out any records with attendanceStatus='absent' (should not exist, but filter for safety)
+      // APIs NEVER return absent records. Absence is computed separately, not stored or returned as records.
+      const filteredRecords = records.filter((r: any) => r.attendanceStatus !== 'absent');
+      res.json(filteredRecords);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -1814,7 +1822,13 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       startDate.setHours(0, 0, 0, 0);
 
       const allRecords = await storage.getAllAttendanceRecords(companyId);
+      // CRITICAL: Filter out any records with attendanceStatus='absent' (should not exist, but filter for safety)
+      // APIs NEVER return absent records. Absence is computed separately, not stored or returned as records.
       const filteredRecords = allRecords.filter((record: any) => {
+        // First filter: Remove any absent records (should not exist)
+        if (record.attendanceStatus === 'absent') {
+          return false;
+        }
         const clockInDate = new Date(record.clockIn);
         // Compare dates at midnight in local timezone (date-only comparison)
         const clockInDateOnly = new Date(clockInDate.getFullYear(), clockInDate.getMonth(), clockInDate.getDate());
@@ -1871,15 +1885,19 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         const clockOut = record.clockOut ? new Date(record.clockOut) : null;
         const attendanceStatus = record.attendanceStatus || "present";
 
+        // CRITICAL: Skip processing records with attendanceStatus='absent' (should not exist)
+        // APIs NEVER return absent records. Absence is computed separately, not stored or returned as records.
+        if (attendanceStatus === "absent") {
+          continue; // Skip absent records entirely - they should not exist
+        }
+
         let score = 100;
         let late = false;
         let earlyLeave = false;
         let overtime = false;
         let workedHours = 0;
 
-        if (attendanceStatus === "absent") {
-          score = 0;
-        } else if (attendanceStatus === "paid_leave") {
+        if (attendanceStatus === "paid_leave") {
           score = 0;
         } else if (clockOut) {
           workedHours = (clockOut.getTime() - clockIn.getTime()) / (1000 * 60 * 60);

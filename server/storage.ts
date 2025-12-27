@@ -2108,7 +2108,9 @@ export class DatabaseStorage implements IStorage {
    * Get attendance records with pagination
    * CRITICAL: Returns ONLY real attendance records from database.
    * Does NOT generate synthetic absent entries per date or per page.
+   * Does NOT return records with attendanceStatus='absent' (if any exist, they are legacy data and should be filtered out).
    * Absence should be calculated separately for stats only.
+   * APIs NEVER return absent records. Absence is computed separately, not stored or returned as records.
    * TENANT-SAFE: Filters by companyId if provided
    */
   async getAttendanceRecords(companyId?: string, page?: number, limit?: number): Promise<{ records: AttendanceWithEmployee[]; total: number; page: number; limit: number; totalPages: number } | AttendanceWithEmployee[]> {
@@ -2167,7 +2169,9 @@ export class DatabaseStorage implements IStorage {
    * Get all attendance records
    * CRITICAL: Returns ONLY real attendance records from database.
    * Does NOT generate synthetic absent entries.
+   * Does NOT return records with attendanceStatus='absent' (if any exist, they are legacy data and should be filtered out).
    * Absence is derived at query-time. Never persist absent rows.
+   * APIs NEVER return absent records. Absence is computed separately, not stored or returned as records.
    * TENANT-SAFE: Filters by companyId if provided
    */
   async getAllAttendanceRecords(companyId?: string): Promise<AttendanceWithEmployee[]> {
@@ -2201,7 +2205,9 @@ export class DatabaseStorage implements IStorage {
    * Get recent attendance records
    * CRITICAL: Returns ONLY real attendance records from database.
    * Does NOT generate synthetic absent entries.
+   * Does NOT return records with attendanceStatus='absent' (if any exist, they are legacy data and should be filtered out).
    * Absence is derived at query-time. Never persist absent rows.
+   * APIs NEVER return absent records. Absence is computed separately, not stored or returned as records.
    * TENANT-SAFE: Filters by companyId if provided
    */
   async getRecentAttendance(limit: number, companyId?: string): Promise<AttendanceWithEmployee[]> {
