@@ -34,6 +34,13 @@ export default function Landing() {
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
   const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
   const [invitationToken, setInvitationToken] = useState<string | null>(null);
+  const [graphImageErrors, setGraphImageErrors] = useState({
+    purple: false,
+    blue: false,
+    purpleDot: false,
+    blueDot: false,
+    purpleCircle: false,
+  });
 
   // Add class to body for CSS targeting
   useEffect(() => {
@@ -197,51 +204,114 @@ export default function Landing() {
                   
                   {/* Purple line graph - positioned to match Figma design */}
                   <div className="absolute left-0 top-[2.36px] right-0 h-[320px] overflow-hidden flex items-center justify-center">
-                    <img 
-                      src={imgGroup1000004464} 
-                      alt="" 
-                      className="block h-full w-full max-w-full"
-                      style={{ objectFit: 'contain', objectPosition: 'center' }}
-                    />
+                    {!graphImageErrors.purple ? (
+                      <img 
+                        src={imgGroup1000004464} 
+                        alt="" 
+                        className="block h-full w-full max-w-full"
+                        style={{ objectFit: 'contain', objectPosition: 'center' }}
+                        onError={() => setGraphImageErrors(prev => ({ ...prev, purple: true }))}
+                      />
+                    ) : (
+                      <svg width="100%" height="100%" viewBox="0 0 500 320" preserveAspectRatio="none" className="block h-full w-full">
+                        <defs>
+                          <linearGradient id="purpleGradient" x1="0%" y1="0%" x2="100%" y2="0%">
+                            <stop offset="0%" stopColor="#b24cff" stopOpacity="0.3" />
+                            <stop offset="100%" stopColor="#b24cff" stopOpacity="0.1" />
+                          </linearGradient>
+                        </defs>
+                        <path 
+                          d="M 0,280 Q 100,200 200,180 T 400,160 T 500,140" 
+                          fill="none" 
+                          stroke="#b24cff" 
+                          strokeWidth="2.5"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                        <path 
+                          d="M 0,280 Q 100,200 200,180 T 400,160 T 500,140 L 500,320 L 0,320 Z" 
+                          fill="url(#purpleGradient)"
+                        />
+                      </svg>
+                    )}
                   </div>
                   
                   {/* Blue line graph - positioned to match Figma design */}
                   <div className="absolute left-0 top-[70.27px] right-0 h-[252.088px] overflow-hidden flex items-center justify-center">
-                    <img 
-                      src={imgGroup1000004461} 
-                      alt="" 
-                      className="block h-full w-full max-w-full"
-                      style={{ objectFit: 'contain', objectPosition: 'center' }}
-                    />
+                    {!graphImageErrors.blue ? (
+                      <img 
+                        src={imgGroup1000004461}
+                        alt="" 
+                        className="block h-full w-full max-w-full"
+                        style={{ objectFit: 'contain', objectPosition: 'center' }}
+                        onError={() => setGraphImageErrors(prev => ({ ...prev, blue: true }))}
+                      />
+                    ) : (
+                      <svg width="100%" height="100%" viewBox="0 0 500 252" preserveAspectRatio="none" className="block h-full w-full">
+                        <defs>
+                          <linearGradient id="blueGradient" x1="0%" y1="0%" x2="100%" y2="0%">
+                            <stop offset="0%" stopColor="#2f8cff" stopOpacity="0.3" />
+                            <stop offset="100%" stopColor="#2f8cff" stopOpacity="0.1" />
+                          </linearGradient>
+                        </defs>
+                        <path 
+                          d="M 0,220 Q 120,160 240,140 T 480,120 T 500,100" 
+                          fill="none" 
+                          stroke="#2f8cff" 
+                          strokeWidth="2.5"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                        <path 
+                          d="M 0,220 Q 120,160 240,140 T 480,120 T 500,100 L 500,252 L 0,252 Z" 
+                          fill="url(#blueGradient)"
+                        />
+                      </svg>
+                    )}
                   </div>
                   
                   {/* Purple circle marker - positioned at x=244.42, y=137.23 */}
                   <div className="absolute left-[244.42px] top-[137.23px] h-[13px] w-[13px] z-10 flex items-center justify-center">
                     <div className="rotate-180 scale-y-[-1] h-[13px] w-[13px]">
-                      <img 
-                        src={imgEllipse804} 
-                        alt="" 
-                        className="block h-[13px] w-[13px]"
-                      />
+                      {!graphImageErrors.purpleCircle ? (
+                        <img 
+                          src={imgEllipse804} 
+                          alt="" 
+                          className="block h-[13px] w-[13px]"
+                          onError={() => setGraphImageErrors(prev => ({ ...prev, purpleCircle: true }))}
+                        />
+                      ) : (
+                        <div className="h-[13px] w-[13px] rounded-full bg-[#b24cff] border-2 border-white shadow-lg" />
+                      )}
                     </div>
                   </div>
                   
                   {/* Blue dot - positioned at end of blue line (right edge) */}
                   <div className="absolute right-0 top-0 h-[5px] w-[5px] z-20">
-                    <img 
-                      src={imgEllipse801} 
-                      alt="" 
-                      className="block h-full w-full"
-                    />
+                    {!graphImageErrors.blueDot ? (
+                      <img 
+                        src={imgEllipse801} 
+                        alt="" 
+                        className="block h-full w-full"
+                        onError={() => setGraphImageErrors(prev => ({ ...prev, blueDot: true }))}
+                      />
+                    ) : (
+                      <div className="h-[5px] w-[5px] rounded-full bg-[#2f8cff] shadow-sm" />
+                    )}
                   </div>
 
                   {/* Purple dot - positioned at end of purple line (right edge) */}
                   <div className="absolute right-0 top-[165.5px] h-[5px] w-[5px] z-20">
-                    <img 
-                      src={imgEllipse805} 
-                      alt="" 
-                      className="block h-full w-full"
-                    />
+                    {!graphImageErrors.purpleDot ? (
+                      <img 
+                        src={imgEllipse805} 
+                        alt="" 
+                        className="block h-full w-full"
+                        onError={() => setGraphImageErrors(prev => ({ ...prev, purpleDot: true }))}
+                      />
+                    ) : (
+                      <div className="h-[5px] w-[5px] rounded-full bg-[#b24cff] shadow-sm" />
+                    )}
                   </div>
                 </div>
               </div>

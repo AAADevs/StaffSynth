@@ -4,6 +4,7 @@
   "scss.lint.unknownAtRules": "ignore",
   "scss.lint.emptyRules": "ignore",
   "less.lint.unknownAtRules": "ignore",
-  "less.lint.emptyRules": "ignore"
+  "less.lint.emptyRules": "ignore",
+  "terminal.integrated.cwd": "${workspaceFolder}"
 }
 
