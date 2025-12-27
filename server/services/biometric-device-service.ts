@@ -623,6 +623,7 @@ export class BiometricDeviceService {
 
       // Filter logs by sync time and sort chronologically (oldest first)
       // CRITICAL: Strict chronological ordering ensures clock-ins are processed before clock-outs
+      // IDEMPOTENCY: Processing in strict chronological order prevents race conditions
       deviceLogs = deviceLogs
         .filter((log: any) => {
           const logTime = new Date(log.recordTime || log.timestamp);
@@ -631,7 +632,7 @@ export class BiometricDeviceService {
         .sort((a: any, b: any) => {
           const timeA = new Date(a.recordTime || a.timestamp).getTime();
           const timeB = new Date(b.recordTime || b.timestamp).getTime();
-          // Primary sort: by timestamp (strict chronological order)
+          // Primary sort: by timestamp (strict chronological order - oldest first)
           if (timeA !== timeB) {
             return timeA - timeB; // Sort ascending (oldest first)
           }
@@ -641,7 +642,7 @@ export class BiometricDeviceService {
           return verifyModeA - verifyModeB;
         });
       
-      console.log(`Processing ${deviceLogs.length} new logs in strict chronological order`);
+      console.log(`Processing ${deviceLogs.length} new logs in strict chronological order (oldest first)`);
 
       // Get all employees for matching (filtered by company)
       // Always use the device's companyId (already validated above)
@@ -686,22 +687,25 @@ export class BiometricDeviceService {
           const biometricUserId = String(deviceLog.deviceUserId || deviceLog.userId || deviceLog.uid || '');
           const deviceUserName = String(deviceLog.name || deviceLog.userName || '').trim();
           
-          // Create unique hash for this device log to prevent duplicate processing
+          // IDEMPOTENCY: Create unique hash for this device log to prevent duplicate processing
           // Format: deviceId_timestamp_userId_verifyMode
+          // This hash is globally unique per company (enforced by unique index)
           const verifyMode = deviceLog.verifyMode || deviceLog.verify || 1;
           const deviceLogHash = `${device.deviceId}_${logTime.getTime()}_${biometricUserId}_${verifyMode}`;
           
           recordsProcessed++;
           console.log(`\n[${recordsProcessed}] Processing log: deviceTime=${deviceLogTime}, companyTZ=${companyTimezone}, UTC=${logTime.toISOString()}, biometricId=${biometricUserId}, hash=${deviceLogHash}`);
           
-          // CRITICAL: Check if this exact log has already been processed
+          // ========== IDEMPOTENCY CHECK #1: deviceLogHash (globally unique per company) ==========
+          // CRITICAL: Check if this exact log has already been processed BEFORE any database operations
           // TENANT-SAFE: Use direct MongoDB query with companyId + deviceLogHash for idempotency
           // This uses the unique index { deviceLogHash: 1, companyId: 1 } for fast, tenant-safe lookup
-          const existingRecord = await storage.findAttendanceByDeviceLogHash(deviceLogHash, companyId);
+          // If hash exists, skip silently (idempotent behavior)
+          const existingRecordByHash = await storage.findAttendanceByDeviceLogHash(deviceLogHash, companyId);
           
-          if (existingRecord) {
-            console.log(`  → Skipping already processed log: ${deviceLogHash} (record ID: ${existingRecord.id})`);
-            continue; // Skip this log - already processed (idempotent)
+          if (existingRecordByHash) {
+            console.log(`  → SKIP (idempotent): deviceLogHash ${deviceLogHash} already processed in record ${existingRecordByHash.id}`);
+            continue; // Skip silently - already processed (idempotent)
           }
           
           // Find employee using multiple matching strategies
@@ -830,18 +834,20 @@ export class BiometricDeviceService {
             if (isValidClockOut && isClockOutInSameWindow) {
               // This is a valid clock out - update existing record
               
-              // IDEMPOTENCY: Check hash again before update (race condition protection)
-              // If hash already exists in another record, skip silently
+              // ========== IDEMPOTENCY CHECK #2: deviceLogHash before update ==========
+              // CRITICAL: Check hash again before update (race condition protection)
+              // If hash already exists in another record, skip silently (idempotent)
               const existingHashRecord = await storage.findAttendanceByDeviceLogHash(deviceLogHash, companyId);
               if (existingHashRecord && existingHashRecord.id !== activeSession.id) {
-                console.log(`  → Skipping: deviceLogHash ${deviceLogHash} already processed in record ${existingHashRecord.id}`);
-                continue; // Skip silently - already processed
+                console.log(`  → SKIP (idempotent): deviceLogHash ${deviceLogHash} already processed in record ${existingHashRecord.id}`);
+                continue; // Skip silently - already processed (idempotent)
               }
               
               // If hash exists in the same record, check if clock-out is already set
+              // This handles the case where the same log was processed twice (idempotent)
               if (activeSession.deviceLogHash === deviceLogHash && activeSession.clockOut) {
-                console.log(`  → Skipping: deviceLogHash ${deviceLogHash} already processed for this record (clock-out already set)`);
-                continue; // Skip silently - already processed
+                console.log(`  → SKIP (idempotent): deviceLogHash ${deviceLogHash} already processed for this record (clock-out already set)`);
+                continue; // Skip silently - already processed (idempotent)
               }
               
               try {
@@ -1130,9 +1136,9 @@ export class BiometricDeviceService {
           // Manual records should NOT block biometric attendance creation
           // If manual record exists for workDate, mark it as overriddenByBiometric=true
           // Then proceed to create biometric record (unique index will prevent duplicate if both try to save)
-          const workDateForCheck = shiftWindow.workDate;
+          const workDateForDedup = shiftWindow.workDate;
           // FIXED: Use different variable name to avoid redeclaration - let TypeScript infer the correct type
-          const existingAttendanceRecord = await storage.findAttendanceByWorkDate(employee.id, companyId, workDateForCheck);
+          const existingAttendanceRecord = await storage.findAttendanceByWorkDate(employee.id, companyId, workDateForDedup);
           
           if (existingAttendanceRecord) {
             const { isManualEntry } = await import('../constants/attendance-constants');
@@ -1146,7 +1152,7 @@ export class BiometricDeviceService {
               // Strategy: Delete manual record and create biometric record
               // This ensures biometric punches are NEVER blocked by manual entries
               // Audit trail is preserved via deletion logs and creation of new record
-              console.log(`  → Manual record exists for workDate ${workDateForCheck.toISOString().split('T')[0]} (ID: ${recordToCheck.id}), deleting to allow biometric record creation`);
+              console.log(`  → Manual record exists for workDate ${workDateForDedup.toISOString().split('T')[0]} (ID: ${recordToCheck.id}), deleting to allow biometric record creation`);
               
               // Delete the manual record - this ensures biometric punch is not blocked
               // The unique index enforces one record per workDate, so we must delete before creating
@@ -1158,31 +1164,34 @@ export class BiometricDeviceService {
             } else {
               // Non-manual record exists (biometric or system) - this is a duplicate
               // This should not happen due to deviceLogHash check, but handle gracefully
-              console.log(`  → Non-manual record already exists for workDate ${workDateForCheck.toISOString().split('T')[0]} (ID: ${recordToCheck.id}), skipping`);
+              console.log(`  → Non-manual record already exists for workDate ${workDateForDedup.toISOString().split('T')[0]} (ID: ${recordToCheck.id}), skipping`);
               continue;
             }
           }
           
           // No existing record for this workDate - proceed to create new biometric record
           
-          // IDEMPOTENCY: Final hash check before creation (race condition protection)
-          // Double-check that hash doesn't exist (in case it was created between initial check and now)
+          // ========== IDEMPOTENCY CHECK #3: deviceLogHash before creation (race condition protection) ==========
+          // CRITICAL: Final hash check before creation (double-check in case it was created between initial check and now)
+          // This ensures idempotency even in concurrent sync scenarios
           const finalHashCheck = await storage.findAttendanceByDeviceLogHash(deviceLogHash, companyId);
           if (finalHashCheck) {
-            console.log(`  → Skipping: deviceLogHash ${deviceLogHash} already processed in record ${finalHashCheck.id}`);
-            continue; // Skip silently - already processed
+            console.log(`  → SKIP (idempotent): deviceLogHash ${deviceLogHash} already processed in record ${finalHashCheck.id}`);
+            continue; // Skip silently - already processed (idempotent)
           }
           
-          // IDEMPOTENCY: Final workDate check before creation (prevent duplicate sessions)
-          // Double-check that no record exists for this employee + workDate
-          const finalWorkDateCheck = await storage.findAttendanceByWorkDate(employee.id, companyId, workDateForCheck);
+          // ========== IDEMPOTENCY CHECK #4: workDate check before creation (prevent duplicate sessions) ==========
+          // CRITICAL: Final workDate check before creation (prevent duplicate sessions for same employee + workDate)
+          // This ensures no duplicate attendance records for the same employee on the same workDate
+          // Double-check in case another sync created a record between initial check and now
+          const finalWorkDateCheck = await storage.findAttendanceByWorkDate(employee.id, companyId, workDateForDedup);
           if (finalWorkDateCheck && finalWorkDateCheck.id) {
             // If it's a manual record, we already handled it above
-            // If it's a biometric record, it means another sync created it - skip silently
+            // If it's a biometric record, it means another sync created it - skip silently (idempotent)
             const { isManualEntry } = await import('../constants/attendance-constants');
             if (!isManualEntry(finalWorkDateCheck as any)) {
-              console.log(`  → Skipping: Record already exists for employee ${employee.id} on workDate ${workDateForCheck.toISOString().split('T')[0]} (ID: ${finalWorkDateCheck.id})`);
-              continue; // Skip silently - duplicate session prevented
+              console.log(`  → SKIP (idempotent): Record already exists for employee ${employee.id} on workDate ${workDateForDedup.toISOString().split('T')[0]} (ID: ${finalWorkDateCheck.id})`);
+              continue; // Skip silently - duplicate session prevented (idempotent)
             }
           }
           
