@@ -2270,6 +2270,14 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         }
       }
       
+      // CRITICAL: Check if record is locked for payroll
+      // When payrollLocked=true, no manual edits are allowed
+      if ((existing as any).payrollLocked === true) {
+        return res.status(403).json({ 
+          error: `Attendance record ${id} is locked for payroll processing. Cannot edit locked records.` 
+        });
+      }
+      
       // Validate and update the record (for non-biometric records)
       const { clockIn, clockOut, notes, attendanceStatus, biometricStatus } = req.body;
       const updates: any = {};
