@@ -69,6 +69,7 @@ class AutoCloseService {
 
           // If exceeds max duration, auto-close
           if (hoursSinceClockIn > maxDurationHours) {
+            // TODO: Attendance mutation temporarily disabled for stabilization
             // Set clockOut = clockIn + maxDuration
             const maxDurationMs = maxDurationHours * 60 * 60 * 1000;
             const autoClockOut = new Date(clockInDate.getTime() + maxDurationMs);
@@ -89,7 +90,8 @@ class AutoCloseService {
               ? `${existingNotes}\n${autoCloseNote}`
               : autoCloseNote;
 
-            // Update the record - ensure source is set to system
+            // TODO: Attendance mutation temporarily disabled for stabilization
+            // DISABLED: Update the record - ensure source is set to system
             const { AttendanceSource } = await import('../constants/attendance-constants');
             // TENANT-SAFE: Extract companyId from session
             const sessionCompanyId = (session as any).companyId;
@@ -97,35 +99,43 @@ class AutoCloseService {
               throw new Error(`Session ${session.id} missing companyId (tenant safety violation)`);
             }
             
-            const updated = await storage.updateAttendanceRecord(session.id, {
-              clockOut: autoClockOut,
-              attendanceStatus: attendanceStatus,
-              notes: updatedNotes,
-              source: AttendanceSource.SYSTEM, // Mark as system-generated
-            } as any, {
-              allowManualOverride: false, // Never allow system to override manual
-              companyId: sessionCompanyId, // TENANT-SAFE: Always provide companyId
-            });
+            // TODO: Attendance mutation temporarily disabled for stabilization
+            // DISABLED: Would have updated attendance record
+            // const updated = await storage.updateAttendanceRecord(session.id, {
+            //   clockOut: autoClockOut,
+            //   attendanceStatus: attendanceStatus,
+            //   notes: updatedNotes,
+            //   source: AttendanceSource.SYSTEM, // Mark as system-generated
+            // } as any, {
+            //   allowManualOverride: false, // Never allow system to override manual
+            //   companyId: sessionCompanyId, // TENANT-SAFE: Always provide companyId
+            // });
 
-            // Transition to AUTO_CLOSED state
-            const { attendanceStateMachineService, AttendanceState, TransitionReason } = await import('./attendance-state-machine-service');
-            await attendanceStateMachineService.transitionState(
-              session.id,
-              AttendanceState.AUTO_CLOSED,
-              TransitionReason.AUTO_CLOSE,
-              { id: "system", role: "system" },
-              { maxDurationHours, actualDuration: hoursWorked },
-              sessionCompanyId // TENANT-SAFE: Always provide companyId
-            );
+            // TODO: Attendance mutation temporarily disabled for stabilization
+            // DISABLED: Transition to AUTO_CLOSED state
+            // const { attendanceStateMachineService, AttendanceState, TransitionReason } = await import('./attendance-state-machine-service');
+            // await attendanceStateMachineService.transitionState(
+            //   session.id,
+            //   AttendanceState.AUTO_CLOSED,
+            //   TransitionReason.AUTO_CLOSE,
+            //   { id: "system", role: "system" },
+            //   { maxDurationHours, actualDuration: hoursWorked },
+            //   sessionCompanyId // TENANT-SAFE: Always provide companyId
+            // );
 
-            // Emit event for real-time sync
-            const { attendanceEventsService } = await import('./attendance-events-service');
-            attendanceEventsService.emitUpdated(session.id, sessionCompanyId);
+            // TODO: Attendance mutation temporarily disabled for stabilization
+            // DISABLED: Emit event for real-time sync
+            // const { attendanceEventsService } = await import('./attendance-events-service');
+            // attendanceEventsService.emitUpdated(session.id, sessionCompanyId);
 
-            result.closed++;
+            // Log what would have been done
             console.log(
-              `[AutoClose] Closed session ${session.id} for employee ${employee.id} (exceeded ${maxDurationHours}h, worked ${hoursWorked.toFixed(2)}h)`
+              `[AutoClose] [STABILIZATION] Would have closed session ${session.id} for employee ${employee.id} (exceeded ${maxDurationHours}h, worked ${hoursWorked.toFixed(2)}h), but attendance mutations are disabled`
             );
+            console.log(
+              `[AutoClose] [STABILIZATION] Would have set clockOut=${autoClockOut.toISOString()}, attendanceStatus=${attendanceStatus}, notes="${updatedNotes}"`
+            );
+            // Note: result.closed is intentionally not incremented as we're no longer closing sessions
           }
         } catch (error: any) {
           const errorMsg = `Session ${session.id}: ${error?.message || String(error)}`;

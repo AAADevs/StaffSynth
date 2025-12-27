@@ -2738,6 +2738,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
               const hoursSinceClockIn = (logTimeMs - clockInDate.getTime()) / (1000 * 60 * 60);
               
               if (hoursSinceClockIn > maxDurationHours) {
+                // TODO: Attendance mutation temporarily disabled for stabilization
                 // Auto-close the exceeded session
                 const maxDurationMs = maxDurationHours * 60 * 60 * 1000;
                 const autoClockOut = new Date(clockInDate.getTime() + maxDurationMs);
@@ -2747,16 +2748,20 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
                 const autoCloseNote = `Auto-closed: Shift exceeded maximum duration of ${maxDurationHours} hours (system-adjusted)`;
                 const updatedNotes = existingNotes ? `${existingNotes}\n${autoCloseNote}` : autoCloseNote;
                 
+                // TODO: Attendance mutation temporarily disabled for stabilization
+                // DISABLED: Would have updated attendance record
                 // TENANT-SAFE: Include companyId for tenant isolation
-                await storage.updateAttendanceRecord(activeSession.id, {
-                  clockOut: autoClockOut,
-                  attendanceStatus: attendanceStatus,
-                  notes: updatedNotes,
-                } as any, {
-                  companyId, // TENANT-SAFE: Always provide companyId
-                });
+                // await storage.updateAttendanceRecord(activeSession.id, {
+                //   clockOut: autoClockOut,
+                //   attendanceStatus: attendanceStatus,
+                //   notes: updatedNotes,
+                // } as any, {
+                //   companyId, // TENANT-SAFE: Always provide companyId
+                // });
                 
-                console.log(`[AutoClose] Auto-closed session ${activeSession.id} for employee ${employee.id} before processing new event`);
+                // Log what would have been done
+                console.log(`[AutoClose] [STABILIZATION] Would have auto-closed session ${activeSession.id} for employee ${employee.id} before processing new event, but attendance mutations are disabled`);
+                console.log(`[AutoClose] [STABILIZATION] Would have set clockOut=${autoClockOut.toISOString()}, attendanceStatus=${attendanceStatus}, notes="${updatedNotes}"`);
                 // Continue to process new event below (will create new clock-in)
               }
             } catch (autoCloseError: any) {

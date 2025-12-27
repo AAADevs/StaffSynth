@@ -204,11 +204,13 @@ class InactivityDetectionService {
               continue;
             }
             
+            // TODO: Attendance mutation temporarily disabled for stabilization
             // REMOVED: Absent record creation
             // Absence is derived at query-time. Never persist absent rows.
             // Employees without attendance records for a workDate are considered absent when queried.
             // No attendance record is created for absent employees - absence is calculated in stats/reports.
             console.log(`[Inactivity] Employee ${employee.id} has been inactive but no absent record created (absence is derived, not persisted)`);
+            console.log(`[Inactivity] [STABILIZATION] Would have marked employee ${employee.id} as absent for workDate ${workDateForNextWorkingDay.toISOString().split('T')[0]}, but attendance mutations are disabled`);
             // Note: result.marked is intentionally not incremented as we're no longer creating records
           }
         } catch (employeeError: any) {
