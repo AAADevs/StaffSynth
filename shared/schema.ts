@@ -505,6 +505,9 @@ export const insertAttendanceRecordSchema = createInsertSchema(attendanceRecords
   clockIn: z.union([z.date(), z.string().transform((val) => new Date(val))]),
   clockOut: z.union([z.date(), z.string().transform((val) => new Date(val)), z.null()]).optional(),
   attendanceStatus: z.enum(["present", "absent", "half_day", "paid_leave"]).optional(),
+  deviceLogHash: z.string().optional(),
+  biometricStatus: z.union([z.string(), z.null()]).optional(),
+  workDate: z.union([z.date(), z.string()]).optional(),
   companyId: z.string().optional(), // Multi-tenant: company association (optional for backward compatibility)
 });
 

@@ -333,8 +333,8 @@ EmployeeSchema.pre('save', function(next) {
   
   // Enforce immutable fields
   const immutableFields = ['id', 'employeeId', 'companyId', 'createdAt'];
-  if (this.isModified && this.getQuery) {
-    const original = this.getQuery();
+  if (this.isModified) {
+    const original = (this as any).toObject ? (this as any).toObject() : null;
     if (original) {
       for (const field of immutableFields) {
         if (this.isModified(field) && original[field] !== undefined) {
@@ -527,7 +527,7 @@ AttendanceRecordSchema.pre('save', function(next) {
   const immutableAfterSetFields = ['clockIn', 'shiftStartDatetime', 'shiftEndDatetime', 'workDate', 'source', 'deviceLogHash', 'deviceId'];
   
   // Get original document
-  const original = this.getQuery ? this.getQuery() : null;
+  const original = (this as any).toObject ? (this as any).toObject() : null;
   
   if (this.isModified && original) {
     // Check immutable fields
@@ -629,8 +629,8 @@ LeaveSchema.pre('save', function(next) {
   
   // Enforce immutable fields
   const immutableFields = ['id', 'companyId', 'employeeId', 'startDate', 'endDate', 'type', 'createdAt'];
-  if (this.isModified && this.getQuery) {
-    const original = this.getQuery();
+  if (this.isModified) {
+    const original = (this as any).toObject ? (this as any).toObject() : null;
     if (original) {
       for (const field of immutableFields) {
         if (this.isModified(field) && original[field] !== undefined) {
@@ -1013,8 +1013,8 @@ EmployeeLoanSchema.pre('save', function(next) {
   
   // Enforce immutable fields
   const immutableFields = ['id', 'employeeId', 'companyId', 'loanType', 'totalAmount', 'monthlyDeduction', 'startDate', 'expectedEndDate', 'createdAt'];
-  if (this.isModified && this.getQuery) {
-    const original = this.getQuery();
+  if (this.isModified) {
+    const original = (this as any).toObject ? (this as any).toObject() : null;
     if (original) {
       for (const field of immutableFields) {
         if (this.isModified(field) && original[field] !== undefined) {
@@ -1197,8 +1197,8 @@ PayrollRecordSchema.pre('save', function(next) {
     'calculatedAt', 'calculatedBy'
   ];
   
-  if (this.isModified && this.getQuery) {
-    const original = this.getQuery();
+  if (this.isModified) {
+    const original = (this as any).toObject ? (this as any).toObject() : null;
     if (original) {
       for (const field of immutableFields) {
         if (this.isModified(field) && original[field] !== undefined) {
@@ -1425,8 +1425,8 @@ BiometricDeviceSchema.pre('save', function(next) {
   
   // Enforce immutable fields
   const immutableFields = ['id', 'deviceId', 'companyId', 'createdAt'];
-  if (this.isModified && this.getQuery) {
-    const original = this.getQuery();
+  if (this.isModified) {
+    const original = (this as any).toObject ? (this as any).toObject() : null;
     if (original) {
       for (const field of immutableFields) {
         if (this.isModified(field) && original[field] !== undefined) {
@@ -2257,7 +2257,8 @@ export class DatabaseStorage implements IStorage {
     
     // CRITICAL: Reject attempts to create records with attendanceStatus='absent'
     // Absence is derived at query-time. Never persist absent rows.
-    if (record.attendanceStatus === 'absent') {
+    const recordAny = record as any;
+    if (recordAny.attendanceStatus === 'absent') {
       throw new Error('Cannot create attendance record with attendanceStatus="absent". Absence is derived at query-time, not persisted.');
     }
     
@@ -2266,13 +2267,13 @@ export class DatabaseStorage implements IStorage {
     // 1. Valid biometric event (deviceLogHash + deviceId + biometricStatus: 'success')
     // 2. Explicit manual entry (biometricStatus: 'manual')
     // 3. System-generated record (source: 'system' - for inactivity detection, auto-close, etc.)
-    const hasBiometricEvent = record.biometricStatus === 'success' && record.deviceId && record.deviceLogHash;
-    const isManualEntry = record.biometricStatus === 'manual';
-    const isSystemGenerated = (record as any).source === 'system';
+    const hasBiometricEvent = recordAny.biometricStatus === 'success' && recordAny.deviceId && recordAny.deviceLogHash;
+    const isManualEntry = recordAny.biometricStatus === 'manual';
+    const isSystemGenerated = recordAny.source === 'system';
     
     if (!hasBiometricEvent && !isManualEntry && !isSystemGenerated) {
       const errorMsg = `[STORAGE CREATE] BLOCKED: Attempted to create attendance record without valid biometric event, manual entry, or system rule. ` +
-        `biometricStatus: ${record.biometricStatus}, deviceId: ${record.deviceId}, deviceLogHash: ${record.deviceLogHash}, source: ${(record as any).source}`;
+        `biometricStatus: ${recordAny.biometricStatus}, deviceId: ${recordAny.deviceId}, deviceLogHash: ${recordAny.deviceLogHash}, source: ${recordAny.source}`;
       console.error(errorMsg);
       throw new Error('Attendance records can only be created with valid biometric events, explicit manual entries, or system-generated rules. No automatic clock-ins allowed.');
     }
@@ -2284,11 +2285,11 @@ export class DatabaseStorage implements IStorage {
       const { attendanceValidationService } = await import('./services/attendance-validation-service');
       
       // Determine if this is a biometric or manual record
-      const isBiometric = record.biometricStatus === 'success' && record.deviceId && record.deviceLogHash;
-      const isManual = record.biometricStatus === 'manual';
+      const isBiometric = recordAny.biometricStatus === 'success' && recordAny.deviceId && recordAny.deviceLogHash;
+      const isManual = recordAny.biometricStatus === 'manual';
       
       if (isBiometric) {
-        const validation = await attendanceValidationService.validateBiometricRecord(record, {
+        const validation = await attendanceValidationService.validateBiometricRecord(recordAny, {
           checkDuplicates: true,
           allowDefaults: true,
         });
@@ -2299,20 +2300,20 @@ export class DatabaseStorage implements IStorage {
         
         // Use validated data if provided
         if (validation.validatedData) {
-          Object.assign(record, validation.validatedData);
+          Object.assign(recordAny, validation.validatedData);
         }
       } else if (isManual) {
         // For manual records, we need user context - if not provided, we can't fully validate
         // But we can do basic validation
-        if (!record.attendanceStatus) {
+        if (!recordAny.attendanceStatus) {
           throw new Error('Manual records must have explicit attendanceStatus');
         }
       } else if (isSystemGenerated) {
         // System-generated records (auto-close, etc.) should have explicit attendanceStatus
         // REMOVED: No longer defaulting to 'absent' - absence is derived, never persisted
-        if (!record.attendanceStatus) {
+        if (!recordAny.attendanceStatus) {
           // Default to 'present' for system-generated records (they should have clock-in/clock-out data)
-          record.attendanceStatus = 'present';
+          recordAny.attendanceStatus = 'present';
         }
         // NOTE: System-generated records should NEVER have attendanceStatus='absent'
         // Absence is derived at query-time. Never persist absent rows.
@@ -2450,7 +2451,7 @@ export class DatabaseStorage implements IStorage {
     // Extract clock-in/clock-out and workDate from recordData
     const clockIn = recordData.clockIn ? new Date(recordData.clockIn) : null;
     const clockOut = recordData.clockOut ? new Date(recordData.clockOut) : null;
-    const workDate = recordData.workDate ? new Date(recordData.workDate) : null;
+    const workDate = (recordData as any).workDate ? new Date((recordData as any).workDate) : null;
     
     // For updates, we need to merge with existing record data
     // This will be handled by the caller
@@ -2550,7 +2551,7 @@ export class DatabaseStorage implements IStorage {
               recordData: {
                 clockIn: recordData.clockIn,
                 clockOut: recordData.clockOut,
-                workDate: recordData.workDate,
+                workDate: (recordData as any).workDate,
               },
             })),
             'auditMetadata.lastIntegrityCheck': new Date().toISOString(),
@@ -2845,7 +2846,8 @@ export class DatabaseStorage implements IStorage {
     
     // If existing record is manual and update is not from manual source, block it
     if (isExistingManual && !options?.allowManualOverride) {
-      const updateSource = updates.source ? getRecordSource({ source: updates.source } as any) : 
+      const updatesAny = updates as any;
+      const updateSource = updatesAny.source ? getRecordSource({ source: updatesAny.source } as any) : 
                           (updates.biometricStatus === 'manual' ? AttendanceSource.MANUAL : AttendanceSource.BIOMETRIC);
       
       if (updateSource !== AttendanceSource.MANUAL) {
@@ -3449,9 +3451,22 @@ export class DatabaseStorage implements IStorage {
         const employee = await this.getEmployee(record.employeeId, companyId);
         const employeeShift = employee?.shiftId ? await this.getShift(employee.shiftId) : null;
         
+        // Normalize Shift: undefined -> null for all nullable fields
+        const normalizedShift = employeeShift ? {
+          id: employeeShift.id,
+          name: employeeShift.name,
+          createdAt: employeeShift.createdAt,
+          description: employeeShift.description ?? null,
+          startTime: employeeShift.startTime,
+          endTime: employeeShift.endTime,
+          daysOfWeek: employeeShift.daysOfWeek,
+          clockInLateMargin: employeeShift.clockInLateMargin ?? null,
+          clockOutEarlyMargin: employeeShift.clockOutEarlyMargin ?? null,
+        } : null;
+        
         const windowKey = await shiftWindowService.getShiftWindowKey(
           clockIn,
-          employeeShift || null,
+          normalizedShift,
           companyId || '',
           record.employeeId
         );
@@ -4850,9 +4865,11 @@ export class DatabaseStorage implements IStorage {
     // ========== IMMUTABLE FIELDS VALIDATION ==========
     // Manual validation for company holidays (immutable fields: id, companyId, createdAt)
     const immutableFields = ['id', 'companyId', 'createdAt'];
+    const existingAny = existing as any;
+    const holidayAny = holiday as any;
     for (const field of immutableFields) {
-      if (field in holiday && existing[field] !== undefined) {
-        if ((holiday as any)[field] !== existing[field]) {
+      if (field in holidayAny && existingAny[field] !== undefined) {
+        if (holidayAny[field] !== existingAny[field]) {
           throw new Error(`Field '${field}' is immutable and cannot be modified`);
         }
       }
@@ -4917,11 +4934,14 @@ export class DatabaseStorage implements IStorage {
    * Only checks APPROVED leaves (pending/rejected leaves are ignored)
    */
   async isEmployeeOnLeave(employeeId: number, companyId: string, date: Date): Promise<boolean> {
+    // Normalize date parameter (may be string or Date)
+    const inputDate = date instanceof Date ? date : new Date(date);
+    
     // Normalize date to start of day UTC for comparison
     const normalizedDate = new Date(Date.UTC(
-      date.getUTCFullYear(),
-      date.getUTCMonth(),
-      date.getUTCDate(),
+      inputDate.getUTCFullYear(),
+      inputDate.getUTCMonth(),
+      inputDate.getUTCDate(),
       0, 0, 0, 0
     ));
     
