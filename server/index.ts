@@ -313,6 +313,27 @@ async function killProcessOnPort(port: number): Promise<void> {
     log("Connecting to MongoDB...");
     await connectDB();
     log("MongoDB connected successfully");
+    
+    // Run startup validations (indexes, unique constraints, etc.)
+    try {
+      const { runStartupValidations } = await import("./services/system-invariants");
+      const validationResult = await runStartupValidations();
+      if (!validationResult.valid) {
+        log(`[STARTUP VALIDATION] FAILED: ${validationResult.errors.length} error(s) found. Server may not function correctly.`, "error");
+        validationResult.errors.forEach(err => log(`  - ${err}`, "error"));
+        // In production, we might want to exit here, but for now we'll continue with warnings
+        if (process.env.NODE_ENV === "production" && validationResult.errors.length > 0) {
+          log("[STARTUP VALIDATION] Exiting due to critical validation errors in production", "error");
+          process.exit(1);
+        }
+      }
+      if (validationResult.warnings.length > 0) {
+        validationResult.warnings.forEach(warn => log(`  - ${warn}`, "warn"));
+      }
+    } catch (validationError: any) {
+      log(`[STARTUP VALIDATION] Error during validation: ${validationError.message}`, "error");
+      // Continue startup but log the error
+    }
 
     // Initialize change streams (after MongoDB connection)
     try {

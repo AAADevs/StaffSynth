@@ -2366,6 +2366,14 @@ export class DatabaseStorage implements IStorage {
     record: InsertAttendanceRecord,
     options?: { skipValidation?: boolean; validationResult?: any }
   ): Promise<AttendanceRecord> {
+    // Guard clauses with descriptive errors
+    const { guardRequired, guardCompanyId, guardEmployeeId } = await import('./services/system-invariants') as any;
+    guardRequired(record, 'record', 'createAttendanceRecord');
+    const companyId = (record as any).companyId;
+    guardCompanyId(companyId, 'createAttendanceRecord');
+    const employeeId = record.employeeId;
+    guardEmployeeId(employeeId, 'createAttendanceRecord');
+    
     const id = await this.getNextId(AttendanceRecordModel);
     
     // CRITICAL: Reject attempts to create records with attendanceStatus='absent'
@@ -2475,6 +2483,22 @@ export class DatabaseStorage implements IStorage {
         throw new Error('companyId is required to derive workDate');
       }
       recordData.workDate = await this.deriveWorkDate(recordData.clockIn, recordData.companyId);
+    }
+    
+    // RUNTIME INVARIANT: Check for overlapping open sessions before creating
+    // An employee cannot have multiple active sessions (clockOut = null) at the same time
+    if (!recordData.clockOut || recordData.clockOut === null) {
+      const { checkNoOverlappingOpenSessions } = await import('./services/system-invariants');
+      const overlapCheck = await checkNoOverlappingOpenSessions(
+        recordData.employeeId,
+        recordData.companyId
+      );
+      
+      if (!overlapCheck.valid) {
+        const errorMsg = `[INVARIANT VIOLATION] Cannot create attendance record: ${overlapCheck.errors.join('; ')}`;
+        console.error(errorMsg);
+        throw new Error(errorMsg);
+      }
     }
     // Normalize workDate to start of day UTC for consistent storage
     const workDateNormalized = new Date(recordData.workDate);
@@ -3039,6 +3063,24 @@ export class DatabaseStorage implements IStorage {
       
       if (!companyIdForValidation || !employeeIdForValidation) {
         throw new Error('companyId and employeeId are required for integrity validation');
+      }
+      
+      // RUNTIME INVARIANT: Check for overlapping open sessions
+      // If clockOut is being set to null or removed, check for existing open sessions
+      const finalClockOut = mergedData.clockOut;
+      if (!finalClockOut || finalClockOut === null) {
+        const { checkNoOverlappingOpenSessions } = await import('./services/system-invariants');
+        const overlapCheck = await checkNoOverlappingOpenSessions(
+          employeeIdForValidation,
+          companyIdForValidation,
+          id // Exclude current record
+        );
+        
+        if (!overlapCheck.valid) {
+          const errorMsg = `[INVARIANT VIOLATION] Cannot update attendance record: ${overlapCheck.errors.join('; ')}`;
+          console.error(errorMsg);
+          throw new Error(errorMsg);
+        }
       }
       
       const integrityCheck = await this.validateAttendanceIntegrity(
@@ -5741,9 +5783,32 @@ export class DatabaseStorage implements IStorage {
   }
   
   async upsertAttendanceDay(day: any): Promise<AttendanceDay> {
+    // Guard clauses with descriptive errors
+    const { guardRequired, guardCompanyId, guardEmployeeId } = await import('./services/system-invariants') as any;
+    guardRequired(day, 'day', 'upsertAttendanceDay');
+    const companyId: string | undefined = day.companyId;
+    guardCompanyId(companyId, 'upsertAttendanceDay');
+    const employeeId: number | undefined = day.employeeId;
+    guardEmployeeId(employeeId, 'upsertAttendanceDay');
+    guardRequired(day.workDate, 'workDate', 'upsertAttendanceDay');
+    
     // Normalize workDate to start of day
     const normalizedWorkDate = new Date(day.workDate);
     normalizedWorkDate.setHours(0, 0, 0, 0);
+    
+    // RUNTIME INVARIANT: Check one AttendanceDay per employee per date
+    const { checkOneAttendanceDayPerDate } = await import('./services/system-invariants');
+    const uniquenessCheck = await checkOneAttendanceDayPerDate(
+      day.companyId,
+      day.employeeId,
+      normalizedWorkDate
+    );
+    
+    if (!uniquenessCheck.valid) {
+      const errorMsg = `[INVARIANT VIOLATION] Cannot upsert AttendanceDay: ${uniquenessCheck.errors.join('; ')}`;
+      console.error(errorMsg);
+      throw new Error(errorMsg);
+    }
     
     const dayData: any = {
       ...day,

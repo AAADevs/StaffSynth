@@ -1,0 +1,409 @@
+/**
+ * System Invariants and Assertions
+ * 
+ * Runtime invariant checks and startup validation to ensure data integrity.
+ * Goal: Fail fast, fail loud, never silently corrupt data.
+ */
+
+import mongoose from 'mongoose';
+import { storage } from '../storage';
+
+export interface InvariantCheckResult {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+/**
+ * Runtime invariant: Check for overlapping open sessions
+ * An employee cannot have multiple active sessions (clockOut = null) at the same time
+ */
+export async function checkNoOverlappingOpenSessions(
+  employeeId: number,
+  companyId: string,
+  excludeRecordId?: number
+): Promise<InvariantCheckResult> {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  
+  try {
+    const AttendanceRecordModel = mongoose.model('AttendanceRecord');
+    
+    // Find all active sessions (clockOut = null) for this employee
+    const query: any = {
+      employeeId,
+      companyId,
+      $or: [
+        { clockOut: null },
+        { clockOut: { $exists: false } }
+      ]
+    };
+    
+    if (excludeRecordId) {
+      query.id = { $ne: excludeRecordId };
+    }
+    
+    const activeSessions = await AttendanceRecordModel.find(query);
+    
+    if (activeSessions.length > 1) {
+      const sessionIds = activeSessions.map((s: any) => s.id).join(', ');
+      const errorMsg = `[INVARIANT VIOLATION] Employee ${employeeId} has ${activeSessions.length} overlapping open sessions (IDs: ${sessionIds}). ` +
+        `Only one active session per employee is allowed.`;
+      errors.push(errorMsg);
+      console.error(errorMsg);
+    } else if (activeSessions.length === 1 && excludeRecordId) {
+      // This is expected - we're updating an existing session
+      // But log it for visibility
+      warnings.push(`Employee ${employeeId} has one existing active session (ID: ${activeSessions[0].id}). This is expected when updating.`);
+    }
+    
+    return {
+      valid: errors.length === 0,
+      errors,
+      warnings
+    };
+  } catch (error: any) {
+    const errorMsg = `[INVARIANT CHECK FAILED] Error checking overlapping sessions for employee ${employeeId}: ${error.message}`;
+    console.error(errorMsg);
+    return {
+      valid: false,
+      errors: [errorMsg],
+      warnings
+    };
+  }
+}
+
+/**
+ * Runtime invariant: Check one AttendanceDay per employee per date
+ * Only one AttendanceDay record should exist for each (companyId, employeeId, workDate)
+ */
+export async function checkOneAttendanceDayPerDate(
+  companyId: string,
+  employeeId: number,
+  workDate: Date
+): Promise<InvariantCheckResult> {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  
+  try {
+    const AttendanceDayModel = mongoose.model('AttendanceDay');
+    
+    // Normalize workDate to start of day
+    const normalizedDate = new Date(workDate);
+    normalizedDate.setHours(0, 0, 0, 0);
+    
+    // Find all AttendanceDay records for this (companyId, employeeId, workDate)
+    const existingDays = await AttendanceDayModel.find({
+      companyId,
+      employeeId,
+      workDate: normalizedDate
+    });
+    
+    if (existingDays.length > 1) {
+      const dayIds = existingDays.map((d: any) => d.id).join(', ');
+      const errorMsg = `[INVARIANT VIOLATION] Multiple AttendanceDay records found for employee ${employeeId} on ${normalizedDate.toISOString().split('T')[0]} ` +
+        `(IDs: ${dayIds}). Only one AttendanceDay per employee per date is allowed.`;
+      errors.push(errorMsg);
+      console.error(errorMsg);
+    }
+    
+    return {
+      valid: errors.length === 0,
+      errors,
+      warnings
+    };
+  } catch (error: any) {
+    const errorMsg = `[INVARIANT CHECK FAILED] Error checking AttendanceDay uniqueness for employee ${employeeId} on ${workDate.toISOString().split('T')[0]}: ${error.message}`;
+    console.error(errorMsg);
+    return {
+      valid: false,
+      errors: [errorMsg],
+      warnings
+    };
+  }
+}
+
+/**
+ * Startup validation: Check database indexes
+ * Validates that required indexes exist and are properly configured
+ */
+export async function validateDatabaseIndexes(): Promise<InvariantCheckResult> {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  
+  try {
+    const db = mongoose.connection.db;
+    if (!db) {
+      errors.push('[STARTUP VALIDATION] MongoDB connection not available');
+      return { valid: false, errors, warnings };
+    }
+    
+    // Check AttendanceRecord indexes
+    const attendanceCollection = db.collection('attendancerecords');
+    const attendanceIndexes = await attendanceCollection.indexes();
+    
+    // Required indexes for AttendanceRecord
+    const requiredAttendanceIndexes = [
+      { key: { companyId: 1, employeeId: 1, workDate: 1 }, unique: true },
+      { key: { companyId: 1, employeeId: 1 } },
+      { key: { companyId: 1, workDate: 1 } },
+      { key: { deviceLogHash: 1, companyId: 1 }, unique: true },
+    ];
+    
+    for (const requiredIndex of requiredAttendanceIndexes) {
+      const indexKey = JSON.stringify(requiredIndex.key);
+      const found = attendanceIndexes.find((idx: any) => 
+        JSON.stringify(idx.key) === indexKey
+      );
+      
+      if (!found) {
+        const errorMsg = `[STARTUP VALIDATION] Missing required index on attendancerecords: ${indexKey}`;
+        errors.push(errorMsg);
+        console.error(errorMsg);
+      } else if (requiredIndex.unique && !found.unique) {
+        const errorMsg = `[STARTUP VALIDATION] Index on attendancerecords ${indexKey} exists but is not unique (should be unique)`;
+        errors.push(errorMsg);
+        console.error(errorMsg);
+      }
+    }
+    
+    // Check AttendanceDay indexes
+    const attendanceDayCollection = db.collection('attendancedays');
+    const attendanceDayIndexes = await attendanceDayCollection.indexes();
+    
+    // Required indexes for AttendanceDay
+    const requiredAttendanceDayIndexes = [
+      { key: { companyId: 1, employeeId: 1, workDate: 1 }, unique: true },
+      { key: { companyId: 1, workDate: 1 } },
+      { key: { companyId: 1, employeeId: 1 } },
+      { key: { companyId: 1, status: 1, workDate: 1 } },
+    ];
+    
+    for (const requiredIndex of requiredAttendanceDayIndexes) {
+      const indexKey = JSON.stringify(requiredIndex.key);
+      const found = attendanceDayIndexes.find((idx: any) => 
+        JSON.stringify(idx.key) === indexKey
+      );
+      
+      if (!found) {
+        const errorMsg = `[STARTUP VALIDATION] Missing required index on attendancedays: ${indexKey}`;
+        errors.push(errorMsg);
+        console.error(errorMsg);
+      } else if (requiredIndex.unique && !found.unique) {
+        const errorMsg = `[STARTUP VALIDATION] Index on attendancedays ${indexKey} exists but is not unique (should be unique)`;
+        errors.push(errorMsg);
+        console.error(errorMsg);
+      }
+    }
+    
+    return {
+      valid: errors.length === 0,
+      errors,
+      warnings
+    };
+  } catch (error: any) {
+    const errorMsg = `[STARTUP VALIDATION] Error validating database indexes: ${error.message}`;
+    console.error(errorMsg);
+    return {
+      valid: false,
+      errors: [errorMsg],
+      warnings
+    };
+  }
+}
+
+/**
+ * Startup validation: Check unique constraints
+ * Validates that unique constraints are enforced at database level
+ */
+export async function validateUniqueConstraints(): Promise<InvariantCheckResult> {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  
+  try {
+    const db = mongoose.connection.db;
+    if (!db) {
+      errors.push('[STARTUP VALIDATION] MongoDB connection not available');
+      return { valid: false, errors, warnings };
+    }
+    
+    // Check for duplicate AttendanceDay records (should be prevented by unique index)
+    const attendanceDayCollection = db.collection('attendancedays');
+    
+    // Sample check: Find any duplicates
+    const duplicates = await attendanceDayCollection.aggregate([
+      {
+        $group: {
+          _id: {
+            companyId: "$companyId",
+            employeeId: "$employeeId",
+            workDate: "$workDate"
+          },
+          count: { $sum: 1 },
+          ids: { $push: "$id" }
+        }
+      },
+      {
+        $match: {
+          count: { $gt: 1 }
+        }
+      }
+    ]).toArray();
+    
+    if (duplicates.length > 0) {
+      for (const dup of duplicates) {
+        const errorMsg = `[STARTUP VALIDATION] Found ${dup.count} duplicate AttendanceDay records for ` +
+          `companyId=${dup._id.companyId}, employeeId=${dup._id.employeeId}, workDate=${dup._id.workDate} ` +
+          `(IDs: ${dup.ids.join(', ')}). This violates the one-per-date invariant.`;
+        errors.push(errorMsg);
+        console.error(errorMsg);
+      }
+    }
+    
+    // Check for duplicate deviceLogHash (should be prevented by unique index)
+    const attendanceCollection = db.collection('attendancerecords');
+    
+    const hashDuplicates = await attendanceCollection.aggregate([
+      {
+        $match: {
+          deviceLogHash: { $ne: null, $exists: true }
+        }
+      },
+      {
+        $group: {
+          _id: {
+            deviceLogHash: "$deviceLogHash",
+            companyId: "$companyId"
+          },
+          count: { $sum: 1 },
+          ids: { $push: "$id" }
+        }
+      },
+      {
+        $match: {
+          count: { $gt: 1 }
+        }
+      }
+    ]).toArray();
+    
+    if (hashDuplicates.length > 0) {
+      for (const dup of hashDuplicates) {
+        const errorMsg = `[STARTUP VALIDATION] Found ${dup.count} duplicate deviceLogHash records ` +
+          `(hash: ${dup._id.deviceLogHash}, companyId: ${dup._id.companyId}, IDs: ${dup.ids.join(', ')}). ` +
+          `This violates the idempotency invariant.`;
+        errors.push(errorMsg);
+        console.error(errorMsg);
+      }
+    }
+    
+    return {
+      valid: errors.length === 0,
+      errors,
+      warnings
+    };
+  } catch (error: any) {
+    const errorMsg = `[STARTUP VALIDATION] Error validating unique constraints: ${error.message}`;
+    console.error(errorMsg);
+    return {
+      valid: false,
+      errors: [errorMsg],
+      warnings
+    };
+  }
+}
+
+/**
+ * Run all startup validations
+ * Called during server startup to ensure database integrity
+ */
+export async function runStartupValidations(): Promise<InvariantCheckResult> {
+  console.log('[STARTUP VALIDATION] Starting system invariant checks...');
+  
+  const allErrors: string[] = [];
+  const allWarnings: string[] = [];
+  
+  // Validate indexes
+  console.log('[STARTUP VALIDATION] Checking database indexes...');
+  const indexCheck = await validateDatabaseIndexes();
+  allErrors.push(...indexCheck.errors);
+  allWarnings.push(...indexCheck.warnings);
+  
+  // Validate unique constraints
+  console.log('[STARTUP VALIDATION] Checking unique constraints...');
+  const constraintCheck = await validateUniqueConstraints();
+  allErrors.push(...constraintCheck.errors);
+  allWarnings.push(...constraintCheck.warnings);
+  
+  if (allErrors.length > 0) {
+    console.error(`[STARTUP VALIDATION] FAILED: ${allErrors.length} error(s) found:`);
+    allErrors.forEach(err => console.error(`  - ${err}`));
+  }
+  
+  if (allWarnings.length > 0) {
+    console.warn(`[STARTUP VALIDATION] WARNINGS: ${allWarnings.length} warning(s):`);
+    allWarnings.forEach(warn => console.warn(`  - ${warn}`));
+  }
+  
+  if (allErrors.length === 0) {
+    console.log('[STARTUP VALIDATION] ✓ All checks passed');
+  }
+  
+  return {
+    valid: allErrors.length === 0,
+    errors: allErrors,
+    warnings: allWarnings
+  };
+}
+
+/**
+ * Assert runtime invariant (throws if violated)
+ * Use this for critical checks that should never fail in production
+ */
+export function assertInvariant(
+  condition: boolean,
+  message: string,
+  context?: Record<string, any>
+): void {
+  if (!condition) {
+    const contextStr = context ? ` Context: ${JSON.stringify(context)}` : '';
+    const errorMsg = `[INVARIANT ASSERTION FAILED] ${message}${contextStr}`;
+    console.error(errorMsg);
+    throw new Error(errorMsg);
+  }
+}
+
+/**
+ * Guard clause: Validate required parameters
+ * Throws descriptive error if validation fails
+ */
+export function guardRequired(
+  value: any,
+  paramName: string,
+  context?: string
+): void {
+  if (value === undefined || value === null) {
+    const contextStr = context ? ` in ${context}` : '';
+    throw new Error(`[GUARD CLAUSE] Required parameter '${paramName}' is missing${contextStr}`);
+  }
+}
+
+/**
+ * Guard clause: Validate companyId is provided
+ * Throws descriptive error if missing
+ */
+export function guardCompanyId(companyId: string | undefined, operation: string): void {
+  if (!companyId || companyId.trim() === '') {
+    throw new Error(`[GUARD CLAUSE] companyId is required for ${operation}. This is required for tenant safety.`);
+  }
+}
+
+/**
+ * Guard clause: Validate employeeId is provided
+ * Throws descriptive error if missing
+ */
+export function guardEmployeeId(employeeId: number | undefined, operation: string): void {
+  if (employeeId === undefined || employeeId === null) {
+    throw new Error(`[GUARD CLAUSE] employeeId is required for ${operation}`);
+  }
+}
+
