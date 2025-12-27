@@ -4937,6 +4937,11 @@ export class DatabaseStorage implements IStorage {
     // Normalize date parameter (may be string or Date)
     const inputDate = date instanceof Date ? date : new Date(date);
     
+    // Validate date: if invalid, return false immediately (don't query Mongo, don't throw)
+    if (isNaN(inputDate.getTime())) {
+      return false;
+    }
+    
     // Normalize date to start of day UTC for comparison
     const normalizedDate = new Date(Date.UTC(
       inputDate.getUTCFullYear(),
