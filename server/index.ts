@@ -272,6 +272,117 @@ async function startDailyAttendanceJob(): Promise<void> {
   log("✓ Daily attendance computation job scheduled (runs at 11:59 PM daily)");
 }
 
+/**
+ * Defensive cleanup: Auto-close orphan open sessions from previous days
+ * Called on server startup to clean up any open attendance records that should have been closed
+ */
+async function cleanupOrphanOpenSessions(): Promise<void> {
+  log("[STARTUP CLEANUP] Checking for orphan open sessions from previous days...");
+  
+  try {
+    const { storage } = await import("./storage");
+    const mongoose = await import("mongoose");
+    const AttendanceRecordModel = mongoose.model('AttendanceRecord');
+    
+    // Get all companies
+    const allEmployees = await storage.getEmployees();
+    const companyIds = new Set<string>();
+    allEmployees.forEach(emp => {
+      if (emp.companyId) {
+        companyIds.add(emp.companyId);
+      }
+    });
+    
+    if (companyIds.size === 0) {
+      log("[STARTUP CLEANUP] No companies found. Skipping orphan session cleanup.");
+      return;
+    }
+    
+    let totalClosed = 0;
+    
+    // Process each company
+    for (const companyId of companyIds) {
+      try {
+        // Get today's workDate in company timezone
+        const companySettings = await storage.getCompanySettings(companyId);
+        const timezone = companySettings?.timezone || 'UTC';
+        const { toZonedTime } = await import('date-fns-tz');
+        const now = new Date();
+        const zonedNow = toZonedTime(now, timezone);
+        const todayWorkDate = new Date(Date.UTC(
+          zonedNow.getFullYear(),
+          zonedNow.getMonth(),
+          zonedNow.getDate(),
+          0, 0, 0, 0
+        ));
+        
+        // Find open sessions (clockOut = null) with workDate < today
+        const orphanSessions = await AttendanceRecordModel.find({
+          companyId,
+          clockIn: { $ne: null, $exists: true },
+          $or: [
+            { clockOut: null },
+            { clockOut: { $exists: false } }
+          ],
+          workDate: { $lt: todayWorkDate },
+          $and: [
+            {
+              $or: [
+                { payrollLocked: { $ne: true } },
+                { payrollLocked: { $exists: false } }
+              ]
+            }
+          ] // Don't close payroll-locked records
+        });
+        
+        if (orphanSessions.length > 0) {
+          log(`[STARTUP CLEANUP] Found ${orphanSessions.length} orphan open session(s) for company ${companyId} from previous days. Auto-closing...`, "warn");
+          
+          // Auto-close each orphan session
+          for (const session of orphanSessions) {
+            try {
+              // Set clockOut to the end of the workDate (23:59:59 in company timezone)
+              const workDate = (session as any).workDate;
+              if (workDate) {
+                const workDateEnd = new Date(workDate);
+                workDateEnd.setHours(23, 59, 59, 999);
+                
+                await AttendanceRecordModel.updateOne(
+                  { id: session.id, companyId },
+                  {
+                    $set: {
+                      clockOut: workDateEnd,
+                      autoClosedReason: "ORPHAN_SESSION_CLEANUP",
+                      updatedAt: new Date()
+                    }
+                  }
+                );
+                
+                totalClosed++;
+                log(`[STARTUP CLEANUP] Auto-closed orphan session ${session.id} for employee ${(session as any).employeeId} (workDate: ${new Date(workDate).toISOString().split('T')[0]})`, "warn");
+              }
+            } catch (sessionError: any) {
+              log(`[STARTUP CLEANUP] Error closing orphan session ${session.id}: ${sessionError.message}`, "error");
+            }
+          }
+        }
+      } catch (companyError: any) {
+        log(`[STARTUP CLEANUP] Error processing company ${companyId}: ${companyError.message}`, "error");
+        // Continue with other companies
+      }
+    }
+    
+    if (totalClosed > 0) {
+      log(`[STARTUP CLEANUP] ✓ Auto-closed ${totalClosed} orphan open session(s) from previous days`, "warn");
+    } else {
+      log("[STARTUP CLEANUP] ✓ No orphan open sessions found");
+    }
+  } catch (error: any) {
+    log(`[STARTUP CLEANUP] Error during orphan session cleanup: ${error.message}`, "error");
+    throw error;
+  }
+}
+
 // Helper function to kill process on port
 async function killProcessOnPort(port: number): Promise<void> {
   return new Promise((resolve) => {
@@ -336,6 +447,14 @@ async function killProcessOnPort(port: number): Promise<void> {
       }
     } catch (validationError: any) {
       log(`[STARTUP VALIDATION] Error during validation: ${validationError.message}`, "error");
+      // Continue startup but log the error
+    }
+    
+    // Defensive cleanup: Auto-close orphan open sessions from previous days
+    try {
+      await cleanupOrphanOpenSessions();
+    } catch (cleanupError: any) {
+      log(`[STARTUP CLEANUP] Error during orphan session cleanup: ${cleanupError.message}`, "error");
       // Continue startup but log the error
     }
 

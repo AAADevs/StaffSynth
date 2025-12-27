@@ -3362,17 +3362,52 @@ export class DatabaseStorage implements IStorage {
         // Count absent: status "absent" (computed at end of day)
         absentToday = todayAttendanceDays.filter(d => d.status === "absent").length;
         
-        // Count active sessions: real attendance records with clockOut null
-        // Active sessions are not stored in AttendanceDay, query directly
-        const activeSessionsRecords = await AttendanceRecordModel.find({
+        // Count active sessions: ONLY from AttendanceRecords with strict criteria
+        // Requirements:
+        // - clockIn IS NOT NULL
+        // - clockOut IS NULL
+        // - attendanceStatus != 'absent'
+        // - workDate = today (company timezone)
+        // - payrollLocked != true
+        // - Manual entries without clockOut are included ONLY if created today
+        const todayStart = new Date(todayWorkDate);
+        const todayEnd = new Date(tomorrowWorkDate);
+        todayEnd.setMilliseconds(todayEnd.getMilliseconds() - 1);
+        
+        const activeSessionsQuery: any = {
           companyId,
+          clockIn: { $ne: null, $exists: true }, // clockIn IS NOT NULL
           $or: [
             { clockOut: null },
             { clockOut: { $exists: false } }
+          ], // clockOut IS NULL
+          attendanceStatus: { $ne: 'absent' }, // attendanceStatus != 'absent'
+          workDate: todayWorkDate, // workDate = today (company timezone)
+          $and: [
+            // payrollLocked != true
+            {
+              $or: [
+                { payrollLocked: { $ne: true } },
+                { payrollLocked: { $exists: false } }
+              ]
+            },
+            // Manual entries without clockOut: only include if created today
+            {
+              $or: [
+                { source: { $ne: 'manual' } }, // Non-manual entries
+                { clockOut: { $ne: null, $exists: true } }, // Manual entries with clockOut
+                { // Manual entries without clockOut created today
+                  source: 'manual',
+                  clockOut: { $in: [null] },
+                  createdAt: { $gte: todayStart, $lte: todayEnd }
+                }
+              ]
+            }
           ]
-        }).select('employeeId');
-        const activeSessionEmployeeIds = new Set(activeSessionsRecords.map(r => r.employeeId));
-        activeSessions = activeSessionEmployeeIds.size;
+        };
+        
+        const activeSessionsRecords = await AttendanceRecordModel.find(activeSessionsQuery).select('employeeId');
+        activeSessions = activeSessionsRecords.length;
       } else {
         // Fallback for legacy: calculate from database (should not happen in production)
         const presentTodayRecords = await AttendanceRecordModel.find({
@@ -3391,18 +3426,45 @@ export class DatabaseStorage implements IStorage {
         // For legacy, absent is calculated as employees without records
         absentToday = Math.max(0, totalEmployees - presentToday);
         
-        const activeSessionsRecordsForCount = await AttendanceRecordModel.find({
+        // Count active sessions with same strict criteria (legacy fallback)
+        const todayStartLegacy = new Date(todayWorkDate);
+        const todayEndLegacy = new Date(tomorrowWorkDate);
+        todayEndLegacy.setMilliseconds(todayEndLegacy.getMilliseconds() - 1);
+        
+        const activeSessionsQueryForCount: any = {
           ...attendanceEmployeeFilter,
+          clockIn: { $ne: null, $exists: true },
           $or: [
             { clockOut: null },
             { clockOut: { $exists: false } }
           ],
-          biometricStatus: "success",
-          attendanceStatus: { $nin: ["absent", "paid_leave"] }
-        }).select('employeeId');
+          attendanceStatus: { $ne: 'absent' },
+          workDate: todayWorkDate,
+          $and: [
+            // payrollLocked != true
+            {
+              $or: [
+                { payrollLocked: { $ne: true } },
+                { payrollLocked: { $exists: false } }
+              ]
+            },
+            // Manual entries without clockOut: only include if created today
+            {
+              $or: [
+                { source: { $ne: 'manual' } },
+                { clockOut: { $ne: null, $exists: true } },
+                {
+                  source: 'manual',
+                  clockOut: { $in: [null] },
+                  createdAt: { $gte: todayStartLegacy, $lte: todayEndLegacy }
+                }
+              ]
+            }
+          ]
+        };
         
-        const uniqueActiveEmployeeIds = new Set(activeSessionsRecordsForCount.map(r => r.employeeId));
-        activeSessions = uniqueActiveEmployeeIds.size;
+        const activeSessionsRecordsForCount = await AttendanceRecordModel.find(activeSessionsQueryForCount).select('employeeId');
+        activeSessions = activeSessionsRecordsForCount.length;
       }
 
       // Calculate comparison period dates
