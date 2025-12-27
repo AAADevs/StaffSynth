@@ -36,6 +36,101 @@ export interface SyncResult {
 
 export class BiometricDeviceService {
   /**
+   * Extract client IP from Express request (handles proxies/Cloudflare)
+   * Supports req.ip and x-forwarded-for header
+   */
+  static extractClientIP(req: any): string | undefined {
+    // Try req.ip first (set by Express trust proxy)
+    if (req.ip) {
+      return req.ip;
+    }
+    
+    // Try x-forwarded-for header (Cloudflare/proxy safe)
+    const xForwardedFor = req.headers['x-forwarded-for'];
+    if (xForwardedFor) {
+      // x-forwarded-for can contain multiple IPs (client, proxy1, proxy2)
+      // Take the first one (original client IP)
+      const ips = typeof xForwardedFor === 'string' 
+        ? xForwardedFor.split(',').map((ip: string) => ip.trim())
+        : [xForwardedFor];
+      if (ips.length > 0 && ips[0]) {
+        return ips[0];
+      }
+    }
+    
+    // Fallback to connection remote address
+    if (req.connection?.remoteAddress) {
+      return req.connection.remoteAddress;
+    }
+    
+    return undefined;
+  }
+
+  /**
+   * Normalize IP address for comparison (remove port, handle IPv6 mapped IPv4)
+   */
+  private normalizeIP(ip: string): string {
+    // Remove port if present (e.g., "192.168.1.1:8080" -> "192.168.1.1")
+    const ipOnly = ip.split(':')[0];
+    // Handle IPv6 mapped IPv4 addresses (::ffff:192.168.1.1 -> 192.168.1.1)
+    return ipOnly.replace(/^::ffff:/, '');
+  }
+
+  /**
+   * Validate that the request IP is in the company's allowed static IPs list
+   * STRICT ENFORCEMENT: If company has allowedStaticIps configured, request IP MUST be in the list
+   * Returns validation result with details
+   */
+  async validateCompanyStaticIP(
+    companyId: string,
+    requestSourceIp: string | undefined
+  ): Promise<{ valid: boolean; attemptedIp?: string; allowedIps?: string[]; reason?: string }> {
+    // If no request IP provided, cannot validate (for scheduler-based syncs, this will be handled separately)
+    if (!requestSourceIp || typeof requestSourceIp !== 'string' || requestSourceIp.trim() === '') {
+      return {
+        valid: false,
+        reason: 'STATIC_IP_VALIDATION: Request source IP is required but not provided',
+      };
+    }
+
+    // Get company settings
+    const companySettings = await storage.getCompanySettings(companyId);
+    if (!companySettings) {
+      return {
+        valid: false,
+        reason: `STATIC_IP_VALIDATION: Company settings not found for companyId: ${companyId}`,
+      };
+    }
+
+    // If company has no allowedStaticIps configured, allow connection (backward compatibility)
+    const allowedIps = companySettings.allowedStaticIps;
+    if (!allowedIps || !Array.isArray(allowedIps) || allowedIps.length === 0) {
+      return { valid: true }; // No restrictions configured
+    }
+
+    // Normalize request IP
+    const normalizedRequestIp = this.normalizeIP(requestSourceIp.trim());
+
+    // Check if request IP is in allowed list
+    const isAllowed = allowedIps.some((allowedIp: string) => {
+      if (!allowedIp || typeof allowedIp !== 'string') return false;
+      const normalizedAllowedIp = this.normalizeIP(allowedIp.trim());
+      return normalizedAllowedIp === normalizedRequestIp;
+    });
+
+    if (!isAllowed) {
+      return {
+        valid: false,
+        attemptedIp: normalizedRequestIp,
+        allowedIps: allowedIps,
+        reason: `STATIC_IP_VALIDATION: Request source IP (${normalizedRequestIp}) is not in company's allowed static IPs list. Allowed IPs: ${allowedIps.join(', ')}`,
+      };
+    }
+
+    return { valid: true };
+  }
+
+  /**
    * Validate that the connection IP matches the device's configured static IP
    * STRICT ENFORCEMENT: If device.ipAddress is configured, it MUST match requestSourceIp
    * Returns validation result with details
@@ -49,15 +144,7 @@ export class BiometricDeviceService {
       return { valid: true }; // Allow connection if IP not configured
     }
 
-    // Normalize IPs for comparison (remove any port numbers, handle IPv6)
-    const normalizeIP = (ip: string): string => {
-      // Remove port if present (e.g., "192.168.1.1:8080" -> "192.168.1.1")
-      const ipOnly = ip.split(':')[0];
-      // Handle IPv6 mapped IPv4 addresses (::ffff:192.168.1.1 -> 192.168.1.1)
-      return ipOnly.replace(/^::ffff:/, '');
-    };
-
-    const expectedIp = normalizeIP(device.ipAddress.trim());
+    const expectedIp = this.normalizeIP(device.ipAddress.trim());
     
     // For outgoing connections (server connecting to device), requestSourceIp may not be available
     // In this case, we validate that device.ipAddress is configured (already checked above)
@@ -69,7 +156,7 @@ export class BiometricDeviceService {
       return { valid: true };
     }
 
-    const attemptedIp = normalizeIP(requestSourceIp.trim());
+    const attemptedIp = this.normalizeIP(requestSourceIp.trim());
 
     if (expectedIp !== attemptedIp) {
       return {
@@ -86,16 +173,32 @@ export class BiometricDeviceService {
   /**
    * Test connection to a biometric device
    */
-  async testConnection(device: any): Promise<DeviceConnectionResult> {
+  async testConnection(device: any, requestSourceIp?: string): Promise<DeviceConnectionResult> {
     let zkDevice: any = null;
     
     try {
+      // ========== STRICT COMPANY STATIC IP ENFORCEMENT ==========
+      // Validate request IP against company's allowedStaticIps BEFORE any TCP/SDK connection
+      if (device.companyId && requestSourceIp) {
+        const companyIpValidation = await this.validateCompanyStaticIP(device.companyId, requestSourceIp);
+        if (!companyIpValidation.valid) {
+          const errorMsg = companyIpValidation.reason || `STATIC_IP_VALIDATION: IP validation failed`;
+          console.warn(`[BiometricDeviceService] Security warning: ${errorMsg}`);
+          return {
+            success: false,
+            message: errorMsg,
+            error: errorMsg,
+          };
+        }
+      }
+
       // ========== STRICT STATIC IP ENFORCEMENT ==========
       // Validate static IP BEFORE any TCP/SDK connection
-      const ipValidation = this.validateStaticIP(device, undefined); // undefined for outgoing connections
+      const ipValidation = this.validateStaticIP(device, requestSourceIp);
       
       if (!ipValidation.valid) {
         const errorMsg = ipValidation.reason || `STATIC_IP_MISMATCH: IP validation failed`;
+        console.warn(`[BiometricDeviceService] Security warning: ${errorMsg}`);
         return {
           success: false,
           message: errorMsg,
@@ -186,7 +289,7 @@ export class BiometricDeviceService {
   /**
    * Sync users from device to database
    */
-  async syncUsers(deviceId: number): Promise<SyncResult> {
+  async syncUsers(deviceId: number, requestSourceIp?: string): Promise<SyncResult> {
     const startTime = Date.now();
     const errors: string[] = [];
     let recordsProcessed = 0;
@@ -227,9 +330,49 @@ export class BiometricDeviceService {
         };
       }
 
+      // ========== STRICT COMPANY STATIC IP ENFORCEMENT ==========
+      // Validate request IP against company's allowedStaticIps BEFORE any TCP/SDK connection
+      // Skip validation if requestSourceIp is not provided (scheduler-based syncs)
+      if (requestSourceIp) {
+        const companyIpValidation = await this.validateCompanyStaticIP(companyId, requestSourceIp);
+        if (!companyIpValidation.valid) {
+          const errorMsg = companyIpValidation.reason || `STATIC_IP_VALIDATION: IP validation failed`;
+          console.warn(`[BiometricDeviceService] Security warning: ${errorMsg}`);
+          
+          // Log security violation
+          try {
+            await storage.createDeviceSyncLog({
+              deviceId: deviceId,
+              syncType: 'users',
+              success: false,
+              recordsProcessed: 0,
+              recordsCreated: 0,
+              recordsUpdated: 0,
+              recordsFailed: 0,
+              errorMessage: errorMsg,
+              companyId: companyId,
+              completedAt: new Date(),
+              duration: Date.now() - startTime,
+            });
+          } catch (e) {
+            // Ignore log errors
+          }
+          
+          return {
+            success: false,
+            recordsProcessed: 0,
+            recordsCreated: 0,
+            recordsUpdated: 0,
+            recordsFailed: 0,
+            errors: [errorMsg],
+            duration: Date.now() - startTime,
+          };
+        }
+      }
+
       // ========== STRICT STATIC IP ENFORCEMENT ==========
       // Validate static IP BEFORE any TCP/SDK connection
-      const ipValidation = this.validateStaticIP(device, undefined); // undefined for outgoing connections
+      const ipValidation = this.validateStaticIP(device, requestSourceIp);
       
       if (!ipValidation.valid) {
         const errorMsg = ipValidation.reason || `STATIC_IP_MISMATCH: IP validation failed`;
@@ -402,7 +545,7 @@ export class BiometricDeviceService {
   /**
    * Sync attendance logs from device to database
    */
-  async syncAttendanceLogs(deviceId: number): Promise<SyncResult> {
+  async syncAttendanceLogs(deviceId: number, requestSourceIp?: string): Promise<SyncResult> {
     const startTime = Date.now();
     const errors: string[] = [];
     let recordsProcessed = 0;
@@ -445,11 +588,51 @@ export class BiometricDeviceService {
         };
       }
 
+      // ========== STRICT COMPANY STATIC IP ENFORCEMENT ==========
+      // Validate request IP against company's allowedStaticIps BEFORE any TCP/SDK connection
+      // Skip validation if requestSourceIp is not provided (scheduler-based syncs)
+      if (requestSourceIp) {
+        const companyIpValidation = await this.validateCompanyStaticIP(companyId, requestSourceIp);
+        if (!companyIpValidation.valid) {
+          const errorMsg = companyIpValidation.reason || `STATIC_IP_VALIDATION: IP validation failed`;
+          console.warn(`[BiometricDeviceService] Security warning: ${errorMsg}`);
+          
+          // Log security violation
+          try {
+            await storage.createDeviceSyncLog({
+              deviceId: deviceId,
+              syncType: 'attendance',
+              success: false,
+              recordsProcessed: 0,
+              recordsCreated: 0,
+              recordsUpdated: 0,
+              recordsFailed: 0,
+              errorMessage: errorMsg,
+              companyId: companyId,
+              completedAt: new Date(),
+              duration: Date.now() - startTime,
+            });
+          } catch (e) {
+            // Ignore log errors
+          }
+          
+          return {
+            success: false,
+            recordsProcessed: 0,
+            recordsCreated: 0,
+            recordsUpdated: 0,
+            recordsFailed: 0,
+            errors: [errorMsg],
+            duration: Date.now() - startTime,
+          };
+        }
+      }
+
       // ========== STRICT STATIC IP ENFORCEMENT ==========
       // Validate static IP BEFORE any TCP/SDK connection
       // For outgoing connections (server -> device), we validate device.ipAddress is configured
       // The connection will use device.ipAddress, so validation passes if configured
-      const ipValidation = this.validateStaticIP(device, undefined); // undefined for outgoing connections
+      const ipValidation = this.validateStaticIP(device, requestSourceIp);
       
       if (!ipValidation.valid) {
         const errorMsg = ipValidation.reason || `STATIC_IP_MISMATCH: IP validation failed`;

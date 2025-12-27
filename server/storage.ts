@@ -927,6 +927,7 @@ const CompanySettingsSchema = new mongoose.Schema({
   maxShiftDurationHours: { type: Number, default: 16 }, // Maximum shift duration in hours
   minHoursForHalfDay: { type: Number, default: 4.0 }, // Minimum hours for half day
   minHoursForPresent: { type: Number, default: 6.0 }, // Minimum hours for present
+  allowedStaticIps: { type: [String], default: [] }, // Array of allowed static IPs for biometric device syncing
   updatedAt: { type: Date, default: Date.now }
 }, {
   strict: true,

@@ -2731,16 +2731,47 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(401).json({ error: "Invalid token" });
       }
 
-      // Validate static IP for incoming connection
-      // Get client IP from request (handle proxies)
-      const clientIP = req.ip || 
-                       req.connection?.remoteAddress || 
-                       req.socket?.remoteAddress ||
-                       req.headers['x-forwarded-for']?.split(',')[0]?.trim() ||
-                       req.headers['x-real-ip'] ||
-                       undefined;
+      // ========== STRICT COMPANY STATIC IP ENFORCEMENT ==========
+      // Extract client IP from request (handles proxies/Cloudflare)
+      const { BiometricDeviceService } = await import("./services/biometric-device-service");
+      const clientIP = BiometricDeviceService.extractClientIP(req);
 
-      // Normalize IP for comparison
+      // Validate IP against company's allowedStaticIps BEFORE processing any data
+      if (device.companyId && clientIP) {
+        const companyIpValidation = await biometricDeviceService.validateCompanyStaticIP(device.companyId, clientIP);
+        if (!companyIpValidation.valid) {
+          const errorMsg = companyIpValidation.reason || `STATIC_IP_VALIDATION: IP validation failed`;
+          console.warn(`[Routes] Security warning: ${errorMsg}`);
+          
+          // Log security violation
+          try {
+            await storage.createDeviceSyncLog({
+              deviceId: device.id,
+              syncType: 'attendance',
+              success: false,
+              recordsProcessed: 0,
+              recordsCreated: 0,
+              recordsUpdated: 0,
+              recordsFailed: 0,
+              errorMessage: errorMsg,
+              companyId: device.companyId,
+              completedAt: new Date(),
+              duration: 0,
+            });
+          } catch (logError) {
+            console.error('Failed to log IP validation failure:', logError);
+          }
+
+          return res.status(403).json({ 
+            success: false,
+            error: "Static IP validation failed: Connection rejected",
+            message: errorMsg
+          });
+        }
+      }
+
+      // Validate static IP for incoming connection (device-level validation)
+      // Get client IP from request (handle proxies)
       const normalizeIP = (ip: string): string => {
         const ipOnly = ip.split(':')[0]; // Remove port if present
         return ipOnly.replace(/^::ffff:/, ''); // Handle IPv6 mapped IPv4
@@ -2759,7 +2790,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             await storage.createDeviceSyncLog({
               deviceId: device.id,
               syncType: 'attendance',
-              status: 'failed',
+              success: false,
               recordsProcessed: 0,
               recordsCreated: 0,
               recordsUpdated: 0,
@@ -5234,13 +5265,17 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(403).json({ error: "Access denied" });
       }
       
+      // Extract client IP for validation
+      const { BiometricDeviceService } = await import("./services/biometric-device-service");
+      const clientIP = BiometricDeviceService.extractClientIP(req);
+      
       // Set a maximum timeout for the entire request (20 seconds)
       const timeoutPromise = new Promise((_, reject) => {
         setTimeout(() => reject(new Error('Request timeout')), 20000);
       });
       
       const result = await Promise.race([
-        biometricDeviceService.testConnection(device),
+        biometricDeviceService.testConnection(device, clientIP),
         timeoutPromise
       ]) as any;
       
@@ -5290,7 +5325,11 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(403).json({ error: "Access denied" });
       }
       
-      const result = await biometricDeviceService.syncUsers(id);
+      // Extract client IP for validation
+      const { BiometricDeviceService } = await import("./services/biometric-device-service");
+      const clientIP = BiometricDeviceService.extractClientIP(req);
+      
+      const result = await biometricDeviceService.syncUsers(id, clientIP);
       res.json(result);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -5338,13 +5377,17 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       )) {
       }
       
+      // Extract client IP for validation
+      const { BiometricDeviceService } = await import("./services/biometric-device-service");
+      const clientIP = BiometricDeviceService.extractClientIP(req);
+      
       // Set a maximum timeout for sync (60 seconds - sync can take longer)
       const timeoutPromise = new Promise((_, reject) => {
         setTimeout(() => reject(new Error('Sync timeout')), 60000);
       });
       
       const result = await Promise.race([
-        biometricDeviceService.syncAttendanceLogs(id),
+        biometricDeviceService.syncAttendanceLogs(id, clientIP),
         timeoutPromise
       ]) as any;
       
