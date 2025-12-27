@@ -1690,55 +1690,90 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const pageNum = page ? parseInt(page as string, 10) : 1;
       const limitNum = limit ? parseInt(limit as string, 10) : 50;
 
-      // Get paginated records - ONLY real attendance records, no synthetic absent entries
-      // CRITICAL: APIs NEVER return absent records. Absence is computed separately, not stored or returned as records.
-      // Pagination is based on real records only
-      let result = await storage.getAttendanceRecords(companyId, pageNum, limitNum);
-
-      // Ensure result is paginated format (not array)
-      if (Array.isArray(result)) {
-        // This shouldn't happen when page/limit are provided, but handle it
-        res.json({
-          records: result,
-          total: result.length,
-          page: pageNum,
-          limit: limitNum,
-          totalPages: Math.ceil(result.length / limitNum)
-        });
-        return;
-      }
-
       // CRITICAL: Always include active sessions (clockOut = null) regardless of date filters
       // This ensures manual open sessions can be resolved from UI
       const activeSessions = await storage.getActiveAttendances(companyId);
       const activeSessionIds = new Set(activeSessions.map((r: any) => r.id));
 
-      // Merge active sessions into result records (they may not be in paginated results)
-      const existingIds = new Set(result.records.map((r: any) => r.id));
+      // Get all real attendance records (we'll filter and paginate after merging with virtual absents)
+      let allRealRecords = await storage.getAllAttendanceRecords(companyId);
+      
+      // Filter out any records with attendanceStatus='absent' (should not exist, but filter for safety)
+      allRealRecords = allRealRecords.filter((r: any) => r.attendanceStatus !== 'absent');
+
+      // Merge active sessions (they may not be in the main query)
+      const existingIds = new Set(allRealRecords.map((r: any) => r.id));
       const missingActiveSessions = activeSessions.filter((r: any) => !existingIds.has(r.id));
       if (missingActiveSessions.length > 0) {
-        result.records = [...missingActiveSessions, ...result.records];
+        allRealRecords = [...missingActiveSessions, ...allRealRecords];
+      }
+
+      // Compute virtual absent records if date range is specified
+      // Absents are computed dynamically and injected into response (never persisted)
+      let virtualAbsents: any[] = [];
+      if (month !== undefined && year !== undefined && activeOnly !== 'true') {
+        const targetMonth = parseInt(month as string, 10);
+        const targetYear = parseInt(year as string, 10);
+        
+        // Calculate date range for the month
+        const startDate = new Date(targetYear, targetMonth, 1);
+        const endDate = new Date(targetYear, targetMonth + 1, 0); // Last day of month
+        endDate.setHours(23, 59, 59, 999);
+
+        // Get all employees (filtered by employeeId if provided)
+        const allEmployees = await storage.getEmployees(companyId);
+        let employees = allEmployees.filter(emp => emp.status === "active");
+        if (employeeId) {
+          const empId = parseInt(employeeId as string, 10);
+          employees = employees.filter(emp => emp.id === empId);
+        }
+
+        // Get employees who have real records in this month (to exclude from absent computation)
+        // Use workDate for accurate date matching (not clockIn)
+        const employeesWithRecords = new Set<number>();
+        for (const record of allRealRecords) {
+          const workDate = (record as any).workDate;
+          if (workDate) {
+            const recordWorkDate = new Date(workDate);
+            if (recordWorkDate.getMonth() === targetMonth && recordWorkDate.getFullYear() === targetYear) {
+              employeesWithRecords.add(record.employeeId);
+            }
+          } else {
+            // Fallback to clockIn if workDate is missing
+            const clockInDate = new Date(record.clockIn);
+            if (clockInDate.getMonth() === targetMonth && clockInDate.getFullYear() === targetYear) {
+              employeesWithRecords.add(record.employeeId);
+            }
+          }
+        }
+
+        // Compute virtual absent records using unified helper function
+        const { computeAbsentRecords } = await import("./services/absent-computation-service");
+        virtualAbsents = await computeAbsentRecords({
+          companyId,
+          employees,
+          startDate,
+          endDate,
+          excludeEmployeeIds: employeesWithRecords,
+        });
+      }
+
+      // Merge real records and virtual absents
+      let allRecords = [...allRealRecords, ...virtualAbsents];
+
+      // Filter by employee if provided
+      if (employeeId) {
+        const empId = parseInt(employeeId as string, 10);
+        allRecords = allRecords.filter((r: any) => r.employeeId === empId);
       }
 
       // Filter for active sessions only (clockOut is null or undefined)
       if (activeOnly === 'true') {
-        result.records = result.records.filter((r: any) => r.clockOut === null || r.clockOut === undefined);
-        // Recalculate total for filtered results
-        if (result.records.length < result.total) {
-          result.total = result.records.length;
-          result.totalPages = Math.ceil(result.total / limitNum);
-        }
-      }
-
-      // Filter by employee if provided (client-side filter for now, can be optimized later)
-      if (employeeId) {
-        const empId = parseInt(employeeId as string, 10);
-        result.records = result.records.filter((r: any) => r.employeeId === empId);
-        // Recalculate total for filtered results
-        if (result.records.length < result.total) {
-          result.total = result.records.length;
-          result.totalPages = Math.ceil(result.total / limitNum);
-        }
+        allRecords = allRecords.filter((r: any) => {
+          // Virtual absents don't have clockOut, so exclude them for activeOnly
+          if (r.isVirtualAbsent) return false;
+          return r.clockOut === null || r.clockOut === undefined;
+        });
       }
 
       // Filter by month and year if provided
@@ -1747,44 +1782,59 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         const targetMonth = parseInt(month as string, 10);
         const targetYear = parseInt(year as string, 10);
 
-        result.records = result.records.filter((r: any) => {
+        allRecords = allRecords.filter((r: any) => {
           // Always include active sessions regardless of date
           if (activeSessionIds.has(r.id)) {
             return true;
           }
-          // Apply date filter for closed sessions
+          // For virtual absents, check workDate
+          if (r.isVirtualAbsent) {
+            const workDate = new Date(r.workDate);
+            return workDate.getMonth() === targetMonth && workDate.getFullYear() === targetYear;
+          }
+          // For real records, prefer workDate, fallback to clockIn
+          const workDate = (r as any).workDate;
+          if (workDate) {
+            const recordWorkDate = new Date(workDate);
+            return recordWorkDate.getMonth() === targetMonth && recordWorkDate.getFullYear() === targetYear;
+          }
           const clockInDate = new Date(r.clockIn);
           return clockInDate.getMonth() === targetMonth && clockInDate.getFullYear() === targetYear;
         });
-        // Recalculate total for filtered results
-        if (result.records.length < result.total) {
-          result.total = result.records.length;
-          result.totalPages = Math.ceil(result.total / limitNum);
-        }
       }
 
-      // CRITICAL: Filter out any records with attendanceStatus='absent' (should not exist, but filter for safety)
-      // APIs NEVER return absent records. Absence is computed separately, not stored or returned as records.
-      result.records = result.records.filter((r: any) => r.attendanceStatus !== 'absent');
-
-      // Ensure records are sorted by clockIn date/time (newest first) after filtering
-      // This is critical to maintain sort order after client-side filtering
-      result.records.sort((a: any, b: any) => {
-        // Handle edge cases where clockIn might be null/undefined
-        if (!a.clockIn && !b.clockIn) return 0;
-        if (!a.clockIn) return 1; // Put records without clockIn at the end
-        if (!b.clockIn) return -1;
+      // Sort all records by date (newest first)
+      // Virtual absents use workDate, real records use clockIn
+      allRecords.sort((a: any, b: any) => {
+        const dateA = a.isVirtualAbsent 
+          ? (a.workDate ? new Date(a.workDate).getTime() : 0)
+          : (a.clockIn ? new Date(a.clockIn).getTime() : 0);
+        const dateB = b.isVirtualAbsent
+          ? (b.workDate ? new Date(b.workDate).getTime() : 0)
+          : (b.clockIn ? new Date(b.clockIn).getTime() : 0);
         
-        const dateA = new Date(a.clockIn).getTime();
-        const dateB = new Date(b.clockIn).getTime();
-        
-        // If dates are equal, maintain original order (stable sort)
-        if (dateA === dateB) return 0;
-        
+        if (dateA === dateB) {
+          // If dates are equal, put virtual absents after real records
+          if (a.isVirtualAbsent && !b.isVirtualAbsent) return 1;
+          if (!a.isVirtualAbsent && b.isVirtualAbsent) return -1;
+          return 0;
+        }
         return dateB - dateA; // Descending order (newest first)
       });
 
-      res.json(result);
+      // Apply pagination to merged and filtered results
+      const totalRecords = allRecords.length;
+      const totalPages = Math.ceil(totalRecords / limitNum);
+      const skip = (pageNum - 1) * limitNum;
+      const paginatedRecords = allRecords.slice(skip, skip + limitNum);
+
+      res.json({
+        records: paginatedRecords,
+        total: totalRecords,
+        page: pageNum,
+        limit: limitNum,
+        totalPages: totalPages,
+      });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
