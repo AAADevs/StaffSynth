@@ -473,6 +473,9 @@ const AttendanceRecordSchema = new mongoose.Schema({
   notes: { type: String, default: null },
   auditMetadata: { type: AuditMetadataSchema, default: () => ({}) },
   
+  // Payroll Locking
+  payrollLocked: { type: Boolean, default: false }, // Lock record from biometric/manual updates when payroll is processed
+  
   // Timestamps (IMMUTABLE)
   createdAt: { type: Date, default: Date.now, immutable: true },
   updatedAt: { type: Date, default: Date.now }
@@ -2368,6 +2371,31 @@ export class DatabaseStorage implements IStorage {
       0, 0, 0, 0
     ));
     
+    // ========== ATTENDANCE INTEGRITY VALIDATION ==========
+    // Safety net: Ensure no overlapping sessions and single attendance per workDate
+    if (!recordData.companyId) {
+      throw new Error('companyId is required for integrity validation');
+    }
+    if (!recordData.employeeId) {
+      throw new Error('employeeId is required for integrity validation');
+    }
+    
+    const integrityCheck = await this.validateAttendanceIntegrity(
+      recordData,
+      recordData.companyId,
+      recordData.employeeId
+    );
+    
+    if (!integrityCheck.valid) {
+      const errorMsg = `[INTEGRITY] Attendance integrity violation(s) detected: ${integrityCheck.violations.join('; ')}`;
+      console.error(errorMsg);
+      
+      // Log violation to audit metadata (will be created after record is saved)
+      // We'll log it after save since we need the record ID
+      
+      throw new Error(`Attendance integrity violation: ${integrityCheck.violations.join('; ')}`);
+    }
+    
     console.log(`[STORAGE CREATE] Creating record with data:`, JSON.stringify(recordData, null, 2));
     
     // NOTE: Unique index on (companyId, employeeId, workDate) enforces one record per workDate
@@ -2386,6 +2414,153 @@ export class DatabaseStorage implements IStorage {
     }
     
     return result;
+  }
+
+  /**
+   * Validate attendance integrity constraints
+   * Safety net to ensure:
+   * - No overlapping sessions per employee
+   * - Single attendance per employee per workDate
+   * 
+   * @param recordData Attendance record data (for create) or updates (for update)
+   * @param companyId Company ID
+   * @param employeeId Employee ID
+   * @param excludeRecordId Optional: Record ID to exclude from checks (for updates)
+   * @returns Validation result with violations if any
+   */
+  private async validateAttendanceIntegrity(
+    recordData: Partial<AttendanceRecord>,
+    companyId: string,
+    employeeId: number,
+    excludeRecordId?: number
+  ): Promise<{ valid: boolean; violations: string[] }> {
+    const violations: string[] = [];
+    
+    // Get all attendance records for this employee in this company
+    const allRecords = await AttendanceRecordModel.find({
+      companyId,
+      employeeId,
+    }).lean();
+    
+    // Filter out the record being updated (if applicable)
+    const otherRecords = excludeRecordId
+      ? allRecords.filter((r: any) => r.id !== excludeRecordId)
+      : allRecords;
+    
+    // Extract clock-in/clock-out and workDate from recordData
+    const clockIn = recordData.clockIn ? new Date(recordData.clockIn) : null;
+    const clockOut = recordData.clockOut ? new Date(recordData.clockOut) : null;
+    const workDate = recordData.workDate ? new Date(recordData.workDate) : null;
+    
+    // For updates, we need to merge with existing record data
+    // This will be handled by the caller
+    
+    // Check 1: Single attendance per employee per workDate
+    if (workDate) {
+      // Normalize workDate to start of day for comparison
+      const normalizedWorkDate = new Date(Date.UTC(
+        workDate.getUTCFullYear(),
+        workDate.getUTCMonth(),
+        workDate.getUTCDate(),
+        0, 0, 0, 0
+      ));
+      
+      for (const otherRecord of otherRecords) {
+        const otherWorkDate = (otherRecord as any).workDate;
+        if (otherWorkDate) {
+          const otherNormalized = new Date(otherWorkDate);
+          otherNormalized.setUTCHours(0, 0, 0, 0);
+          
+          if (normalizedWorkDate.getTime() === otherNormalized.getTime()) {
+            violations.push(
+              `Duplicate workDate violation: Employee ${employeeId} already has attendance record (ID: ${(otherRecord as any).id}) for workDate ${normalizedWorkDate.toISOString().split('T')[0]}`
+            );
+          }
+        }
+      }
+    }
+    
+    // Check 2: No overlapping sessions per employee
+    if (clockIn) {
+      const clockInTime = clockIn.getTime();
+      const clockOutTime = clockOut ? clockOut.getTime() : null;
+      
+      for (const otherRecord of otherRecords) {
+        const otherClockIn = new Date((otherRecord as any).clockIn).getTime();
+        const otherClockOut = (otherRecord as any).clockOut
+          ? new Date((otherRecord as any).clockOut).getTime()
+          : null;
+        
+        // Check for overlap
+        // Two time ranges overlap if they share any common time point
+        // Standard overlap check: newStart < otherEnd AND newEnd > otherStart
+        // Special cases for active sessions (no clock-out):
+        // - Active session overlaps with any range that contains its start time
+        // - Two active sessions overlap if they start at the same time
+        
+        let overlaps = false;
+        
+        if (clockOutTime && otherClockOut) {
+          // Both have clock-out: standard range overlap check
+          overlaps = clockInTime < otherClockOut && clockOutTime > otherClockIn;
+        } else if (clockOutTime && !otherClockOut) {
+          // New has clock-out, other is active: check if new range contains other's start
+          overlaps = clockInTime <= otherClockIn && clockOutTime > otherClockIn;
+        } else if (!clockOutTime && otherClockOut) {
+          // New is active, other has clock-out: check if new start is within other's range
+          overlaps = clockInTime >= otherClockIn && clockInTime < otherClockOut;
+        } else {
+          // Both are active: overlap if they start at the same time
+          // (Two active sessions at different times don't overlap - one must end before the other starts)
+          overlaps = clockInTime === otherClockIn;
+        }
+        
+        if (overlaps) {
+          violations.push(
+            `Overlapping session violation: Employee ${employeeId} has overlapping attendance session (ID: ${(otherRecord as any).id}) ` +
+            `from ${new Date(otherClockIn).toISOString()} to ${otherClockOut ? new Date(otherClockOut).toISOString() : 'active'} ` +
+            `with new session from ${clockIn.toISOString()} to ${clockOut ? clockOut.toISOString() : 'active'}`
+          );
+        }
+      }
+    }
+    
+    return {
+      valid: violations.length === 0,
+      violations,
+    };
+  }
+
+  /**
+   * Log integrity violation to audit metadata
+   */
+  private async logIntegrityViolation(
+    recordId: number,
+    violations: string[],
+    recordData: Partial<AttendanceRecord>
+  ): Promise<void> {
+    try {
+      await AttendanceRecordModel.updateOne(
+        { id: recordId },
+        {
+          $set: {
+            'auditMetadata.integrityViolations': violations.map(v => ({
+              violation: v,
+              timestamp: new Date().toISOString(),
+              recordData: {
+                clockIn: recordData.clockIn,
+                clockOut: recordData.clockOut,
+                workDate: recordData.workDate,
+              },
+            })),
+            'auditMetadata.lastIntegrityCheck': new Date().toISOString(),
+          },
+        }
+      );
+    } catch (error) {
+      // Log error but don't fail the operation
+      console.error(`[INTEGRITY] Failed to log violation for record ${recordId}:`, error);
+    }
   }
 
   /**
@@ -2647,6 +2822,14 @@ export class DatabaseStorage implements IStorage {
       throw new Error(`Attendance record ${id} does not belong to company ${options.companyId}`);
     }
     
+    // CRITICAL: Check if record is locked for payroll
+    // When payrollLocked=true, no biometric or manual updates are allowed
+    if ((existing as any).payrollLocked === true) {
+      const errorMsg = `Attendance record ${id} is locked for payroll processing. Cannot update locked records.`;
+      console.error(`[STORAGE UPDATE] BLOCKED: ${errorMsg}`);
+      throw new Error(errorMsg);
+    }
+    
     // ========== IMMUTABLE FIELDS VALIDATION ==========
     // Enforce immutability rules from production schema design
     const immutableValidation = validateImmutableFields('attendanceRecords', existing.toObject(), updates);
@@ -2696,6 +2879,44 @@ export class DatabaseStorage implements IStorage {
       }
     }
     
+    // ========== ATTENDANCE INTEGRITY VALIDATION ==========
+    // Safety net: Ensure no overlapping sessions and single attendance per workDate
+    // Only validate if clockIn, clockOut, or workDate are being updated
+    const hasTimeUpdate = 'clockIn' in updates || 'clockOut' in updates || 'workDate' in updates;
+    
+    if (hasTimeUpdate) {
+      // Merge updates with existing record to get final state
+      const mergedData: Partial<AttendanceRecord> = {
+        ...existing.toObject(),
+        ...updates,
+      };
+      
+      // Get companyId and employeeId from existing record
+      const companyIdForValidation = (existing as any).companyId || options?.companyId;
+      const employeeIdForValidation = (existing as any).employeeId;
+      
+      if (!companyIdForValidation || !employeeIdForValidation) {
+        throw new Error('companyId and employeeId are required for integrity validation');
+      }
+      
+      const integrityCheck = await this.validateAttendanceIntegrity(
+        mergedData,
+        companyIdForValidation,
+        employeeIdForValidation,
+        id // Exclude current record from checks
+      );
+      
+      if (!integrityCheck.valid) {
+        const errorMsg = `[INTEGRITY] Attendance integrity violation(s) detected: ${integrityCheck.violations.join('; ')}`;
+        console.error(errorMsg);
+        
+        // Log violation to audit metadata
+        await this.logIntegrityViolation(id, integrityCheck.violations, mergedData);
+        
+        throw new Error(`Attendance integrity violation: ${integrityCheck.violations.join('; ')}`);
+      }
+    }
+    
     // Ensure deviceLogHash is set for manual records to prevent duplicate key errors
     const isManualRecord = updateData.biometricStatus === "manual" || existing.biometricStatus === "manual" || !updateData.biometricStatus || !existing.biometricStatus;
     const needsHash = !updateData.deviceLogHash || updateData.deviceLogHash === null || updateData.deviceLogHash === undefined;
@@ -2740,6 +2961,24 @@ export class DatabaseStorage implements IStorage {
     // Verify the status was actually saved
     if (!savedStatus || savedStatus === "present" && updateData.attendanceStatus !== "present") {
       console.error(`[STORAGE UPDATE] WARNING: attendanceStatus mismatch! Expected: ${updateData.attendanceStatus}, Got: ${savedStatus}`);
+    }
+    
+    // Log integrity check passed (for audit trail)
+    if (hasTimeUpdate) {
+      try {
+        await AttendanceRecordModel.updateOne(
+          { id },
+          {
+            $set: {
+              'auditMetadata.lastIntegrityCheck': new Date().toISOString(),
+              'auditMetadata.integrityCheckPassed': true,
+            },
+          }
+        );
+      } catch (error) {
+        // Non-critical: log but don't fail
+        console.warn(`[INTEGRITY] Failed to log integrity check for record ${id}:`, error);
+      }
     }
     
     return result;

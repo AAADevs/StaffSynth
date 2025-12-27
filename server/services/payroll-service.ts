@@ -31,6 +31,17 @@ export interface PayrollCalculation {
   currency: string; // Currency code (USD, PKR, AED, EUR)
 }
 
+/**
+ * Derived payroll metrics for a single attendance record
+ * Computed on-demand, never stored
+ */
+export interface PayrollMetrics {
+  lateMinutes: number; // Minutes late (clock-in after shift start + grace period)
+  overtimeMinutes: number; // Minutes of overtime (hours worked beyond regular shift hours)
+  payableHours: number; // Hours that should be paid (regular + overtime)
+  unpaidHours: number; // Hours that should not be paid (breaks, unpaid leave, etc.)
+}
+
 export class PayrollService {
   /**
    * Check if a date is a weekend (Saturday or Sunday)
@@ -453,6 +464,251 @@ export class PayrollService {
     };
 
     await storage.createPayrollRecord(payrollRecord);
+  }
+
+  /**
+   * Lock attendance records for payroll processing
+   * When locked, records cannot be updated by biometric sync or manual edits
+   * @param companyId Company ID
+   * @param fromDate Start date (inclusive)
+   * @param toDate End date (inclusive)
+   * @returns Number of records locked
+   */
+  async lockAttendanceForPayroll(
+    companyId: string,
+    fromDate: Date,
+    toDate: Date
+  ): Promise<number> {
+    // Normalize dates to start and end of day in company timezone
+    const companySettings = await storage.getCompanySettings(companyId);
+    const companyTimezone = companySettings?.timezone || 'UTC';
+    const { toZonedTime } = await import('date-fns-tz');
+    
+    // Convert dates to company timezone
+    const zonedFromDate = toZonedTime(fromDate, companyTimezone);
+    const zonedToDate = toZonedTime(toDate, companyTimezone);
+    
+    // Normalize to start of day (fromDate) and end of day (toDate)
+    const startDate = new Date(Date.UTC(
+      zonedFromDate.getFullYear(),
+      zonedFromDate.getMonth(),
+      zonedFromDate.getDate(),
+      0, 0, 0, 0
+    ));
+    const endDate = new Date(Date.UTC(
+      zonedToDate.getFullYear(),
+      zonedToDate.getMonth(),
+      zonedToDate.getDate(),
+      23, 59, 59, 999
+    ));
+    
+    // Find all attendance records in the date range for this company
+    const allRecords = await storage.getAllAttendanceRecords(companyId);
+    const recordsToLock = allRecords.filter((record: any) => {
+      const workDate = record.workDate ? new Date(record.workDate) : new Date(record.clockIn);
+      const normalizedWorkDate = new Date(Date.UTC(
+        workDate.getFullYear(),
+        workDate.getMonth(),
+        workDate.getDate(),
+        0, 0, 0, 0
+      ));
+      return normalizedWorkDate >= startDate && normalizedWorkDate <= endDate;
+    });
+    
+    // Lock all matching records using direct MongoDB update
+    // We bypass updateAttendanceRecord to avoid the payroll lock check (which would block setting the lock)
+    // Use storage's internal model access
+    const recordIds = recordsToLock.map((r: any) => r.id);
+    
+    if (recordIds.length === 0) {
+      console.log(`[Payroll] No attendance records found to lock for company ${companyId} from ${fromDate.toISOString().split('T')[0]} to ${toDate.toISOString().split('T')[0]}`);
+      return 0;
+    }
+    
+    // Use direct MongoDB update to bypass the payroll lock check
+    // This is safe because we're only setting the lock flag, not modifying attendance data
+    // Import mongoose connection and get the model
+    const { mongoose } = await import('../db');
+    const AttendanceRecordModel = mongoose.models.AttendanceRecord;
+    
+    if (!AttendanceRecordModel) {
+      throw new Error('AttendanceRecordModel not found. Database may not be initialized.');
+    }
+    
+    const result = await AttendanceRecordModel.updateMany(
+      {
+        companyId,
+        id: { $in: recordIds },
+        payrollLocked: { $ne: true }, // Only update records that aren't already locked
+      },
+      {
+        $set: {
+          payrollLocked: true,
+          updatedAt: new Date(),
+        },
+      }
+    );
+    
+    const lockedCount = result.modifiedCount || 0;
+    
+    console.log(`[Payroll] Locked ${lockedCount} attendance records for company ${companyId} from ${fromDate.toISOString().split('T')[0]} to ${toDate.toISOString().split('T')[0]}`);
+    
+    return lockedCount;
+  }
+
+  /**
+   * Compute derived payroll metrics for an attendance record
+   * Rules:
+   * - Use company working hours & grace period
+   * - Respect holidays and approved leaves
+   * - Do NOT store absents (absents are not computed here)
+   * - Calculations must be deterministic
+   * 
+   * @param record Attendance record
+   * @param companyId Company ID for policy resolution
+   * @returns Computed payroll metrics
+   */
+  async computePayrollMetrics(
+    record: AttendanceRecord,
+    companyId: string
+  ): Promise<PayrollMetrics> {
+    // Initialize metrics
+    let lateMinutes = 0;
+    let overtimeMinutes = 0;
+    let payableHours = 0;
+    let unpaidHours = 0;
+
+    // Skip records without clock-in (should not happen, but safety check)
+    if (!record.clockIn) {
+      return { lateMinutes: 0, overtimeMinutes: 0, payableHours: 0, unpaidHours: 0 };
+    }
+
+    // Skip absent records (absents are not stored, but safety check)
+    const attendanceStatus = (record as any).attendanceStatus;
+    if (attendanceStatus === 'absent') {
+      return { lateMinutes: 0, overtimeMinutes: 0, payableHours: 0, unpaidHours: 0 };
+    }
+
+    // Get employee to fetch shift information
+    const employee = await storage.getEmployee(record.employeeId, companyId);
+    if (!employee) {
+      return { lateMinutes: 0, overtimeMinutes: 0, payableHours: 0, unpaidHours: 0 };
+    }
+
+    // Get company settings for grace period and working hours
+    const companySettings = await storage.getCompanySettings(companyId);
+    const companyTimezone = companySettings?.timezone || 'UTC';
+    const { toZonedTime } = await import('date-fns-tz');
+
+    // Get employee's shift or use default
+    let shift: Shift | null = null;
+    if (employee.shiftId) {
+      shift = await storage.getShift(employee.shiftId);
+    }
+
+    // If no shift, use company default shift boundaries
+    if (!shift) {
+      const { policyResolverService } = await import('./policy-resolver-service');
+      const defaultShift = await policyResolverService.getDefaultShiftBoundaries(companyId);
+      shift = {
+        startTime: defaultShift.startTime,
+        endTime: defaultShift.endTime,
+        clockInLateMargin: 15, // Default 15 minutes grace period
+        clockOutEarlyMargin: 15,
+      } as any;
+    }
+
+    // Get shift window to determine shift start/end datetimes
+    const { shiftWindowService } = await import('./shift-window-service');
+    const shiftWindow = await shiftWindowService.getShiftWindow(
+      record.clockIn,
+      shift,
+      companyId,
+      employee.id
+    );
+
+    // Calculate late minutes
+    // lateMinutes = max(0, clockIn - (shiftStartDatetime + gracePeriod))
+    const clockInTime = new Date(record.clockIn).getTime();
+    const shiftStartTime = shiftWindow.shiftStartDatetime.getTime();
+    const gracePeriodMinutes = shift?.clockInLateMargin || 15; // Default 15 minutes
+    const gracePeriodMs = gracePeriodMinutes * 60 * 1000;
+    const allowedStartTime = shiftStartTime + gracePeriodMs;
+    
+    if (clockInTime > allowedStartTime) {
+      lateMinutes = Math.round((clockInTime - allowedStartTime) / (60 * 1000));
+    }
+
+    // Calculate hours worked (only if clock-out exists)
+    let totalHoursWorked = 0;
+    if (record.clockOut) {
+      totalHoursWorked = this.calculateRecordHours(record);
+    }
+
+    // Calculate regular shift hours
+    const regularShiftHours = shift ? this.calculateShiftHours(shift) : 8; // Default 8 hours
+
+    // Calculate overtime minutes
+    // overtimeMinutes = max(0, (totalHoursWorked - regularShiftHours) * 60)
+    if (totalHoursWorked > regularShiftHours) {
+      overtimeMinutes = Math.round((totalHoursWorked - regularShiftHours) * 60);
+    }
+
+    // Check if date is a holiday or employee is on leave
+    const workDate = record.workDate ? new Date(record.workDate) : new Date(record.clockIn);
+    const { leaveService } = await import('./leave-service');
+    const { policyResolverService } = await import('./policy-resolver-service');
+    
+    const isHoliday = await storage.isCompanyHoliday(companyId, workDate);
+    const isDayOff = await policyResolverService.isDayOff(companyId, workDate);
+    const isOnLeave = await leaveService.isEmployeeOnLeave(employee.id, workDate, companyId);
+
+    // Calculate payable and unpaid hours
+    // Rules:
+    // - If on paid leave: all hours are payable (but typically no attendance record exists)
+    // - If on holiday/day-off: typically no attendance record, but if exists, may be unpaid
+    // - Regular hours worked are payable
+    // - Overtime hours are payable
+    // - Unpaid hours: breaks, unpaid leave, etc. (for now, assume 0 unless explicitly configured)
+
+    if (isHoliday || isDayOff) {
+      // If it's a holiday/day-off, attendance shouldn't typically exist
+      // But if it does, it might be unpaid (depends on company policy)
+      // For now, mark as unpaid if it's a holiday/day-off
+      unpaidHours = totalHoursWorked;
+      payableHours = 0;
+    } else if (isOnLeave) {
+      // If on leave, check if it's paid leave
+      if (attendanceStatus === 'paid_leave') {
+        // Paid leave: hours are payable (but typically no clock-in/out, so 0 hours)
+        payableHours = totalHoursWorked;
+        unpaidHours = 0;
+      } else {
+        // Unpaid leave: hours are unpaid
+        unpaidHours = totalHoursWorked;
+        payableHours = 0;
+      }
+    } else {
+      // Normal working day
+      // Payable hours = regular hours + overtime hours
+      // Unpaid hours = breaks, early clock-out, etc. (for now, assume 0)
+      const regularHours = Math.min(totalHoursWorked, regularShiftHours);
+      const overtimeHours = Math.max(0, totalHoursWorked - regularShiftHours);
+      
+      payableHours = regularHours + overtimeHours;
+      unpaidHours = 0; // For now, no unpaid hours (breaks, etc. not tracked)
+    }
+
+    // Round to 2 decimal places for consistency
+    payableHours = Math.round(payableHours * 100) / 100;
+    unpaidHours = Math.round(unpaidHours * 100) / 100;
+
+    return {
+      lateMinutes,
+      overtimeMinutes,
+      payableHours,
+      unpaidHours,
+    };
   }
 }
 

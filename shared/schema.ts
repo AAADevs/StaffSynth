@@ -72,6 +72,7 @@ export const attendanceRecords = pgTable("attendance_records", {
   deviceLogHash: varchar("device_log_hash", { length: 255 }), // Unique hash for device log to prevent duplicates
   notes: text("notes"),
   auditMetadata: jsonb("audit_metadata"), // Structured audit data
+  payrollLocked: boolean("payroll_locked").default(false), // Lock record from biometric/manual updates when payroll is processed
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

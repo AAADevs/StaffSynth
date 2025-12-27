@@ -2461,6 +2461,13 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           }
 
           if (existingRecord) {
+            // CRITICAL: Check if record is locked for payroll
+            // When payrollLocked=true, no manual edits are allowed
+            if ((existingRecord as any).payrollLocked === true) {
+              errors.push({ record, error: `Attendance record ${existingRecord.id} is locked for payroll processing. Cannot edit locked records.` });
+              continue;
+            }
+            
             // CRITICAL: If existing record is manual and incoming is not manual, this is a manual edit
             // Manual entries can only be updated by explicit manual edits (bulk calendar is manual)
             const { isManualEntry, AttendanceSource } = await import("./constants/attendance-constants");
@@ -2722,6 +2729,58 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
 
       if (!device.pushSecret || token !== device.pushSecret) {
         return res.status(401).json({ error: "Invalid token" });
+      }
+
+      // Validate static IP for incoming connection
+      // Get client IP from request (handle proxies)
+      const clientIP = req.ip || 
+                       req.connection?.remoteAddress || 
+                       req.socket?.remoteAddress ||
+                       req.headers['x-forwarded-for']?.split(',')[0]?.trim() ||
+                       req.headers['x-real-ip'] ||
+                       undefined;
+
+      // Normalize IP for comparison
+      const normalizeIP = (ip: string): string => {
+        const ipOnly = ip.split(':')[0]; // Remove port if present
+        return ipOnly.replace(/^::ffff:/, ''); // Handle IPv6 mapped IPv4
+      };
+
+      // Validate IP if device has ipAddress configured
+      if (device.ipAddress && typeof device.ipAddress === 'string' && device.ipAddress.trim() !== '') {
+        const deviceIP = normalizeIP(device.ipAddress.trim());
+        const incomingIP = clientIP ? normalizeIP(clientIP.trim()) : undefined;
+
+        if (!incomingIP || deviceIP !== incomingIP) {
+          // Log the rejection
+          const errorMsg = `STATIC_IP_MISMATCH: Incoming connection IP (${incomingIP || 'unknown'}) does not match device configured IP (${deviceIP})`;
+          
+          try {
+            await storage.createDeviceSyncLog({
+              deviceId: device.id,
+              syncType: 'attendance',
+              status: 'failed',
+              recordsProcessed: 0,
+              recordsCreated: 0,
+              recordsUpdated: 0,
+              recordsFailed: 0,
+              errorMessage: errorMsg,
+              companyId: device.companyId,
+              completedAt: new Date(),
+              duration: 0,
+            });
+          } catch (logError) {
+            // Don't crash if logging fails
+            console.error('Failed to log IP mismatch:', logError);
+          }
+
+          // Return error but don't crash - allow scheduler to continue
+          return res.status(403).json({ 
+            success: false,
+            error: "Static IP mismatch: Connection rejected",
+            message: errorMsg
+          });
+        }
       }
 
       // Accept either an array directly, or an object with .logs array
