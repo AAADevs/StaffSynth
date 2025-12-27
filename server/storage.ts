@@ -416,7 +416,23 @@ const AuditMetadataSchema = new mongoose.Schema({
     oldValue: { type: mongoose.Schema.Types.Mixed },
     newValue: { type: mongoose.Schema.Types.Mixed },
     reason: { type: String }
-  }]
+  }],
+  // Override tracking (for biometric record overrides)
+  originalRecordId: { type: Number, default: null }, // Reference to original biometric record
+  overrideReason: { type: String, default: null }, // Required reason for override
+  overrides: [{
+    timestamp: { type: String, required: true }, // ISO timestamp
+    changedBy: { type: String, required: true }, // User ID
+    changedByRole: { type: String }, // User role
+    reason: { type: String, required: true }, // Why the override was created
+    originalValues: { type: mongoose.Schema.Types.Mixed }, // Original biometric values
+    overrideValues: { type: mongoose.Schema.Types.Mixed }, // Override values
+    previousValues: { type: mongoose.Schema.Types.Mixed }, // Previous override values (if updating)
+    newValues: { type: mongoose.Schema.Types.Mixed }, // New override values (if updating)
+  }],
+  lastOverrideAt: { type: String, default: null }, // ISO timestamp
+  lastOverrideBy: { type: String, default: null }, // User ID
+  lastOverrideReason: { type: String, default: null }, // Reason
 }, { _id: false });
 
 const AttendanceRecordSchema = new mongoose.Schema({
@@ -458,6 +474,11 @@ const AttendanceRecordSchema = new mongoose.Schema({
   isAdjusted: { type: Boolean, default: false }, // Explicit flag for adjusted records
   overriddenByBiometric: { type: Boolean, default: false }, // Flag: manual record overridden by biometric attendance
   autoClosedReason: { type: String, default: null }, // Reason for auto-closing (e.g., "MANUAL_OVERRIDE_CUTOFF", "SHIFT_END_GRACE_PERIOD")
+  
+  // Override tracking (for manual corrections of biometric records)
+  originalRecordId: { type: Number, default: null }, // Reference to original biometric record if this is an override
+  overrideReason: { type: String, default: null }, // Required reason for overriding biometric record
+  isOverride: { type: Boolean, default: false }, // Flag indicating this is an override record
   
   // Device Tracking (IMMUTABLE for biometric records)
   deviceId: { type: String, default: null },
@@ -2947,11 +2968,21 @@ export class DatabaseStorage implements IStorage {
       throw new Error(`Immutable field violation: ${immutableValidation.errors.join('; ')}`);
     }
     
-    // CRITICAL: Protect manual entries from being overwritten by biometric or system updates
-    // Manual entries have the highest priority and must never be overwritten unless explicitly allowed
+    // CRITICAL: Biometric records are IMMUTABLE - cannot be edited or deleted
+    // Manual corrections must create override records instead
     const { isManualEntry, getRecordSource, AttendanceSource } = await import('./constants/attendance-constants');
     const existingSource = getRecordSource(existing as any);
+    const isExistingBiometric = existingSource === AttendanceSource.BIOMETRIC;
     const isExistingManual = isManualEntry(existing as any);
+    
+    // BLOCK: Biometric records cannot be edited
+    if (isExistingBiometric) {
+      const errorMsg = `[STORAGE UPDATE] BLOCKED: Attempted to edit biometric record (ID: ${id}). ` +
+        `Biometric records are immutable and cannot be edited or deleted. ` +
+        `To make corrections, create an override record using createOverrideRecord() with overrideReason.`;
+      console.error(errorMsg);
+      throw new Error('Cannot edit biometric attendance record. Biometric records are immutable. Create an override record instead.');
+    }
     
     // If existing record is manual and update is not from manual source, block it
     if (isExistingManual && !options?.allowManualOverride) {
@@ -3113,10 +3144,34 @@ export class DatabaseStorage implements IStorage {
     return result;
   }
 
-  async deleteAttendanceRecord(id: number): Promise<void> {
-    const result = await AttendanceRecordModel.deleteOne({ id });
+  async deleteAttendanceRecord(id: number, companyId?: string): Promise<void> {
+    // Get existing record to check if it's biometric
+    const filter: any = { id };
+    if (companyId) {
+      filter.companyId = companyId;
+    }
+    
+    const existing = await AttendanceRecordModel.findOne(filter);
+    if (!existing) {
+      throw new Error(`Attendance record with id ${id} not found${companyId ? ` or does not belong to company ${companyId}` : ''}`);
+    }
+    
+    // CRITICAL: Biometric records are IMMUTABLE - cannot be deleted
+    const { getRecordSource, AttendanceSource } = await import('./constants/attendance-constants');
+    const existingSource = getRecordSource(existing as any);
+    const isExistingBiometric = existingSource === AttendanceSource.BIOMETRIC;
+    
+    if (isExistingBiometric) {
+      const errorMsg = `[STORAGE DELETE] BLOCKED: Attempted to delete biometric record (ID: ${id}). ` +
+        `Biometric records are immutable and cannot be edited or deleted. ` +
+        `To make corrections, create an override record using createOverrideRecord() with overrideReason.`;
+      console.error(errorMsg);
+      throw new Error('Cannot delete biometric attendance record. Biometric records are immutable. Create an override record instead.');
+    }
+    
+    const result = await AttendanceRecordModel.deleteOne(filter);
     if (result.deletedCount === 0) {
-      throw new Error(`Attendance record with id ${id} not found`);
+      throw new Error(`Attendance record with id ${id} not found${companyId ? ` or does not belong to company ${companyId}` : ''}`);
     }
   }
 
@@ -3248,33 +3303,34 @@ export class DatabaseStorage implements IStorage {
 
       const totalEmployees = await EmployeeModel.countDocuments(employeeFilter);
       
-      // Import computeDailyAttendance once for use in both today and comparison calculations
-      const { computeDailyAttendance } = companyId 
-        ? await import('./services/absent-computation-service')
-        : { computeDailyAttendance: null };
-      
-      // Use computed attendance logic to get all records for today (real + virtual)
-      // This ensures consistency with /api/attendance endpoint
+      // CRITICAL: Read from AttendanceDay instead of computing on-the-fly
+      // AttendanceDay is computed at end of day via scheduled job
+      // GET requests must NEVER mutate data or compute absents
       let presentToday = 0;
       let absentToday = 0;
       let activeSessions = 0;
       
-      if (companyId && computeDailyAttendance) {
-        const todayAttendance = await computeDailyAttendance(companyId, todayWorkDate);
+      if (companyId) {
+        // Read from AttendanceDay for today
+        const todayAttendanceDays = await this.getAttendanceDays(companyId, undefined, todayWorkDate, todayWorkDate);
         
-        // Count present: records with status "present" (not absent, not paid_leave, not half_day)
-        presentToday = todayAttendance.filter(r => r.attendanceStatus === "present").length;
+        // Count present: status "present" or "half_day"
+        presentToday = todayAttendanceDays.filter(d => d.status === "present" || d.status === "half_day").length;
         
-        // Count absent: virtual absent records only (never count absents from database)
-        absentToday = todayAttendance.filter(r => r.attendanceStatus === "absent" && r.isVirtualAbsent === true).length;
-
-        // Count active sessions: records with clockOut null/undefined and status "present"
-        // Active sessions are real records (not virtual) that are currently clocked in
-        activeSessions = todayAttendance.filter(r => 
-          !r.isVirtualAbsent && 
-          r.attendanceStatus === "present" && 
-          (r.clockOut === null || r.clockOut === undefined)
-        ).length;
+        // Count absent: status "absent" (computed at end of day)
+        absentToday = todayAttendanceDays.filter(d => d.status === "absent").length;
+        
+        // Count active sessions: real attendance records with clockOut null
+        // Active sessions are not stored in AttendanceDay, query directly
+        const activeSessionsRecords = await AttendanceRecordModel.find({
+          companyId,
+          $or: [
+            { clockOut: null },
+            { clockOut: { $exists: false } }
+          ]
+        }).select('employeeId');
+        const activeSessionEmployeeIds = new Set(activeSessionsRecords.map(r => r.employeeId));
+        activeSessions = activeSessionEmployeeIds.size;
       } else {
         // Fallback for legacy: calculate from database (should not happen in production)
         const presentTodayRecords = await AttendanceRecordModel.find({
@@ -3350,12 +3406,11 @@ export class DatabaseStorage implements IStorage {
       let comparisonAbsent = 0;
       const comparisonTotalEmployees = await EmployeeModel.countDocuments(employeeFilter);
       
-      if (companyId && computeDailyAttendance) {
-        // Use computed attendance for the comparison start date
-        // This ensures consistency with /api/attendance endpoint
-        const comparisonAttendance = await computeDailyAttendance(companyId, comparisonStart);
-        comparisonPresent = comparisonAttendance.filter(r => r.attendanceStatus === "present").length;
-        comparisonAbsent = comparisonAttendance.filter(r => r.attendanceStatus === "absent" && r.isVirtualAbsent === true).length;
+      if (companyId) {
+        // Read from AttendanceDay for comparison date
+        const comparisonAttendanceDays = await this.getAttendanceDays(companyId, undefined, comparisonStart, comparisonStart);
+        comparisonPresent = comparisonAttendanceDays.filter(d => d.status === "present" || d.status === "half_day").length;
+        comparisonAbsent = comparisonAttendanceDays.filter(d => d.status === "absent").length;
       } else {
         // Fallback for legacy: calculate from database (should not happen in production)
         const comparisonPresentRecords = await AttendanceRecordModel.distinct('employeeId', {
@@ -5495,6 +5550,194 @@ export class DatabaseStorage implements IStorage {
     
     const days = await AttendanceDayModel.find(query).sort({ workDate: -1 });
     return days.map(day => toPlainObject<AttendanceDay>(day));
+  }
+  
+  /**
+   * Create an override record for manual correction of a biometric record
+   * Override records reference the original biometric record and include audit trail
+   */
+  async createOverrideRecord(
+    originalRecordId: number,
+    overrideData: Partial<AttendanceRecord>,
+    overrideReason: string,
+    changedBy: { id: string; role?: string },
+    companyId: string
+  ): Promise<AttendanceRecord> {
+    // Validate overrideReason is provided
+    if (!overrideReason || overrideReason.trim() === '') {
+      throw new Error('overrideReason is required when creating an override record. This is required for audit and legal compliance.');
+    }
+    
+    // Get original record
+    const original = await AttendanceRecordModel.findOne({ id: originalRecordId, companyId });
+    if (!original) {
+      throw new Error(`Original attendance record ${originalRecordId} not found or does not belong to company ${companyId}`);
+    }
+    
+    // Verify original is biometric
+    const { getRecordSource, AttendanceSource } = await import('./constants/attendance-constants');
+    const originalSource = getRecordSource(original as any);
+    if (originalSource !== AttendanceSource.BIOMETRIC) {
+      throw new Error(`Cannot create override for non-biometric record. Original record ${originalRecordId} has source: ${originalSource}`);
+    }
+    
+    // Check if override already exists for this original record
+    const existingOverride = await AttendanceRecordModel.findOne({
+      originalRecordId,
+      companyId,
+      isOverride: true
+    });
+    
+    if (existingOverride) {
+      // Update existing override instead of creating duplicate
+      console.log(`[OVERRIDE] Updating existing override record ${existingOverride.id} for original ${originalRecordId}`);
+      
+      const updateData: any = {
+        ...overrideData,
+        overrideReason,
+        updatedAt: new Date(),
+      };
+      
+      // Enhance auditMetadata with override information
+      const existingAudit = (existingOverride as any).auditMetadata || {};
+      const auditData = {
+        ...existingAudit,
+        overrides: [
+          ...(existingAudit.overrides || []),
+          {
+            timestamp: new Date().toISOString(),
+            changedBy: changedBy.id,
+            changedByRole: changedBy.role || 'user',
+            reason: overrideReason,
+            previousValues: {
+              clockIn: (existingOverride as any).clockIn,
+              clockOut: (existingOverride as any).clockOut,
+              attendanceStatus: (existingOverride as any).attendanceStatus,
+            },
+            newValues: {
+              clockIn: overrideData.clockIn,
+              clockOut: overrideData.clockOut,
+              attendanceStatus: (overrideData as any).attendanceStatus,
+            },
+          }
+        ],
+        lastOverrideAt: new Date().toISOString(),
+        lastOverrideBy: changedBy.id,
+        lastOverrideReason: overrideReason,
+      };
+      
+      updateData.auditMetadata = auditData;
+      
+      const updated = await AttendanceRecordModel.findOneAndUpdate(
+        { id: existingOverride.id, companyId },
+        { $set: updateData },
+        { new: true, runValidators: false }
+      );
+      
+      if (!updated) {
+        throw new Error(`Failed to update override record ${existingOverride.id}`);
+      }
+      
+      return toPlainObject<AttendanceRecord>(updated);
+    }
+    
+    // Create new override record
+    const id = await this.getNextId(AttendanceRecordModel);
+    
+    // Use original record's workDate, employeeId, companyId
+    const overrideRecord: any = {
+      id,
+      employeeId: (original as any).employeeId,
+      companyId,
+      workDate: (original as any).workDate || (overrideData as any).workDate,
+      clockIn: overrideData.clockIn || (original as any).clockIn,
+      clockOut: overrideData.clockOut !== undefined ? overrideData.clockOut : (original as any).clockOut,
+      attendanceStatus: (overrideData as any).attendanceStatus || (original as any).attendanceStatus || 'present',
+      source: 'manual', // Override records are always manual
+      biometricStatus: 'manual',
+      originalRecordId, // Reference to original biometric record
+      overrideReason, // Required reason
+      isOverride: true, // Flag indicating this is an override
+      
+      // Copy shift window data from original
+      shiftStartDatetime: (overrideData as any).shiftStartDatetime || (original as any).shiftStartDatetime,
+      shiftEndDatetime: (overrideData as any).shiftEndDatetime || (original as any).shiftEndDatetime,
+      
+      // Audit metadata
+      auditMetadata: {
+        createdAt: new Date().toISOString(),
+        createdBy: changedBy.id,
+        createdByRole: changedBy.role || 'user',
+        originalRecordId,
+        overrideReason,
+        overrides: [
+          {
+            timestamp: new Date().toISOString(),
+            changedBy: changedBy.id,
+            changedByRole: changedBy.role || 'user',
+            reason: overrideReason,
+            originalValues: {
+              clockIn: (original as any).clockIn,
+              clockOut: (original as any).clockOut,
+              attendanceStatus: (original as any).attendanceStatus,
+            },
+            overrideValues: {
+              clockIn: overrideData.clockIn || (original as any).clockIn,
+              clockOut: overrideData.clockOut !== undefined ? overrideData.clockOut : (original as any).clockOut,
+              attendanceStatus: (overrideData as any).attendanceStatus || (original as any).attendanceStatus || 'present',
+            },
+          }
+        ],
+        lastOverrideAt: new Date().toISOString(),
+        lastOverrideBy: changedBy.id,
+        lastOverrideReason: overrideReason,
+      },
+      
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    
+    // Generate unique deviceLogHash for override record
+    const crypto = await import('crypto');
+    const hashInput = `override-${originalRecordId}-${id}-${companyId}-${Date.now()}-${Math.random()}`;
+    overrideRecord.deviceLogHash = crypto.createHash('sha256').update(hashInput).digest('hex');
+    
+    const newRecord = new AttendanceRecordModel(overrideRecord);
+    const saved = await newRecord.save();
+    
+    console.log(`[OVERRIDE] Created override record ${id} for original biometric record ${originalRecordId} by ${changedBy.id}`);
+    
+    return toPlainObject<AttendanceRecord>(saved);
+  }
+  
+  /**
+   * Get final resolved record for payroll/statistics
+   * Returns override record if exists, otherwise returns original record
+   * This ensures payroll always reads the final resolved state
+   */
+  async getFinalResolvedRecord(
+    employeeId: number,
+    companyId: string,
+    workDate: Date
+  ): Promise<AttendanceRecord | undefined> {
+    // Normalize workDate
+    const normalizedDate = new Date(workDate);
+    normalizedDate.setHours(0, 0, 0, 0);
+    
+    // First check for override record
+    const override = await AttendanceRecordModel.findOne({
+      employeeId,
+      companyId,
+      workDate: normalizedDate,
+      isOverride: true
+    });
+    
+    if (override) {
+      return toPlainObject<AttendanceRecord>(override);
+    }
+    
+    // If no override, return original record
+    return this.findAttendanceByWorkDate(employeeId, companyId, normalizedDate);
   }
   
   async upsertAttendanceDay(day: any): Promise<AttendanceDay> {

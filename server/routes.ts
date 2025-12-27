@@ -1708,58 +1708,11 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         allRealRecords = [...missingActiveSessions, ...allRealRecords];
       }
 
-      // Compute virtual absent records if date range is specified
-      // Absents are computed dynamically and injected into response (never persisted)
-      let virtualAbsents: any[] = [];
-      if (month !== undefined && year !== undefined && activeOnly !== 'true') {
-        const targetMonth = parseInt(month as string, 10);
-        const targetYear = parseInt(year as string, 10);
-        
-        // Calculate date range for the month
-        const startDate = new Date(targetYear, targetMonth, 1);
-        const endDate = new Date(targetYear, targetMonth + 1, 0); // Last day of month
-        endDate.setHours(23, 59, 59, 999);
-
-        // Get all employees (filtered by employeeId if provided)
-        const allEmployees = await storage.getEmployees(companyId);
-        let employees = allEmployees.filter(emp => emp.status === "active");
-        if (employeeId) {
-          const empId = parseInt(employeeId as string, 10);
-          employees = employees.filter(emp => emp.id === empId);
-        }
-
-        // Get employees who have real records in this month (to exclude from absent computation)
-        // Use workDate for accurate date matching (not clockIn)
-        const employeesWithRecords = new Set<number>();
-        for (const record of allRealRecords) {
-          const workDate = (record as any).workDate;
-          if (workDate) {
-            const recordWorkDate = new Date(workDate);
-            if (recordWorkDate.getMonth() === targetMonth && recordWorkDate.getFullYear() === targetYear) {
-              employeesWithRecords.add(record.employeeId);
-            }
-          } else {
-            // Fallback to clockIn if workDate is missing
-            const clockInDate = new Date(record.clockIn);
-            if (clockInDate.getMonth() === targetMonth && clockInDate.getFullYear() === targetYear) {
-              employeesWithRecords.add(record.employeeId);
-            }
-          }
-        }
-
-        // Compute virtual absent records using unified helper function
-        const { computeAbsentRecords } = await import("./services/absent-computation-service");
-        virtualAbsents = await computeAbsentRecords({
-          companyId,
-          employees,
-          startDate,
-          endDate,
-          excludeEmployeeIds: employeesWithRecords,
-        });
-      }
-
-      // Merge real records and virtual absents
-      let allRecords = [...allRealRecords, ...virtualAbsents];
+      // CRITICAL: Do NOT compute virtual absents during GET requests
+      // Absents are computed at end of day via scheduled job and stored in AttendanceDay
+      // GET requests must NEVER mutate data or compute absents
+      // For attendance logs, only return real attendance records
+      let allRecords = [...allRealRecords];
 
       // Filter by employee if provided
       if (employeeId) {
@@ -1770,8 +1723,6 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       // Filter for active sessions only (clockOut is null or undefined)
       if (activeOnly === 'true') {
         allRecords = allRecords.filter((r: any) => {
-          // Virtual absents don't have clockOut, so exclude them for activeOnly
-          if (r.isVirtualAbsent) return false;
           return r.clockOut === null || r.clockOut === undefined;
         });
       }
@@ -1787,11 +1738,6 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           if (activeSessionIds.has(r.id)) {
             return true;
           }
-          // For virtual absents, check workDate
-          if (r.isVirtualAbsent) {
-            const workDate = new Date(r.workDate);
-            return workDate.getMonth() === targetMonth && workDate.getFullYear() === targetYear;
-          }
           // For real records, prefer workDate, fallback to clockIn
           const workDate = (r as any).workDate;
           if (workDate) {
@@ -1804,21 +1750,9 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
 
       // Sort all records by date (newest first)
-      // Virtual absents use workDate, real records use clockIn
       allRecords.sort((a: any, b: any) => {
-        const dateA = a.isVirtualAbsent 
-          ? (a.workDate ? new Date(a.workDate).getTime() : 0)
-          : (a.clockIn ? new Date(a.clockIn).getTime() : 0);
-        const dateB = b.isVirtualAbsent
-          ? (b.workDate ? new Date(b.workDate).getTime() : 0)
-          : (b.clockIn ? new Date(b.clockIn).getTime() : 0);
-        
-        if (dateA === dateB) {
-          // If dates are equal, put virtual absents after real records
-          if (a.isVirtualAbsent && !b.isVirtualAbsent) return 1;
-          if (!a.isVirtualAbsent && b.isVirtualAbsent) return -1;
-          return 0;
-        }
+        const dateA = a.clockIn ? new Date(a.clockIn).getTime() : 0;
+        const dateB = b.clockIn ? new Date(b.clockIn).getTime() : 0;
         return dateB - dateA; // Descending order (newest first)
       });
 
@@ -2169,11 +2103,79 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(403).json({ error: "You don't have permission to edit this record" });
       }
       
-      // CRITICAL: Check if existing record is manual - if so, only allow manual edits
-      const { isManualEntry, AttendanceSource, isManualOnlyStatus } = await import("./constants/attendance-constants");
+      // CRITICAL: Check if existing record is biometric - if so, must create override record
+      const { isManualEntry, getRecordSource, AttendanceSource, isManualOnlyStatus } = await import("./constants/attendance-constants");
+      const existingSource = getRecordSource(existing as any);
+      const isExistingBiometric = existingSource === AttendanceSource.BIOMETRIC;
       const isExistingManual = isManualEntry(existing as any);
       
-      // Validate and update the record
+      // CRITICAL: Biometric records cannot be edited - must create override record
+      if (isExistingBiometric) {
+        const { clockIn, clockOut, notes, attendanceStatus, overrideReason } = req.body;
+        
+        // Validate overrideReason is provided
+        if (!overrideReason || overrideReason.trim() === '') {
+          return res.status(400).json({ 
+            error: 'overrideReason is required when editing biometric records. This is required for audit and legal compliance.' 
+          });
+        }
+        
+        // Create override record instead of editing
+        const overrideData: any = {};
+        if (clockIn) overrideData.clockIn = new Date(clockIn);
+        if (clockOut !== undefined) overrideData.clockOut = clockOut ? new Date(clockOut) : null;
+        if (notes !== undefined) overrideData.notes = notes;
+        if (attendanceStatus !== undefined) {
+          // CRITICAL: Prevent setting absent status
+          if (attendanceStatus === 'absent') {
+            return res.status(400).json({ 
+              error: 'Cannot set attendanceStatus="absent". Absence is derived at query-time, not persisted.' 
+            });
+          }
+          overrideData.attendanceStatus = attendanceStatus;
+        }
+        
+        const changedBy = {
+          id: req.user?.claims?.sub || req.user?.id || "system",
+          role: req.user?.role || "user"
+        };
+        
+        try {
+          const overrideRecord = await storage.createOverrideRecord(
+            id,
+            overrideData,
+            overrideReason,
+            changedBy,
+            companyId
+          );
+          
+          // Recompute AttendanceDay after creating override
+          try {
+            const { attendanceDayService } = await import("./services/attendance-day-service");
+            const workDate = overrideRecord.workDate || overrideRecord.clockIn;
+            if (workDate && overrideRecord.employeeId) {
+              await attendanceDayService.recomputeAttendanceDay(
+                companyId,
+                overrideRecord.employeeId,
+                new Date(workDate)
+              );
+            }
+          } catch (error: any) {
+            console.error(`[OVERRIDE] Failed to recompute AttendanceDay: ${error.message}`);
+          }
+          
+          // Emit event for real-time sync
+          const { attendanceEventsService } = await import("./services/attendance-events-service");
+          attendanceEventsService.emitCreated(overrideRecord.id, companyId);
+          
+          res.json(overrideRecord);
+          return;
+        } catch (error: any) {
+          return res.status(400).json({ error: error.message });
+        }
+      }
+      
+      // Validate and update the record (for non-biometric records)
       const { clockIn, clockOut, notes, attendanceStatus, biometricStatus } = req.body;
       const updates: any = {};
       
@@ -2360,7 +2362,19 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(403).json({ error: "You don't have permission to delete this record" });
       }
       
-      await storage.deleteAttendanceRecord(id);
+      // CRITICAL: Biometric records cannot be deleted - check before deletion
+      const { getRecordSource, AttendanceSource } = await import("./constants/attendance-constants");
+      const existingSource = getRecordSource(existing as any);
+      const isExistingBiometric = existingSource === AttendanceSource.BIOMETRIC;
+      
+      if (isExistingBiometric) {
+        return res.status(403).json({ 
+          error: 'Cannot delete biometric attendance record. Biometric records are immutable and cannot be deleted. ' +
+                 'To make corrections, create an override record instead.' 
+        });
+      }
+      
+      await storage.deleteAttendanceRecord(id, companyId);
       
       // Emit event for real-time sync
       const { attendanceEventsService } = await import("./services/attendance-events-service");

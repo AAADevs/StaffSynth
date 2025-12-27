@@ -1,19 +1,52 @@
 /**
  * Absent Computation Service
  * 
- * Computes virtual absent records dynamically based on:
- * - Employee has no attendance record for the date
- * - Employee is not on leave
- * - Date is a working day
- * - Date is not a company holiday
+ * READ-ONLY service for computing virtual absent records.
  * 
- * These records are NEVER persisted - only computed for API responses.
+ * CRITICAL: These functions are READ-ONLY and must NEVER mutate data.
+ * They are only used for:
+ * - Scheduled background jobs (end of day computation)
+ * - Explicit computation requests (not during GET requests)
+ * 
+ * For GET requests, use AttendanceDay from database instead.
  */
 
 import { storage } from "../storage";
 import { leaveService } from "./leave-service";
 import { policyResolverService } from "./policy-resolver-service";
 import type { Employee } from "@shared/schema";
+
+// Guard to prevent mutation during GET requests
+let allowComputation = false;
+
+/**
+ * Enable computation (for scheduled jobs only)
+ * Must be called explicitly before using compute functions
+ */
+export function enableComputation(): void {
+  allowComputation = true;
+}
+
+/**
+ * Disable computation (default state)
+ */
+export function disableComputation(): void {
+  allowComputation = false;
+}
+
+/**
+ * Check if computation is allowed
+ * Throws error if computation is attempted during GET requests
+ */
+function assertComputationAllowed(context: string): void {
+  if (!allowComputation) {
+    throw new Error(
+      `[READ-ONLY GUARD] Computation attempted during GET request in ${context}. ` +
+      `Use AttendanceDay from database instead. ` +
+      `Computation is only allowed in scheduled jobs or explicit computation requests.`
+    );
+  }
+}
 
 export interface VirtualAbsentRecord {
   id: number; // Negative ID to indicate virtual record
@@ -51,10 +84,15 @@ interface ComputeAbsentsOptions {
 /**
  * Compute virtual absent records for a date range
  * Returns records that should be considered absent based on business rules
+ * 
+ * READ-ONLY: Does not mutate data. Only computes virtual records.
+ * Must be called with enableComputation() first (for scheduled jobs only).
  */
 export async function computeAbsentRecords(
   options: ComputeAbsentsOptions
 ): Promise<VirtualAbsentRecord[]> {
+  assertComputationAllowed('computeAbsentRecords');
+  
   const { companyId, employees, startDate, endDate, excludeEmployeeIds = new Set() } = options;
   
   const absentRecords: VirtualAbsentRecord[] = [];
@@ -188,7 +226,11 @@ export async function computeAbsentRecords(
 /**
  * Compute all attendance records (real + virtual) for a specific date
  * Returns both present and absent records for the date
- * Used by both /api/attendance and /api/stats to ensure consistency
+ * 
+ * READ-ONLY: Does not mutate data. Only computes virtual records.
+ * Must be called with enableComputation() first (for scheduled jobs only).
+ * 
+ * For GET requests, use AttendanceDay from database instead.
  */
 export interface ComputedAttendanceRecord {
   id: number;
@@ -210,6 +252,7 @@ export async function computeDailyAttendance(
   companyId: string,
   targetDate: Date
 ): Promise<ComputedAttendanceRecord[]> {
+  assertComputationAllowed('computeDailyAttendance');
   // Normalize target date to company timezone
   const companySettings = await storage.getCompanySettings(companyId);
   const companyTimezone = companySettings?.timezone || 'UTC';
@@ -304,9 +347,14 @@ export async function computeDailyAttendance(
 
 /**
  * Compute absent count for today only
- * Used by dashboard stats - uses same logic as computeAbsentRecords
+ * 
+ * READ-ONLY: Does not mutate data.
+ * Must be called with enableComputation() first (for scheduled jobs only).
+ * 
+ * For GET requests, use AttendanceDay from database instead.
  */
 export async function computeAbsentToday(companyId: string): Promise<number> {
+  assertComputationAllowed('computeAbsentToday');
   // Get today's workDate in company timezone
   // Use the same logic as getStats
   const companySettings = await storage.getCompanySettings(companyId);

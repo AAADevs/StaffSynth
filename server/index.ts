@@ -224,6 +224,48 @@ async function startAttendanceSyncScheduler() {
   // backgroundJobService.startInactivityJob(60 * 60 * 1000); // Every 1 hour //
   // backgroundJobService.startAutoCloseJob(6 * 60 * 60 * 1000); // Every 6 hours //
   log("✓ Background jobs started (inactivity check every 1 hour, auto-close every 6 hours)");
+  
+  // Start daily attendance computation job
+  startDailyAttendanceJob();
+}
+
+/**
+ * Start daily attendance computation job
+ * Runs at 11:59 PM each day to compute attendance for the day
+ */
+function startDailyAttendanceJob(): void {
+  log("Starting daily attendance computation job...");
+  
+  const { runDailyAttendanceJob } = require('./services/daily-attendance-job');
+  
+  // Calculate time until next 11:59 PM
+  const now = new Date();
+  const nextRun = new Date();
+  nextRun.setHours(23, 59, 0, 0);
+  if (nextRun <= now) {
+    // If it's already past 11:59 PM, schedule for tomorrow
+    nextRun.setDate(nextRun.getDate() + 1);
+  }
+  
+  const msUntilNextRun = nextRun.getTime() - now.getTime();
+  
+  log(`Daily attendance job scheduled for ${nextRun.toISOString()} (in ${Math.round(msUntilNextRun / 1000 / 60)} minutes)`);
+  
+  // Schedule first run
+  setTimeout(() => {
+    runDailyAttendanceJob().catch((error: any) => {
+      log(`Error in daily attendance job: ${error.message}`, "error");
+    });
+    
+    // Then run every 24 hours
+    setInterval(() => {
+      runDailyAttendanceJob().catch((error: any) => {
+        log(`Error in daily attendance job: ${error.message}`, "error");
+      });
+    }, 24 * 60 * 60 * 1000); // 24 hours
+  }, msUntilNextRun);
+  
+  log("✓ Daily attendance computation job scheduled (runs at 11:59 PM daily)");
 }
 
 // Helper function to kill process on port

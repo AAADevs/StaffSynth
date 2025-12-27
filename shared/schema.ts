@@ -70,6 +70,9 @@ export const attendanceRecords = pgTable("attendance_records", {
   isAdjusted: boolean("is_adjusted").default(false), // Explicit flag for adjusted records
   overriddenByBiometric: boolean("overridden_by_biometric").default(false), // Flag: manual record overridden by biometric attendance
   autoClosedReason: text("auto_closed_reason"), // Reason for auto-closing (e.g., "MANUAL_OVERRIDE_CUTOFF", "SHIFT_END_GRACE_PERIOD")
+  originalRecordId: integer("original_record_id"), // Reference to original biometric record if this is an override
+  overrideReason: text("override_reason"), // Required reason for overriding biometric record
+  isOverride: boolean("is_override").default(false), // Flag indicating this is an override record
   deviceId: varchar("device_id", { length: 50 }),
   deviceLogHash: varchar("device_log_hash", { length: 255 }), // Unique hash for device log to prevent duplicates
   notes: text("notes"),
