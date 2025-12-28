@@ -46,7 +46,8 @@ export function startChangeStreamEventSource(queryClient: QueryClient): void {
           
           // Handle connection confirmation
           if (data.type === "connected") {
-            console.log(`[ChangeStreams] Connected (Change Streams: ${data.changeStreamsAvailable ? "enabled" : "disabled"})`);
+            const changeStreamsStatus = data.changeStreamsAvailable ? "enabled" : "disabled";
+            console.log("[ChangeStreams] Connected (Change Streams: " + changeStreamsStatus + ")");
             return;
           }
 
