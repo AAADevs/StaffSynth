@@ -2,7 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { invalidateAttendanceQueries } from "./attendance-sync";
 
 let eventSource: EventSource | null = null;
-let reconnectTimeout: NodeJS.Timeout | null = null;
+let reconnectTimeout: number | null = null;
 let isConnecting = false;
 let reconnectAttempts = 0;
 
@@ -89,16 +89,17 @@ export function startChangeStreamEventSource(queryClient: QueryClient): void {
         }
 
         // Exponential backoff for reconnection
-        if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-          reconnectAttempts++;
-          const delay = Math.min(
-            RECONNECT_DELAY * Math.pow(2, reconnectAttempts - 1),
-            MAX_RECONNECT_DELAY
+        const shouldReconnect = reconnectAttempts < MAX_RECONNECT_ATTEMPTS;
+        
+        if (shouldReconnect) {
+          const delay = Math.min(1000 * Math.pow(2, reconnectAttempts), 30000);
+          
+          console.log(
+            `[ChangeStreams] Reconnecting in ${delay}ms (attempt ${reconnectAttempts})`
           );
           
-          console.log(`[ChangeStreams] Reconnecting in ${delay}ms (attempt ${reconnectAttempts})`);
-          
-          reconnectTimeout = setTimeout(() => {
+          reconnectTimeout = window.setTimeout(() => {
+            reconnectAttempts++;
             connect();
           }, delay);
         } else {
@@ -119,7 +120,7 @@ export function startChangeStreamEventSource(queryClient: QueryClient): void {
  */
 export function stopChangeStreamEventSource(): void {
   if (reconnectTimeout) {
-    clearTimeout(reconnectTimeout);
+    window.clearTimeout(reconnectTimeout);
     reconnectTimeout = null;
   }
 
