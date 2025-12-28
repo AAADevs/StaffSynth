@@ -93,7 +93,8 @@ export function startChangeStreamEventSource(queryClient: QueryClient): void {
         
         if (shouldReconnect) {
           const delay = Math.min(1000 * Math.pow(2, reconnectAttempts), 30000);
-          console.log(`[ChangeStreams] Reconnecting in ${delay}ms (attempt ${reconnectAttempts})`);
+          const logMessage = "[ChangeStreams] Reconnecting in " + delay + "ms (attempt " + reconnectAttempts + ")";
+          console.log(logMessage);
           reconnectTimeout = window.setTimeout(() => {
             reconnectAttempts++;
             connect();
