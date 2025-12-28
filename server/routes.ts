@@ -119,6 +119,10 @@ async function canUpdateTimezone(userId: string, companyId: string): Promise<boo
 export async function registerRoutes(app: Express): Promise<Server> {
   // Setup authentication
   await setupAuth(app);
+  
+  // Import device access control middleware
+  const { requireDeviceAccess } = await import("./middleware/device-access-control");
+  
   // Add security headers middleware (must be early in the middleware chain)
   const { securityHeaders } = await import("./middleware/security-headers");
   app.use(securityHeaders);
@@ -5616,7 +5620,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   });
 
   // Test device connection
-  app.post("/api/biometric-devices/:id/test-connection", isAuthenticated, async (req: any, res) => {
+  app.post("/api/biometric-devices/:id/test-connection", isAuthenticated, requireDeviceAccess("test-connection"), async (req: any, res) => {
     try {
       const companyId = req.user?.companyId;
       if (!companyId) {
@@ -5624,17 +5628,12 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
       
       const id = parseInt(req.params.id);
-      const device = await storage.getBiometricDevice(id, companyId);
+      const device = req.deviceAccessContext?.device || await storage.getBiometricDevice(id, companyId);
       if (!device) {
         return res.status(404).json({ error: "Device not found" });
       }
-      if (device.companyId !== companyId) {
-        return res.status(403).json({ error: "Access denied" });
-      }
       
-      // Extract client IP for validation
-      const { BiometricDeviceService } = await import("./services/biometric-device-service");
-      const clientIP = BiometricDeviceService.extractClientIP(req);
+      const clientIP = req.deviceAccessContext?.clientIP || BiometricDeviceService.extractClientIP(req);
       
       // Set a maximum timeout for the entire request (20 seconds)
       const timeoutPromise = new Promise((_, reject) => {
@@ -5674,7 +5673,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   });
 
   // Sync users from device
-  app.post("/api/biometric-devices/:id/sync-users", isAuthenticated, async (req: any, res) => {
+  app.post("/api/biometric-devices/:id/sync-users", isAuthenticated, requireDeviceAccess("sync-users"), async (req: any, res) => {
     try {
       const companyId = req.user?.companyId;
       if (!companyId) {
@@ -5704,7 +5703,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   });
 
   // Sync attendance logs from device
-  app.post("/api/biometric-devices/:id/sync-attendance", isAuthenticated, async (req: any, res) => {
+  app.post("/api/biometric-devices/:id/sync-attendance", isAuthenticated, requireDeviceAccess("sync-attendance"), async (req: any, res) => {
     try {
       const companyId = req.user?.companyId;
       if (!companyId) {
@@ -5712,12 +5711,9 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
       
       const id = parseInt(req.params.id);
-      const device = await storage.getBiometricDevice(id, companyId);
+      const device = req.deviceAccessContext?.device || await storage.getBiometricDevice(id, companyId);
       if (!device) {
         return res.status(404).json({ error: "Device not found" });
-      }
-      if (device.companyId !== companyId) {
-        return res.status(403).json({ error: "Access denied" });
       }
       
       // Check if device is on private IP (won't work from cloud)
@@ -5744,9 +5740,8 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       )) {
       }
       
-      // Extract client IP for validation
       const { BiometricDeviceService } = await import("./services/biometric-device-service");
-      const clientIP = BiometricDeviceService.extractClientIP(req);
+      const clientIP = req.deviceAccessContext?.clientIP || BiometricDeviceService.extractClientIP(req);
       
       // Set a maximum timeout for sync (60 seconds - sync can take longer)
       const timeoutPromise = new Promise((_, reject) => {

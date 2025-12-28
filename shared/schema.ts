@@ -219,6 +219,11 @@ export const biometricDevices = pgTable("biometric_devices", {
   allowedShifts: text("allowed_shifts").array(), // Array of shift IDs
   accessControlEnabled: boolean("access_control_enabled").default(false),
   
+  // Remote Access Control
+  allowRemoteAdminAccess: boolean("allow_remote_admin_access").default(false), // Allow admin/super_admin remote access
+  lastRemoteAccessAt: timestamp("last_remote_access_at"), // Last remote access timestamp
+  lastRemoteAccessBy: varchar("last_remote_access_by", { length: 255 }), // User ID who last accessed remotely
+  
   // Metadata
   notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow().notNull(),

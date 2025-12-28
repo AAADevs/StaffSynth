@@ -129,6 +129,7 @@ const deviceFormSchema = z.object({
   location: z.string().optional(),
   timezone: z.string().default("UTC"),
   accessControlEnabled: z.boolean().default(false),
+  allowRemoteAdminAccess: z.boolean().default(false),
   notes: z.string().optional(),
 });
 
@@ -170,6 +171,19 @@ export function BiometricDeviceManager() {
     },
   });
 
+  // Fetch current user to check role
+  const { data: currentUser } = useQuery<any>({
+    queryKey: ["/api/auth/user"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/auth/user");
+      if (!res.ok) return null;
+      return await res.json();
+    },
+  });
+  
+  const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
+  const isSuperAdmin = normalizedRole === "super_admin";
+
   const form = useForm<DeviceFormData>({
     resolver: zodResolver(deviceFormSchema),
     defaultValues: {
@@ -199,6 +213,7 @@ export function BiometricDeviceManager() {
       timezone: "UTC",
       encryptionEnabled: false,
       accessControlEnabled: false,
+      allowRemoteAdminAccess: false,
       passcode: "",
       passcodeEnabled: false,
     },
@@ -440,6 +455,7 @@ export function BiometricDeviceManager() {
       location: device.location || "",
       timezone: device.timezone || "UTC",
       accessControlEnabled: device.accessControlEnabled || false,
+      allowRemoteAdminAccess: device.allowRemoteAdminAccess || false,
       notes: device.notes || "",
     });
     setIsDialogOpen(true);
@@ -1364,6 +1380,30 @@ function DeviceFormDialog({
                     )}
                   />
                 </div>
+                {isSuperAdmin && (
+                  <FormField
+                    control={form.control}
+                    name="allowRemoteAdminAccess"
+                    render={({ field }) => (
+                      <FormItem className="flex flex-row items-start space-x-3 space-y-0">
+                        <FormControl>
+                          <Checkbox
+                            checked={field.value}
+                            onCheckedChange={field.onChange}
+                          />
+                        </FormControl>
+                        <div className="space-y-1 leading-none">
+                          <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                            Allow Remote Admin Access
+                          </FormLabel>
+                          <FormDescription className="text-[#8b8fa3] text-xs" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                            Enable remote device access for admin/super_admin users. Office IP access is always allowed.
+                          </FormDescription>
+                        </div>
+                      </FormItem>
+                    )}
+                  />
+                )}
                 <FormField
                   control={form.control}
                   name="notes"

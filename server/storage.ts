@@ -1419,6 +1419,11 @@ const BiometricDeviceSchema = new mongoose.Schema({
   allowedShifts: [{ type: Number }],
   accessControlEnabled: { type: Boolean, default: false },
   
+  // Remote Access Control
+  allowRemoteAdminAccess: { type: Boolean, default: false }, // Allow admin/super_admin remote access
+  lastRemoteAccessAt: { type: Date, default: null }, // Last remote access timestamp
+  lastRemoteAccessBy: { type: String, default: null }, // User ID who last accessed remotely
+  
   // Metadata
   notes: { type: String, default: null },
   createdAt: { type: Date, default: Date.now, immutable: true },
@@ -1442,6 +1447,9 @@ BiometricDeviceSchema.index({ pushDeviceId: 1 }, { unique: true, sparse: true })
 BiometricDeviceSchema.index({ companyId: 1, connectionStatus: 1 }); // Connection status monitoring
 BiometricDeviceSchema.index({ companyId: 1, isOnline: 1 }); // Online devices
 BiometricDeviceSchema.index({ lastSeenAt: 1 }); // Device health monitoring
+
+// Remote access tracking
+BiometricDeviceSchema.index({ companyId: 1, allowRemoteAdminAccess: 1 }); // Remote access enabled devices
 
 // ========== IMMUTABILITY ENFORCEMENT ==========
 BiometricDeviceSchema.pre('save', function(next) {
@@ -1623,10 +1631,48 @@ AttendanceDaySchema.index({ companyId: 1, workDate: 1 }); // Daily reports
 AttendanceDaySchema.index({ companyId: 1, employeeId: 1 }); // Employee history
 AttendanceDaySchema.index({ companyId: 1, status: 1, workDate: 1 }); // Status-based queries
 
+// Admin Device Audit Log Schema - Tracks all remote device access
+const AdminDeviceAuditLogSchema = new mongoose.Schema({
+  // Primary Identifiers (IMMUTABLE)
+  id: { type: Number, required: true, unique: true },
+  deviceId: { type: Number, required: true },
+  companyId: { type: String, required: true }, // Multi-tenant isolation
+  
+  // Access Details
+  action: { 
+    type: String, 
+    required: true,
+    enum: ["sync-attendance", "sync-users", "test-connection", "fetch-logs", "update-settings"]
+  },
+  accessedBy: { type: String, required: true }, // User ID
+  accessedAt: { type: Date, default: Date.now, immutable: true },
+  ipAddress: { type: String, required: true }, // Request source IP
+  isRemote: { type: Boolean, required: true }, // true if not from office IP
+  allowed: { type: Boolean, required: true }, // Whether access was granted
+  reason: { type: String, default: null }, // Denial reason if not allowed
+  
+  // Metadata
+  userAgent: { type: String, default: null },
+  requestId: { type: String, default: null }, // For tracing
+  createdAt: { type: Date, default: Date.now, immutable: true }
+}, {
+  strict: true,
+  minimize: false,
+  validateBeforeSave: true
+});
+
+// ========== PRODUCTION-GRADE INDEXES ==========
+AdminDeviceAuditLogSchema.index({ deviceId: 1, companyId: 1, accessedAt: -1 }); // Device access history
+AdminDeviceAuditLogSchema.index({ companyId: 1, accessedAt: -1 }); // Company audit trail
+AdminDeviceAuditLogSchema.index({ accessedBy: 1, accessedAt: -1 }); // User access history
+AdminDeviceAuditLogSchema.index({ isRemote: 1, allowed: 1, accessedAt: -1 }); // Remote access monitoring
+AdminDeviceAuditLogSchema.index({ ipAddress: 1, accessedAt: -1 }); // IP-based audit queries
+
 const BiometricDeviceModel = mongoose.model('BiometricDevice', BiometricDeviceSchema);
 const DeviceSyncLogModel = mongoose.model('DeviceSyncLog', DeviceSyncLogSchema);
 const DeviceUnmappedLogModel = mongoose.model('DeviceUnmappedLog', DeviceUnmappedLogSchema);
 const AttendanceDayModel = mongoose.model('AttendanceDay', AttendanceDaySchema);
+const AdminDeviceAuditLogModel = mongoose.model('AdminDeviceAuditLog', AdminDeviceAuditLogSchema);
 
 // Helper function to convert Mongoose document to plain object
 function toPlainObject<T>(doc: any): T {
@@ -1778,6 +1824,21 @@ export interface IStorage {
   updateBiometricDevice(id: number, device: Partial<InsertBiometricDevice>): Promise<BiometricDevice>;
   deleteBiometricDevice(id: number): Promise<void>;
   getBiometricDeviceByPushId(pushDeviceId: string): Promise<BiometricDevice | undefined>;
+  
+  // Admin Device Audit Logs
+  createAdminDeviceAuditLog(log: {
+    deviceId: number;
+    companyId: string;
+    action: string;
+    accessedBy: string;
+    ipAddress: string;
+    isRemote: boolean;
+    allowed: boolean;
+    reason?: string | null;
+    userAgent?: string | null;
+    requestId?: string | null;
+  }): Promise<any>;
+  getAdminDeviceAuditLogs(deviceId?: number, companyId?: string, limit?: number): Promise<any[]>;
   findEmployeeByBiometricId(biometricId: string): Promise<Employee | undefined>;
   findEmployeeByEmployeeId(employeeId: string): Promise<Employee | undefined>;
   
@@ -5492,6 +5553,44 @@ export class DatabaseStorage implements IStorage {
     const employee = await EmployeeModel.findOne({ employeeId });
     if (!employee) return undefined;
     return toPlainObject<Employee>(employee);
+  }
+
+  async createAdminDeviceAuditLog(log: {
+    deviceId: number;
+    companyId: string;
+    action: string;
+    accessedBy: string;
+    ipAddress: string;
+    isRemote: boolean;
+    allowed: boolean;
+    reason?: string | null;
+    userAgent?: string | null;
+    requestId?: string | null;
+  }): Promise<any> {
+    const id = await this.getNextId(AdminDeviceAuditLogModel);
+    const logData = {
+      ...log,
+      id,
+      accessedAt: new Date(),
+      createdAt: new Date(),
+    };
+    const newLog = new AdminDeviceAuditLogModel(logData);
+    const saved = await newLog.save();
+    return toPlainObject<any>(saved);
+  }
+
+  async getAdminDeviceAuditLogs(deviceId?: number, companyId?: string, limit: number = 100): Promise<any[]> {
+    const query: any = {};
+    if (deviceId) {
+      query.deviceId = deviceId;
+    }
+    if (companyId) {
+      query.companyId = companyId;
+    }
+    const logs = await AdminDeviceAuditLogModel.find(query)
+      .sort({ accessedAt: -1 })
+      .limit(limit);
+    return logs.map(log => toPlainObject<any>(log));
   }
 
   // Device Sync Logs
