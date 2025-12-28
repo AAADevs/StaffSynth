@@ -89,18 +89,52 @@ export async function validateBiometricAccess(
     };
   }
 
-  const overrideReason = (req.body?.overrideReason || req.query?.overrideReason || null) as string | null;
+  // Extract overrideReason from request body or query
+  // Note: Frontend sends {} when overrideReason is empty string, so we need to detect confirmation differently
+  const overrideReasonRaw = req.body?.overrideReason ?? req.query?.overrideReason;
+  const overrideReason = overrideReasonRaw !== undefined 
+    ? (typeof overrideReasonRaw === 'string' ? overrideReasonRaw : String(overrideReasonRaw))
+    : null;
+  
   const userAgent = req.headers['user-agent'] || null;
   const requestId = req.headers['x-request-id'] || null;
 
+  // For Super Admin: Check if overrideReason field exists OR if request body exists (indicates confirmation attempt)
+  // Frontend sends {} when overrideReason is empty, so we check if body exists and is an object
+  // This is safe because POST requests to these endpoints always have a body when coming from the modal
+  const hasOverrideReasonField = req.body?.overrideReason !== undefined || req.query?.overrideReason !== undefined;
+  // Check if request has a body object (even if empty {}), which indicates retry from modal
+  // First request typically has no body, retry from modal has body (even if empty {})
+  const hasRequestBody = req.body && typeof req.body === 'object';
+
   if (normalizedRole === "super_admin") {
+    // Super Admin must go through override flow
+    // If overrideReason field is not present AND no body exists, return error to trigger modal
+    // Note: First request typically has no body, retry from modal has body (even if empty {})
+    if (!hasOverrideReasonField && !hasRequestBody) {
+      return {
+        allowed: false,
+        errorCode: "DEVICE_IP_RESTRICTED",
+        message: "Remote access requires override confirmation. Super Admin can override without providing a reason.",
+        requiresOverride: true,
+        isRemote: true,
+        isOfficeIP: false,
+      };
+    }
+
+    // Super Admin override confirmed - log and allow (reason is optional)
+    // overrideReason can be empty string, null, or a valid reason
+    const finalReason = overrideReason && overrideReason.trim().length > 0 
+      ? overrideReason.trim() 
+      : null;
+
     await storage.createBiometricAccessOverride({
       deviceId: device.id,
       companyId,
       userId,
       userRole,
       requestIp: clientIP,
-      overrideReason: null,
+      overrideReason: finalReason,
       action,
       userAgent: typeof userAgent === 'string' ? userAgent : null,
       requestId: typeof requestId === 'string' ? requestId : null,

@@ -33,7 +33,12 @@ export function requireDeviceAccess(action: string) {
       }
 
       if (device.companyId !== companyId) {
-        res.status(403).json({ error: "Device does not belong to your company" });
+        res.status(403).json({ 
+          error: "Access denied",
+          errorCode: "DEVICE_IP_RESTRICTED",
+          message: "Device does not belong to your company",
+          requiresOverride: false
+        });
         return;
       }
 

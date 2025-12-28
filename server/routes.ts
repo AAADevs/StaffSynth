@@ -5464,7 +5464,12 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
       // Verify device belongs to company
       if (companyId && device.companyId !== companyId) {
-        return res.status(403).json({ error: "Access denied" });
+        return res.status(403).json({ 
+          error: "Access denied",
+          errorCode: "DEVICE_IP_RESTRICTED",
+          message: "Device does not belong to your company",
+          requiresOverride: false
+        });
       }
       res.json(device);
     } catch (error: any) {
@@ -5578,7 +5583,12 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(404).json({ error: "Device not found" });
       }
       if (device.companyId !== companyId) {
-        return res.status(403).json({ error: "Access denied" });
+        return res.status(403).json({ 
+          error: "Access denied",
+          errorCode: "DEVICE_IP_RESTRICTED",
+          message: "Device does not belong to your company",
+          requiresOverride: false
+        });
       }
       
       await storage.deleteBiometricDevice(id);
@@ -5640,8 +5650,9 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         setTimeout(() => reject(new Error('Request timeout')), 20000);
       });
       
+      const overrideReason = req.body?.overrideReason;
       const result = await Promise.race([
-        biometricDeviceService.testConnection(device, clientIP),
+        biometricDeviceService.testConnection(device, clientIP, overrideReason),
         timeoutPromise
       ]) as any;
       
@@ -5682,20 +5693,18 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       
       const id = parseInt(req.params.id);
       
-      // Verify device belongs to company
-      const device = await storage.getBiometricDevice(id, companyId);
+      // Device ownership and access already validated by requireDeviceAccess middleware
+      const device = req.deviceAccessContext?.device || await storage.getBiometricDevice(id, companyId);
       if (!device) {
         return res.status(404).json({ error: "Device not found" });
-      }
-      if (device.companyId !== companyId) {
-        return res.status(403).json({ error: "Access denied" });
       }
       
       // Extract client IP for validation
       const { BiometricDeviceService } = await import("./services/biometric-device-service");
-      const clientIP = BiometricDeviceService.extractClientIP(req);
+      const clientIP = req.deviceAccessContext?.clientIP || BiometricDeviceService.extractClientIP(req);
       
-      const result = await biometricDeviceService.syncUsers(id, clientIP);
+      const overrideReason = req.body?.overrideReason;
+      const result = await biometricDeviceService.syncUsers(id, clientIP, overrideReason);
       res.json(result);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -5748,8 +5757,9 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         setTimeout(() => reject(new Error('Sync timeout')), 60000);
       });
       
+      const overrideReason = req.body?.overrideReason;
       const result = await Promise.race([
-        biometricDeviceService.syncAttendanceLogs(id, clientIP),
+        biometricDeviceService.syncAttendanceLogs(id, clientIP, overrideReason),
         timeoutPromise
       ]) as any;
       
@@ -5783,7 +5793,12 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(404).json({ error: "Device not found" });
       }
       if (companyId && device.companyId !== companyId) {
-        return res.status(403).json({ error: "Access denied" });
+        return res.status(403).json({ 
+          error: "Access denied",
+          errorCode: "DEVICE_IP_RESTRICTED",
+          message: "Device does not belong to your company",
+          requiresOverride: false
+        });
       }
       
       const limit = parseInt(req.query.limit as string) || 100;
@@ -5810,7 +5825,12 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(404).json({ error: "Device not found" });
       }
       if (device.companyId !== companyId) {
-        return res.status(403).json({ error: "Access denied" });
+        return res.status(403).json({ 
+          error: "Access denied",
+          errorCode: "DEVICE_IP_RESTRICTED",
+          message: "Device does not belong to your company",
+          requiresOverride: false
+        });
       }
       
       const status = await biometricDeviceService.checkDeviceStatus(id);
