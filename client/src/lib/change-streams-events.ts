@@ -10,9 +10,7 @@ const MAX_RECONNECT_DELAY = 30000;
 const MAX_RECONNECT_ATTEMPTS = 10;
 
 export function startChangeStreamEventSource(queryClient: QueryClient): void {
-  if (isConnecting || eventSource) {
-    return;
-  }
+  if (isConnecting || eventSource) return;
 
   isConnecting = true;
   reconnectAttempts = 0;
@@ -37,57 +35,41 @@ export function startChangeStreamEventSource(queryClient: QueryClient): void {
 
         try {
           data = JSON.parse(event.data);
-        } catch (error) {
-          console.error("[ChangeStreams] Failed to parse event data", error);
+        } catch {
+          console.error("[ChangeStreams] Invalid JSON payload");
           return;
         }
 
         if (data.type === "connected") {
           const status = data.changeStreamsAvailable ? "enabled" : "disabled";
-          console.log(
-            "[ChangeStreams] Connected (Change Streams: " + status + ")"
-          );
+          console.log("[ChangeStreams] Connected (Change Streams: " + status + ")");
           return;
         }
 
-        console.log("[ChangeStreams] Received event: " + data.type);
+        console.log("[ChangeStreams] Event received: " + data.type);
 
         if (
           data.type === "attendance.created" ||
           data.type === "attendance.updated" ||
           data.type === "attendance.deleted"
         ) {
-          invalidateAttendanceQueries(queryClient, { refetch: true }).catch(
-            (error: unknown) => {
-              console.error(
-                "[ChangeStreams] Error invalidating attendance queries",
-                error
-              );
-            }
-          );
+          invalidateAttendanceQueries(queryClient, { refetch: true }).catch(() => {
+            console.error("[ChangeStreams] Attendance invalidation failed");
+          });
         }
 
         if (data.type === "device.status.changed") {
-          queryClient.invalidateQueries({
-            queryKey: ["/api/biometric-devices"],
-          });
+          queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] });
         }
 
         if (
           data.type === "device.sync.completed" ||
           data.type === "device.sync.status.changed"
         ) {
-          queryClient.invalidateQueries({
-            queryKey: ["/api/biometric-devices"],
-          });
-
+          queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] });
           if (data.deviceId) {
             queryClient.invalidateQueries({
-              queryKey: [
-                "/api/biometric-devices",
-                data.deviceId,
-                "sync-logs",
-              ],
+              queryKey: ["/api/biometric-devices", data.deviceId, "sync-logs"],
             });
           }
         }
@@ -103,32 +85,20 @@ export function startChangeStreamEventSource(queryClient: QueryClient): void {
         }
 
         if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
-          console.error(
-            "[ChangeStreams] Max reconnect attempts reached, giving up"
-          );
+          console.error("[ChangeStreams] Max reconnect attempts reached");
           return;
         }
 
-        const delay = Math.min(
-          1000 * Math.pow(2, reconnectAttempts),
-          MAX_RECONNECT_DELAY
-        );
-
-        console.log(
-          "[ChangeStreams] Reconnecting in " +
-            delay +
-            "ms (attempt " +
-            reconnectAttempts +
-            ")"
-        );
+        const delay = Math.min(1000 * Math.pow(2, reconnectAttempts), MAX_RECONNECT_DELAY);
+        console.log("[ChangeStreams] Reconnecting in " + delay + "ms");
 
         reconnectTimeout = window.setTimeout(() => {
           reconnectAttempts += 1;
           connect();
         }, delay);
       };
-    } catch (error: unknown) {
-      console.error("[ChangeStreams] Failed to create EventSource", error);
+    } catch {
+      console.error("[ChangeStreams] Failed to initialize EventSource");
       isConnecting = false;
     }
   };
