@@ -1674,6 +1674,45 @@ const DeviceUnmappedLogModel = mongoose.model('DeviceUnmappedLog', DeviceUnmappe
 const AttendanceDayModel = mongoose.model('AttendanceDay', AttendanceDaySchema);
 const AdminDeviceAuditLogModel = mongoose.model('AdminDeviceAuditLog', AdminDeviceAuditLogSchema);
 
+// Biometric Access Override Schema - Tracks IP override access
+const BiometricAccessOverrideSchema = new mongoose.Schema({
+  // Primary Identifiers (IMMUTABLE)
+  id: { type: Number, required: true, unique: true },
+  deviceId: { type: Number, required: true },
+  companyId: { type: String, required: true }, // Multi-tenant isolation
+  
+  // User Details
+  userId: { type: String, required: true }, // User ID who requested override
+  userRole: { type: String, required: true }, // Role at time of override
+  requestIp: { type: String, required: true }, // Request source IP
+  overrideReason: { type: String, default: null }, // Reason provided (required for admin, optional for super_admin)
+  
+  // Action Details
+  action: { 
+    type: String, 
+    required: true,
+    enum: ["test-connection", "sync-attendance", "sync-users", "sync", "manual"]
+  },
+  
+  // Metadata
+  timestamp: { type: Date, default: Date.now, immutable: true },
+  userAgent: { type: String, default: null },
+  requestId: { type: String, default: null },
+  createdAt: { type: Date, default: Date.now, immutable: true }
+}, {
+  strict: true,
+  minimize: false,
+  validateBeforeSave: true
+});
+
+// ========== PRODUCTION-GRADE INDEXES ==========
+BiometricAccessOverrideSchema.index({ deviceId: 1, companyId: 1, timestamp: -1 }); // Device override history
+BiometricAccessOverrideSchema.index({ companyId: 1, timestamp: -1 }); // Company audit trail
+BiometricAccessOverrideSchema.index({ userId: 1, timestamp: -1 }); // User override history
+BiometricAccessOverrideSchema.index({ userRole: 1, timestamp: -1 }); // Role-based audit queries
+
+const BiometricAccessOverrideModel = mongoose.model('BiometricAccessOverride', BiometricAccessOverrideSchema);
+
 // Helper function to convert Mongoose document to plain object
 function toPlainObject<T>(doc: any): T {
   if (!doc) return doc;
@@ -5589,6 +5628,43 @@ export class DatabaseStorage implements IStorage {
     }
     const logs = await AdminDeviceAuditLogModel.find(query)
       .sort({ accessedAt: -1 })
+      .limit(limit);
+    return logs.map(log => toPlainObject<any>(log));
+  }
+
+  async createBiometricAccessOverride(log: {
+    deviceId: number;
+    companyId: string;
+    userId: string;
+    userRole: string;
+    requestIp: string;
+    overrideReason?: string | null;
+    action: string;
+    userAgent?: string | null;
+    requestId?: string | null;
+  }): Promise<any> {
+    const id = await this.getNextId(BiometricAccessOverrideModel);
+    const logData = {
+      ...log,
+      id,
+      timestamp: new Date(),
+      createdAt: new Date(),
+    };
+    const newLog = new BiometricAccessOverrideModel(logData);
+    const saved = await newLog.save();
+    return toPlainObject<any>(saved);
+  }
+
+  async getBiometricAccessOverrides(deviceId?: number, companyId?: string, limit: number = 100): Promise<any[]> {
+    const query: any = {};
+    if (deviceId) {
+      query.deviceId = deviceId;
+    }
+    if (companyId) {
+      query.companyId = companyId;
+    }
+    const logs = await BiometricAccessOverrideModel.find(query)
+      .sort({ timestamp: -1 })
       .limit(limit);
     return logs.map(log => toPlainObject<any>(log));
   }

@@ -37,6 +37,7 @@ import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { DeviceAccessOverrideModal } from "@/components/biometric-device-override-modal";
 import {
   Dialog,
   DialogContent,
@@ -160,6 +161,16 @@ export function BiometricDeviceManager() {
   const [testingDeviceId, setTestingDeviceId] = useState<number | null>(null);
   const [syncingDeviceId, setSyncingDeviceId] = useState<number | null>(null);
   const [logsDeviceId, setLogsDeviceId] = useState<number | null>(null);
+  const [overrideModal, setOverrideModal] = useState<{
+    open: boolean;
+    deviceId: number | null;
+    action: "test-connection" | "sync-attendance" | "sync-users" | null;
+  }>({
+    open: false,
+    deviceId: null,
+    action: null,
+  });
+  const [pendingOverrideReason, setPendingOverrideReason] = useState<string>("");
 
   // Fetch devices
   const { data: devices = [], isLoading } = useQuery<BiometricDevice[]>({
@@ -325,10 +336,24 @@ export function BiometricDeviceManager() {
 
   // Test connection
   const testConnectionMutation = useMutation({
-    mutationFn: async (id: number) => {
+    mutationFn: async ({ id, overrideReason }: { id: number; overrideReason?: string }) => {
       setTestingDeviceId(id);
-      const res = await apiRequest("POST", `/api/biometric-devices/${id}/test-connection`);
-      if (!res.ok) throw new Error("Connection test failed");
+      const body = overrideReason ? { overrideReason } : {};
+      const res = await apiRequest("POST", `/api/biometric-devices/${id}/test-connection`, body);
+      if (!res.ok) {
+        const errorText = await res.text();
+        let errorData: any = {};
+        try {
+          errorData = JSON.parse(errorText);
+        } catch {
+          errorData = { error: errorText };
+        }
+        if (errorData.errorCode === "DEVICE_IP_RESTRICTED") {
+          setOverrideModal({ open: true, deviceId: id, action: "test-connection" });
+          throw new Error("IP_RESTRICTED");
+        }
+        throw new Error(errorData.message || errorData.error || "Connection test failed");
+      }
       return await res.json();
     },
     onSuccess: (result) => {
@@ -353,19 +378,23 @@ export function BiometricDeviceManager() {
 
   // Sync attendance
   const syncAttendanceMutation = useMutation({
-    mutationFn: async (id: number) => {
+    mutationFn: async ({ id, overrideReason }: { id: number; overrideReason?: string }) => {
       setSyncingDeviceId(id);
-      const res = await apiRequest("POST", `/api/biometric-devices/${id}/sync-attendance`);
+      const body = overrideReason ? { overrideReason } : {};
+      const res = await apiRequest("POST", `/api/biometric-devices/${id}/sync-attendance`, body);
       if (!res.ok) {
         const errorText = await res.text();
-        let errorMessage = "Sync failed";
+        let errorData: any = {};
         try {
-          const errorJson = JSON.parse(errorText);
-          errorMessage = errorJson.error || errorJson.message || errorMessage;
+          errorData = JSON.parse(errorText);
         } catch {
-          errorMessage = errorText || errorMessage;
+          errorData = { error: errorText };
         }
-        throw new Error(errorMessage);
+        if (errorData.errorCode === "DEVICE_IP_RESTRICTED") {
+          setOverrideModal({ open: true, deviceId: id, action: "sync-attendance" });
+          throw new Error("IP_RESTRICTED");
+        }
+        throw new Error(errorData.message || errorData.error || "Sync failed");
       }
       return await res.json();
     },
@@ -466,11 +495,30 @@ export function BiometricDeviceManager() {
   };
 
   const handleTestConnection = (id: number) => {
-    testConnectionMutation.mutate(id);
+    testConnectionMutation.mutate({ id });
   };
 
   const handleSyncAttendance = (id: number) => {
-    syncAttendanceMutation.mutate(id);
+    syncAttendanceMutation.mutate({ id });
+  };
+
+  const handleOverrideConfirm = (overrideReason: string) => {
+    if (!overrideModal.deviceId || !overrideModal.action) return;
+    
+    setPendingOverrideReason(overrideReason);
+    
+    if (overrideModal.action === "test-connection") {
+      testConnectionMutation.mutate({ id: overrideModal.deviceId, overrideReason });
+    } else if (overrideModal.action === "sync-attendance") {
+      syncAttendanceMutation.mutate({ id: overrideModal.deviceId, overrideReason });
+    }
+    
+    setOverrideModal({ open: false, deviceId: null, action: null });
+  };
+
+  const handleOverrideCancel = () => {
+    setOverrideModal({ open: false, deviceId: null, action: null });
+    setPendingOverrideReason("");
   };
 
   const handleViewLogs = (id: number) => {
@@ -722,6 +770,7 @@ export function BiometricDeviceManager() {
             setEditingDevice(null);
             form.reset();
           }}
+          isSuperAdmin={isSuperAdmin}
         />
       )}
 
@@ -734,6 +783,19 @@ export function BiometricDeviceManager() {
           onOpenChange={(open) => {
             if (!open) setLogsDeviceId(null);
           }}
+        />
+      )}
+
+      {/* Device Access Override Modal */}
+      {overrideModal.open && (
+        <DeviceAccessOverrideModal
+          open={overrideModal.open}
+          onOpenChange={(open: boolean) => {
+            if (!open) handleOverrideCancel();
+          }}
+          onConfirm={handleOverrideConfirm}
+          onCancel={handleOverrideCancel}
+          isSuperAdmin={isSuperAdmin}
         />
       )}
     </div>
@@ -860,6 +922,7 @@ function DeviceFormDialog({
   onSubmit,
   editingDevice,
   onCancel,
+  isSuperAdmin,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -867,6 +930,7 @@ function DeviceFormDialog({
   onSubmit: (data: DeviceFormData) => void;
   editingDevice: BiometricDevice | null;
   onCancel: () => void;
+  isSuperAdmin: boolean;
 }) {
   // Fetch departments for dropdown
   const { data: departments } = useQuery<any[]>({
