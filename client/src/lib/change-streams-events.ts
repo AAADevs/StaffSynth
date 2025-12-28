@@ -6,16 +6,10 @@ let reconnectTimeout: number | null = null;
 let isConnecting = false;
 let reconnectAttempts = 0;
 
-const RECONNECT_DELAY = 3000; // 3 seconds
-const MAX_RECONNECT_DELAY = 30000; // 30 seconds
+const MAX_RECONNECT_DELAY = 30000;
 const MAX_RECONNECT_ATTEMPTS = 10;
 
-/**
- * Start listening for real-time updates via Server-Sent Events
- * Supports both Change Streams (automatic) and manual events
- */
 export function startChangeStreamEventSource(queryClient: QueryClient): void {
-  // Don't start if already connecting or connected
   if (isConnecting || eventSource) {
     return;
   }
@@ -23,89 +17,118 @@ export function startChangeStreamEventSource(queryClient: QueryClient): void {
   isConnecting = true;
   reconnectAttempts = 0;
 
-  const connect = () => {
+  const connect = (): void => {
     try {
-      // Close existing connection if any
       if (eventSource) {
         eventSource.close();
         eventSource = null;
       }
 
-      // Create EventSource connection
       eventSource = new EventSource("/api/attendance/events");
 
-      eventSource.onopen = () => {
+      eventSource.onopen = (): void => {
         console.log("[ChangeStreams] Connected to event stream");
         isConnecting = false;
         reconnectAttempts = 0;
       };
 
-      eventSource.onmessage = (event) => {
+      eventSource.onmessage = (event: MessageEvent): void => {
+        let data: any;
+
         try {
-          const data = JSON.parse(event.data);
-          
-          // Handle connection confirmation
-          if (data.type === "connected") {
-            const changeStreamsStatus = data.changeStreamsAvailable ? "enabled" : "disabled";
-            console.log("[ChangeStreams] Connected (Change Streams: " + changeStreamsStatus + ")");
-            return;
-          }
+          data = JSON.parse(event.data);
+        } catch (error) {
+          console.error("[ChangeStreams] Failed to parse event data", error);
+          return;
+        }
 
-          console.log("[ChangeStreams] Received event:", data.type);
+        if (data.type === "connected") {
+          const status = data.changeStreamsAvailable ? "enabled" : "disabled";
+          console.log(
+            "[ChangeStreams] Connected (Change Streams: " + status + ")"
+          );
+          return;
+        }
 
-          // Handle attendance events
-          if (data.type === "attendance.created" || 
-              data.type === "attendance.updated" || 
-              data.type === "attendance.deleted") {
-            invalidateAttendanceQueries(queryClient, { refetch: true }).catch((error) => {
-              console.error("[ChangeStreams] Error invalidating queries:", error);
+        console.log("[ChangeStreams] Received event: " + data.type);
+
+        if (
+          data.type === "attendance.created" ||
+          data.type === "attendance.updated" ||
+          data.type === "attendance.deleted"
+        ) {
+          invalidateAttendanceQueries(queryClient, { refetch: true }).catch(
+            (error: unknown) => {
+              console.error(
+                "[ChangeStreams] Error invalidating attendance queries",
+                error
+              );
+            }
+          );
+        }
+
+        if (data.type === "device.status.changed") {
+          queryClient.invalidateQueries({
+            queryKey: ["/api/biometric-devices"],
+          });
+        }
+
+        if (
+          data.type === "device.sync.completed" ||
+          data.type === "device.sync.status.changed"
+        ) {
+          queryClient.invalidateQueries({
+            queryKey: ["/api/biometric-devices"],
+          });
+
+          if (data.deviceId) {
+            queryClient.invalidateQueries({
+              queryKey: [
+                "/api/biometric-devices",
+                data.deviceId,
+                "sync-logs",
+              ],
             });
           }
-
-          // Handle device status changes
-          if (data.type === "device.status.changed") {
-            queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] });
-          }
-
-          // Handle sync completion
-          if (data.type === "device.sync.completed" || data.type === "device.sync.status.changed") {
-            queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] });
-            if (data.deviceId) {
-              queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices", data.deviceId, "sync-logs"] });
-            }
-          }
-        } catch (error) {
-          console.error("[ChangeStreams] Error parsing event data:", error);
         }
       };
 
-      eventSource.onerror = (error) => {
-        console.error("[ChangeStreams] EventSource error:", error);
+      eventSource.onerror = (): void => {
+        console.error("[ChangeStreams] EventSource error");
         isConnecting = false;
-        
-        // Close and schedule reconnect
+
         if (eventSource) {
           eventSource.close();
           eventSource = null;
         }
 
-        // Exponential backoff for reconnection
-        const shouldReconnect = reconnectAttempts < MAX_RECONNECT_ATTEMPTS;
-        
-        if (shouldReconnect) {
-          const delay = Math.min(1000 * Math.pow(2, reconnectAttempts), 30000);
-          const logMessage = "[ChangeStreams] Reconnecting in " + delay + "ms (attempt " + reconnectAttempts + ")";
-          console.log(logMessage);
-          reconnectTimeout = window.setTimeout(() => {
-            reconnectAttempts++;
-            connect();
-          }, delay);
-        } else {
-          console.error("[ChangeStreams] Max reconnect attempts reached, giving up");
+        if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+          console.error(
+            "[ChangeStreams] Max reconnect attempts reached, giving up"
+          );
+          return;
         }
+
+        const delay = Math.min(
+          1000 * Math.pow(2, reconnectAttempts),
+          MAX_RECONNECT_DELAY
+        );
+
+        console.log(
+          "[ChangeStreams] Reconnecting in " +
+            delay +
+            "ms (attempt " +
+            reconnectAttempts +
+            ")"
+        );
+
+        reconnectTimeout = window.setTimeout(() => {
+          reconnectAttempts += 1;
+          connect();
+        }, delay);
       };
-    } catch (error) {
-      console.error("[ChangeStreams] Error creating EventSource:", error);
+    } catch (error: unknown) {
+      console.error("[ChangeStreams] Failed to create EventSource", error);
       isConnecting = false;
     }
   };
@@ -113,11 +136,8 @@ export function startChangeStreamEventSource(queryClient: QueryClient): void {
   connect();
 }
 
-/**
- * Stop listening to events
- */
 export function stopChangeStreamEventSource(): void {
-  if (reconnectTimeout) {
+  if (reconnectTimeout !== null) {
     window.clearTimeout(reconnectTimeout);
     reconnectTimeout = null;
   }
@@ -131,4 +151,3 @@ export function stopChangeStreamEventSource(): void {
   reconnectAttempts = 0;
   console.log("[ChangeStreams] Event source stopped");
 }
-
