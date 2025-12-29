@@ -159,6 +159,12 @@ export class BiometricDeviceService {
       return true;
     }
     
+    // Check for Cloudflare edge IPs (162.158.0.0/16)
+    // These must NEVER be used for device IP comparison
+    if (normalized.startsWith('162.158.')) {
+      return true;
+    }
+    
     return false;
   }
 

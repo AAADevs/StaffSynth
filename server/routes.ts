@@ -5733,7 +5733,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   });
 
   // Sync attendance logs from device
-  app.post("/api/biometric-devices/:id/sync-attendance", isAuthenticated, requireDeviceAccess("sync-attendance"), async (req: any, res) => {
+  app.post("/api/biometric-devices/:id/sync-attendance", isAuthenticated, requireDeviceAccess("ATTENDANCE_SYNC"), async (req: any, res) => {
     try {
       const companyId = req.user?.companyId;
       if (!companyId) {

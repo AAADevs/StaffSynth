@@ -131,8 +131,114 @@ export async function validateBiometricAccess(
     };
   }
 
-  // External request with valid public IP - proceed with normal IP validation
+  // Check if this action should skip IP validation
+  // STATIC_IP checks apply ONLY to: test-connection, manual diagnostic actions
+  // Server-initiated sync actions skip IP validation entirely
+  const normalizedAction = action.toLowerCase().replace(/[\s-]/g, "_");
+  const actionsRequiringIPCheck = ["test_connection", "test-connection", "manual_diagnostic"];
+  const shouldSkipIPCheck = !actionsRequiringIPCheck.includes(normalizedAction);
+  
+  // Server-initiated sync actions (ATTENDANCE_SYNC) skip IP validation entirely
+  // These are background jobs that may originate from Cloudflare edge IPs
+  // Normalized action will be "attendance_sync" for both "ATTENDANCE_SYNC" and "sync-attendance"
+  const isServerInitiatedSync = normalizedAction === "attendance_sync" || normalizedAction === "sync_attendance";
+  
+  if (isServerInitiatedSync) {
+    ipResolutionLog.ipSkippedReason = "Server-initiated sync action - IP validation skipped";
+    ipResolutionLog.skippedStaticIpCheck = true;
+    console.log("[BiometricAccessGuard] IP resolution (SERVER SYNC - IP CHECK SKIPPED):", ipResolutionLog);
+
+    // Server-initiated sync: allow admin and super_admin, deny employees
+    if (normalizedRole === "super_admin" || normalizedRole === "admin") {
+      const userAgent = req.headers['user-agent'] || null;
+      const requestId = req.headers['x-request-id'] || null;
+      
+      await storage.createBiometricAccessOverride({
+        deviceId: device.id,
+        companyId,
+        userId,
+        userRole,
+        requestIp: clientIP || "SERVER_INITIATED",
+        overrideReason: "SERVER_INITIATED_SYNC",
+        action,
+        userAgent: typeof userAgent === 'string' ? userAgent : null,
+        requestId: typeof requestId === 'string' ? requestId : null,
+      });
+
+      return {
+        allowed: true,
+        message: normalizedRole === "super_admin" 
+          ? "Super admin server-initiated sync access granted"
+          : "Admin server-initiated sync access granted",
+        requiresOverride: false,
+        isRemote: false,
+        isOfficeIP: false,
+      };
+    }
+
+    // Employees are denied even for server-initiated sync (security requirement)
+    return {
+      allowed: false,
+      errorCode: "ACCESS_DENIED",
+      message: "Server-initiated sync access denied for employee role",
+      requiresOverride: false,
+    };
+  }
+
+  // Check if we're in local development mode
+  // STATIC_IP validation is disabled in development to allow local testing
+  const isLocalDevelopment = 
+    process.env.NODE_ENV === "development" || 
+    process.env.DEV_DISABLE_STATIC_IP === "true";
+  
+  // In local development, skip static IP validation but still enforce role checks
+  if (isLocalDevelopment) {
+    ipResolutionLog.ipSkippedReason = "LOCAL_DEVELOPMENT - Static IP validation disabled";
+    ipResolutionLog.skippedStaticIpCheck = true;
+    console.log("[BiometricAccessGuard] IP resolution (LOCAL DEV - IP CHECK SKIPPED):", ipResolutionLog);
+
+    // Local dev: allow admin and super_admin, deny employees
+    // Role validation still enforced for security
+    if (normalizedRole === "super_admin" || normalizedRole === "admin") {
+      const userAgent = req.headers['user-agent'] || null;
+      const requestId = req.headers['x-request-id'] || null;
+      
+      await storage.createBiometricAccessOverride({
+        deviceId: device.id,
+        companyId,
+        userId,
+        userRole,
+        requestIp: clientIP || "LOCAL_DEV",
+        overrideReason: "LOCAL_DEVELOPMENT - Static IP validation disabled",
+        action,
+        userAgent: typeof userAgent === 'string' ? userAgent : null,
+        requestId: typeof requestId === 'string' ? requestId : null,
+      });
+
+      return {
+        allowed: true,
+        message: normalizedRole === "super_admin" 
+          ? "Super admin local development access granted"
+          : "Admin local development access granted",
+        requiresOverride: false,
+        isRemote: false,
+        isOfficeIP: false,
+      };
+    }
+
+    // Employees are denied even in local development (security requirement)
+    return {
+      allowed: false,
+      errorCode: "ACCESS_DENIED",
+      message: "Local development access denied for employee role",
+      requiresOverride: false,
+    };
+  }
+
+  // Production/Staging: External request with valid public IP - proceed with normal IP validation
+  // STATIC_IP checks apply ONLY to: test-connection, manual diagnostic actions
   ipResolutionLog.ipSkippedReason = null;
+  ipResolutionLog.skippedStaticIpCheck = false;
   console.log("[BiometricAccessGuard] IP resolution:", ipResolutionLog);
 
   const companySettings = await storage.getCompanySettings(companyId);
@@ -142,6 +248,97 @@ export async function validateBiometricAccess(
     const ipOnly = ip.split(':')[0];
     return ipOnly.replace(/^::ffff:/, '');
   };
+
+  // Check if client IP is a Cloudflare edge IP (162.158.0.0/16)
+  // These must NEVER be used for device IP comparison
+  const isCloudflareIP = (ip: string): boolean => {
+    const normalized = normalizeIP(ip);
+    // Cloudflare edge IP range: 162.158.0.0/16
+    return normalized.startsWith('162.158.');
+  };
+
+  // Reject Cloudflare edge IPs for device comparison
+  if (clientIP && isCloudflareIP(clientIP)) {
+    console.warn("[BiometricAccessGuard] Cloudflare edge IP detected - cannot use for device IP comparison:", {
+      cloudflareIP: clientIP,
+      deviceIP: deviceIP,
+      action,
+    });
+    
+    // For Cloudflare IPs, treat as if IP is unknown and require override flow
+    // This ensures we never compare Cloudflare IPs to device IPs
+    const overrideReasonRaw = req.body?.overrideReason ?? req.query?.overrideReason;
+    const overrideReason = overrideReasonRaw !== undefined 
+      ? (typeof overrideReasonRaw === 'string' ? overrideReasonRaw : String(overrideReasonRaw))
+      : null;
+    
+    const userAgent = req.headers['user-agent'] || null;
+    const requestId = req.headers['x-request-id'] || null;
+
+    // Only allow super_admin and admin with override
+    if (normalizedRole === "super_admin") {
+      await storage.createBiometricAccessOverride({
+        deviceId: device.id,
+        companyId,
+        userId,
+        userRole,
+        requestIp: clientIP,
+        overrideReason: overrideReason && overrideReason.trim().length > 0 ? overrideReason.trim() : null,
+        action,
+        userAgent: typeof userAgent === 'string' ? userAgent : null,
+        requestId: typeof requestId === 'string' ? requestId : null,
+      });
+
+      return {
+        allowed: true,
+        message: "Super admin access granted (Cloudflare IP detected)",
+        requiresOverride: false,
+        isRemote: true,
+        isOfficeIP: false,
+      };
+    }
+
+    if (normalizedRole === "admin") {
+      if (!overrideReason || typeof overrideReason !== 'string' || overrideReason.trim().length === 0) {
+        return {
+          allowed: false,
+          errorCode: "DEVICE_IP_RESTRICTED",
+          message: "Cloudflare edge IP detected. Admin override requires a reason. Please provide overrideReason in request body.",
+          requiresOverride: true,
+          isRemote: true,
+          isOfficeIP: false,
+        };
+      }
+
+      await storage.createBiometricAccessOverride({
+        deviceId: device.id,
+        companyId,
+        userId,
+        userRole,
+        requestIp: clientIP,
+        overrideReason: overrideReason.trim(),
+        action,
+        userAgent: typeof userAgent === 'string' ? userAgent : null,
+        requestId: typeof requestId === 'string' ? requestId : null,
+      });
+
+      return {
+        allowed: true,
+        message: "Admin override granted with reason (Cloudflare IP detected)",
+        isRemote: true,
+        isOfficeIP: false,
+      };
+    }
+
+    return {
+      allowed: false,
+      errorCode: "DEVICE_IP_RESTRICTED",
+      message: "Cloudflare edge IP detected. Access denied for employee role.",
+      requiresOverride: false,
+      isRemote: true,
+      isOfficeIP: false,
+    };
+  }
 
   let isOfficeIP = false;
   let isRemote = true;
