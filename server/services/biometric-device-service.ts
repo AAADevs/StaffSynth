@@ -171,13 +171,15 @@ export class BiometricDeviceService {
   /**
    * Extract real client IP from Express request (handles Cloudflare and other proxies)
    * 
-   * Priority order:
+   * Priority order (EXACT):
    * 1. cf-connecting-ip (if valid and not private/loopback)
-   * 2. first public IP from x-forwarded-for
-   * 3. req.ip (ONLY if not loopback/private)
-   * 4. req.connection.remoteAddress (ONLY if not loopback/private)
+   * 2. x-forwarded-for (FIRST IP only, if valid and not private/loopback)
+   * 3. req.ip (ONLY if not loopback/private AND no forwarded headers exist)
+   * 4. req.connection.remoteAddress (ONLY if not loopback/private AND no forwarded headers exist)
    * 
    * Returns null if all resolved IPs are private/loopback (indicates internal server request)
+   * 
+   * CRITICAL: Never return 127.0.0.1 if forwarded headers (cf-connecting-ip or x-forwarded-for) exist
    * 
    * This ensures we never compare against:
    * - Cloudflare edge IPs (162.158.x.x)
@@ -185,65 +187,73 @@ export class BiometricDeviceService {
    * - Private IPs (10.x.x.x, 192.168.x.x, etc.)
    */
   static extractClientIP(req: any): string | null {
-    const candidates: string[] = [];
+    // Check if forwarded headers exist (indicates proxy/Cloudflare)
+    const hasForwardedHeaders = !!(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for']);
     
     // 1. Prefer Cloudflare's cf-connecting-ip header (most reliable for Cloudflare)
     const cfConnectingIP = req.headers['cf-connecting-ip'];
     if (cfConnectingIP) {
       const ip = typeof cfConnectingIP === 'string' ? cfConnectingIP.trim() : String(cfConnectingIP).trim();
-      if (ip && ip.length > 0 && !this.isInvalidIP(ip)) {
-        return ip;
-      }
-      if (ip && ip.length > 0) {
-        candidates.push(`cf-connecting-ip:${ip}`);
+      // Trim IPv6 prefix (::ffff:)
+      const normalizedIP = ip.replace(/^::ffff:/, '');
+      if (normalizedIP && normalizedIP.length > 0 && !this.isInvalidIP(normalizedIP)) {
+        return normalizedIP;
       }
     }
     
     // 2. Try x-forwarded-for header (standard proxy header)
-    // Look for first PUBLIC IP in the chain
+    // Use FIRST IP only (original client IP)
     const xForwardedFor = req.headers['x-forwarded-for'];
     if (xForwardedFor) {
       const ips = typeof xForwardedFor === 'string' 
         ? xForwardedFor.split(',').map((ip: string) => ip.trim()).filter((ip: string) => ip.length > 0)
         : [String(xForwardedFor).trim()].filter((ip: string) => ip.length > 0);
       
-      // Find first valid (non-private/loopback) IP
-      for (const ip of ips) {
-        if (!this.isInvalidIP(ip)) {
-          return ip;
+      // Use FIRST IP only (original client IP)
+      if (ips.length > 0) {
+        const firstIP = ips[0];
+        // Trim IPv6 prefix (::ffff:)
+        const normalizedIP = firstIP.replace(/^::ffff:/, '');
+        if (normalizedIP && normalizedIP.length > 0 && !this.isInvalidIP(normalizedIP)) {
+          return normalizedIP;
         }
-        candidates.push(`x-forwarded-for:${ip}`);
       }
     }
     
     // 3. Try req.ip (set by Express when trust proxy is enabled)
-    // ONLY if not loopback/private
-    if (req.ip) {
+    // ONLY if not loopback/private AND no forwarded headers exist
+    // If forwarded headers exist, we should have gotten the real IP from them
+    if (!hasForwardedHeaders && req.ip) {
       const ip = typeof req.ip === 'string' ? req.ip.trim() : String(req.ip).trim();
-      if (ip && ip.length > 0) {
-        if (!this.isInvalidIP(ip)) {
-          return ip;
+      // Trim IPv6 prefix (::ffff:)
+      const normalizedIP = ip.replace(/^::ffff:/, '');
+      if (normalizedIP && normalizedIP.length > 0) {
+        if (!this.isInvalidIP(normalizedIP)) {
+          return normalizedIP;
         }
-        candidates.push(`req.ip:${ip}`);
       }
     }
     
     // 4. Fallback to connection remote address
-    // ONLY if not loopback/private
-    if (req.connection?.remoteAddress) {
+    // ONLY if not loopback/private AND no forwarded headers exist
+    // If forwarded headers exist, we should have gotten the real IP from them
+    if (!hasForwardedHeaders && req.connection?.remoteAddress) {
       const ip = typeof req.connection.remoteAddress === 'string' 
         ? req.connection.remoteAddress.trim() 
         : String(req.connection.remoteAddress).trim();
-      if (ip && ip.length > 0) {
-        if (!this.isInvalidIP(ip)) {
-          return ip;
+      // Trim IPv6 prefix (::ffff:)
+      const normalizedIP = ip.replace(/^::ffff:/, '');
+      if (normalizedIP && normalizedIP.length > 0) {
+        if (!this.isInvalidIP(normalizedIP)) {
+          return normalizedIP;
         }
-        candidates.push(`req.connection.remoteAddress:${ip}`);
       }
     }
     
     // All IPs were invalid (loopback/private) - this is an internal server request
     // Return null to indicate this
+    // CRITICAL: If forwarded headers exist but all IPs are invalid, still return null
+    // This prevents returning 127.0.0.1 when forwarded headers indicate a proxy
     return null;
   }
 

@@ -27,6 +27,32 @@ export async function validateBiometricAccess(
   device: any,
   action: string
 ): Promise<BiometricAccessResult> {
+  try {
+    // Runtime environment check - log and warn if NODE_ENV is undefined
+    const nodeEnv = process.env.NODE_ENV;
+    const devDisableStaticIP = process.env.DEV_DISABLE_STATIC_IP;
+    
+    if (!nodeEnv) {
+      console.warn("[BiometricAccessGuard] WARNING: NODE_ENV is undefined. Production security may be compromised.");
+    }
+
+    // Extract client IP early for logging
+    const clientIP = BiometricDeviceService.extractClientIP(req);
+    const deviceIP = device.ipAddress;
+
+  // Log environment and IP resolution at the TOP for debugging
+  console.log("[BiometricAccessGuard] Environment and IP resolution:", {
+    NODE_ENV: nodeEnv || "UNDEFINED",
+    DEV_DISABLE_STATIC_IP: devDisableStaticIP || "not set",
+    resolvedClientIP: clientIP,
+    deviceIP: deviceIP,
+    cfConnectingIP: req.headers['cf-connecting-ip'],
+    xForwardedFor: req.headers['x-forwarded-for'],
+    reqIP: req.ip,
+    reqConnectionRemoteAddress: req.connection?.remoteAddress,
+    action,
+  });
+
   const companyId = req.user?.companyId;
   if (!companyId) {
     return {
@@ -71,11 +97,8 @@ export async function validateBiometricAccess(
     normalizedRole,
     userId
   });
-  
-  const clientIP = BiometricDeviceService.extractClientIP(req);
-  const deviceIP = device.ipAddress;
 
-  // Log IP resolution for audit/debug (helps identify Cloudflare vs real IP issues)
+  // Log IP resolution for audit/debug (clientIP and deviceIP already extracted above)
   const ipResolutionLog: any = {
     resolvedClientIP: clientIP,
     deviceIP: deviceIP,
@@ -193,6 +216,7 @@ export async function validateBiometricAccess(
   
   // In local development, skip static IP validation but still enforce role checks
   if (isLocalDevelopment) {
+    console.log("[BiometricAccessGuard] LOCAL_DEV_BYPASS_ACTIVE - Static IP validation disabled for local development");
     ipResolutionLog.ipSkippedReason = "LOCAL_DEVELOPMENT - Static IP validation disabled";
     ipResolutionLog.skippedStaticIpCheck = true;
     console.log("[BiometricAccessGuard] IP resolution (LOCAL DEV - IP CHECK SKIPPED):", ipResolutionLog);
@@ -237,6 +261,7 @@ export async function validateBiometricAccess(
 
   // Production/Staging: External request with valid public IP - proceed with normal IP validation
   // STATIC_IP checks apply ONLY to: test-connection, manual diagnostic actions
+  console.log("[BiometricAccessGuard] STATIC_IP_CHECK_ENFORCED - Production/staging mode, IP validation active");
   ipResolutionLog.ipSkippedReason = null;
   ipResolutionLog.skippedStaticIpCheck = false;
   console.log("[BiometricAccessGuard] IP resolution:", ipResolutionLog);
@@ -443,14 +468,32 @@ export async function validateBiometricAccess(
     };
   }
 
-  // Employee or other roles: cannot override IP restrictions
-  return {
-    allowed: false,
-    errorCode: "DEVICE_IP_RESTRICTED",
-    message: "Access denied: Request IP does not match device IP. Only admin and super_admin can override.",
-    requiresOverride: false, // Employees cannot override
-    isRemote: true,
-    isOfficeIP: false,
-  };
+    // Employee or other roles: cannot override IP restrictions
+    return {
+      allowed: false,
+      errorCode: "DEVICE_IP_RESTRICTED",
+      message: "Access denied: Request IP does not match device IP. Only admin and super_admin can override.",
+      requiresOverride: false, // Employees cannot override
+      isRemote: true,
+      isOfficeIP: false,
+    };
+  } catch (error: any) {
+    // Harden guard: NEVER throw uncaught errors
+    // All failures must return structured JSON errors
+    console.error("[BiometricAccessGuard] Error in validateBiometricAccess:", {
+      error: error.message,
+      stack: error.stack,
+      action,
+      deviceId: device?.id,
+      userId: req.user?.id || req.user?.claims?.sub || "unknown",
+    });
+    
+    return {
+      allowed: false,
+      errorCode: "ACCESS_GUARD_FAILURE",
+      message: "Internal access control failure",
+      requiresOverride: false,
+    };
+  }
 }
 

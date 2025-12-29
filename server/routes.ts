@@ -18,7 +18,7 @@ import {
   insertBiometricDeviceSchema,
   insertEmployeeLoanSchema,
 } from "@shared/schema";
-import { biometricDeviceService } from "./services/biometric-device-service";
+import { biometricDeviceService, BiometricDeviceService } from "./services/biometric-device-service";
 import { ObjectStorageService, ObjectNotFoundError } from "./objectStorage";
 import { ObjectPermission } from "./objectAcl";
 import { getUserPermissions, formatPermission } from "./permissions";
@@ -2865,7 +2865,6 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
 
       // ========== STRICT COMPANY STATIC IP ENFORCEMENT ==========
       // Extract client IP from request (handles proxies/Cloudflare)
-      const { BiometricDeviceService } = await import("./services/biometric-device-service");
       const clientIP = BiometricDeviceService.extractClientIP(req);
 
       // Validate IP against company's allowedStaticIps BEFORE processing any data
@@ -5664,7 +5663,15 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(404).json({ error: "Device not found" });
       }
       
-      const clientIP = req.deviceAccessContext?.clientIP || BiometricDeviceService.extractClientIP(req);
+      // Use clientIP from middleware context (already validated by requireDeviceAccess)
+      const clientIP = req.deviceAccessContext?.clientIP;
+      if (!clientIP) {
+        return res.status(500).json({ 
+          success: false,
+          error: 'Client IP not available',
+          message: 'Internal error: Client IP could not be determined.'
+        });
+      }
       
       // Set a maximum timeout for the entire request (20 seconds)
       const timeoutPromise = new Promise((_, reject) => {
@@ -5720,9 +5727,15 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(404).json({ error: "Device not found" });
       }
       
-      // Extract client IP for validation
-      const { BiometricDeviceService } = await import("./services/biometric-device-service");
-      const clientIP = req.deviceAccessContext?.clientIP || BiometricDeviceService.extractClientIP(req);
+      // Use clientIP from middleware context (already validated by requireDeviceAccess)
+      const clientIP = req.deviceAccessContext?.clientIP;
+      if (!clientIP) {
+        return res.status(500).json({ 
+          success: false,
+          error: 'Client IP not available',
+          message: 'Internal error: Client IP could not be determined.'
+        });
+      }
       
       const overrideReason = req.body?.overrideReason;
       const result = await biometricDeviceService.syncUsers(id, clientIP, overrideReason);
@@ -5746,32 +5759,15 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(404).json({ error: "Device not found" });
       }
       
-      // Check if device is on private IP (won't work from cloud)
-      const ipAddress = device.ipAddress;
-      if (ipAddress && (
-        ipAddress.startsWith('192.168.') ||
-        ipAddress.startsWith('10.') ||
-        ipAddress.startsWith('172.16.') ||
-        ipAddress.startsWith('172.17.') ||
-        ipAddress.startsWith('172.18.') ||
-        ipAddress.startsWith('172.19.') ||
-        ipAddress.startsWith('172.20.') ||
-        ipAddress.startsWith('172.21.') ||
-        ipAddress.startsWith('172.22.') ||
-        ipAddress.startsWith('172.23.') ||
-        ipAddress.startsWith('172.24.') ||
-        ipAddress.startsWith('172.25.') ||
-        ipAddress.startsWith('172.26.') ||
-        ipAddress.startsWith('172.27.') ||
-        ipAddress.startsWith('172.28.') ||
-        ipAddress.startsWith('172.29.') ||
-        ipAddress.startsWith('172.30.') ||
-        ipAddress.startsWith('172.31.')
-      )) {
+      // Use clientIP from middleware context (already validated by requireDeviceAccess)
+      const clientIP = req.deviceAccessContext?.clientIP;
+      if (!clientIP) {
+        return res.status(500).json({ 
+          success: false,
+          error: 'Client IP not available',
+          message: 'Internal error: Client IP could not be determined.'
+        });
       }
-      
-      const { BiometricDeviceService } = await import("./services/biometric-device-service");
-      const clientIP = req.deviceAccessContext?.clientIP || BiometricDeviceService.extractClientIP(req);
       
       // Set a maximum timeout for sync (60 seconds - sync can take longer)
       const timeoutPromise = new Promise((_, reject) => {

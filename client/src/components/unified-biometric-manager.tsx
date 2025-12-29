@@ -321,30 +321,30 @@ export function UnifiedBiometricManager() {
         <div className="space-y-4 pt-4">
           {deviceLoading ? (
             <div className="text-center py-4">
-              <RefreshCw className="h-6 w-6 animate-spin text-muted-foreground mx-auto" />
+              <RefreshCw className="h-6 w-6 animate-spin text-[#c3c8d9] mx-auto" />
             </div>
           ) : devices.length === 0 ? (
             <div className="text-center py-6">
-              <p className="text-sm text-muted-foreground mb-4">No biometric devices configured</p>
+              <p className="text-sm text-[#c3c8d9] mb-4">No biometric devices configured</p>
             </div>
           ) : (
             <>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 <div className="p-3 border rounded-md">
-                  <p className="text-xs text-muted-foreground">Device Name</p>
-                  <p className="text-sm font-medium">{primaryDevice?.deviceName || "N/A"}</p>
+                  <p className="text-xs text-[#c3c8d9]">Device Name</p>
+                  <p className="text-sm font-medium text-[#f9faff]">{primaryDevice?.deviceName || "N/A"}</p>
                 </div>
                 <div className="p-3 border rounded-md">
-                  <p className="text-xs text-muted-foreground">IP Address</p>
-                  <p className="text-sm font-mono">{primaryDevice?.ipAddress || "N/A"}</p>
+                  <p className="text-xs text-[#c3c8d9]">IP Address</p>
+                  <p className="text-sm font-mono text-[#f9faff]">{primaryDevice?.ipAddress || "N/A"}</p>
                 </div>
                 <div className="p-3 border rounded-md">
-                  <p className="text-xs text-muted-foreground">Model</p>
-                  <p className="text-sm font-medium">{primaryDevice?.deviceModel || "N/A"}</p>
+                  <p className="text-xs text-[#c3c8d9]">Model</p>
+                  <p className="text-sm font-medium text-[#f9faff]">{primaryDevice?.deviceModel || "N/A"}</p>
                 </div>
                 <div className="p-3 border rounded-md">
-                  <p className="text-xs text-muted-foreground">Last Sync</p>
-                  <p className="text-sm font-mono">
+                  <p className="text-xs text-[#c3c8d9]">Last Sync</p>
+                  <p className="text-sm font-mono text-[#f9faff]">
                     {primaryDevice?.lastSyncAt
                       ? format(new Date(primaryDevice.lastSyncAt), "MMM dd, HH:mm")
                       : "Never"}
@@ -400,8 +400,8 @@ export function UnifiedBiometricManager() {
                   )}
                 </div>
                 <div>
-                  <p className="text-sm font-medium">Configuration</p>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-sm font-medium text-[#f9faff]">Configuration</p>
+                  <p className="text-xs text-[#c3c8d9]">
                     {diagnostics.configured ? "Valid" : "Invalid"}
                   </p>
                 </div>
@@ -416,8 +416,8 @@ export function UnifiedBiometricManager() {
                   )}
                 </div>
                 <div>
-                  <p className="text-sm font-medium">Connectivity</p>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-sm font-medium text-[#f9faff]">Connectivity</p>
+                  <p className="text-xs text-[#c3c8d9]">
                     {diagnostics.connectivity.canConnect ? "Online" : "Offline"}
                   </p>
                 </div>
@@ -429,8 +429,8 @@ export function UnifiedBiometricManager() {
                     <Clock className="h-5 w-5 text-blue-600" />
                   </div>
                   <div>
-                    <p className="text-sm font-medium">Response Time</p>
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-sm font-medium text-[#f9faff]">Response Time</p>
+                    <p className="text-xs text-[#c3c8d9]">
                       {diagnostics.connectivity.responseTime}ms
                     </p>
                   </div>
@@ -443,8 +443,8 @@ export function UnifiedBiometricManager() {
                     <Hash className="h-5 w-5 text-purple-600" />
                   </div>
                   <div>
-                    <p className="text-sm font-medium">Device Serial#</p>
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-sm font-medium text-[#f9faff]">Device Serial#</p>
+                    <p className="text-xs text-[#c3c8d9]">
                       {diagnostics.deviceInfo.serialNumber}
                     </p>
                   </div>
@@ -455,7 +455,7 @@ export function UnifiedBiometricManager() {
             {diagnostics.connectivity.error && (
               <Alert variant="destructive">
                 <AlertTriangle className="h-4 w-4" />
-                <AlertDescription className="ml-2">
+                <AlertDescription className="ml-2 text-[#f9faff]">
                   <strong>Connection Error:</strong> {diagnostics.connectivity.error}
                 </AlertDescription>
               </Alert>
@@ -463,18 +463,43 @@ export function UnifiedBiometricManager() {
 
             {diagnostics.recommendations.length > 0 && (
               <div className="space-y-2">
-                <h4 className="text-sm font-semibold flex items-center gap-2">
+                <h4 className="text-sm font-semibold flex items-center gap-2 text-[#f9faff]">
                   <Info className="h-4 w-4" />
                   Recommendations
                 </h4>
                 <div className="space-y-2">
                   {diagnostics.recommendations.map((rec, index) => (
-                    <Alert
+                    <div
                       key={index}
-                      variant={diagnostics.connectivity.canConnect ? "default" : "destructive"}
+                      className="relative overflow-hidden rounded-[10px] shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]"
+                      style={{ fontFamily: "'Aeonik', sans-serif" }}
                     >
-                      <AlertDescription className="text-sm">{rec}</AlertDescription>
-                    </Alert>
+                      {/* Liquid-button border effect */}
+                      <div 
+                        className="absolute inset-0 z-0"
+                        style={{
+                          padding: '1px',
+                          borderRadius: '10px',
+                          background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                          WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                          WebkitMaskComposite: 'xor',
+                          mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                          maskComposite: 'exclude',
+                          pointerEvents: 'none'
+                        }}
+                      />
+                      
+                      {/* Background layers */}
+                      <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0 rounded-[10px]" />
+                      <div className="absolute inset-0 bg-gradient-to-b from-[#b24cff] to-[#ff3fbf] opacity-10 z-0 rounded-[10px]" />
+                      
+                      {/* Content */}
+                      <div className="relative z-10 px-4 py-3">
+                        <p className="text-sm text-[#f9faff] leading-5" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          {rec}
+                        </p>
+                      </div>
+                    </div>
                   ))}
                 </div>
               </div>
