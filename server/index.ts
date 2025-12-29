@@ -10,6 +10,10 @@ import { biometricDeviceService } from "./services/biometric-device-service";
 
 const app = express();
 
+// Trust proxy for Cloudflare and other reverse proxies
+// This enables Express to correctly parse X-Forwarded-* headers
+app.set("trust proxy", true);
+
 declare module 'http' {
   interface IncomingMessage {
     rawBody: unknown

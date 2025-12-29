@@ -73,18 +73,70 @@ export async function validateBiometricAccess(
   });
   
   const clientIP = BiometricDeviceService.extractClientIP(req);
-  if (!clientIP) {
+  const deviceIP = device.ipAddress;
+
+  // Log IP resolution for audit/debug (helps identify Cloudflare vs real IP issues)
+  const ipResolutionLog: any = {
+    resolvedClientIP: clientIP,
+    deviceIP: deviceIP,
+    cfConnectingIP: req.headers['cf-connecting-ip'],
+    xForwardedFor: req.headers['x-forwarded-for'],
+    reqIP: req.ip,
+    reqConnectionRemoteAddress: req.connection?.remoteAddress,
+    action,
+  };
+
+  // Handle internal server request (null IP = all IPs were loopback/private)
+  if (clientIP === null) {
+    ipResolutionLog.ipSkippedReason = "All resolved IPs were loopback/private (internal server request)";
+    console.log("[BiometricAccessGuard] IP resolution (INTERNAL REQUEST):", ipResolutionLog);
+
+    // Internal server request - allow super_admin and admin, deny employees
+    // normalizedRole is already defined above
+    
+    if (normalizedRole === "super_admin" || normalizedRole === "admin") {
+      // Log internal request access
+      const userAgent = req.headers['user-agent'] || null;
+      const requestId = req.headers['x-request-id'] || null;
+      
+      await storage.createBiometricAccessOverride({
+        deviceId: device.id,
+        companyId,
+        userId,
+        userRole,
+        requestIp: "INTERNAL_REQUEST",
+        overrideReason: "Internal server request (loopback/private IP detected)",
+        action,
+        userAgent: typeof userAgent === 'string' ? userAgent : null,
+        requestId: typeof requestId === 'string' ? requestId : null,
+      });
+
+      return {
+        allowed: true,
+        message: normalizedRole === "super_admin" 
+          ? "Super admin internal request access granted"
+          : "Admin internal request access granted",
+        requiresOverride: false,
+        isRemote: false,
+        isOfficeIP: false,
+      };
+    }
+
+    // Employees are denied even for internal requests (security requirement)
     return {
       allowed: false,
       errorCode: "IP_UNKNOWN",
-      message: "Could not determine request source IP",
+      message: "Internal server request detected but access denied for employee role",
       requiresOverride: false,
     };
   }
 
+  // External request with valid public IP - proceed with normal IP validation
+  ipResolutionLog.ipSkippedReason = null;
+  console.log("[BiometricAccessGuard] IP resolution:", ipResolutionLog);
+
   const companySettings = await storage.getCompanySettings(companyId);
   const allowedStaticIps = companySettings?.allowedStaticIps || [];
-  const deviceIP = device.ipAddress;
 
   const normalizeIP = (ip: string): string => {
     const ipOnly = ip.split(':')[0];

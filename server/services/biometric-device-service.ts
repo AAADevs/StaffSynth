@@ -110,34 +110,135 @@ export class BiometricDeviceService {
   }
 
   /**
-   * Extract client IP from Express request (handles proxies/Cloudflare)
-   * Supports req.ip and x-forwarded-for header
+   * Check if an IP address is invalid (loopback, private, or reserved)
+   * These IPs should NEVER be used for device IP comparison
    */
-  static extractClientIP(req: any): string | undefined {
-    // Try req.ip first (set by Express trust proxy)
-    if (req.ip) {
-      return req.ip;
+  private static isInvalidIP(ip: string): boolean {
+    if (!ip || typeof ip !== 'string') return true;
+    
+    const normalized = ip.trim().toLowerCase();
+    
+    // Explicitly reject loopback and invalid IPs
+    const invalidIPs = [
+      '127.0.0.1',
+      '::1',
+      'localhost',
+      '0.0.0.0',
+      '::ffff:127.0.0.1',
+      '::',
+      '::ffff:0.0.0.0',
+    ];
+    
+    if (invalidIPs.includes(normalized)) {
+      return true;
     }
     
-    // Try x-forwarded-for header (Cloudflare/proxy safe)
-    const xForwardedFor = req.headers['x-forwarded-for'];
-    if (xForwardedFor) {
-      // x-forwarded-for can contain multiple IPs (client, proxy1, proxy2)
-      // Take the first one (original client IP)
-      const ips = typeof xForwardedFor === 'string' 
-        ? xForwardedFor.split(',').map((ip: string) => ip.trim())
-        : [xForwardedFor];
-      if (ips.length > 0 && ips[0]) {
-        return ips[0];
+    // Check for IPv4 loopback (127.x.x.x)
+    if (normalized.startsWith('127.')) {
+      return true;
+    }
+    
+    // Check for IPv6 loopback variants
+    if (normalized === '::1' || normalized.startsWith('::ffff:127.')) {
+      return true;
+    }
+    
+    // Check for private IPv4 ranges
+    // 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16
+    const ipv4Match = normalized.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+    if (ipv4Match) {
+      const [, a, b, c, d] = ipv4Match.map(Number);
+      if (a === 10) return true; // 10.0.0.0/8
+      if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+      if (a === 192 && b === 168) return true; // 192.168.0.0/16
+      if (a === 0 || a === 169) return true; // Link-local and reserved
+    }
+    
+    // Check for IPv6 private ranges (fc00::/7, fe80::/10)
+    if (normalized.startsWith('fc') || normalized.startsWith('fe8')) {
+      return true;
+    }
+    
+    return false;
+  }
+
+  /**
+   * Extract real client IP from Express request (handles Cloudflare and other proxies)
+   * 
+   * Priority order:
+   * 1. cf-connecting-ip (if valid and not private/loopback)
+   * 2. first public IP from x-forwarded-for
+   * 3. req.ip (ONLY if not loopback/private)
+   * 4. req.connection.remoteAddress (ONLY if not loopback/private)
+   * 
+   * Returns null if all resolved IPs are private/loopback (indicates internal server request)
+   * 
+   * This ensures we never compare against:
+   * - Cloudflare edge IPs (162.158.x.x)
+   * - Loopback IPs (127.0.0.1, ::1)
+   * - Private IPs (10.x.x.x, 192.168.x.x, etc.)
+   */
+  static extractClientIP(req: any): string | null {
+    const candidates: string[] = [];
+    
+    // 1. Prefer Cloudflare's cf-connecting-ip header (most reliable for Cloudflare)
+    const cfConnectingIP = req.headers['cf-connecting-ip'];
+    if (cfConnectingIP) {
+      const ip = typeof cfConnectingIP === 'string' ? cfConnectingIP.trim() : String(cfConnectingIP).trim();
+      if (ip && ip.length > 0 && !this.isInvalidIP(ip)) {
+        return ip;
+      }
+      if (ip && ip.length > 0) {
+        candidates.push(`cf-connecting-ip:${ip}`);
       }
     }
     
-    // Fallback to connection remote address
-    if (req.connection?.remoteAddress) {
-      return req.connection.remoteAddress;
+    // 2. Try x-forwarded-for header (standard proxy header)
+    // Look for first PUBLIC IP in the chain
+    const xForwardedFor = req.headers['x-forwarded-for'];
+    if (xForwardedFor) {
+      const ips = typeof xForwardedFor === 'string' 
+        ? xForwardedFor.split(',').map((ip: string) => ip.trim()).filter((ip: string) => ip.length > 0)
+        : [String(xForwardedFor).trim()].filter((ip: string) => ip.length > 0);
+      
+      // Find first valid (non-private/loopback) IP
+      for (const ip of ips) {
+        if (!this.isInvalidIP(ip)) {
+          return ip;
+        }
+        candidates.push(`x-forwarded-for:${ip}`);
+      }
     }
     
-    return undefined;
+    // 3. Try req.ip (set by Express when trust proxy is enabled)
+    // ONLY if not loopback/private
+    if (req.ip) {
+      const ip = typeof req.ip === 'string' ? req.ip.trim() : String(req.ip).trim();
+      if (ip && ip.length > 0) {
+        if (!this.isInvalidIP(ip)) {
+          return ip;
+        }
+        candidates.push(`req.ip:${ip}`);
+      }
+    }
+    
+    // 4. Fallback to connection remote address
+    // ONLY if not loopback/private
+    if (req.connection?.remoteAddress) {
+      const ip = typeof req.connection.remoteAddress === 'string' 
+        ? req.connection.remoteAddress.trim() 
+        : String(req.connection.remoteAddress).trim();
+      if (ip && ip.length > 0) {
+        if (!this.isInvalidIP(ip)) {
+          return ip;
+        }
+        candidates.push(`req.connection.remoteAddress:${ip}`);
+      }
+    }
+    
+    // All IPs were invalid (loopback/private) - this is an internal server request
+    // Return null to indicate this
+    return null;
   }
 
   /**
