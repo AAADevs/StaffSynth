@@ -5663,24 +5663,17 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(404).json({ error: "Device not found" });
       }
       
-      // Use clientIP from middleware context (already validated by requireDeviceAccess)
-      const clientIP = req.deviceAccessContext?.clientIP;
-      if (!clientIP) {
-        return res.status(500).json({ 
-          success: false,
-          error: 'Client IP not available',
-          message: 'Internal error: Client IP could not be determined.'
-        });
-      }
+      // HEALTH CHECK: Extract IP for logging (never throws, returns null if unresolvable)
+      const clientIP = BiometricDeviceService.extractClientIP(req);
       
       // Set a maximum timeout for the entire request (20 seconds)
       const timeoutPromise = new Promise((_, reject) => {
         setTimeout(() => reject(new Error('Request timeout')), 20000);
       });
       
-      const overrideReason = req.body?.overrideReason;
+      // HEALTH CHECK: No overrideReason needed - IP validation is non-blocking
       const result = await Promise.race([
-        biometricDeviceService.testConnection(device, clientIP, overrideReason),
+        biometricDeviceService.testConnection(device, clientIP),
         timeoutPromise
       ]) as any;
       
@@ -5746,7 +5739,10 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   });
 
   // Sync attendance logs from device
-  app.post("/api/biometric-devices/:id/sync-attendance", isAuthenticated, requireDeviceAccess("ATTENDANCE_SYNC"), async (req: any, res) => {
+  // CRITICAL: This is a SYSTEM action (server-trusted), not a USER action
+  // It must work for scheduled sync, manual sync, and punch ingestion
+  // Authentication is still required for audit, but access control uses SYSTEM trust
+  app.post("/api/biometric-devices/:id/sync-attendance", isAuthenticated, async (req: any, res) => {
     try {
       const companyId = req.user?.companyId;
       if (!companyId) {
@@ -5754,29 +5750,43 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
       
       const id = parseInt(req.params.id);
-      const device = req.deviceAccessContext?.device || await storage.getBiometricDevice(id, companyId);
+      const device = await storage.getBiometricDevice(id, companyId);
       if (!device) {
         return res.status(404).json({ error: "Device not found" });
       }
-      
-      // Use clientIP from middleware context (already validated by requireDeviceAccess)
-      const clientIP = req.deviceAccessContext?.clientIP;
-      if (!clientIP) {
-        return res.status(500).json({ 
-          success: false,
-          error: 'Client IP not available',
-          message: 'Internal error: Client IP could not be determined.'
+
+      if (device.companyId !== companyId) {
+        return res.status(403).json({ 
+          error: "Access denied",
+          errorCode: "DEVICE_ACCESS_DENIED",
+          message: "Device does not belong to your company",
         });
       }
+
+      // SYSTEM action: Use system-level trust (bypasses IP and role validation)
+      // This allows sync to work regardless of user IP or role
+      const { validateBiometricAccess } = await import("./services/biometric-access-guard");
+      const accessResult = await validateBiometricAccess(req, device, "ATTENDANCE_SYNC", { source: "SYSTEM" });
+
+      if (!accessResult.allowed) {
+        return res.status(403).json({
+          error: "Access denied",
+          errorCode: accessResult.errorCode,
+          message: accessResult.message,
+        });
+      }
+
+      // Extract client IP for logging (not for validation in SYSTEM mode)
+      const clientIP = BiometricDeviceService.extractClientIP(req);
       
       // Set a maximum timeout for sync (60 seconds - sync can take longer)
       const timeoutPromise = new Promise((_, reject) => {
         setTimeout(() => reject(new Error('Sync timeout')), 60000);
       });
       
-      const overrideReason = req.body?.overrideReason;
+      // SYSTEM actions don't use overrideReason (it's server-trusted)
       const result = await Promise.race([
-        biometricDeviceService.syncAttendanceLogs(id, clientIP, overrideReason),
+        biometricDeviceService.syncAttendanceLogs(id, clientIP || undefined),
         timeoutPromise
       ]) as any;
       

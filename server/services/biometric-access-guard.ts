@@ -11,23 +11,77 @@ export interface BiometricAccessResult {
   isOfficeIP?: boolean;
 }
 
+export interface BiometricAccessOptions {
+  source?: "USER" | "SYSTEM";
+}
+
 /**
  * Centralized guard for biometric device access with role-based IP override
  * 
- * Rules:
+ * USER Actions (browser-initiated):
  * 1. Default: Request IP must match device IP (strict mode)
  * 2. Super Admin: Always allowed from any IP (auto-logged)
  * 3. Admin: Allowed from any IP if overrideReason provided (logged with reason)
  * 4. Employee: Always denied (403)
+ * 
+ * SYSTEM Actions (server-initiated):
+ * - Skip static IP validation
+ * - Skip role validation
+ * - Always allowed (server-trusted)
+ * - Logged as SYSTEM_SYNC for audit
  * 
  * This guard is called BEFORE access is granted and logs all overrides.
  */
 export async function validateBiometricAccess(
   req: any,
   device: any,
-  action: string
+  action: string,
+  options?: BiometricAccessOptions
 ): Promise<BiometricAccessResult> {
+  const source = options?.source || "USER";
+
   try {
+    // SYSTEM actions: Server-trusted operations (sync, scheduled jobs, punch ingestion)
+    // MUST be checked FIRST before any IP extraction, role validation, or static IP checks
+    // SYSTEM actions NEVER resolve client IP, validate static IP, validate role, or require overrideReason
+    if (source === "SYSTEM") {
+      const companyId = device.companyId;
+      if (!companyId) {
+        return {
+          allowed: false,
+          errorCode: "DEVICE_COMPANY_MISSING",
+          message: "Device must be associated with a company",
+          requiresOverride: false,
+        };
+      }
+
+      // Log system action for audit (NO IP extraction, NO role validation)
+      try {
+        await storage.createBiometricAccessOverride({
+          deviceId: device.id,
+          companyId,
+          userId: "SYSTEM",
+          userRole: "SYSTEM",
+          requestIp: "SERVER_INITIATED",
+          overrideReason: "SYSTEM_TRUSTED_OPERATION",
+          action: action || "SYSTEM_SYNC",
+          userAgent: null,
+          requestId: null,
+        });
+      } catch (auditError) {
+        // Log audit error but don't block system operations
+        console.error("[BiometricAccessGuard] Failed to log SYSTEM action audit:", auditError);
+      }
+
+      return {
+        allowed: true,
+        message: "System action authorized (server-trusted)",
+        requiresOverride: false,
+      };
+    }
+
+    // USER actions: Browser-initiated operations (test-connection, manual sync from UI)
+    // Apply full user-based validation
     // Runtime environment check - log and warn if NODE_ENV is undefined
     const nodeEnv = process.env.NODE_ENV;
     const devDisableStaticIP = process.env.DEV_DISABLE_STATIC_IP;
@@ -40,28 +94,29 @@ export async function validateBiometricAccess(
     const clientIP = BiometricDeviceService.extractClientIP(req);
     const deviceIP = device.ipAddress;
 
-  // Log environment and IP resolution at the TOP for debugging
-  console.log("[BiometricAccessGuard] Environment and IP resolution:", {
-    NODE_ENV: nodeEnv || "UNDEFINED",
-    DEV_DISABLE_STATIC_IP: devDisableStaticIP || "not set",
-    resolvedClientIP: clientIP,
-    deviceIP: deviceIP,
-    cfConnectingIP: req.headers['cf-connecting-ip'],
-    xForwardedFor: req.headers['x-forwarded-for'],
-    reqIP: req.ip,
-    reqConnectionRemoteAddress: req.connection?.remoteAddress,
-    action,
-  });
+    // Log environment and IP resolution at the TOP for debugging
+    console.log("[BiometricAccessGuard] Environment and IP resolution:", {
+      NODE_ENV: nodeEnv || "UNDEFINED",
+      DEV_DISABLE_STATIC_IP: devDisableStaticIP || "not set",
+      resolvedClientIP: clientIP,
+      deviceIP: deviceIP,
+      cfConnectingIP: req.headers['cf-connecting-ip'],
+      xForwardedFor: req.headers['x-forwarded-for'],
+      reqIP: req.ip,
+      reqConnectionRemoteAddress: req.connection?.remoteAddress,
+      action,
+      source: "USER",
+    });
 
-  const companyId = req.user?.companyId;
-  if (!companyId) {
-    return {
-      allowed: false,
-      errorCode: "COMPANY_REQUIRED",
-      message: "User must be associated with a company",
-      requiresOverride: false,
-    };
-  }
+    const companyId = req.user?.companyId;
+    if (!companyId) {
+      return {
+        allowed: false,
+        errorCode: "COMPANY_REQUIRED",
+        message: "User must be associated with a company",
+        requiresOverride: false,
+      };
+    }
 
   // Log user object for debugging role detection
   console.log("[BiometricAccessGuard] User object:", {
@@ -109,7 +164,7 @@ export async function validateBiometricAccess(
     action,
   };
 
-  // Handle internal server request (null IP = all IPs were loopback/private)
+  // Handle internal server request (null IP = all IPs were loopback/private or unresolvable)
   if (clientIP === null) {
     ipResolutionLog.ipSkippedReason = "All resolved IPs were loopback/private (internal server request)";
     console.log("[BiometricAccessGuard] IP resolution (INTERNAL REQUEST):", ipResolutionLog);

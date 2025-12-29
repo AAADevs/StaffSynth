@@ -42,7 +42,8 @@ export function requireDeviceAccess(action: string) {
         return;
       }
 
-      const accessResult = await validateBiometricAccess(req, device, action);
+      // USER actions: Apply full user-based validation (IP, role, override)
+      const accessResult = await validateBiometricAccess(req, device, action, { source: "USER" });
 
       if (!accessResult.allowed) {
         const statusCode = accessResult.errorCode === "COMPANY_REQUIRED" || accessResult.errorCode === "IP_UNKNOWN" ? 400 : 403;

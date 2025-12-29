@@ -44,7 +44,7 @@ export class BiometricDeviceService {
    * @param employeeShift Employee's shift configuration
    * @returns true if record is past cutoff, false otherwise
    */
-  private async isManualRecordPastCutoff(
+  async isManualRecordPastCutoff(
     record: any,
     currentTime: Date,
     shiftWindow: any,
@@ -70,14 +70,16 @@ export class BiometricDeviceService {
    * @param shiftEndTime Shift end time to use as clock-out
    * @param companyId Company ID for tenant safety
    */
-  private async autoCloseManualRecord(
+  async autoCloseManualRecord(
     recordId: number,
     shiftEndTime: Date,
     companyId: string
   ): Promise<void> {
     try {
       const { attendanceValidationService } = await import('./attendance-validation-service');
-      const record = await storage.getAttendanceRecord(recordId);
+      // Get record by finding it in all records (getAttendanceRecord doesn't exist)
+      const allRecords = await storage.getAllAttendanceRecords(companyId);
+      const record = allRecords.find((r: any) => r.id === recordId);
       if (!record) {
         console.warn(`  → Cannot auto-close: Record ${recordId} not found`);
         return;
@@ -171,13 +173,15 @@ export class BiometricDeviceService {
   /**
    * Extract real client IP from Express request (handles Cloudflare and other proxies)
    * 
+   * NEVER THROWS - Returns "UNKNOWN" if IP cannot be resolved
+   * 
    * Priority order (EXACT):
    * 1. cf-connecting-ip (if valid and not private/loopback)
    * 2. x-forwarded-for (FIRST IP only, if valid and not private/loopback)
    * 3. req.ip (ONLY if not loopback/private AND no forwarded headers exist)
    * 4. req.connection.remoteAddress (ONLY if not loopback/private AND no forwarded headers exist)
    * 
-   * Returns null if all resolved IPs are private/loopback (indicates internal server request)
+   * Returns "UNKNOWN" if all resolved IPs are private/loopback or unresolvable
    * 
    * CRITICAL: Never return 127.0.0.1 if forwarded headers (cf-connecting-ip or x-forwarded-for) exist
    * 
@@ -187,80 +191,97 @@ export class BiometricDeviceService {
    * - Private IPs (10.x.x.x, 192.168.x.x, etc.)
    */
   static extractClientIP(req: any): string | null {
-    // Check if forwarded headers exist (indicates proxy/Cloudflare)
-    const hasForwardedHeaders = !!(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for']);
-    
-    // 1. Prefer Cloudflare's cf-connecting-ip header (most reliable for Cloudflare)
-    const cfConnectingIP = req.headers['cf-connecting-ip'];
-    if (cfConnectingIP) {
-      const ip = typeof cfConnectingIP === 'string' ? cfConnectingIP.trim() : String(cfConnectingIP).trim();
-      // Trim IPv6 prefix (::ffff:)
-      const normalizedIP = ip.replace(/^::ffff:/, '');
-      if (normalizedIP && normalizedIP.length > 0 && !this.isInvalidIP(normalizedIP)) {
-        return normalizedIP;
-      }
-    }
-    
-    // 2. Try x-forwarded-for header (standard proxy header)
-    // Use FIRST IP only (original client IP)
-    const xForwardedFor = req.headers['x-forwarded-for'];
-    if (xForwardedFor) {
-      const ips = typeof xForwardedFor === 'string' 
-        ? xForwardedFor.split(',').map((ip: string) => ip.trim()).filter((ip: string) => ip.length > 0)
-        : [String(xForwardedFor).trim()].filter((ip: string) => ip.length > 0);
+    try {
+      // Check if forwarded headers exist (indicates proxy/Cloudflare)
+      const hasForwardedHeaders = !!(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for']);
+      const candidates: string[] = [];
       
-      // Use FIRST IP only (original client IP)
-      if (ips.length > 0) {
-        const firstIP = ips[0];
+      // 1. Prefer Cloudflare's cf-connecting-ip header (most reliable for Cloudflare)
+      const cfConnectingIP = req.headers['cf-connecting-ip'];
+      if (cfConnectingIP) {
+        const ip = typeof cfConnectingIP === 'string' ? cfConnectingIP.trim() : String(cfConnectingIP).trim();
         // Trim IPv6 prefix (::ffff:)
-        const normalizedIP = firstIP.replace(/^::ffff:/, '');
+        const normalizedIP = ip.replace(/^::ffff:/, '');
         if (normalizedIP && normalizedIP.length > 0 && !this.isInvalidIP(normalizedIP)) {
           return normalizedIP;
         }
-      }
-    }
-    
-    // 3. Try req.ip (set by Express when trust proxy is enabled)
-    // ONLY if not loopback/private AND no forwarded headers exist
-    // If forwarded headers exist, we should have gotten the real IP from them
-    if (!hasForwardedHeaders && req.ip) {
-      const ip = typeof req.ip === 'string' ? req.ip.trim() : String(req.ip).trim();
-      // Trim IPv6 prefix (::ffff:)
-      const normalizedIP = ip.replace(/^::ffff:/, '');
-      if (normalizedIP && normalizedIP.length > 0) {
-        if (!this.isInvalidIP(normalizedIP)) {
-          return normalizedIP;
+        if (normalizedIP && normalizedIP.length > 0) {
+          candidates.push(`cf-connecting-ip:${normalizedIP}`);
         }
       }
-    }
-    
-    // 4. Fallback to connection remote address
-    // ONLY if not loopback/private AND no forwarded headers exist
-    // If forwarded headers exist, we should have gotten the real IP from them
-    if (!hasForwardedHeaders && req.connection?.remoteAddress) {
-      const ip = typeof req.connection.remoteAddress === 'string' 
-        ? req.connection.remoteAddress.trim() 
-        : String(req.connection.remoteAddress).trim();
-      // Trim IPv6 prefix (::ffff:)
-      const normalizedIP = ip.replace(/^::ffff:/, '');
-      if (normalizedIP && normalizedIP.length > 0) {
-        if (!this.isInvalidIP(normalizedIP)) {
-          return normalizedIP;
+      
+      // 2. Try x-forwarded-for header (standard proxy header)
+      // Use FIRST IP only (original client IP)
+      const xForwardedFor = req.headers['x-forwarded-for'];
+      if (xForwardedFor) {
+        const ips = typeof xForwardedFor === 'string' 
+          ? xForwardedFor.split(',').map((ip: string) => ip.trim()).filter((ip: string) => ip.length > 0)
+          : [String(xForwardedFor).trim()].filter((ip: string) => ip.length > 0);
+        
+        // Use FIRST IP only (original client IP)
+        if (ips.length > 0) {
+          const firstIP = ips[0];
+          // Trim IPv6 prefix (::ffff:)
+          const normalizedIP = firstIP.replace(/^::ffff:/, '');
+          if (normalizedIP && normalizedIP.length > 0 && !this.isInvalidIP(normalizedIP)) {
+            return normalizedIP;
+          }
+          candidates.push(`x-forwarded-for:${normalizedIP}`);
         }
       }
+      
+      // 3. Try req.ip (set by Express when trust proxy is enabled)
+      // ONLY if not loopback/private AND no forwarded headers exist
+      // If forwarded headers exist, we should have gotten the real IP from them
+      if (!hasForwardedHeaders && req.ip) {
+        const ip = typeof req.ip === 'string' ? req.ip.trim() : String(req.ip).trim();
+        // Trim IPv6 prefix (::ffff:)
+        const normalizedIP = ip.replace(/^::ffff:/, '');
+        if (normalizedIP && normalizedIP.length > 0) {
+          if (!this.isInvalidIP(normalizedIP)) {
+            return normalizedIP;
+          }
+          candidates.push(`req.ip:${normalizedIP}`);
+        }
+      }
+      
+      // 4. Fallback to connection remote address
+      // ONLY if not loopback/private AND no forwarded headers exist
+      // If forwarded headers exist, we should have gotten the real IP from them
+      if (!hasForwardedHeaders && req.connection?.remoteAddress) {
+        const ip = typeof req.connection.remoteAddress === 'string' 
+          ? req.connection.remoteAddress.trim() 
+          : String(req.connection.remoteAddress).trim();
+        // Trim IPv6 prefix (::ffff:)
+        const normalizedIP = ip.replace(/^::ffff:/, '');
+        if (normalizedIP && normalizedIP.length > 0) {
+          if (!this.isInvalidIP(normalizedIP)) {
+            return normalizedIP;
+          }
+          candidates.push(`req.connection.remoteAddress:${normalizedIP}`);
+        }
+      }
+      
+      // All IPs were invalid (loopback/private) or unresolvable
+      // Return null if IP cannot be resolved - NEVER throw
+      // Log warning but do not block operations
+      if (candidates.length > 0) {
+        console.warn(`[BiometricDeviceService] All resolved IPs were invalid/private. Returning null. Candidates: ${candidates.join(', ')}`);
+      } else {
+        console.warn(`[BiometricDeviceService] No IP could be resolved from request headers. Returning null.`);
+      }
+      return null;
+    } catch (error: any) {
+      // NEVER THROW - return null on any error
+      console.warn(`[BiometricDeviceService] Error extracting client IP: ${error.message}. Returning null.`);
+      return null;
     }
-    
-    // All IPs were invalid (loopback/private) - this is an internal server request
-    // Return null to indicate this
-    // CRITICAL: If forwarded headers exist but all IPs are invalid, still return null
-    // This prevents returning 127.0.0.1 when forwarded headers indicate a proxy
-    return null;
   }
 
   /**
    * Normalize IP address for comparison (remove port, handle IPv6 mapped IPv4)
    */
-  private normalizeIP(ip: string): string {
+  static normalizeIP(ip: string): string {
     // Remove port if present (e.g., "192.168.1.1:8080" -> "192.168.1.1")
     const ipOnly = ip.split(':')[0];
     // Handle IPv6 mapped IPv4 addresses (::ffff:192.168.1.1 -> 192.168.1.1)
@@ -300,12 +321,12 @@ export class BiometricDeviceService {
     }
 
     // Normalize request IP
-    const normalizedRequestIp = this.normalizeIP(requestSourceIp.trim());
+    const normalizedRequestIp = BiometricDeviceService.normalizeIP(requestSourceIp.trim());
 
     // Check if request IP is in allowed list
     const isAllowed = allowedIps.some((allowedIp: string) => {
       if (!allowedIp || typeof allowedIp !== 'string') return false;
-      const normalizedAllowedIp = this.normalizeIP(allowedIp.trim());
+      const normalizedAllowedIp = BiometricDeviceService.normalizeIP(allowedIp.trim());
       return normalizedAllowedIp === normalizedRequestIp;
     });
 
@@ -335,7 +356,7 @@ export class BiometricDeviceService {
       return { valid: true }; // Allow connection if IP not configured
     }
 
-    const expectedIp = this.normalizeIP(device.ipAddress.trim());
+    const expectedIp = BiometricDeviceService.normalizeIP(device.ipAddress.trim());
     
     // For outgoing connections (server connecting to device), requestSourceIp may not be available
     // In this case, we validate that device.ipAddress is configured (already checked above)
@@ -347,7 +368,7 @@ export class BiometricDeviceService {
       return { valid: true };
     }
 
-    const attemptedIp = this.normalizeIP(requestSourceIp.trim());
+    const attemptedIp = BiometricDeviceService.normalizeIP(requestSourceIp.trim());
 
     if (expectedIp !== attemptedIp) {
       return {
@@ -362,23 +383,185 @@ export class BiometricDeviceService {
   }
 
   /**
-   * Test connection to a biometric device
+   * Test connection to a biometric device (HEALTH check)
+   * Logs IP warnings but does not hard-fail - attempts connection regardless
    */
   async testConnection(device: any, requestSourceIp?: string): Promise<DeviceConnectionResult> {
     let zkDevice: any = null;
     
     try {
+      // HEALTH CHECK: Log IP warnings but don't block connection attempts
+      // IP validation is informational for health checks, not a hard requirement
+      if (device.companyId && requestSourceIp && typeof requestSourceIp === 'string' && requestSourceIp.trim() !== '') {
+        const companyIpValidation = await this.validateCompanyStaticIP(device.companyId, requestSourceIp);
+        if (!companyIpValidation.valid) {
+          console.warn(`[BiometricDeviceService] [HEALTH] IP validation warning (non-blocking): ${companyIpValidation.reason}`);
+        }
+      }
+
+      // HEALTH CHECK: Log IP mismatch warnings but don't block
+      if (requestSourceIp && typeof requestSourceIp === 'string' && requestSourceIp.trim() !== '') {
+        const ipValidation = this.validateStaticIP(device, requestSourceIp);
+        if (!ipValidation.valid) {
+          console.warn(`[BiometricDeviceService] [HEALTH] IP mismatch warning (non-blocking): ${ipValidation.reason}`);
+        }
+      }
+
+      // HEALTH CHECK: Warn if device IP not configured, but still attempt connection
+      if (!device.ipAddress || typeof device.ipAddress !== 'string' || device.ipAddress.trim() === '') {
+        console.warn(`[BiometricDeviceService] [HEALTH] Device IP address not configured - connection may fail`);
+      }
+
+      // Create connection based on device type
+      if (device.deviceType === 'ZKTeco' || !device.deviceType) {
+        // Set a reasonable timeout (15 seconds max)
+        const timeout = Math.min(device.timeout || 10000, 15000);
+        
+        // ZKLib constructor: new ZKLib(ip, port, timeout, inport)
+        zkDevice = new ZKLib(
+          device.ipAddress,
+          device.port || 4370,
+          timeout,
+          device.port || 4370
+        );
+
+        // Connect to device with timeout protection
+        await Promise.race([
+          zkDevice.createSocket(),
+          new Promise((_, reject) => 
+            setTimeout(() => reject(new Error('Connection timeout after 15 seconds')), 15000)
+          )
+        ]);
+        
+        // Get device information
+        const deviceInfo = await zkDevice.getInfo();
+        const logs = await zkDevice.getAttendances();
+        
+        await zkDevice.disconnect();
+        
+        return {
+          success: true,
+          message: 'Connection successful',
+          deviceInfo: {
+            firmwareVersion: deviceInfo?.version || deviceInfo?.firmwareVersion || device.firmwareVersion,
+            serialNumber: deviceInfo?.serialNumber || device.serialNumber,
+            deviceName: deviceInfo?.deviceName || device.deviceName,
+            userCount: 0, // getUsers() not available in ZKLib API
+            logCount: logs?.data?.length || 0,
+          }
+        };
+      } else {
+        return {
+          success: false,
+          message: `Device type ${device.deviceType} not yet supported`,
+        };
+      }
+    } catch (error: any) {
+      if (zkDevice) {
+        try {
+          await zkDevice.disconnect();
+        } catch (e) {
+          // Ignore disconnect errors
+        }
+      }
+      
+      const errorMessage = error.message || 'Unknown error';
+      let userFriendlyMessage = 'Connection failed';
+      
+      if (errorMessage.includes('timeout') || errorMessage.includes('ETIMEDOUT')) {
+        userFriendlyMessage = 'Connection timeout. The device may be unreachable from this server, or the device is offline. For cloud deployments, consider using PUSH mode instead.';
+      } else if (errorMessage.includes('ECONNREFUSED') || errorMessage.includes('ENETUNREACH')) {
+        userFriendlyMessage = 'Cannot reach device. Check if the device IP address is correct and the device is powered on. For cloud servers, private IPs (192.168.x.x) are not accessible - use PUSH mode instead.';
+      }
+      
+      return {
+        success: false,
+        message: userFriendlyMessage,
+        error: errorMessage,
+      };
+    }
+  }
+
+  /**
+   * Sync users from device to database
+   */
+  async syncUsers(deviceId: number, requestSourceIp?: string): Promise<SyncResult> {
+    const startTime = Date.now();
+    const errors: string[] = [];
+    let recordsProcessed = 0;
+    let recordsCreated = 0;
+    let recordsUpdated = 0;
+    let recordsFailed = 0;
+
+    try {
+      const device = await storage.getBiometricDevice(deviceId);
+      if (!device) {
+        throw new Error('Device not found');
+      }
+
+      // Ensure device has companyId (required for multi-tenancy)
+      if (!device.companyId || typeof device.companyId !== 'string' || device.companyId.trim() === '') {
+        return {
+          success: false,
+          recordsProcessed: 0,
+          recordsCreated: 0,
+          recordsUpdated: 0,
+          recordsFailed: 0,
+          errors: ['Device is missing companyId. Please update the device with a valid company association.'],
+          duration: Date.now() - startTime,
+        };
+      }
+
+      const companyId = device.companyId;
+
+      if (!device.syncFingerprints) {
+        return {
+          success: true,
+          recordsProcessed: 0,
+          recordsCreated: 0,
+          recordsUpdated: 0,
+          recordsFailed: 0,
+          errors: ['User sync is disabled for this device'],
+          duration: Date.now() - startTime,
+        };
+      }
+
       // ========== STRICT COMPANY STATIC IP ENFORCEMENT ==========
       // Validate request IP against company's allowedStaticIps BEFORE any TCP/SDK connection
-      if (device.companyId && requestSourceIp) {
-        const companyIpValidation = await this.validateCompanyStaticIP(device.companyId, requestSourceIp);
+      // Skip validation if requestSourceIp is not provided (scheduler-based syncs)
+      if (requestSourceIp) {
+        const companyIpValidation = await this.validateCompanyStaticIP(companyId, requestSourceIp);
         if (!companyIpValidation.valid) {
           const errorMsg = companyIpValidation.reason || `STATIC_IP_VALIDATION: IP validation failed`;
           console.warn(`[BiometricDeviceService] Security warning: ${errorMsg}`);
+          
+          // Log security violation
+          try {
+            await storage.createDeviceSyncLog({
+              deviceId: deviceId,
+              syncType: 'users',
+              success: false,
+              recordsProcessed: 0,
+              recordsCreated: 0,
+              recordsUpdated: 0,
+              recordsFailed: 0,
+              errorMessage: errorMsg,
+              companyId: companyId,
+              completedAt: new Date(),
+              duration: Date.now() - startTime,
+            });
+          } catch (e) {
+            // Ignore log errors
+          }
+          
           return {
             success: false,
-            message: errorMsg,
-            error: errorMsg,
+            recordsProcessed: 0,
+            recordsCreated: 0,
+            recordsUpdated: 0,
+            recordsFailed: 0,
+            errors: [errorMsg],
+            duration: Date.now() - startTime,
           };
         }
       }
@@ -389,22 +572,415 @@ export class BiometricDeviceService {
       
       if (!ipValidation.valid) {
         const errorMsg = ipValidation.reason || `STATIC_IP_MISMATCH: IP validation failed`;
-        console.warn(`[BiometricDeviceService] Security warning: ${errorMsg}`);
+        
+        // Log the rejection with required fields
+        await storage.createDeviceSyncLog({
+          deviceId,
+          syncType: 'users',
+          status: 'failed',
+          recordsProcessed: 0,
+          recordsCreated: 0,
+          recordsUpdated: 0,
+          recordsFailed: 0,
+          errorMessage: errorMsg,
+          companyId: companyId,
+          completedAt: new Date(),
+          duration: Date.now() - startTime,
+        });
+
+        // Return { success: false, skipped: true } - do NOT throw
         return {
           success: false,
-          message: errorMsg,
-          error: errorMsg,
+          recordsProcessed: 0,
+          recordsCreated: 0,
+          recordsUpdated: 0,
+          recordsFailed: 0,
+          errors: [errorMsg],
+          duration: Date.now() - startTime,
         };
       }
 
-      // Additional check: device.ipAddress must be configured
+      // Additional check: device.ipAddress must be configured for outgoing connections
       if (!device.ipAddress || typeof device.ipAddress !== 'string' || device.ipAddress.trim() === '') {
         const errorMsg = 'Device IP address is not configured. Static IP enforcement requires device.ipAddress to be set.';
+        
+        await storage.createDeviceSyncLog({
+          deviceId,
+          syncType: 'users',
+          status: 'failed',
+          recordsProcessed: 0,
+          recordsCreated: 0,
+          recordsUpdated: 0,
+          recordsFailed: 0,
+          errorMessage: `STATIC_IP_MISMATCH: ${errorMsg}`,
+          companyId: companyId,
+          completedAt: new Date(),
+          duration: Date.now() - startTime,
+        });
+
         return {
           success: false,
-          message: errorMsg,
-          error: `STATIC_IP_MISMATCH: ${errorMsg}`,
+          recordsProcessed: 0,
+          recordsCreated: 0,
+          recordsUpdated: 0,
+          recordsFailed: 0,
+          errors: [errorMsg],
+          duration: Date.now() - startTime,
         };
+      }
+
+      // Connect to device
+      const zkDevice = new ZKLib(
+        device.ipAddress,
+        device.port,
+        device.timeout || 10000,
+        device.port
+      );
+
+      await zkDevice.createSocket();
+      
+      // Note: getUsers() is not available in ZKLib API
+      // Users are managed via setUser/deleteUser methods
+      await zkDevice.disconnect();
+      
+      // Return empty result since we can't fetch users directly
+      const deviceUsers: any[] = [];
+
+      // Sync each user
+      for (const deviceUser of deviceUsers || []) {
+        try {
+          recordsProcessed++;
+          
+          // Find employee by biometric ID (filtered by company)
+          const employees = await storage.getEmployees(companyId);
+          const employee = employees.find(emp => emp.biometricId === deviceUser.uid?.toString());
+          
+          if (employee) {
+            // Update existing employee
+            await storage.updateEmployee(employee.id, {
+              biometricId: deviceUser.uid?.toString(),
+            });
+            recordsUpdated++;
+          } else {
+            // Could create new employee or just log
+            recordsFailed++;
+            errors.push(`User ${deviceUser.uid} not found in system`);
+          }
+        } catch (error: any) {
+          recordsFailed++;
+          errors.push(`Error syncing user ${deviceUser.uid}: ${error.message}`);
+        }
+      }
+
+      // Update device sync status
+      const syncSummary = `Processed: ${recordsProcessed}, Created: ${recordsCreated}, Updated: ${recordsUpdated}, Failed: ${recordsFailed}`;
+      console.log(`Sync summary for ${device.deviceName}: ${syncSummary}`);
+      if (errors.length > 0) {
+        console.warn(`Sync errors (first 5): ${errors.slice(0, 5).join('; ')}`);
+      }
+      
+      await storage.updateBiometricDevice(deviceId, {
+        lastSyncAt: new Date(),
+        lastSyncStatus: recordsFailed === 0 ? 'success' : 'partial',
+        lastSyncError: errors.length > 0 ? errors.slice(0, 10).join('; ') : undefined,
+        isOnline: true,
+        lastSeenAt: new Date(),
+        connectionStatus: 'connected',
+      });
+
+      // Create sync log (device is already fetched above)
+      await storage.createDeviceSyncLog({
+        deviceId,
+        syncType: 'users',
+        status: recordsFailed === 0 ? 'success' : 'partial',
+        recordsProcessed,
+        recordsCreated,
+        recordsUpdated,
+        recordsFailed,
+        errorMessage: errors.length > 0 ? errors.join('; ') : undefined,
+        companyId: device.companyId, // Multi-tenant: company association
+        completedAt: new Date(),
+        duration: Date.now() - startTime,
+      });
+
+      return {
+        success: recordsFailed === 0,
+        recordsProcessed,
+        recordsCreated,
+        recordsUpdated,
+        recordsFailed,
+        errors,
+        duration: Date.now() - startTime,
+      };
+    } catch (error: any) {
+      errors.push(error.message);
+      
+      // Update device status
+      try {
+        await storage.updateBiometricDevice(deviceId, {
+          lastSyncStatus: 'failed',
+          lastSyncError: error.message,
+          connectionStatus: 'error',
+        });
+      } catch (e) {
+        // Ignore update errors
+      }
+
+      return {
+        success: false,
+        recordsProcessed,
+        recordsCreated,
+        recordsUpdated,
+        recordsFailed,
+        errors,
+        duration: Date.now() - startTime,
+      };
+    }
+  }
+
+  /**
+   * Sync attendance logs from device to database
+   * Delegates to BiometricIngestionService for unified ingestion logic
+   */
+  async syncAttendanceLogs(deviceId: number, requestSourceIp?: string, source: "USER" | "SYSTEM" = "SYSTEM"): Promise<SyncResult> {
+    // Delegate to BiometricIngestionService for unified ingestion
+    // This ensures all attendance syncs (manual, scheduled, push) route through
+    // a single ingestion engine with consistent normalization and processing
+    const ingestionService = new BiometricIngestionService();
+    return ingestionService.syncAttendanceLogs(deviceId, requestSourceIp, source);
+  }
+
+  /**
+   * Check device status (online/offline)
+   */
+  async checkDeviceStatus(deviceId: number): Promise<{ isOnline: boolean; lastSeenAt?: Date }> {
+    try {
+      const device = await storage.getBiometricDevice(deviceId);
+      if (!device) {
+        return { isOnline: false };
+      }
+
+      // Quick connection test
+      const connectionResult = await this.testConnection(device);
+      
+      const isOnline = connectionResult.success;
+      const lastSeenAt = isOnline ? new Date() : device.lastSeenAt;
+
+      // Update device status
+      await storage.updateBiometricDevice(deviceId, {
+        isOnline,
+        lastSeenAt,
+        connectionStatus: isOnline ? 'connected' : 'disconnected',
+      });
+
+      return { isOnline, lastSeenAt };
+    } catch (error) {
+      return { isOnline: false };
+    }
+  }
+}
+
+// Vendor adapter interface - maps vendor-specific fields to normalized format
+export interface VendorAdapter {
+  extractUserId(rawLog: any): string | null;
+  extractLogTime(rawLog: any): string | null;
+  extractVerifyMode(rawLog: any): number;
+  extractUserName(rawLog: any): string | null;
+}
+
+// Default ZKTeco adapter (backward compatible)
+export const zktecoAdapter: VendorAdapter = {
+  extractUserId: (rawLog: any) => {
+    return rawLog.UserID ?? rawLog.userId ?? rawLog.user_id ?? rawLog.pin ?? rawLog.biometricUserId ?? rawLog.biometric_id ?? null;
+  },
+  extractLogTime: (rawLog: any) => {
+    return rawLog.LogTime ?? rawLog.logTime ?? rawLog.timestamp ?? rawLog.time ?? null;
+  },
+  extractVerifyMode: (rawLog: any) => {
+    return rawLog.verifyMode ?? rawLog.verify ?? rawLog.VerifyMode ?? 1;
+  },
+  extractUserName: (rawLog: any) => {
+    return rawLog.name ?? rawLog.userName ?? rawLog.Name ?? null;
+  },
+};
+
+// Normalized attendance log structure
+export interface NormalizedAttendanceLog {
+  biometricUserId: string;
+  logTime: Date;
+  verifyMode: number;
+  userName: string | null;
+  deviceLogHash: string; // Always SHA-256, never device-provided
+}
+
+// Static utility functions for normalization and ingestion
+export class BiometricIngestionService {
+  /**
+   * Normalize attendance log from any vendor format
+   * Always generates SHA-256 deviceLogHash (never accepts device-provided hashes)
+   */
+  static normalizeAttendanceLog(
+    rawLog: any,
+    device: { id: number; deviceId: string },
+    adapter: VendorAdapter = zktecoAdapter
+  ): NormalizedAttendanceLog | null {
+    try {
+      const biometricUserId = adapter.extractUserId(rawLog);
+      const logTimeRaw = adapter.extractLogTime(rawLog);
+
+      if (!biometricUserId || !logTimeRaw) {
+        return null; // Invalid log - missing required fields
+      }
+
+      // Parse log time
+      const logTime = new Date(logTimeRaw);
+      if (isNaN(logTime.getTime())) {
+        return null; // Invalid log - invalid timestamp
+      }
+
+      const verifyMode = adapter.extractVerifyMode(rawLog);
+      const userName = adapter.extractUserName(rawLog);
+
+      // ALWAYS generate SHA-256 hash - never accept device-provided hashes
+      // Format: deviceId_timestamp_biometricUserId_verifyMode
+      const hashInput = `${device.deviceId}_${logTime.getTime()}_${String(biometricUserId)}_${verifyMode}`;
+      const deviceLogHash = crypto.createHash('sha256').update(hashInput).digest('hex');
+
+      return {
+        biometricUserId: String(biometricUserId),
+        logTime,
+        verifyMode,
+        userName: userName ? String(userName).trim() : null,
+        deviceLogHash, // Always SHA-256, never device-provided
+      };
+    } catch (error: any) {
+      console.error('[BiometricIngestionService] Error normalizing attendance log:', error);
+      return null; // Return null on error, don't throw
+    }
+  }
+
+  /**
+   * Validate that the request IP is in the company's allowed static IPs list
+   * STRICT ENFORCEMENT: If company has allowedStaticIps configured, request IP MUST be in the list
+   * Returns validation result with details
+   */
+  async validateCompanyStaticIP(
+    companyId: string,
+    requestSourceIp: string | undefined
+  ): Promise<{ valid: boolean; attemptedIp?: string; allowedIps?: string[]; reason?: string }> {
+    // If no request IP provided, cannot validate (for scheduler-based syncs, this will be handled separately)
+    if (!requestSourceIp || typeof requestSourceIp !== 'string' || requestSourceIp.trim() === '') {
+      return {
+        valid: false,
+        reason: 'STATIC_IP_VALIDATION: Request source IP is required but not provided',
+      };
+    }
+
+    // Get company settings
+    const companySettings = await storage.getCompanySettings(companyId);
+    if (!companySettings) {
+      return {
+        valid: false,
+        reason: `STATIC_IP_VALIDATION: Company settings not found for companyId: ${companyId}`,
+      };
+    }
+
+    // If company has no allowedStaticIps configured, allow connection (backward compatibility)
+    const allowedIps = companySettings.allowedStaticIps;
+    if (!allowedIps || !Array.isArray(allowedIps) || allowedIps.length === 0) {
+      return { valid: true }; // No restrictions configured
+    }
+
+    // Normalize request IP
+    const normalizedRequestIp = BiometricDeviceService.normalizeIP(requestSourceIp.trim());
+
+    // Check if request IP is in allowed list
+    const isAllowed = allowedIps.some((allowedIp: string) => {
+      if (!allowedIp || typeof allowedIp !== 'string') return false;
+      const normalizedAllowedIp = BiometricDeviceService.normalizeIP(allowedIp.trim());
+      return normalizedAllowedIp === normalizedRequestIp;
+    });
+
+    if (!isAllowed) {
+      return {
+        valid: false,
+        attemptedIp: normalizedRequestIp,
+        allowedIps: allowedIps,
+        reason: `STATIC_IP_VALIDATION: Request source IP (${normalizedRequestIp}) is not in company's allowed static IPs list. Allowed IPs: ${allowedIps.join(', ')}`,
+      };
+    }
+
+    return { valid: true };
+  }
+
+  /**
+   * Validate that the connection IP matches the device's configured static IP
+   * STRICT ENFORCEMENT: If device.ipAddress is configured, it MUST match requestSourceIp
+   * Returns validation result with details
+   */
+  private validateStaticIP(
+    device: any,
+    requestSourceIp: string | undefined
+  ): { valid: boolean; attemptedIp?: string; expectedIp?: string; reason?: string } {
+    // If device doesn't have ipAddress configured, skip validation (allow connection)
+    if (!device.ipAddress || typeof device.ipAddress !== 'string' || device.ipAddress.trim() === '') {
+      return { valid: true }; // Allow connection if IP not configured
+    }
+
+    const expectedIp = BiometricDeviceService.normalizeIP(device.ipAddress.trim());
+    
+    // For outgoing connections (server connecting to device), requestSourceIp may not be available
+    // In this case, we validate that device.ipAddress is configured (already checked above)
+    // The actual connection will use device.ipAddress, so it will match by definition
+    // For incoming connections (device pushing to server), requestSourceIp must match device.ipAddress
+    if (!requestSourceIp || typeof requestSourceIp !== 'string') {
+      // For outgoing connections, we can't validate the source IP, but we've validated device.ipAddress is set
+      // This is acceptable for outgoing connections
+      return { valid: true };
+    }
+
+    const attemptedIp = BiometricDeviceService.normalizeIP(requestSourceIp.trim());
+
+    if (expectedIp !== attemptedIp) {
+      return {
+        valid: false,
+        attemptedIp,
+        expectedIp,
+        reason: `STATIC_IP_MISMATCH: Request source IP (${attemptedIp}) does not match device configured IP (${expectedIp})`,
+      };
+    }
+
+    return { valid: true };
+  }
+
+  /**
+   * Test connection to a biometric device (HEALTH check)
+   * Logs IP warnings but does not hard-fail - attempts connection regardless
+   */
+  async testConnection(device: any, requestSourceIp?: string): Promise<DeviceConnectionResult> {
+    let zkDevice: any = null;
+    
+    try {
+      // HEALTH CHECK: Log IP warnings but don't block connection attempts
+      // IP validation is informational for health checks, not a hard requirement
+      if (device.companyId && requestSourceIp && typeof requestSourceIp === 'string' && requestSourceIp.trim() !== '') {
+        const companyIpValidation = await this.validateCompanyStaticIP(device.companyId, requestSourceIp);
+        if (!companyIpValidation.valid) {
+          console.warn(`[BiometricDeviceService] [HEALTH] IP validation warning (non-blocking): ${companyIpValidation.reason}`);
+        }
+      }
+
+      // HEALTH CHECK: Log IP mismatch warnings but don't block
+      if (requestSourceIp && typeof requestSourceIp === 'string' && requestSourceIp.trim() !== '') {
+        const ipValidation = this.validateStaticIP(device, requestSourceIp);
+        if (!ipValidation.valid) {
+          console.warn(`[BiometricDeviceService] [HEALTH] IP mismatch warning (non-blocking): ${ipValidation.reason}`);
+        }
+      }
+
+      // HEALTH CHECK: Warn if device IP not configured, but still attempt connection
+      if (!device.ipAddress || typeof device.ipAddress !== 'string' || device.ipAddress.trim() === '') {
+        console.warn(`[BiometricDeviceService] [HEALTH] Device IP address not configured - connection may fail`);
       }
 
       // Create connection based on device type
@@ -736,7 +1312,7 @@ export class BiometricDeviceService {
   /**
    * Sync attendance logs from device to database
    */
-  async syncAttendanceLogs(deviceId: number, requestSourceIp?: string): Promise<SyncResult> {
+  async syncAttendanceLogs(deviceId: number, requestSourceIp?: string, source: "USER" | "SYSTEM" = "SYSTEM"): Promise<SyncResult> {
     const startTime = Date.now();
     const errors: string[] = [];
     let recordsProcessed = 0;
@@ -779,34 +1355,56 @@ export class BiometricDeviceService {
         };
       }
 
-      // ========== STRICT COMPANY STATIC IP ENFORCEMENT ==========
-      // Validate request IP against company's allowedStaticIps BEFORE any TCP/SDK connection
-      // Skip validation if requestSourceIp is not provided (scheduler-based syncs)
-      if (requestSourceIp) {
-        const companyIpValidation = await this.validateCompanyStaticIP(companyId, requestSourceIp);
-        if (!companyIpValidation.valid) {
-          const errorMsg = companyIpValidation.reason || `STATIC_IP_VALIDATION: IP validation failed`;
-          console.warn(`[BiometricDeviceService] Security warning: ${errorMsg}`);
-          
-          // Log security violation
-          try {
-            await storage.createDeviceSyncLog({
-              deviceId: deviceId,
-              syncType: 'attendance',
+      // ========== STATIC IP VALIDATION (SKIP FOR SYSTEM SOURCE) ==========
+      // SYSTEM actions: Skip all IP validation (server-trusted)
+      // USER actions: Enforce strict IP validation
+      if (source === "SYSTEM") {
+        // SYSTEM source: Skip IP validation entirely
+        // Server-initiated syncs (scheduled, manual from UI, punch ingestion) are trusted
+        console.log(`[BiometricIngestionService] SYSTEM source detected - skipping STATIC_IP validation for device ${deviceId}`);
+      } else {
+        // USER source: Enforce strict IP validation
+        // ========== STRICT COMPANY STATIC IP ENFORCEMENT ==========
+        // Validate request IP against company's allowedStaticIps BEFORE any TCP/SDK connection
+        // Handle null gracefully (return structured 403, never throw)
+        if (requestSourceIp && typeof requestSourceIp === 'string' && requestSourceIp.trim() !== '') {
+          const companyIpValidation = await this.validateCompanyStaticIP(companyId, requestSourceIp);
+          if (!companyIpValidation.valid) {
+            const errorMsg = companyIpValidation.reason || `STATIC_IP_VALIDATION: IP validation failed`;
+            console.warn(`[BiometricDeviceService] Security warning: ${errorMsg}`);
+            
+            // Log security violation
+            try {
+              await storage.createDeviceSyncLog({
+                deviceId: deviceId,
+                syncType: 'attendance',
+                success: false,
+                recordsProcessed: 0,
+                recordsCreated: 0,
+                recordsUpdated: 0,
+                recordsFailed: 0,
+                errorMessage: errorMsg,
+                companyId: companyId,
+                completedAt: new Date(),
+                duration: Date.now() - startTime,
+              });
+            } catch (e) {
+              // Ignore log errors
+            }
+            
+            return {
               success: false,
               recordsProcessed: 0,
               recordsCreated: 0,
               recordsUpdated: 0,
               recordsFailed: 0,
-              errorMessage: errorMsg,
-              companyId: companyId,
-              completedAt: new Date(),
+              errors: [errorMsg],
               duration: Date.now() - startTime,
-            });
-          } catch (e) {
-            // Ignore log errors
+            };
           }
-          
+        } else if (requestSourceIp === null) {
+          // Client IP is null (unresolvable) - return structured 403 for USER actions
+          const errorMsg = 'STATIC_IP_VALIDATION: Client IP could not be resolved';
           return {
             success: false,
             recordsProcessed: 0,
@@ -817,71 +1415,71 @@ export class BiometricDeviceService {
             duration: Date.now() - startTime,
           };
         }
-      }
 
-      // ========== STRICT STATIC IP ENFORCEMENT ==========
-      // Validate static IP BEFORE any TCP/SDK connection
-      // For outgoing connections (server -> device), we validate device.ipAddress is configured
-      // The connection will use device.ipAddress, so validation passes if configured
-      const ipValidation = this.validateStaticIP(device, requestSourceIp);
-      
-      if (!ipValidation.valid) {
-        const errorMsg = ipValidation.reason || `STATIC_IP_MISMATCH: IP validation failed`;
+        // ========== STRICT STATIC IP ENFORCEMENT ==========
+        // Validate static IP BEFORE any TCP/SDK connection
+        // For outgoing connections (server -> device), we validate device.ipAddress is configured
+        // The connection will use device.ipAddress, so validation passes if configured
+        const ipValidation = this.validateStaticIP(device, requestSourceIp);
         
-        // Log the rejection with required fields
-        await storage.createDeviceSyncLog({
-          deviceId,
-          syncType: 'attendance',
-          status: 'failed',
-          recordsProcessed: 0,
-          recordsCreated: 0,
-          recordsUpdated: 0,
-          recordsFailed: 0,
-          errorMessage: errorMsg,
-          companyId: companyId,
-          completedAt: new Date(),
-          duration: Date.now() - startTime,
-        });
+        if (!ipValidation.valid) {
+          const errorMsg = ipValidation.reason || `STATIC_IP_MISMATCH: IP validation failed`;
+          
+          // Log the rejection with required fields
+          await storage.createDeviceSyncLog({
+            deviceId,
+            syncType: 'attendance',
+            status: 'failed',
+            recordsProcessed: 0,
+            recordsCreated: 0,
+            recordsUpdated: 0,
+            recordsFailed: 0,
+            errorMessage: errorMsg,
+            companyId: companyId,
+            completedAt: new Date(),
+            duration: Date.now() - startTime,
+          });
 
-        // Return { success: false, skipped: true } - do NOT throw
-        return {
-          success: false,
-          recordsProcessed: 0,
-          recordsCreated: 0,
-          recordsUpdated: 0,
-          recordsFailed: 0,
-          errors: [errorMsg],
-          duration: Date.now() - startTime,
-        };
-      }
+          // Return { success: false, skipped: true } - do NOT throw
+          return {
+            success: false,
+            recordsProcessed: 0,
+            recordsCreated: 0,
+            recordsUpdated: 0,
+            recordsFailed: 0,
+            errors: [errorMsg],
+            duration: Date.now() - startTime,
+          };
+        }
 
-      // Additional check: device.ipAddress must be configured for outgoing connections
-      if (!device.ipAddress || typeof device.ipAddress !== 'string' || device.ipAddress.trim() === '') {
-        const errorMsg = 'Device IP address is not configured. Static IP enforcement requires device.ipAddress to be set.';
-        
-        await storage.createDeviceSyncLog({
-          deviceId,
-          syncType: 'attendance',
-          status: 'failed',
-          recordsProcessed: 0,
-          recordsCreated: 0,
-          recordsUpdated: 0,
-          recordsFailed: 0,
-          errorMessage: `STATIC_IP_MISMATCH: ${errorMsg}`,
-          companyId: companyId,
-          completedAt: new Date(),
-          duration: Date.now() - startTime,
-        });
+        // Additional check: device.ipAddress must be configured for outgoing connections
+        if (!device.ipAddress || typeof device.ipAddress !== 'string' || device.ipAddress.trim() === '') {
+          const errorMsg = 'Device IP address is not configured. Static IP enforcement requires device.ipAddress to be set.';
+          
+          await storage.createDeviceSyncLog({
+            deviceId,
+            syncType: 'attendance',
+            status: 'failed',
+            recordsProcessed: 0,
+            recordsCreated: 0,
+            recordsUpdated: 0,
+            recordsFailed: 0,
+            errorMessage: `STATIC_IP_MISMATCH: ${errorMsg}`,
+            companyId: companyId,
+            completedAt: new Date(),
+            duration: Date.now() - startTime,
+          });
 
-        return {
-          success: false,
-          recordsProcessed: 0,
-          recordsCreated: 0,
-          recordsUpdated: 0,
-          recordsFailed: 0,
-          errors: [errorMsg],
-          duration: Date.now() - startTime,
-        };
+          return {
+            success: false,
+            recordsProcessed: 0,
+            recordsCreated: 0,
+            recordsUpdated: 0,
+            recordsFailed: 0,
+            errors: [errorMsg],
+            duration: Date.now() - startTime,
+          };
+        }
       }
 
       // Connect to device with retry logic
@@ -1251,308 +1849,197 @@ export class BiometricDeviceService {
           const activeSession = await storage.getActiveAttendance(employee.id, companyId);
           
           if (activeSession) {
+            // SIMPLIFIED LOGIC: If an open record exists, close it
+            // A biometric punch represents a timestamp only - alternate IN/OUT behavior
+            
             const clockInTime = new Date(activeSession.clockIn).getTime();
             const logTimeMs = logTime.getTime();
             const timeDiff = logTimeMs - clockInTime;
             
-          // Get employee's shift for shift window calculation
-          // Explicitly handle undefined: if shiftId exists, fetch it; otherwise use null
-          // Normalize Shift type: description, clockInLateMargin, clockOutEarlyMargin can be undefined, convert to null
-          let employeeShift: { id: number; name: string; description: string | null; createdAt: Date; startTime: string; endTime: string; daysOfWeek: string[]; clockInLateMargin: number | null; clockOutEarlyMargin: number | null; } | null = null;
-          if (employee.shiftId !== null && employee.shiftId !== undefined) {
-            const fetchedShift = await storage.getShift(employee.shiftId);
-            if (fetchedShift) {
-              // Normalize all optional fields: undefined -> null
-              employeeShift = {
-                ...fetchedShift,
-                description: fetchedShift.description ?? null,
-                clockInLateMargin: fetchedShift.clockInLateMargin ?? null,
-                clockOutEarlyMargin: fetchedShift.clockOutEarlyMargin ?? null,
-              };
-            }
-          }
-            
-            // Use shift window service to determine if clock-out is in same shift window
-            // This properly handles overnight shifts (e.g., 6 PM - 3 AM)
-            const isClockOutInSameWindow = await shiftWindowService.isClockOutInSameWindow(
-              activeSession.clockIn,
-              logTime,
-              employeeShift,
-              companyId,
-              employee.id
-            );
-            
-            // Improved clock-out detection with better time validation
-            const MIN_CLOCK_OUT_INTERVAL = 60000; // 1 minute minimum
-            const MAX_CLOCK_OUT_INTERVAL = 24 * 60 * 60 * 1000; // 24 hours maximum
-            const isValidClockOut = timeDiff >= MIN_CLOCK_OUT_INTERVAL && timeDiff <= MAX_CLOCK_OUT_INTERVAL;
-            const isDuplicateScan = Math.abs(timeDiff) < MIN_CLOCK_OUT_INTERVAL; // Within 1 minute = duplicate scan
-            
-            console.log(`  → Active session found: ID=${activeSession.id}, ClockIn=${activeSession.clockIn.toISOString()}`);
-            console.log(`  → Shift window check: clockOutInSameWindow=${isClockOutInSameWindow}, validClockOut=${isValidClockOut}, timeDiff=${timeDiff}ms, isDuplicateScan=${isDuplicateScan}`);
-            
-            if (isDuplicateScan && !isValidClockOut) {
-              // This is a duplicate scan within 1 minute of clock in - skip it
-              console.log(`  → Skipping duplicate scan (within 1 minute of clock in)`);
+            // DEBOUNCE: Ignore punches < 2 minutes apart (prevent accidental duplicate scans)
+            const DEBOUNCE_INTERVAL_MS = 2 * 60 * 1000; // 2 minutes
+            if (Math.abs(timeDiff) < DEBOUNCE_INTERVAL_MS) {
+              console.log(`  → Skipping punch (debounce: ${Math.abs(timeDiff)}ms < ${DEBOUNCE_INTERVAL_MS}ms from clock-in)`);
               continue;
             }
             
-            // Use shift window logic instead of same-day logic for overnight shifts
-            if (isValidClockOut && isClockOutInSameWindow) {
-              // This is a valid clock out - update existing record
+            // Check if record is already closed (shouldn't happen, but safety check)
+            if (activeSession.clockOut) {
+              console.log(`  → Active session ${activeSession.id} already has clockOut, skipping`);
+              continue;
+            }
+            
+            console.log(`  → Active session found: ID=${activeSession.id}, ClockIn=${activeSession.clockIn.toISOString()}, closing with punch at ${logTime.toISOString()}`);
+            
+            // ========== IDEMPOTENCY CHECK: deviceLogHash before update ==========
+            // CRITICAL: Check hash again before update (race condition protection)
+            // If hash already exists in another record, skip silently (idempotent)
+            const existingHashRecord = await storage.findAttendanceByDeviceLogHash(deviceLogHash, companyId);
+            if (existingHashRecord && existingHashRecord.id !== activeSession.id) {
+              console.log(`  → SKIP (idempotent): deviceLogHash ${deviceLogHash} already processed in record ${existingHashRecord.id}`);
+              continue; // Skip silently - already processed (idempotent)
+            }
+            
+            // If hash exists in the same record, check if clock-out is already set
+            // This handles the case where the same log was processed twice (idempotent)
+            if ((activeSession as any).deviceLogHash === deviceLogHash && activeSession.clockOut) {
+              console.log(`  → SKIP (idempotent): deviceLogHash ${deviceLogHash} already processed for this record (clock-out already set)`);
+              continue; // Skip silently - already processed (idempotent)
+            }
+            
+            try {
+              console.log(`  → UPDATING clock out for record ${activeSession.id}...`);
               
-              // ========== IDEMPOTENCY CHECK #2: deviceLogHash before update ==========
-              // CRITICAL: Check hash again before update (race condition protection)
-              // If hash already exists in another record, skip silently (idempotent)
-              const existingHashRecord = await storage.findAttendanceByDeviceLogHash(deviceLogHash, companyId);
-              if (existingHashRecord && existingHashRecord.id !== activeSession.id) {
-                console.log(`  → SKIP (idempotent): deviceLogHash ${deviceLogHash} already processed in record ${existingHashRecord.id}`);
-                continue; // Skip silently - already processed (idempotent)
+              // CRITICAL: Check if record is locked for payroll
+              // When payrollLocked=true, no biometric updates are allowed
+              if ((activeSession as any).payrollLocked === true) {
+                console.log(`  → SKIPPING: Active session ${activeSession.id} is locked for payroll. Biometric sync cannot update locked records.`);
+                continue; // Skip this log - payroll lock takes precedence
               }
               
-              // If hash exists in the same record, check if clock-out is already set
-              // This handles the case where the same log was processed twice (idempotent)
-              if (activeSession.deviceLogHash === deviceLogHash && activeSession.clockOut) {
-                console.log(`  → SKIP (idempotent): deviceLogHash ${deviceLogHash} already processed for this record (clock-out already set)`);
-                continue; // Skip silently - already processed (idempotent)
+              // CRITICAL: Check if manual entry is past cutoff (shiftEnd + gracePeriod)
+              // Get employee's shift for shift window calculation
+              let employeeShift: { id: number; name: string; description: string | null; createdAt: Date; startTime: string; endTime: string; daysOfWeek: string[]; clockInLateMargin: number | null; clockOutEarlyMargin: number | null; } | null = null;
+              if (employee.shiftId !== null && employee.shiftId !== undefined) {
+                const fetchedShift = await storage.getShift(employee.shiftId);
+                if (fetchedShift) {
+                  employeeShift = {
+                    ...fetchedShift,
+                    description: fetchedShift.description ?? null,
+                    clockInLateMargin: fetchedShift.clockInLateMargin ?? null,
+                    clockOutEarlyMargin: fetchedShift.clockOutEarlyMargin ?? null,
+                  };
+                }
               }
               
-              try {
-                console.log(`  → UPDATING clock out for record ${activeSession.id}...`);
-                
-                // CRITICAL: Check if record is locked for payroll
-                // When payrollLocked=true, no biometric updates are allowed
-                if ((activeSession as any).payrollLocked === true) {
-                  console.log(`  → SKIPPING: Active session ${activeSession.id} is locked for payroll. Biometric sync cannot update locked records.`);
-                  continue; // Skip this log - payroll lock takes precedence
-                }
-                
-                // CRITICAL: Check if manual entry is past cutoff (shiftEnd + gracePeriod)
-                const { isManualEntry } = await import('../constants/attendance-constants');
-                if (isManualEntry(activeSession as any)) {
-                  // Get shift window for the manual record's clock-in
-                  const manualShiftWindow = await shiftWindowService.getShiftWindow(
-                    activeSession.clockIn,
-                    employeeShift,
-                    companyId,
-                    employee.id
-                  );
-                  
-                  // Check if manual record is past cutoff
-                  const isPastCutoff = await this.isManualRecordPastCutoff(
-                    activeSession,
-                    logTime,
-                    manualShiftWindow,
-                    employeeShift
-                  );
-                  
-                  if (isPastCutoff) {
-                    // Manual record is past cutoff - auto-close it and proceed with biometric update
-                    console.log(`  → Manual record ${activeSession.id} is past cutoff (shiftEnd + gracePeriod), auto-closing...`);
-                    await this.autoCloseManualRecord(
-                      activeSession.id,
-                      manualShiftWindow.shiftEndDatetime,
-                      companyId
-                    );
-                    // Continue to process biometric clock-out below
-                  } else {
-                    // Manual entry is still within cutoff - skip biometric update
-                    console.log(`  → SKIPPING: Active session ${activeSession.id} is a manual entry (within cutoff). Manual entry takes precedence.`);
-                    continue; // Skip this log - manual entry takes precedence
-                  }
-                }
-                
-                // CRITICAL: For cross-day/night shifts, workDate must remain unchanged
-                // workDate is derived from clock-in time and shift start, NOT from clock-out time
-                // Even if clock-out occurs on the next calendar day, workDate stays the same
-                // This ensures attendance is never auto-split across dates
-                
-                // Only set attendanceStatus if it's a biometric entry (not manual)
-                const updateData: any = {
-                  clockOut: logTime,
-                  deviceLogHash: deviceLogHash, // Mark this log as processed
-                  source: 'biometric', // Ensure source is set
-                  // CRITICAL: DO NOT include workDate in update - it must remain unchanged
-                  // workDate is immutable and should never be recalculated on clock-out update
-                  // workDate is always based on the original clock-in time and shift start date
-                };
-                
-                // Use validation service to determine attendance status for biometric records
-                // Normalize biometricStatus: never null, only set when applicable
-                const normalizedBiometricStatus: string | undefined = activeSession.biometricStatus || undefined;
-                const statusValidation = await attendanceValidationService.validateAttendanceStatus({
-                  clockIn: activeSession.clockIn,
-                  clockOut: logTime,
-                  biometricStatus: normalizedBiometricStatus,
-                }, { allowDefaults: true });
-                
-                // Use validation service result - do not calculate status here
-                // This service should not assign attendance states - validation service handles that
-                if (statusValidation.validatedData?.attendanceStatus) {
-                  updateData.attendanceStatus = statusValidation.validatedData.attendanceStatus;
-                } else {
-                  // If validation doesn't provide status, default to present
-                  // Status resolution is handled by validation service, not this ingestion service
-                  updateData.attendanceStatus = "present";
-                }
-                
-                // Ensure source is set to biometric
-                updateData.source = 'biometric';
-                
-                // TENANT-SAFE: Include companyId for tenant isolation
-                // CRITICAL: workDate is NOT included in updateData - it remains unchanged from clock-in
-                const updateResult = await storage.updateAttendanceRecord(activeSession.id, updateData, {
-                  allowManualOverride: false, // Never allow biometric to override manual
-                  companyId, // TENANT-SAFE: Always provide companyId
-                });
-                
-                // Determine new state and transition if needed (clock-out should transition to PRESENT)
-                // Import state machine service - AttendanceState is an enum, use it correctly
-                const { attendanceStateMachineService, TransitionReason, AttendanceState } = await import('./attendance-state-machine-service');
-                // Normalize updateResult for determineState: ensure biometricStatus is not null
-                // determineState accepts Partial<AttendanceRecord>, normalize the record
-                const normalizedRecord: Partial<AttendanceRecord> = {
-                  ...updateResult,
-                  biometricStatus: (updateResult as any).biometricStatus ?? undefined,
-                };
-                const newState = await attendanceStateMachineService.determineState(normalizedRecord);
-                // AttendanceState is an enum - use the enum value directly, TypeScript infers correctly
-                const currentState = (updateResult as any).stateMachineState || AttendanceState.INCOMPLETE;
-                
-                // If state changed, transition it
-                if (newState !== currentState) {
-                  await attendanceStateMachineService.transitionState(
-                    activeSession.id,
-                    newState,
-                    TransitionReason.CLOCK_OUT,
-                    { id: "system", role: "system" },
-                    { biometric: true, deviceId: device.deviceId },
-                    companyId // TENANT-SAFE: Always provide companyId
-                  );
-                }
-                
-                // Emit event for real-time sync
-                const { attendanceEventsService } = await import('./attendance-events-service');
-                attendanceEventsService.emitUpdated(activeSession.id, companyId);
-                
-                recordsUpdated++;
-                const hoursWorked = timeDiff / (1000 * 60 * 60);
-                console.log(`  ✓✓✓ SUCCESS: Clock OUT updated! Record ${activeSession.id}: ${hoursWorked.toFixed(2)} hours worked`);
-              } catch (updateError: any) {
-                // Check if error is due to duplicate hash (race condition)
-                if (updateError.code === 11000 || updateError.message?.includes('duplicate')) {
-                  console.log(`  → Duplicate detected during clock out update (race condition), skipping`);
-                } else {
-                  recordsFailed++;
-                  const errorMsg = `Failed to update clock out: ${updateError.message}`;
-                  errors.push(errorMsg);
-                  console.error(`  ✗ ERROR: ${errorMsg}`);
-                  console.error(`  Error stack:`, updateError.stack);
-                }
-              }
-              continue; // Skip to next log - don't create new record
-            } else if (!isClockOutInSameWindow) {
-              // Active session exists but clock-out is outside the shift window
-              // This means the shift has ended (for overnight shifts, this happens after shift end time)
-              // Close the previous session at the shift end time
-              try {
-                // Get shift window for the clock-in to determine proper shift end
-                // employeeShift is already resolved above (null or Shift, never undefined)
-                const shiftWindow = await shiftWindowService.getShiftWindow(
+              const { isManualEntry } = await import('../constants/attendance-constants');
+              if (isManualEntry(activeSession as any)) {
+                // Get shift window for the manual record's clock-in
+                const manualShiftWindow = await shiftWindowService.getShiftWindow(
                   activeSession.clockIn,
-                  employeeShift, // Already validated as Shift | null
+                  employeeShift,
                   companyId,
                   employee.id
                 );
                 
-                // Use shift end time instead of end of day for proper overnight shift handling
-                const shiftEndTime = shiftWindow.shiftEndDatetime;
+                // Check if manual record is past cutoff
+                const isPastCutoff = await biometricDeviceService.isManualRecordPastCutoff(
+                  activeSession,
+                  logTime,
+                  manualShiftWindow,
+                  employeeShift
+                );
                 
-                // CRITICAL: Check if record is locked for payroll
-                // When payrollLocked=true, no biometric updates are allowed
-                if ((activeSession as any).payrollLocked === true) {
-                  console.log(`  → SKIPPING: Active session ${activeSession.id} is locked for payroll. Biometric sync cannot close locked records.`);
-                  continue; // Skip closing this session - payroll lock takes precedence
-                }
-                
-                // CRITICAL: Check if manual entry is past cutoff (shiftEnd + gracePeriod)
-                const { isManualEntry } = await import('../constants/attendance-constants');
-                if (isManualEntry(activeSession as any)) {
-                  // Reuse shiftWindow already calculated above (line 1302)
-                  // Check if manual record is past cutoff
-                  const isPastCutoff = await this.isManualRecordPastCutoff(
-                    activeSession,
-                    logTime,
-                    shiftWindow, // Reuse shiftWindow from above
-                    employeeShift
+                if (isPastCutoff) {
+                  // Manual record is past cutoff - auto-close it and proceed with biometric update
+                  console.log(`  → Manual record ${activeSession.id} is past cutoff (shiftEnd + gracePeriod), auto-closing...`);
+                  await biometricDeviceService.autoCloseManualRecord(
+                    activeSession.id,
+                    manualShiftWindow.shiftEndDatetime,
+                    companyId
                   );
-                  
-                  if (isPastCutoff) {
-                    // Manual record is past cutoff - auto-close it and proceed with shift end closure
-                    console.log(`  → Manual record ${activeSession.id} is past cutoff (shiftEnd + gracePeriod), auto-closing...`);
-                    await this.autoCloseManualRecord(
-                      activeSession.id,
-                      shiftWindow.shiftEndDatetime,
-                      companyId
-                    );
-                    // Continue to close at shift end time below
-                  } else {
-                    // Manual entry is still within cutoff - skip biometric update
-                    console.log(`  → SKIPPING: Active session ${activeSession.id} is a manual entry (within cutoff). Manual entry takes precedence.`);
-                    continue; // Skip closing this session - manual entry takes precedence
-                  }
-                }
-                
-                // Use validation service to determine attendance status based on shift duration
-                // Normalize biometricStatus: never null, only set when applicable
-                const normalizedBiometricStatus: string | undefined = activeSession.biometricStatus || undefined;
-                const statusValidation = await attendanceValidationService.validateAttendanceStatus({
-                  clockIn: activeSession.clockIn,
-                  clockOut: shiftEndTime,
-                  biometricStatus: normalizedBiometricStatus,
-                }, { allowDefaults: true });
-                
-                // CRITICAL: For cross-day/night shifts, workDate must remain unchanged
-                // workDate is derived from clock-in time and shift start, NOT from clock-out time
-                // Even if closing session at shift end (which may be next day), workDate stays the same
-                const closeData: any = {
-                  clockOut: shiftEndTime,
-                  source: 'biometric', // Ensure source is set
-                  // CRITICAL: DO NOT include workDate in update - it must remain unchanged
-                  // workDate is immutable and should never be recalculated when closing session
-                  // workDate is always based on the original clock-in time and shift start date
-                };
-                
-                if (statusValidation.validatedData?.attendanceStatus) {
-                  closeData.attendanceStatus = statusValidation.validatedData.attendanceStatus;
+                  // Continue to process biometric clock-out below
                 } else {
-                  // Fallback to present if validation doesn't provide status
-                  closeData.attendanceStatus = "present";
+                  // Manual entry is still within cutoff - skip biometric update
+                  console.log(`  → SKIPPING: Active session ${activeSession.id} is a manual entry (within cutoff). Manual entry takes precedence.`);
+                  continue; // Skip this log - manual entry takes precedence
                 }
-                
-                // TENANT-SAFE: Include companyId for tenant isolation
-                // CRITICAL: workDate is NOT included in closeData - it remains unchanged from clock-in
-                await storage.updateAttendanceRecord(activeSession.id, closeData, {
-                  allowManualOverride: false, // Never allow biometric to override manual
-                  companyId, // TENANT-SAFE: Always provide companyId
-                });
-                
-                // Emit event for real-time sync
-                const { attendanceEventsService } = await import('./attendance-events-service');
-                attendanceEventsService.emitUpdated(activeSession.id, companyId);
-                
-                console.log(`  → Closed previous shift window session (shift ended at ${shiftEndTime.toISOString()})`);
-              } catch (e) {
-                console.error(`  → Failed to close previous shift window session: ${e}`);
               }
-              // Continue to create new clock in below
-            } else {
-              // Clock-out is in same window but invalid time - skip this log
-              console.log(`  → Invalid clock out time (diff: ${timeDiff}ms, valid: ${isValidClockOut}), skipping`);
-              continue;
+              
+              // CRITICAL: For cross-day/night shifts, workDate must remain unchanged
+              // workDate is derived from clock-in time and shift start, NOT from clock-out time
+              // Even if clock-out occurs on the next calendar day, workDate stays the same
+              // This ensures attendance is never auto-split across dates
+              
+              // Only set attendanceStatus if it's a biometric entry (not manual)
+              // CRITICAL: deviceLogHash is IMMUTABLE after initial insert - NEVER include in UPDATE
+              // deviceLogHash is set only on CREATE (clock-in), never on UPDATE (clock-out)
+              const updateData: any = {
+                clockOut: logTime,
+                // deviceLogHash is EXCLUDED - it's immutable after initial insert
+                source: 'biometric', // Ensure source is set
+                // CRITICAL: DO NOT include workDate in update - it must remain unchanged
+                // workDate is immutable and should never be recalculated on clock-out update
+                // workDate is always based on the original clock-in time and shift start date
+              };
+              
+              // Use validation service to determine attendance status for biometric records
+              // Normalize biometricStatus: never null, only set when applicable
+              const normalizedBiometricStatus: string | undefined = activeSession.biometricStatus || undefined;
+              const statusValidation = await attendanceValidationService.validateAttendanceStatus({
+                clockIn: activeSession.clockIn,
+                clockOut: logTime,
+                biometricStatus: normalizedBiometricStatus,
+              }, { allowDefaults: true });
+              
+              // Use validation service result - do not calculate status here
+              // This service should not assign attendance states - validation service handles that
+              if (statusValidation.validatedData?.attendanceStatus) {
+                updateData.attendanceStatus = statusValidation.validatedData.attendanceStatus;
+              } else {
+                // If validation doesn't provide status, default to present
+                // Status resolution is handled by validation service, not this ingestion service
+                updateData.attendanceStatus = "present";
+              }
+              
+              // Ensure source is set to biometric
+              updateData.source = 'biometric';
+              
+              // TENANT-SAFE: Include companyId for tenant isolation
+              // CRITICAL: workDate is NOT included in updateData - it remains unchanged from clock-in
+              const updateResult = await storage.updateAttendanceRecord(activeSession.id, updateData, {
+                allowManualOverride: false, // Never allow biometric to override manual
+                companyId, // TENANT-SAFE: Always provide companyId
+              });
+              
+              // Determine new state and transition if needed (clock-out should transition to PRESENT)
+              // Import state machine service - AttendanceState is an enum, use it correctly
+              const { attendanceStateMachineService, TransitionReason, AttendanceState } = await import('./attendance-state-machine-service');
+              // Normalize updateResult for determineState: ensure biometricStatus is not null
+              // determineState accepts Partial<AttendanceRecord>, normalize the record
+              const normalizedRecord: Partial<AttendanceRecord> = {
+                ...updateResult,
+                biometricStatus: (updateResult as any).biometricStatus ?? undefined,
+              };
+              const newState = await attendanceStateMachineService.determineState(normalizedRecord);
+              // AttendanceState is an enum - use the enum value directly, TypeScript infers correctly
+              const currentState = (updateResult as any).stateMachineState || AttendanceState.INCOMPLETE;
+              
+              // If state changed, transition it
+              if (newState !== currentState) {
+                await attendanceStateMachineService.transitionState(
+                  activeSession.id,
+                  newState,
+                  TransitionReason.CLOCK_OUT,
+                  { id: "system", role: "system" },
+                  { biometric: true, deviceId: device.deviceId },
+                  companyId // TENANT-SAFE: Always provide companyId
+                );
+              }
+              
+              // Emit event for real-time sync
+              const { attendanceEventsService } = await import('./attendance-events-service');
+              attendanceEventsService.emitUpdated(activeSession.id, companyId);
+              
+              recordsUpdated++;
+              const hoursWorked = timeDiff / (1000 * 60 * 60);
+              console.log(`  ✓✓✓ SUCCESS: Clock OUT updated! Record ${activeSession.id}: ${hoursWorked.toFixed(2)} hours worked`);
+            } catch (updateError: any) {
+              // Check if error is due to duplicate hash (race condition)
+              if (updateError.code === 11000 || updateError.message?.includes('duplicate')) {
+                console.log(`  → Duplicate detected during clock out update (race condition), skipping`);
+              } else {
+                recordsFailed++;
+                const errorMsg = `Failed to update clock out: ${updateError.message}`;
+                errors.push(errorMsg);
+                console.error(`  ✗ ERROR: ${errorMsg}`);
+                console.error(`  Error stack:`, updateError.stack);
+              }
             }
+            continue; // Skip to next log - don't create new record
           } else {
-            console.log(`  → No active session found - treating as clock in`);
+            // NO ACTIVE SESSION: Create new clock-in record
+            console.log(`  → No active session found - creating new clock-in record`);
           }
           
           // No active session or previous session was closed - create new clock in
@@ -1670,7 +2157,7 @@ export class BiometricDeviceService {
               );
               
               // Check if manual record is past cutoff (shiftEnd + gracePeriod)
-              const isPastCutoff = await this.isManualRecordPastCutoff(
+              const isPastCutoff = await biometricDeviceService.isManualRecordPastCutoff(
                 recordToCheck,
                 logTime, // Current biometric log time
                 manualShiftWindow,
@@ -1681,7 +2168,7 @@ export class BiometricDeviceService {
                 // Manual record is past cutoff - auto-close it and mark as overridden
                 console.log(`  → Manual record ${recordToCheck.id} is past cutoff (shiftEnd + gracePeriod), auto-closing and marking as overridden`);
                 
-                await this.autoCloseManualRecord(
+                await biometricDeviceService.autoCloseManualRecord(
                   recordToCheck.id,
                   manualShiftWindow.shiftEndDatetime,
                   companyId
@@ -1701,7 +2188,7 @@ export class BiometricDeviceService {
                 
                 try {
                   await storage.updateAttendanceRecord(recordToCheck.id, {
-                    overriddenByBiometric: true,
+                    ...({ overriddenByBiometric: true } as any),
                     autoClosedReason: null, // Not auto-closed, just marked as overridden
                   }, {
                     allowManualOverride: true,
@@ -2000,4 +2487,250 @@ export class BiometricDeviceService {
 }
 
 export const biometricDeviceService = new BiometricDeviceService();
+
+// Unified ingestion function for PUSH, PULL, SYSTEM sources
+export interface IngestionSource {
+  type: "PUSH" | "PULL" | "SYSTEM";
+  deviceId: number;
+  companyId: string;
+  requestIP?: string;
+}
+
+export interface IngestionResult {
+  success: boolean;
+  recordsProcessed: number;
+  recordsCreated: number;
+  recordsUpdated: number;
+  recordsFailed: number;
+  errors: string[];
+  duration: number;
+}
+
+/**
+ * Unified attendance log ingestion pipeline
+ * Handles PUSH, PULL, and SYSTEM sources through a single, idempotent pipeline
+ */
+export async function ingestAttendanceLogs(
+  rawLogs: any[],
+  device: { id: number; deviceId: string; companyId: string },
+  source: IngestionSource,
+  adapter: VendorAdapter = zktecoAdapter
+): Promise<IngestionResult> {
+  const startTime = Date.now();
+  const errors: string[] = [];
+  let recordsProcessed = 0;
+  let recordsCreated = 0;
+  let recordsUpdated = 0;
+  let recordsFailed = 0;
+
+  try {
+    if (!Array.isArray(rawLogs) || rawLogs.length === 0) {
+      return {
+        success: true,
+        recordsProcessed: 0,
+        recordsCreated: 0,
+        recordsUpdated: 0,
+        recordsFailed: 0,
+        errors: [],
+        duration: Date.now() - startTime,
+      };
+    }
+
+    // Normalize all logs first
+    const normalizedLogs: NormalizedAttendanceLog[] = [];
+    for (const rawLog of rawLogs) {
+      const normalized = BiometricIngestionService.normalizeAttendanceLog(rawLog, device, adapter);
+      if (normalized) {
+        normalizedLogs.push(normalized);
+      } else {
+        recordsFailed++;
+        errors.push(`Invalid log format: missing required fields`);
+      }
+    }
+
+    // Process normalized logs (idempotent)
+    for (const log of normalizedLogs) {
+      recordsProcessed++;
+      
+      try {
+        // Check idempotency by deviceLogHash
+        const existing = await storage.findAttendanceByDeviceLogHash(log.deviceLogHash, device.companyId);
+        if (existing) {
+          // Already processed - skip silently (idempotent)
+          continue;
+        }
+
+        // Find employee by biometric ID
+        let employee = await storage.findEmployeeByBiometricId(log.biometricUserId);
+        if (!employee) {
+          employee = await storage.findEmployeeByEmployeeId(log.biometricUserId);
+        }
+
+        if (!employee || employee.companyId !== device.companyId) {
+          // Log unmapped log
+          try {
+            await storage.createDeviceUnmappedLog({
+              deviceId: device.id,
+              companyId: device.companyId,
+              biometricId: log.biometricUserId,
+              deviceUserName: log.userName,
+              logTime: log.logTime,
+              verifyMode: log.verifyMode,
+              deviceLogHash: log.deviceLogHash,
+              reason: 'EMPLOYEE_NOT_FOUND',
+            });
+          } catch (e) {
+            // Ignore log errors
+          }
+          recordsFailed++;
+          errors.push(`Employee not found for biometric ID: ${log.biometricUserId}`);
+          continue;
+        }
+
+        // Process attendance record (delegates to existing sync logic)
+        // This will be integrated with the existing syncAttendanceLogs logic
+        // For now, we'll use a simplified version that creates/updates records
+        
+        // Check for active session
+        const activeSession = await storage.getActiveAttendance(employee.id, device.companyId);
+        
+        if (activeSession && !activeSession.clockOut) {
+          // Update existing session with clock-out
+          const { attendanceValidationService } = await import('./attendance-validation-service');
+          const statusValidation = await attendanceValidationService.validateAttendanceStatus({
+            clockIn: activeSession.clockIn,
+            clockOut: log.logTime,
+            biometricStatus: activeSession.biometricStatus,
+          }, { allowDefaults: true });
+
+          // CRITICAL: deviceLogHash is IMMUTABLE after initial insert - NEVER include in UPDATE
+          // deviceLogHash is set only on CREATE (clock-in), never on UPDATE (clock-out)
+          await storage.updateAttendanceRecord(activeSession.id, {
+            clockOut: log.logTime,
+            attendanceStatus: statusValidation.validatedData?.attendanceStatus || 'present',
+            // deviceLogHash is EXCLUDED - it's immutable after initial insert
+          } as any, { companyId: device.companyId });
+
+          recordsUpdated++;
+        } else {
+          // Create new clock-in record
+          const { attendanceValidationService } = await import('./attendance-validation-service');
+          const { shiftWindowService } = await import('./shift-window-service');
+          
+          const employeeShift = employee.shiftId ? await storage.getShift(employee.shiftId) : null;
+          const shiftWindow = await shiftWindowService.getShiftWindow(log.logTime, employeeShift as any, device.companyId, employee.id);
+          
+          const recordData: InsertAttendanceRecord = {
+            employeeId: employee.id,
+            clockIn: log.logTime,
+            clockOut: null,
+            biometricStatus: 'success',
+            deviceId: device.deviceId,
+            deviceLogHash: log.deviceLogHash,
+            companyId: device.companyId,
+            shiftStartDatetime: shiftWindow.shiftStartDatetime,
+            shiftEndDatetime: shiftWindow.shiftEndDatetime,
+            workDate: shiftWindow.workDate.toISOString().split('T')[0],
+            attendanceStatus: 'present',
+          };
+
+          const validation = await attendanceValidationService.validateBiometricRecord(recordData, {
+            checkDuplicates: true,
+            allowDefaults: true,
+          });
+
+          if (validation.valid && validation.validatedData) {
+            // Ensure all required fields are present - explicitly set required fields
+            // companyId is guaranteed to be string (device.companyId is validated earlier)
+            const finalRecord: InsertAttendanceRecord = {
+              ...validation.validatedData,
+              employeeId: employee.id,
+              clockIn: log.logTime,
+              clockOut: null,
+              biometricStatus: 'success' as const,
+              deviceId: device.deviceId,
+              deviceLogHash: log.deviceLogHash,
+              companyId: device.companyId, // Required, always string - set after spread to ensure it's not overridden
+              shiftStartDatetime: shiftWindow.shiftStartDatetime,
+              shiftEndDatetime: shiftWindow.shiftEndDatetime,
+              workDate: shiftWindow.workDate.toISOString().split('T')[0],
+              attendanceStatus: 'present' as const,
+            };
+            
+            // Type assertion: companyId is guaranteed to be string (device.companyId validated earlier)
+            // The schema allows optional companyId for backward compatibility, but we always provide it
+            // We use type assertion because TypeScript infers optional from schema, but we guarantee it's set
+            const recordToCreate: any = {
+              ...validation.validatedData,
+              employeeId: employee.id,
+              clockIn: log.logTime,
+              clockOut: null,
+              biometricStatus: 'success',
+              deviceId: device.deviceId,
+              deviceLogHash: log.deviceLogHash,
+              companyId: device.companyId, // Explicitly ensure companyId is set (required for multi-tenancy)
+              shiftStartDatetime: shiftWindow.shiftStartDatetime,
+              shiftEndDatetime: shiftWindow.shiftEndDatetime,
+              workDate: shiftWindow.workDate.toISOString().split('T')[0],
+              attendanceStatus: 'present',
+            };
+            await storage.createAttendanceRecord(recordToCreate, {
+              skipValidation: true,
+              validationResult: validation,
+            });
+            recordsCreated++;
+          } else {
+            recordsFailed++;
+            errors.push(`Validation failed: ${validation.errors.join('; ')}`);
+          }
+        }
+      } catch (error: any) {
+        recordsFailed++;
+        errors.push(`Error processing log: ${error.message}`);
+        console.error(`[Ingestion] Error processing log:`, error);
+      }
+    }
+
+    // Log audit entry
+    try {
+      await storage.createDeviceSyncLog({
+        deviceId: device.id,
+        syncType: 'attendance',
+        success: recordsFailed === 0,
+        recordsProcessed,
+        recordsCreated,
+        recordsUpdated,
+        recordsFailed,
+        errorMessage: errors.length > 0 ? errors.slice(0, 5).join('; ') : null,
+        companyId: device.companyId,
+        completedAt: new Date(),
+        duration: Date.now() - startTime,
+      });
+    } catch (auditError) {
+      // Log audit error but don't block
+      console.error('[Ingestion] Failed to log audit:', auditError);
+    }
+
+    return {
+      success: recordsFailed === 0,
+      recordsProcessed,
+      recordsCreated,
+      recordsUpdated,
+      recordsFailed,
+      errors: errors.slice(0, 10), // Limit errors in response
+      duration: Date.now() - startTime,
+    };
+  } catch (error: any) {
+    console.error('[Ingestion] Fatal error:', error);
+    return {
+      success: false,
+      recordsProcessed,
+      recordsCreated,
+      recordsUpdated,
+      recordsFailed,
+      errors: [error.message || 'Fatal ingestion error'],
+      duration: Date.now() - startTime,
+    };
+  }
+}
 

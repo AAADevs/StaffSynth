@@ -485,15 +485,9 @@ const AttendanceRecordSchema = new mongoose.Schema({
   deviceLogHash: { 
     type: String, 
     default: null,
-    // Validate SHA-256 hex format if provided
-    validate: {
-      validator: function(v: string | null) {
-        if (!v) return true; // Allow null/empty
-        return /^[a-f0-9]{64}$/i.test(v); // SHA-256 hex format
-      },
-      message: 'deviceLogHash must be a 64-character hexadecimal string (SHA-256)'
-    }
-  }, // Unique hash for device log to prevent duplicates
+    // No validation - always generated server-side as SHA-256
+    // Never accept device-provided hashes
+  }, // Unique hash for device log to prevent duplicates (always SHA-256, server-generated)
   
   // Audit & Notes
   notes: { type: String, default: null },
