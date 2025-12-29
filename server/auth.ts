@@ -1,3 +1,18 @@
+/**
+ * Authentication middleware with role normalization
+ * 
+ * DEV_FORCE_ROLE:
+ * Optional local development override for role-based access.
+ * Example:
+ *   DEV_FORCE_ROLE=super_admin
+ * Never used in production.
+ * 
+ * This module handles:
+ * - Passport.js authentication (Local & Google OAuth)
+ * - Session management
+ * - Role normalization and propagation to req.user
+ * - DEV_FORCE_ROLE fallback for local development
+ */
 import passport from "passport";
 import session from "express-session";
 import MongoStore from "connect-mongo";
@@ -230,9 +245,94 @@ export async function setupAuth(app: Express) {
   });
 }
 
-export const isAuthenticated: RequestHandler = async (req, res, next) => {
+/**
+ * DEV_FORCE_ROLE:
+ * Optional local development override for role-based access.
+ * Example:
+ *   DEV_FORCE_ROLE=super_admin
+ * Never used in production.
+ */
+export const isAuthenticated: RequestHandler = async (req: any, res, next) => {
   if (!req.isAuthenticated()) {
     return res.status(401).json({ message: "Unauthorized" });
+  }
+
+  // Ensure req.user exists and has required properties
+  if (!req.user) {
+    return res.status(401).json({ message: "User session invalid" });
+  }
+
+  // Fetch full user from database to ensure role is populated
+  const userId = req.user.id || req.user.claims?.sub;
+  if (userId) {
+    try {
+      const fullUser = await storage.getUser(userId);
+      if (fullUser) {
+        // Normalize role from multiple possible sources
+        const rawRole =
+          fullUser?.role ||
+          req.user?.role ||
+          req.user?.userRole ||
+          req.user?.type ||
+          req.auth?.role ||
+          req.auth?.user?.role ||
+          req.jwt?.role ||
+          req.jwt?.user?.role;
+
+        let resolvedRole =
+          typeof rawRole === "string" ? rawRole : undefined;
+
+        // Normalize role format
+        if (resolvedRole) {
+          resolvedRole = resolvedRole
+            .toLowerCase()
+            .replace(/[\s-]/g, "_");
+        }
+
+        // DEV FALLBACK (LOCAL ONLY)
+        if (
+          !resolvedRole &&
+          process.env.NODE_ENV !== "production" &&
+          process.env.DEV_FORCE_ROLE
+        ) {
+          resolvedRole = process.env.DEV_FORCE_ROLE
+            .toLowerCase()
+            .replace(/[\s-]/g, "_");
+
+          console.warn(
+            "[AUTH][DEV] DEV_FORCE_ROLE applied:",
+            resolvedRole
+          );
+        }
+
+        // Merge full user data with session user, ensuring role is set
+        req.user = {
+          ...req.user,
+          id: fullUser.id || req.user.id,
+          email: fullUser.email || req.user.email,
+          firstName: fullUser.firstName || req.user.firstName,
+          lastName: fullUser.lastName || req.user.lastName,
+          companyId: fullUser.companyId || req.user.companyId,
+          role: resolvedRole || fullUser.role,
+        };
+      }
+    } catch (error) {
+      console.error("[AUTH] Error fetching user for role normalization:", error);
+      // Continue with existing req.user - don't block request
+    }
+  }
+
+  // Defensive logging if role is still missing
+  if (!req.user.role) {
+    console.warn("[AUTH] User role missing", {
+      user: {
+        id: req.user.id,
+        email: req.user.email,
+        hasRole: !!req.user.role,
+        role: req.user.role,
+      },
+      source: "auth-middleware",
+    });
   }
 
   // For local development, always allow authenticated users

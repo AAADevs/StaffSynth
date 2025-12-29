@@ -165,6 +165,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   }
 
   // Compatibility middleware - converts new user format to old claims format
+  // Also ensures role is propagated from user object
   app.use((req: any, res, next) => {
     if (req.user && req.user.id && !req.user.claims) {
       req.user.claims = {
@@ -174,6 +175,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
         last_name: req.user.lastName,
       };
     }
+    
+    // Ensure role is available on req.user if not already set
+    if (req.user && !req.user.role) {
+      // Try to get role from various possible locations
+      const rawRole =
+        req.user?.role ||
+        req.user?.userRole ||
+        req.user?.type ||
+        req.auth?.role ||
+        req.auth?.user?.role ||
+        req.jwt?.role ||
+        req.jwt?.user?.role;
+
+      if (typeof rawRole === "string") {
+        req.user.role = rawRole
+          .toLowerCase()
+          .replace(/[\s-]/g, "_");
+      }
+    }
+    
     next();
   });
 
