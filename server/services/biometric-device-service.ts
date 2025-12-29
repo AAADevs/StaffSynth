@@ -2605,9 +2605,11 @@ export async function ingestAttendanceLogs(
 
           // CRITICAL: deviceLogHash is IMMUTABLE after initial insert - NEVER include in UPDATE
           // deviceLogHash is set only on CREATE (clock-in), never on UPDATE (clock-out)
+          // CRITICAL: Set source to 'biometric' to allow biometric sync to close sessions
           await storage.updateAttendanceRecord(activeSession.id, {
             clockOut: log.logTime,
             attendanceStatus: statusValidation.validatedData?.attendanceStatus || 'present',
+            source: 'biometric', // Ensure source is set for biometric sync close detection
             // deviceLogHash is EXCLUDED - it's immutable after initial insert
           } as any, { companyId: device.companyId });
 

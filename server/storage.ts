@@ -3075,16 +3075,35 @@ export class DatabaseStorage implements IStorage {
     }
     
     // CRITICAL: Biometric records are IMMUTABLE - cannot be edited or deleted
-    // Manual corrections must create override records instead
+    // EXCEPTION: Biometric sync (SYSTEM/BIOMETRIC source) can close open attendance sessions
+    // This is normal biometric lifecycle behavior, not a manual edit
+    // Domain rule: Attendance sessions are MUTABLE until closed (clockOut is set)
     const { isManualEntry, getRecordSource, AttendanceSource } = await import('./constants/attendance-constants');
     const existingSource = getRecordSource(existing as any);
     const isExistingBiometric = existingSource === AttendanceSource.BIOMETRIC;
     const isExistingManual = isManualEntry(existing as any);
     
-    // BLOCK: Biometric records cannot be edited
-    if (isExistingBiometric) {
-      const errorMsg = `[STORAGE UPDATE] BLOCKED: Attempted to edit biometric record (ID: ${id}). ` +
-        `Biometric records are immutable and cannot be edited or deleted. ` +
+    // Determine update source from updates payload
+    const updatesAny = updates as any;
+    const updateSource = updatesAny.source ? getRecordSource({ source: updatesAny.source } as any) :
+                        (updates.biometricStatus === 'manual' ? AttendanceSource.MANUAL :
+                         updates.biometricStatus === 'success' ? AttendanceSource.BIOMETRIC :
+                         AttendanceSource.SYSTEM);
+    
+    // Check if this is a biometric sync closing an open session
+    // Domain rule: Biometric sync (SYSTEM/BIOMETRIC source) can close open attendance sessions
+    // This is normal lifecycle behavior - closing a session is NOT editing an immutable record
+    const isBiometricSyncClose = isExistingBiometric && 
+                                 (updateSource === AttendanceSource.BIOMETRIC || updateSource === AttendanceSource.SYSTEM) &&
+                                 !existing.clockOut && // Session is currently open (mutable state)
+                                 updates.clockOut; // We're setting clockOut (closing the session)
+    
+    // BLOCK: Biometric records cannot be edited by USER/manual source
+    // ALLOW: Biometric sync can close open sessions (normal lifecycle)
+    // Note: Immutable field validation already prevents modification of immutable fields (deviceLogHash, clockIn, etc.)
+    if (isExistingBiometric && !isBiometricSyncClose) {
+      const errorMsg = `[STORAGE UPDATE] BLOCKED: Attempted to edit biometric record (ID: ${id}) from ${updateSource} source. ` +
+        `Biometric records are immutable and cannot be edited or deleted by manual edits. ` +
         `To make corrections, create an override record using createOverrideRecord() with overrideReason.`;
       console.error(errorMsg);
       throw new Error('Cannot edit biometric attendance record. Biometric records are immutable. Create an override record instead.');
@@ -3092,10 +3111,7 @@ export class DatabaseStorage implements IStorage {
     
     // If existing record is manual and update is not from manual source, block it
     if (isExistingManual && !options?.allowManualOverride) {
-      const updatesAny = updates as any;
-      const updateSource = updatesAny.source ? getRecordSource({ source: updatesAny.source } as any) : 
-                          (updates.biometricStatus === 'manual' ? AttendanceSource.MANUAL : AttendanceSource.BIOMETRIC);
-      
+      // Reuse updateSource already determined above
       if (updateSource !== AttendanceSource.MANUAL) {
         const errorMsg = `[STORAGE UPDATE] BLOCKED: Attempted to overwrite manual entry (ID: ${id}) with ${updateSource} update. ` +
           `Manual entries cannot be modified by biometric sync or system processes. ` +
