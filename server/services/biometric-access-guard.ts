@@ -33,12 +33,44 @@ export async function validateBiometricAccess(
       allowed: false,
       errorCode: "COMPANY_REQUIRED",
       message: "User must be associated with a company",
+      requiresOverride: false,
     };
   }
 
+  // Log user object for debugging role detection
+  console.log("[BiometricAccessGuard] User object:", {
+    hasUser: !!req.user,
+    userId: req.user?.id || req.user?.claims?.sub || "unknown",
+    role: req.user?.role,
+    roleType: typeof req.user?.role,
+    userKeys: req.user ? Object.keys(req.user) : [],
+    fullUser: req.user ? JSON.stringify(req.user, null, 2) : "no user"
+  });
+
+  // Extract role from user object - ensure we read from user.role directly
   const userId = req.user?.claims?.sub || req.user?.id || "unknown";
-  const userRole = req.user?.role || "unknown";
+  const userRole = req.user?.role;
+  
+  if (!userRole || typeof userRole !== 'string') {
+    console.warn("[BiometricAccessGuard] Role missing or invalid:", {
+      userRole,
+      roleType: typeof userRole,
+      availableKeys: req.user ? Object.keys(req.user) : []
+    });
+    return {
+      allowed: false,
+      errorCode: "ROLE_MISSING",
+      message: `User role is missing or invalid. Role: ${userRole}, Type: ${typeof userRole}`,
+      requiresOverride: false,
+    };
+  }
+  
   const normalizedRole = userRole.toLowerCase().replace(/[\s-]/g, "_");
+  console.log("[BiometricAccessGuard] Role detection:", {
+    originalRole: userRole,
+    normalizedRole,
+    userId
+  });
   
   const clientIP = BiometricDeviceService.extractClientIP(req);
   if (!clientIP) {
@@ -46,6 +78,7 @@ export async function validateBiometricAccess(
       allowed: false,
       errorCode: "IP_UNKNOWN",
       message: "Could not determine request source IP",
+      requiresOverride: false,
     };
   }
 
@@ -99,31 +132,10 @@ export async function validateBiometricAccess(
   const userAgent = req.headers['user-agent'] || null;
   const requestId = req.headers['x-request-id'] || null;
 
-  // For Super Admin: Check if overrideReason field exists OR if request body exists (indicates confirmation attempt)
-  // Frontend sends {} when overrideReason is empty, so we check if body exists and is an object
-  // This is safe because POST requests to these endpoints always have a body when coming from the modal
-  const hasOverrideReasonField = req.body?.overrideReason !== undefined || req.query?.overrideReason !== undefined;
-  // Check if request has a body object (even if empty {}), which indicates retry from modal
-  // First request typically has no body, retry from modal has body (even if empty {})
-  const hasRequestBody = req.body && typeof req.body === 'object';
-
+  // Role-based override logic
   if (normalizedRole === "super_admin") {
-    // Super Admin must go through override flow
-    // If overrideReason field is not present AND no body exists, return error to trigger modal
-    // Note: First request typically has no body, retry from modal has body (even if empty {})
-    if (!hasOverrideReasonField && !hasRequestBody) {
-      return {
-        allowed: false,
-        errorCode: "DEVICE_IP_RESTRICTED",
-        message: "Remote access requires override confirmation. Super Admin can override without providing a reason.",
-        requiresOverride: true,
-        isRemote: true,
-        isOfficeIP: false,
-      };
-    }
-
-    // Super Admin override confirmed - log and allow (reason is optional)
-    // overrideReason can be empty string, null, or a valid reason
+    // Super Admin: Allow immediately from any IP, log the access
+    // No override flow required - immediate access
     const finalReason = overrideReason && overrideReason.trim().length > 0 
       ? overrideReason.trim() 
       : null;
@@ -142,19 +154,21 @@ export async function validateBiometricAccess(
 
     return {
       allowed: true,
-      message: "Super admin override granted",
+      message: "Super admin access granted",
+      requiresOverride: false, // No override needed - immediate access
       isRemote: true,
       isOfficeIP: false,
     };
   }
 
   if (normalizedRole === "admin") {
+    // Admin requires overrideReason to be provided
     if (!overrideReason || typeof overrideReason !== 'string' || overrideReason.trim().length === 0) {
       return {
         allowed: false,
         errorCode: "DEVICE_IP_RESTRICTED",
         message: "Admin override requires a reason. Please provide overrideReason in request body.",
-        requiresOverride: true,
+        requiresOverride: true, // Admin can override with reason
         isRemote: true,
         isOfficeIP: false,
       };
@@ -180,11 +194,12 @@ export async function validateBiometricAccess(
     };
   }
 
+  // Employee or other roles: cannot override IP restrictions
   return {
     allowed: false,
     errorCode: "DEVICE_IP_RESTRICTED",
     message: "Access denied: Request IP does not match device IP. Only admin and super_admin can override.",
-    requiresOverride: false,
+    requiresOverride: false, // Employees cannot override
     isRemote: true,
     isOfficeIP: false,
   };
