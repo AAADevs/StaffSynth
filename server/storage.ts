@@ -1852,6 +1852,7 @@ export interface IStorage {
   // Biometric Devices
   getBiometricDevices(companyId?: string): Promise<BiometricDevice[]>;
   getBiometricDevice(id: number): Promise<BiometricDevice | undefined>;
+  getBiometricDeviceById(deviceId: string | any): Promise<BiometricDevice | undefined>;
   getBiometricDeviceByDeviceId(deviceId: string): Promise<BiometricDevice | undefined>;
   createBiometricDevice(device: InsertBiometricDevice): Promise<BiometricDevice>;
   updateBiometricDevice(id: number, device: Partial<InsertBiometricDevice>): Promise<BiometricDevice>;
@@ -5450,6 +5451,32 @@ export class DatabaseStorage implements IStorage {
     const device = await BiometricDeviceModel.findOne(filter);
     if (!device) return undefined;
     return toPlainObject<BiometricDevice>(device);
+  }
+
+  async getBiometricDeviceById(deviceId: string | any): Promise<BiometricDevice | undefined> {
+    try {
+      // Safety guard: validate ObjectId format
+      if (!deviceId) {
+        return undefined;
+      }
+      
+      // Convert to string if it's an ObjectId
+      const idString = typeof deviceId === 'string' ? deviceId : deviceId.toString();
+      
+      // Validate ObjectId format (24 hex characters)
+      if (!/^[0-9a-fA-F]{24}$/.test(idString)) {
+        console.warn(`[Storage] Invalid ObjectId format for getBiometricDeviceById: ${idString}`);
+        return undefined;
+      }
+      
+      // Use findById with MongoDB _id (ObjectId)
+      const device = await BiometricDeviceModel.findById(deviceId).lean();
+      if (!device) return undefined;
+      return toPlainObject<BiometricDevice>(device);
+    } catch (error: any) {
+      console.warn(`[Storage] Error in getBiometricDeviceById: ${error.message}`);
+      return undefined;
+    }
   }
 
   async getBiometricDeviceByDeviceId(deviceId: string, companyId?: string): Promise<BiometricDevice | undefined> {

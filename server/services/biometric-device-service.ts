@@ -1343,6 +1343,22 @@ export class BiometricIngestionService {
       // Use device.companyId - it's been validated above
       const companyId = device.companyId;
 
+      // ========== AUTO-REPAIR BEFORE SYNC ==========
+      // Run auto-repair to fix historical inconsistencies before syncing new data
+      try {
+        const { attendanceAutoRepairService } = await import('./attendance-auto-repair');
+        const repairResult = await attendanceAutoRepairService.repairCompanyAttendance(companyId);
+        if (repairResult.repairsApplied > 0) {
+          console.log(`[BiometricIngestionService] Auto-repair applied ${repairResult.repairsApplied} repairs before sync`);
+        }
+        if (repairResult.errors.length > 0) {
+          errors.push(...repairResult.errors.map(e => `Auto-repair: ${e}`));
+        }
+      } catch (repairError: any) {
+        console.warn(`[BiometricIngestionService] Auto-repair failed (non-fatal): ${repairError.message}`);
+        // Don't fail sync if auto-repair fails
+      }
+
       if (!device.syncAttendanceLogs) {
         return {
           success: true,
@@ -1590,12 +1606,27 @@ export class BiometricIngestionService {
       const companyTimezone = companySettings?.timezone || device.timezone || 'UTC';
       console.log(`Using timezone: ${companyTimezone} for company ${companyId}`);
 
-      // Get last sync time to only sync new records
-      // Use a 1 minute buffer to catch any records that might have been missed
-      // lastSyncAt is stored in UTC, so we compare against UTC timestamps
-      const lastSyncTime = device.lastSyncAt 
-        ? new Date(new Date(device.lastSyncAt).getTime() - 60000) // 1 minute before last sync
-        : new Date(0);
+      // ========== BACKFILL LOGIC ==========
+      // Determine backfill window:
+      // - If never synced → FULL BACKFILL (from epoch)
+      // - If device was offline and now online → BACKFILL from lastSuccessfulSyncAt
+      // - Otherwise → incremental sync from lastSyncAt
+      const wasOffline = device.isOnline === false;
+      const isNowOnline = true; // We just connected successfully
+      const shouldBackfill = !device.lastSyncAt || (wasOffline && isNowOnline);
+      
+      let lastSyncTime: Date;
+      if (shouldBackfill) {
+        // Full backfill: fetch all logs
+        lastSyncTime = new Date(0); // From epoch
+        console.log(`[BiometricIngestionService] Backfill mode: fetching all logs from device (device was offline or never synced)`);
+      } else {
+        // Incremental sync: fetch logs since last sync
+        lastSyncTime = device.lastSyncAt 
+          ? new Date(new Date(device.lastSyncAt).getTime() - 60000) // 1 minute before last sync
+          : new Date(0);
+        console.log(`[BiometricIngestionService] Incremental sync: fetching logs after ${lastSyncTime.toISOString()}`);
+      }
       
       console.log(`Last sync time (UTC): ${lastSyncTime.toISOString()}, filtering logs after this time`);
 
@@ -2397,14 +2428,27 @@ export class BiometricIngestionService {
         console.warn(`Sync errors (first 5): ${errors.slice(0, 5).join('; ')}`);
       }
       
-      await storage.updateBiometricDevice(deviceId, {
+      // Update device sync status and backfill metadata
+      const updateData: any = {
         lastSyncAt: new Date(),
         lastSyncStatus: recordsFailed === 0 ? 'success' : 'partial',
         lastSyncError: errors.length > 0 ? errors.slice(0, 10).join('; ') : undefined,
         isOnline: true,
         lastSeenAt: new Date(),
         connectionStatus: 'connected',
-      });
+      };
+      
+      // Update lastSuccessfulSyncAt if sync was successful
+      if (recordsFailed === 0) {
+        updateData.lastSuccessfulSyncAt = new Date();
+      }
+      
+      // Update lastBackfillAt if this was a backfill operation
+      if (shouldBackfill) {
+        updateData.lastBackfillAt = new Date();
+      }
+      
+      await storage.updateBiometricDevice(deviceId, updateData);
 
       // Create sync log
       await storage.createDeviceSyncLog({

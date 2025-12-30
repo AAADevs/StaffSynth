@@ -72,6 +72,54 @@ async function isPortInUse(port: number): Promise<boolean> {
 import { backgroundJobService } from './services/background-job-service';
 
 // Automatic attendance sync scheduler
+/**
+ * Listen for device status changes and trigger backfill when device comes online
+ */
+async function startDeviceStatusChangeListener() {
+  try {
+    const { unifiedEventsService } = await import("./services/unified-events-service");
+    
+    unifiedEventsService.on("device.status.changed", async (event: any) => {
+      try {
+        const deviceId = event.deviceId;
+        if (!deviceId) return;
+        
+        // Get device using MongoDB _id (ObjectId) - not numeric id
+        const device = await storage.getBiometricDeviceById(deviceId);
+        if (!device) {
+          // Silently return if device not found (may have been deleted)
+          return;
+        }
+        
+        // Check if device is now online and sync is enabled
+        if (device.isOnline === true && device.syncAttendanceLogs === true) {
+          console.log(`[DeviceStatusListener] Device ${device.deviceName} (ID: ${device.id}) came online, triggering backfill sync`);
+          
+          // Trigger sync in background (don't await - non-blocking)
+          // Use numeric id for syncAttendanceLogs (not MongoDB _id)
+          biometricDeviceService.syncAttendanceLogs(device.id, undefined, "SYSTEM")
+            .then((result) => {
+              if (result.success) {
+                console.log(`[DeviceStatusListener] Backfill sync completed for device ${device.deviceName}: ${result.recordsCreated} created, ${result.recordsUpdated} updated`);
+              } else {
+                console.warn(`[DeviceStatusListener] Backfill sync failed for device ${device.deviceName}: ${result.errors.join('; ')}`);
+              }
+            })
+            .catch((error) => {
+              console.error(`[DeviceStatusListener] Error during backfill sync for device ${device.deviceName}:`, error);
+            });
+        }
+      } catch (error: any) {
+        console.error(`[DeviceStatusListener] Error handling device status change:`, error);
+      }
+    });
+    
+    console.log("[DeviceStatusListener] Started listening for device status changes");
+  } catch (error: any) {
+    console.error("[DeviceStatusListener] Failed to start device status change listener:", error);
+  }
+}
+
 async function startAttendanceSyncScheduler() {
   log("Starting automatic attendance sync scheduler...");
   
@@ -585,6 +633,9 @@ async function killProcessOnPort(port: number): Promise<void> {
       
       // Start automatic attendance sync scheduler
       startAttendanceSyncScheduler();
+      
+      // Start device status change listener for backfill
+      startDeviceStatusChangeListener();
     });
 
     // Handle server errors gracefully
