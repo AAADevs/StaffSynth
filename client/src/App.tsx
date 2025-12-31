@@ -20,11 +20,11 @@ import Departments from "@/pages/departments";
 import Attendance from "@/pages/attendance";
 import BulkCalendar from "@/pages/bulk-calendar";
 import Shifts from "@/pages/shifts";
-import Payroll from "@/pages/payroll";
 import Reports from "@/pages/reports";
 import Integrations from "@/pages/integrations";
 import Settings from "@/pages/settings";
 import Users from "@/pages/users";
+import Payroll from "@/pages/payroll";
 import AcceptInvitation from "@/pages/accept-invitation";
 import NotFound from "@/pages/not-found";
 
@@ -52,8 +52,8 @@ function Router() {
           <Route path="/attendance" component={Attendance} />
           <Route path="/bulk-calendar" component={BulkCalendar} />
           <Route path="/shifts" component={Shifts} />
-          <Route path="/payroll" component={Payroll} />
           <Route path="/reports" component={Reports} />
+          <Route path="/payroll" component={Payroll} />
           <Route path="/integrations" component={Integrations} />
           <Route path="/users" component={Users} />
           <Route path="/settings" component={Settings} />
@@ -145,10 +145,6 @@ function AuthenticatedLayout() {
       title: "Shift Management",
       description: "Manage work schedules and assign employees to shifts"
     },
-    "/payroll": {
-      title: "Payroll Management",
-      description: "Calculate and manage employee salaries based on hours worked"
-    },
     "/reports": {
       title: "Reports & Analytics",
       description: "Comprehensive attendance and performance insights"
@@ -164,6 +160,10 @@ function AuthenticatedLayout() {
     "/settings": {
       title: "Settings",
       description: "Configure your application preferences"
+    },
+    "/payroll": {
+      title: "Payroll",
+      description: "Manage payroll periods and calculations"
     }
   };
 

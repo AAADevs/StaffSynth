@@ -6,7 +6,9 @@ import { connectDB } from "./db"; // Import MongoDB connection
 import net from "net";
 import { exec } from "child_process";
 import { storage } from "./storage";
-import { biometricDeviceService } from "./services/biometric-device-service";
+import * as BiometricDeviceServiceModule from "./services/biometric-device-service";
+const BiometricDeviceService = BiometricDeviceServiceModule.BiometricDeviceService;
+const biometricDeviceService = new BiometricDeviceService();
 
 const app = express();
 
@@ -70,57 +72,111 @@ async function isPortInUse(port: number): Promise<boolean> {
 
 // Import background job service
 import { backgroundJobService } from './services/background-job-service';
+import { DEV_FLAGS, logDevFlags } from './config/dev-flags';
 
 // Automatic attendance sync scheduler
 /**
  * Listen for device status changes and trigger backfill when device comes online
  */
 async function startDeviceStatusChangeListener() {
+  // TASK 1: Guard with DEV_FLAGS
+  if (!DEV_FLAGS.ENABLE_DEVICE_STATUS_LISTENER) {
+    return; // Skip in dev unless explicitly enabled
+  }
   try {
     const { unifiedEventsService } = await import("./services/unified-events-service");
     
-    unifiedEventsService.on("device.status.changed", async (event: any) => {
+    unifiedEventsService.on("device.status.changed", async (event: unknown) => {
       try {
-        const deviceId = event.deviceId;
-        if (!deviceId) return;
+        const eventData = event as { deviceId?: unknown; documentKey?: { _id?: unknown }; [key: string]: unknown };
         
-        // Get device using MongoDB _id (ObjectId) - not numeric id
-        const device = await storage.getBiometricDeviceById(deviceId);
-        if (!device) {
-          // Silently return if device not found (may have been deleted)
+        // Extract MongoDB ObjectId from event - prioritize documentKey._id, fallback to deviceId
+        let mongoId: unknown = null;
+        if (eventData.documentKey && eventData.documentKey._id) {
+          mongoId = eventData.documentKey._id;
+        } else if (eventData.deviceId) {
+          mongoId = eventData.deviceId;
+        }
+        
+        // Guard against missing ObjectId
+        if (!mongoId) return;
+        
+        // Fetch device using MongoDB _id (ObjectId) via findById
+        const mongoose = await import("mongoose");
+        const BiometricDeviceModel = mongoose.model('BiometricDevice');
+        const deviceDoc = await BiometricDeviceModel.findById(mongoId).lean();
+        
+        // Exit early if device is not found
+        if (!deviceDoc) {
           return;
         }
         
+        // Convert to plain object and extract numeric id
+        const device = deviceDoc as unknown as { id: number; deviceName: string; isOnline?: boolean; syncAttendanceLogs?: boolean; lastBackfillTriggeredAt?: Date | string; [key: string]: unknown };
+        
         // Check if device is now online and sync is enabled
         if (device.isOnline === true && device.syncAttendanceLogs === true) {
-          console.log(`[DeviceStatusListener] Device ${device.deviceName} (ID: ${device.id}) came online, triggering backfill sync`);
+          // FIX 1: DEVICE BACKFILL COOLDOWN - Check if backfill was triggered recently
+          const lastBackfill = device.lastBackfillTriggeredAt;
+          if (lastBackfill) {
+            const lastBackfillTime = typeof lastBackfill === 'string' ? new Date(lastBackfill).getTime() : new Date(lastBackfill).getTime();
+            const cooldownMs = 15 * 60 * 1000; // 15 minutes
+            const timeSinceLastBackfill = Date.now() - lastBackfillTime;
+            
+            if (timeSinceLastBackfill < cooldownMs) {
+              const { devLog } = await import('./utils/dev-log');
+              devLog(`[DeviceStatusListener] Backfill skipped due to cooldown for device ${device.deviceName} (last triggered ${Math.round(timeSinceLastBackfill / 1000 / 60)} minutes ago)`);
+              return;
+            }
+          }
+          
+          const { devLog } = await import('./utils/dev-log');
+          devLog(`[DeviceStatusListener] Device ${device.deviceName} (ID: ${device.id}) came online, triggering backfill sync`);
+          
+          // Update lastBackfillTriggeredAt before triggering sync
+          const mongoose = await import("mongoose");
+          const BiometricDeviceModel = mongoose.model('BiometricDevice');
+          await BiometricDeviceModel.findByIdAndUpdate(mongoId, {
+            $set: { lastBackfillTriggeredAt: new Date() }
+          }).catch((err: unknown) => {
+            console.warn(`[DeviceStatusListener] Failed to update lastBackfillTriggeredAt:`, err);
+          });
           
           // Trigger sync in background (don't await - non-blocking)
           // Use numeric id for syncAttendanceLogs (not MongoDB _id)
           biometricDeviceService.syncAttendanceLogs(device.id, undefined, "SYSTEM")
-            .then((result) => {
-              if (result.success) {
-                console.log(`[DeviceStatusListener] Backfill sync completed for device ${device.deviceName}: ${result.recordsCreated} created, ${result.recordsUpdated} updated`);
+            .then(async (result: unknown) => {
+              const { devLog, devWarn } = await import('./utils/dev-log');
+              const syncResult = result as { success: boolean; recordsCreated: number; recordsUpdated: number; errors: string[] };
+              if (syncResult.success) {
+                devLog(`[DeviceStatusListener] Backfill sync completed for device ${device.deviceName}: ${syncResult.recordsCreated} created, ${syncResult.recordsUpdated} updated`);
               } else {
-                console.warn(`[DeviceStatusListener] Backfill sync failed for device ${device.deviceName}: ${result.errors.join('; ')}`);
+                devWarn(`[DeviceStatusListener] Backfill sync failed for device ${device.deviceName}: ${syncResult.errors.join('; ')}`);
               }
             })
-            .catch((error) => {
-              console.error(`[DeviceStatusListener] Error during backfill sync for device ${device.deviceName}:`, error);
+            .catch(async (error: unknown) => {
+              const { devError } = await import('./utils/dev-log');
+              devError(`[DeviceStatusListener] Error during backfill sync for device ${device.deviceName}:`, error);
             });
         }
-      } catch (error: any) {
+      } catch (error: unknown) {
         console.error(`[DeviceStatusListener] Error handling device status change:`, error);
       }
     });
     
     console.log("[DeviceStatusListener] Started listening for device status changes");
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[DeviceStatusListener] Failed to start device status change listener:", error);
   }
 }
 
 async function startAttendanceSyncScheduler() {
+  // TASK 1: Guard with DEV_FLAGS
+  if (!DEV_FLAGS.ENABLE_BIOMETRIC_SYNC) {
+    log("[SKIPPED] Biometric sync scheduler disabled (set ENABLE_BIOMETRIC_SYNC=true to enable)");
+    return;
+  }
+  
   log("Starting automatic attendance sync scheduler...");
   
   // Track consecutive failures per device for exponential backoff
@@ -129,72 +185,85 @@ async function startAttendanceSyncScheduler() {
   const BACKOFF_MULTIPLIER = 2;
   
   // Sync a single device
-  const syncDevice = async (device: any) => {
+  const syncDevice = async (device: unknown) => {
+    const deviceData = device as { id: number; deviceName: string; [key: string]: unknown };
     try {
       // Check if device has too many consecutive failures (skip temporarily)
-      const failureCount = deviceFailureCounts.get(device.id) || 0;
+      const failureCount = deviceFailureCounts.get(deviceData.id) || 0;
       if (failureCount >= MAX_CONSECUTIVE_FAILURES) {
         const backoffMinutes = Math.min(30, Math.pow(BACKOFF_MULTIPLIER, failureCount - MAX_CONSECUTIVE_FAILURES));
-        log(`⏭ Skipping device ${device.deviceName} due to ${failureCount} consecutive failures (backoff: ${backoffMinutes} min)`, "warn");
+        log(`⏭ Skipping device ${deviceData.deviceName} due to ${failureCount} consecutive failures (backoff: ${backoffMinutes} min)`, "warn");
         return;
       }
 
-      log(`Syncing attendance for device: ${device.deviceName} (${device.ipAddress})`);
-      const result = await biometricDeviceService.syncAttendanceLogs(device.id);
+      // PART 4: Scheduler quiet mode - remove per-device logs unless DEBUG_VERBOSE=true
+      const isDev = process.env.NODE_ENV === "development";
+      const isVerbose = process.env.DEBUG_VERBOSE === "true";
+      
+      if (!isDev || isVerbose) {
+        const ipAddress = deviceData.ipAddress as string | undefined;
+        log(`Syncing attendance for device: ${deviceData.deviceName} (${ipAddress || 'N/A'})`);
+      }
+      const result = await biometricDeviceService.syncAttendanceLogs(deviceData.id);
       
       // Reset failure count on success
       if (result.success) {
-        deviceFailureCounts.delete(device.id);
-        if (result.recordsCreated > 0) {
-          log(`✓ Synced ${result.recordsCreated} new attendance records from ${device.deviceName}`);
-        }
-        if (result.recordsFailed > 0) {
-          log(`⚠ ${result.recordsFailed} records failed to sync from ${device.deviceName}`, "warn");
-          if (result.errors && result.errors.length > 0) {
-            log(`Errors: ${result.errors.slice(0, 3).join('; ')}`, "warn");
+        deviceFailureCounts.delete(deviceData.id);
+        if (!isDev || isVerbose) {
+          if (result.recordsCreated > 0) {
+            log(`✓ Synced ${result.recordsCreated} new attendance records from ${deviceData.deviceName}`);
+          }
+          if (result.recordsFailed > 0) {
+            log(`⚠ ${result.recordsFailed} records failed to sync from ${deviceData.deviceName}`, "warn");
+            if (result.errors && result.errors.length > 0) {
+              log(`Errors: ${result.errors.slice(0, 3).join('; ')}`, "warn");
+            }
           }
         }
       } else {
         // Increment failure count
-        const currentFailures = deviceFailureCounts.get(device.id) || 0;
-        deviceFailureCounts.set(device.id, currentFailures + 1);
+        const currentFailures = deviceFailureCounts.get(deviceData.id) || 0;
+        deviceFailureCounts.set(deviceData.id, currentFailures + 1);
         
-        log(`⚠ Sync completed with ${result.recordsFailed} errors for ${device.deviceName}`, "warn");
+        // Always log errors
+        log(`⚠ Sync completed with ${result.recordsFailed} errors for ${deviceData.deviceName}`, "warn");
         if (result.errors && result.errors.length > 0) {
           log(`Errors: ${result.errors.slice(0, 5).join('; ')}`, "warn");
         }
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       // Increment failure count on exception
-      const currentFailures = deviceFailureCounts.get(device.id) || 0;
-      deviceFailureCounts.set(device.id, currentFailures + 1);
+      const currentFailures = deviceFailureCounts.get(deviceData.id) || 0;
+      deviceFailureCounts.set(deviceData.id, currentFailures + 1);
       
-      log(`✗ Error syncing device ${device.deviceName}: ${error.message}`, "error");
+      const errorObj = error as Error;
+      log(`✗ Error syncing device ${deviceData.deviceName}: ${errorObj.message}`, "error");
       console.error("Sync error details:", error);
     }
   };
 
   // Check if device should sync based on syncMode and syncInterval
-  const shouldSyncDevice = (device: any): boolean => {
+  const shouldSyncDevice = (device: unknown): boolean => {
+    const deviceData = device as { isActive?: boolean; syncAttendanceLogs?: boolean; syncMode?: string; syncInterval?: number; lastSyncAt?: Date | string; [key: string]: unknown };
     // Skip inactive devices or devices with sync disabled
-    if (!device.isActive || !device.syncAttendanceLogs) {
+    if (!deviceData.isActive || !deviceData.syncAttendanceLogs) {
       return false;
     }
 
     // Skip manual mode devices (they should never auto-sync)
-    if (device.syncMode === 'manual') {
+    if (deviceData.syncMode === 'manual') {
       return false;
     }
 
     // For realtime mode, always sync (will be called every 30 seconds)
-    if (device.syncMode === 'realtime') {
+    if (deviceData.syncMode === 'realtime') {
       return true;
     }
 
     // For scheduled mode, check if syncInterval has elapsed
-    if (device.syncMode === 'scheduled') {
-      const syncIntervalMs = (device.syncInterval || 300) * 1000; // Convert seconds to ms
-      const lastSyncTime = device.lastSyncAt ? new Date(device.lastSyncAt).getTime() : 0;
+    if (deviceData.syncMode === 'scheduled') {
+      const syncIntervalMs = (deviceData.syncInterval || 300) * 1000; // Convert seconds to ms
+      const lastSyncTime = deviceData.lastSyncAt ? new Date(deviceData.lastSyncAt).getTime() : 0;
       const now = Date.now();
       const timeSinceLastSync = now - lastSyncTime;
       
@@ -203,8 +272,8 @@ async function startAttendanceSyncScheduler() {
     }
 
     // Default: treat as scheduled mode
-    const syncIntervalMs = (device.syncInterval || 300) * 1000;
-    const lastSyncTime = device.lastSyncAt ? new Date(device.lastSyncAt).getTime() : 0;
+    const syncIntervalMs = (deviceData.syncInterval || 300) * 1000;
+    const lastSyncTime = deviceData.lastSyncAt ? new Date(deviceData.lastSyncAt).getTime() : 0;
     const now = Date.now();
     const timeSinceLastSync = now - lastSyncTime;
     
@@ -223,10 +292,18 @@ async function startAttendanceSyncScheduler() {
         return; // No realtime devices, skip silently
       }
 
-      log(`Syncing ${realtimeDevices.length} realtime device(s)...`);
+      // PART 4: Scheduler quiet mode - minimal logs in dev
+      const isDev = process.env.NODE_ENV === "development";
+      const isVerbose = process.env.DEBUG_VERBOSE === "true";
+      if (!isDev || isVerbose) {
+        log(`Syncing ${realtimeDevices.length} realtime device(s)...`);
+      } else {
+        log("Scheduled sync tick");
+      }
       await Promise.all(realtimeDevices.map(device => syncDevice(device)));
-    } catch (error: any) {
-      log(`Error in realtime sync scheduler: ${error.message}`, "error");
+    } catch (error: unknown) {
+      const errorObj = error as Error;
+      log(`Error in realtime sync scheduler: ${errorObj.message}`, "error");
       console.error("Realtime sync error:", error);
     }
   };
@@ -241,10 +318,18 @@ async function startAttendanceSyncScheduler() {
         return; // No devices need syncing, skip silently
       }
 
-      log(`Syncing ${scheduledDevices.length} scheduled device(s)...`);
+      // PART 4: Scheduler quiet mode - minimal logs in dev
+      const isDev = process.env.NODE_ENV === "development";
+      const isVerbose = process.env.DEBUG_VERBOSE === "true";
+      if (!isDev || isVerbose) {
+        log(`Syncing ${scheduledDevices.length} scheduled device(s)...`);
+      } else {
+        log("Scheduled sync tick");
+      }
       await Promise.all(scheduledDevices.map(device => syncDevice(device)));
-    } catch (error: any) {
-      log(`Error in scheduled sync scheduler: ${error.message}`, "error");
+    } catch (error: unknown) {
+      const errorObj = error as Error;
+      log(`Error in scheduled sync scheduler: ${errorObj.message}`, "error");
       console.error("Scheduled sync error:", error);
     }
   };
@@ -278,8 +363,9 @@ async function startAttendanceSyncScheduler() {
   log("✓ Background jobs started (inactivity check every 1 hour, auto-close every 6 hours)");
   
   // Start daily attendance computation job (ESM-safe async call)
-  startDailyAttendanceJob().catch((error: any) => {
-    log(`Error starting daily attendance job: ${error.message}`, "error");
+  startDailyAttendanceJob().catch((error: unknown) => {
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    log(`Error starting daily attendance job: ${errorMessage}`, "error");
   });
 }
 
@@ -293,6 +379,8 @@ async function startAttendanceSyncScheduler() {
  * ESM-safe: Uses dynamic import, not require
  */
 async function startDailyAttendanceJob(): Promise<void> {
+  // STEP 2: Restore Daily Finalization - Always enabled (not controlled by dev flags)
+  // This is a critical data pipeline that must run regardless of dev mode
   log("Starting daily attendance finalization job scheduler...");
   
   // Dynamic ES import (ESM-safe, no require)
@@ -345,12 +433,14 @@ async function startDailyAttendanceJob(): Promise<void> {
               finalizedThisMinute.add(companyId);
             }
           }
-        } catch (error: any) {
-          log(`[DailyAttendanceJob] Error checking timezone for company ${companyId}: ${error.message}`, "error");
+        } catch (error: unknown) {
+          const errorObj = error as Error;
+          log(`[DailyAttendanceJob] Error checking timezone for company ${companyId}: ${errorObj.message}`, "error");
         }
       }
-    } catch (error: any) {
-      log(`[DailyAttendanceJob] Error in scheduler check: ${error.message}`, "error");
+    } catch (error: unknown) {
+      const errorObj = error as Error;
+      log(`[DailyAttendanceJob] Error in scheduler check: ${errorObj.message}`, "error");
     }
   }, 60 * 1000); // Check every minute
   
@@ -446,13 +536,15 @@ async function cleanupOrphanOpenSessions(): Promise<void> {
                 totalClosed++;
                 log(`[STARTUP CLEANUP] Auto-closed orphan session ${session.id} for employee ${(session as any).employeeId} (workDate: ${new Date(workDate).toISOString().split('T')[0]})`, "warn");
               }
-            } catch (sessionError: any) {
-              log(`[STARTUP CLEANUP] Error closing orphan session ${session.id}: ${sessionError.message}`, "error");
+            } catch (sessionError: unknown) {
+              const errorObj = sessionError as Error;
+              log(`[STARTUP CLEANUP] Error closing orphan session ${session.id}: ${errorObj.message}`, "error");
             }
           }
         }
-      } catch (companyError: any) {
-        log(`[STARTUP CLEANUP] Error processing company ${companyId}: ${companyError.message}`, "error");
+      } catch (companyError: unknown) {
+        const errorObj = companyError as Error;
+        log(`[STARTUP CLEANUP] Error processing company ${companyId}: ${errorObj.message}`, "error");
         // Continue with other companies
       }
     }
@@ -462,8 +554,9 @@ async function cleanupOrphanOpenSessions(): Promise<void> {
     } else {
       log("[STARTUP CLEANUP] ✓ No orphan open sessions found");
     }
-  } catch (error: any) {
-    log(`[STARTUP CLEANUP] Error during orphan session cleanup: ${error.message}`, "error");
+  } catch (error: unknown) {
+    const errorObj = error as Error;
+    log(`[STARTUP CLEANUP] Error during orphan session cleanup: ${errorObj.message}`, "error");
     throw error;
   }
 }
@@ -474,7 +567,7 @@ async function killProcessOnPort(port: number): Promise<void> {
     const isWindows = process.platform === 'win32';
     
     if (isWindows) {
-      exec(`netstat -ano | findstr :${port}`, (error: any, stdout: string) => {
+      exec(`netstat -ano | findstr :${port}`, (error: unknown, stdout: string, stderr: string) => {
         if (stdout) {
           const lines = stdout.trim().split('\n');
           const pids = new Set<string>();
@@ -487,7 +580,7 @@ async function killProcessOnPort(port: number): Promise<void> {
           });
           
           pids.forEach((pid) => {
-            exec(`taskkill /PID ${pid} /F`, () => {
+            exec(`taskkill /PID ${pid} /F`, (_error: unknown, _stdout: string, _stderr: string) => {
               // Ignore errors - process might already be dead
             });
           });
@@ -499,7 +592,7 @@ async function killProcessOnPort(port: number): Promise<void> {
         }
       });
     } else {
-      exec(`lsof -ti:${port} | xargs kill -9`, () => {
+      exec(`lsof -ti:${port} | xargs kill -9`, (_error: unknown, _stdout: string, _stderr: string) => {
         // Ignore errors - process might already be dead
         setTimeout(resolve, 1000);
       });
@@ -530,27 +623,38 @@ async function killProcessOnPort(port: number): Promise<void> {
       if (validationResult.warnings.length > 0) {
         validationResult.warnings.forEach(warn => log(`  - ${warn}`, "warn"));
       }
-    } catch (validationError: any) {
-      log(`[STARTUP VALIDATION] Error during validation: ${validationError.message}`, "error");
+    } catch (validationError: unknown) {
+      const errorObj = validationError as Error;
+      log(`[STARTUP VALIDATION] Error during validation: ${errorObj.message}`, "error");
       // Continue startup but log the error
     }
     
     // Defensive cleanup: Auto-close orphan open sessions from previous days
     try {
       await cleanupOrphanOpenSessions();
-    } catch (cleanupError: any) {
-      log(`[STARTUP CLEANUP] Error during orphan session cleanup: ${cleanupError.message}`, "error");
+    } catch (cleanupError: unknown) {
+      const errorObj = cleanupError as Error;
+      log(`[STARTUP CLEANUP] Error during orphan session cleanup: ${errorObj.message}`, "error");
       // Continue startup but log the error
     }
 
+    // TASK 1: Log dev flags status
+    logDevFlags();
+
     // Initialize change streams (after MongoDB connection)
-    try {
-      const { unifiedEventsService } = await import("./services/unified-events-service");
-      await unifiedEventsService.initialize();
-      log("✓ Change streams initialized");
-    } catch (error: any) {
-      log(`Warning: Change streams not available: ${error.message}`, "warn");
-      log("  Falling back to manual event emission");
+    // TASK 1: Guard with DEV_FLAGS
+    if (DEV_FLAGS.ENABLE_CHANGE_STREAMS) {
+      try {
+        const { unifiedEventsService } = await import("./services/unified-events-service");
+        await unifiedEventsService.initialize();
+        log("✓ Change streams initialized");
+      } catch (error: unknown) {
+        const errorObj = error as Error;
+        log(`Warning: Change streams not available: ${errorObj.message}`, "warn");
+        log("  Falling back to manual event emission");
+      }
+    } else {
+      log("[SKIPPED] Change streams disabled (set ENABLE_CHANGE_STREAMS=true to enable)");
     }
 
     // Initialize subscription plans if they don't exist
@@ -564,26 +668,28 @@ async function killProcessOnPort(port: number): Promise<void> {
       } else {
         log("✓ Subscription plans already exist");
       }
-    } catch (error: any) {
-      log(`Warning: Failed to initialize subscription plans: ${error.message}`, "warn");
+    } catch (error: unknown) {
+      const errorObj = error as Error;
+      log(`Warning: Failed to initialize subscription plans: ${errorObj.message}`, "warn");
       // Don't fail startup - plans will be initialized during signup if needed
     }
 
     const server = await registerRoutes(app);
 
     // Error handling middleware - don't throw, just log and respond
-    app.use(async (err: any, _req: Request, res: Response, _next: NextFunction) => {
+    app.use(async (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
       const { sanitizeErrorForClient } = await import("./lib/logger");
       const sanitized = sanitizeErrorForClient(err);
       
       log(`Error: ${sanitized.message}`, "error");
       
       // Don't expose error details in production
+      const errorObj = err as Error;
       res.status(sanitized.status || 500).json({ 
         message: sanitized.message,
         ...(process.env.NODE_ENV === "development" && { 
-          stack: err.stack,
-          details: err.message 
+          stack: errorObj.stack,
+          details: errorObj.message 
         })
       });
     });
@@ -606,8 +712,9 @@ async function killProcessOnPort(port: number): Promise<void> {
         serveStatic(app);
         log("Static files ready");
       }
-    } catch (viteError: any) {
-      log(`Vite setup error (non-fatal): ${viteError.message}`, "warn");
+    } catch (viteError: unknown) {
+      const error = viteError as Error;
+      log(`Vite setup error (non-fatal): ${error.message}`, "warn");
       // Continue anyway - static files might still work
     }
 
@@ -639,12 +746,14 @@ async function killProcessOnPort(port: number): Promise<void> {
     });
 
     // Handle server errors gracefully
-    server.on('error', (error: any) => {
-      if (error.code === 'EADDRINUSE') {
+    server.on('error', (error: unknown) => {
+      const errorObj = error as NodeJS.ErrnoException;
+      if (errorObj.code === 'EADDRINUSE') {
         log(`Port ${port} is still in use. Please free the port and restart.`, "error");
         log(`You can kill the process using: netstat -ano | findstr :${port}`, "info");
       } else {
-        log(`Server error: ${error.message}`, "error");
+        const errorObj = error as Error;
+        log(`Server error: ${errorObj.message}`, "error");
         console.error(error);
       }
     });
@@ -658,7 +767,7 @@ async function killProcessOnPort(port: number): Promise<void> {
         const { unifiedEventsService } = await import("./services/unified-events-service");
         unifiedEventsService.shutdown();
         log("Change streams shut down");
-      } catch (error: any) {
+      } catch (error: unknown) {
         // Ignore if service not available
       }
       
@@ -678,21 +787,22 @@ async function killProcessOnPort(port: number): Promise<void> {
     process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
     // Handle uncaught exceptions
-    process.on('uncaughtException', (error) => {
+    process.on('uncaughtException', (error: Error) => {
       log(`Uncaught Exception: ${error.message}`, "error");
       console.error(error);
       // Don't exit - let the server continue running
     });
 
     // Handle unhandled promise rejections
-    process.on('unhandledRejection', (reason, promise) => {
+    process.on('unhandledRejection', (reason: unknown, promise: Promise<unknown>) => {
       log(`Unhandled Rejection at: ${promise}, reason: ${reason}`, "error");
       console.error(reason);
       // Don't exit - let the server continue running
     });
 
-  } catch (error: any) {
-    log(`Fatal startup error: ${error.message}`, "error");
+  } catch (error: unknown) {
+    const errorObj = error as Error;
+    log(`Fatal startup error: ${errorObj.message}`, "error");
     console.error(error);
     process.exit(1);
   }

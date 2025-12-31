@@ -158,6 +158,8 @@ type DeviceSyncLog = any;
 type InsertDeviceSyncLog = any;
 type DeviceUnmappedLog = any;
 type InsertDeviceUnmappedLog = any;
+type PayrollOverrideRequest = any;
+type InsertPayrollOverrideRequest = any;
 type AttendanceDay = any;
 type InsertAttendanceDay = any;
 
@@ -272,6 +274,13 @@ const EmployeeSchema = new mongoose.Schema({
     min: 0
     // TODO: Add encryption marker for CSFLE (MUST ENCRYPT)
   },
+  overtimeHourlyRate: { 
+    type: Number, 
+    default: null, 
+    required: false,
+    min: 0
+    // TODO: Add encryption marker for CSFLE (MUST ENCRYPT)
+  },
   monthlySalary: { 
     type: Number, 
     default: null, 
@@ -281,8 +290,8 @@ const EmployeeSchema = new mongoose.Schema({
   },
   salaryType: { 
     type: String, 
-    enum: ["monthly", "hourly"], 
-    default: "monthly", 
+    enum: ["MONTHLY", "HOURLY", "monthly", "hourly"], 
+    default: "MONTHLY", 
     required: false
   },
   overtimeRate: { 
@@ -290,6 +299,11 @@ const EmployeeSchema = new mongoose.Schema({
     default: 1.5, 
     required: false,
     min: 1.0
+  },
+  isExemptEmployee: { 
+    type: Boolean, 
+    default: false, 
+    required: false
   },
   monthlyTaxDeduction: { 
     type: Number, 
@@ -1163,6 +1177,7 @@ const PayrollRecordSchema = new mongoose.Schema({
     default: "pending",
     required: true
   },
+  isLegacy: { type: Boolean, default: false, required: true }, // Legacy payroll records (old system)
   
   // Audit Trail
   notes: { type: String, default: null },
@@ -1279,6 +1294,209 @@ const UserRoleModel = mongoose.model('UserRole', UserRoleSchema);
 const EmployeeLoanModel = mongoose.model('EmployeeLoan', EmployeeLoanSchema);
 const PayrollRecordModel = mongoose.model('PayrollRecord', PayrollRecordSchema);
 
+// Payroll Period Schema
+const PayrollPeriodSchema = new mongoose.Schema({
+  id: { type: Number, required: true, unique: true },
+  companyId: { type: String, required: true },
+  periodStart: { type: Date, required: true },
+  periodEnd: { type: Date, required: true },
+  status: { 
+    type: String, 
+    enum: ["draft", "processing", "approved", "locked"],
+    default: "draft",
+    required: true
+  },
+  isLegacy: { type: Boolean, default: false, required: true }, // Legacy payroll records (old system)
+  approvedAt: { type: Date, default: null },
+  approvedBy: { type: String, default: null },
+  lockedAt: { type: Date, default: null }, // Immutable after this
+  lockedBy: { type: String, default: null },
+  notes: { type: String, default: null },
+  createdAt: { type: Date, default: Date.now, immutable: true },
+  updatedAt: { type: Date, default: Date.now }
+}, {
+  strict: true,
+  minimize: false,
+  validateBeforeSave: true
+});
+
+// Unique constraint: one period per company per date range
+PayrollPeriodSchema.index({ companyId: 1, periodStart: 1, periodEnd: 1 }, { unique: true });
+PayrollPeriodSchema.index({ companyId: 1 });
+PayrollPeriodSchema.index({ status: 1 });
+
+// Payroll Entry Schema
+const PayrollEntrySchema = new mongoose.Schema({
+  id: { type: Number, required: true, unique: true },
+  payrollPeriodId: { type: Number, required: true },
+  companyId: { type: String, required: true },
+  employeeId: { type: Number, required: true },
+  
+  // Snapshot hash for immutability verification
+  snapshotHash: { type: String, required: true },
+  
+  // Payroll calculation results
+  baseSalary: { type: Number, default: 0, min: 0 },
+  regularPay: { type: Number, default: 0, min: 0 },
+  overtimePay: { type: Number, default: 0, min: 0 },
+  medicalAllowance: { type: Number, default: 0, min: 0 },
+  transportationAllowance: { type: Number, default: 0, min: 0 },
+  absentDeduction: { type: Number, default: 0, min: 0 },
+  grossPay: { type: Number, required: true, min: 0 },
+  
+  // Additional deductions
+  taxDeduction: { type: Number, default: 0, min: 0 },
+  loanDeduction: { type: Number, default: 0, min: 0 },
+  advanceDeduction: { type: Number, default: 0, min: 0 },
+  netPay: { type: Number, required: true, min: 0 },
+  
+  // Metadata
+  currency: { type: String, enum: ["USD", "PKR", "AED", "EUR"], default: "PKR", required: true },
+  calculationType: { type: String, required: true }, // MONTHLY, HOURLY, EXEMPT
+  appliedRules: { type: mongoose.Schema.Types.Mixed, default: [] }, // Array of rule strings
+  
+  // Snapshot data (stored for reference)
+  snapshotData: { type: mongoose.Schema.Types.Mixed, default: null },
+  
+  // Status and audit
+  status: { 
+    type: String, 
+    enum: ["draft", "approved", "paid"],
+    default: "draft",
+    required: true
+  },
+  calculatedAt: { type: Date, default: Date.now, required: true },
+  calculatedBy: { type: String, default: null },
+  approvedAt: { type: Date, default: null },
+  approvedBy: { type: String, default: null },
+  paidAt: { type: Date, default: null },
+  paidBy: { type: String, default: null },
+  notes: { type: String, default: null },
+  isLegacy: { type: Boolean, default: false, required: true }, // Legacy payroll records (old system)
+  
+  createdAt: { type: Date, default: Date.now, immutable: true },
+  updatedAt: { type: Date, default: Date.now }
+}, {
+  strict: true,
+  minimize: false,
+  validateBeforeSave: true
+});
+
+// Unique constraint: one entry per employee per period
+PayrollEntrySchema.index({ payrollPeriodId: 1, employeeId: 1 }, { unique: true });
+PayrollEntrySchema.index({ payrollPeriodId: 1 });
+PayrollEntrySchema.index({ employeeId: 1 });
+PayrollEntrySchema.index({ companyId: 1 });
+PayrollEntrySchema.index({ status: 1 });
+PayrollEntrySchema.index({ snapshotHash: 1 });
+
+// ========== IMMUTABILITY ENFORCEMENT ==========
+// Prevent recalculation after approval
+PayrollEntrySchema.pre('save', function(next) {
+  if (this.isNew) {
+    this.updatedAt = new Date();
+    return next();
+  }
+  
+  // Prevent editing legacy payroll records
+  if (this.isLegacy === true) {
+    return next(new Error('Cannot modify legacy payroll records. Legacy records are read-only.'));
+  }
+  
+  // If entry is approved, prevent any modifications to calculation fields
+  if (this.status === 'approved' || this.status === 'paid') {
+    const immutableFields = [
+      'baseSalary', 'regularPay', 'overtimePay', 'medicalAllowance',
+      'transportationAllowance', 'absentDeduction', 'grossPay',
+      'taxDeduction', 'loanDeduction', 'advanceDeduction', 'netPay',
+      'calculationType', 'appliedRules', 'snapshotHash', 'snapshotData',
+      'calculatedAt', 'calculatedBy'
+    ];
+    
+    for (const field of immutableFields) {
+      if (this.isModified(field)) {
+        return next(new Error(`Cannot modify field '${field}' after approval. Entry status: ${this.status}`));
+      }
+    }
+  }
+  
+  this.updatedAt = new Date();
+  next();
+});
+
+PayrollEntrySchema.pre(['updateOne', 'findOneAndUpdate', 'updateMany'], function(next) {
+  const update = this.getUpdate() as any;
+  if (!update || !update.$set) return next();
+  
+  // Check if entry is approved
+  const query = this.getQuery() as any;
+  PayrollEntryModel.findOne(query).then((entry: any) => {
+    if (entry && (entry.status === 'approved' || entry.status === 'paid')) {
+      const immutableFields = [
+        'baseSalary', 'regularPay', 'overtimePay', 'medicalAllowance',
+        'transportationAllowance', 'absentDeduction', 'grossPay',
+        'taxDeduction', 'loanDeduction', 'advanceDeduction', 'netPay',
+        'calculationType', 'appliedRules', 'snapshotHash', 'snapshotData',
+        'calculatedAt', 'calculatedBy'
+      ];
+      
+      for (const field of immutableFields) {
+        if (update.$set[field] !== undefined) {
+          return next(new Error(`Cannot modify field '${field}' after approval. Entry status: ${entry.status}`));
+        }
+      }
+    }
+    next();
+  }).catch((err: any) => next(err));
+});
+
+// Payroll Override Request Schema
+const PayrollOverrideRequestSchema = new mongoose.Schema({
+  id: { type: Number, required: true, unique: true },
+  payrollEntryId: { type: Number, required: true },
+  companyId: { type: String, required: true },
+  employeeId: { type: Number, required: true },
+  
+  // Override Details
+  fromAbsentDays: { type: Number, required: true, min: 1 }, // Number of absent days to convert
+  toLeaveDays: { type: Number, required: true, min: 1 }, // Number of leave days to add
+  
+  // Request Details
+  requestedBy: { type: String, required: true },
+  requestedByRole: { type: String, required: true, enum: ["admin"] },
+  requestReason: { type: String, required: true },
+  
+  // Approval Details
+  status: { 
+    type: String, 
+    required: true, 
+    enum: ["pending", "approved", "rejected"],
+    default: "pending"
+  },
+  approvedBy: { type: String, default: null },
+  approvedByRole: { type: String, default: null, enum: ["super_admin"] },
+  approvalReason: { type: String, default: null },
+  approvedAt: { type: Date, default: null },
+  
+  // Metadata
+  metadata: { type: mongoose.Schema.Types.Mixed, default: {} },
+  
+  createdAt: { type: Date, default: Date.now, immutable: true },
+  updatedAt: { type: Date, default: Date.now }
+}, {
+  strict: true,
+  minimize: false,
+  validateBeforeSave: true
+});
+
+PayrollOverrideRequestSchema.index({ payrollEntryId: 1 });
+PayrollOverrideRequestSchema.index({ companyId: 1, status: 1 });
+PayrollOverrideRequestSchema.index({ employeeId: 1 });
+
+const PayrollPeriodModel = mongoose.model('PayrollPeriod', PayrollPeriodSchema);
+const PayrollEntryModel = mongoose.model('PayrollEntry', PayrollEntrySchema);
+const PayrollOverrideRequestModel = mongoose.model('PayrollOverrideRequest', PayrollOverrideRequestSchema);
+
 // Biometric Device Schema - Production Grade with Encryption Support
 const BiometricDeviceSchema = new mongoose.Schema({
   // Primary Identifiers (IMMUTABLE)
@@ -1377,6 +1595,8 @@ const BiometricDeviceSchema = new mongoose.Schema({
   isOnline: { type: Boolean, default: false },
   isActive: { type: Boolean, default: true },
   lastSeenAt: { type: Date, default: null },
+  isSyncing: { type: Boolean, default: false }, // Mutex flag to prevent parallel syncs
+  lastBackfillTriggeredAt: { type: Date, default: null }, // Cooldown for backfill triggers
   connectionStatus: { 
     type: String, 
     enum: ["connected", "disconnected", "error"],
@@ -1705,6 +1925,55 @@ BiometricAccessOverrideSchema.index({ companyId: 1, timestamp: -1 }); // Company
 BiometricAccessOverrideSchema.index({ userId: 1, timestamp: -1 }); // User override history
 BiometricAccessOverrideSchema.index({ userRole: 1, timestamp: -1 }); // Role-based audit queries
 
+// Attendance Override Request Schema - Tracks ABSENT → LEAVE conversion requests
+const AttendanceOverrideRequestSchema = new mongoose.Schema({
+  // Primary Identifiers (IMMUTABLE)
+  id: { type: Number, required: true, unique: true },
+  attendanceRecordId: { type: Number, required: true },
+  companyId: { type: String, required: true }, // Multi-tenant isolation
+  employeeId: { type: Number, required: true },
+  
+  // Override Details
+  fromStatus: { type: String, required: true, enum: ["absent"] },
+  toStatus: { type: String, required: true, enum: ["paid_leave"] },
+  
+  // Request Details
+  requestedBy: { type: String, required: true }, // User ID of admin
+  requestedByRole: { type: String, required: true, enum: ["admin"] },
+  requestReason: { type: String, required: true },
+  
+  // Approval Details
+  status: { 
+    type: String, 
+    required: true, 
+    enum: ["pending", "approved", "rejected"],
+    default: "pending"
+  },
+  approvedBy: { type: String, default: null }, // User ID of super_admin
+  approvedByRole: { type: String, default: null, enum: ["super_admin"] },
+  approvalReason: { type: String, default: null },
+  approvedAt: { type: Date, default: null },
+  
+  // Metadata
+  metadata: { type: mongoose.Schema.Types.Mixed, default: {} },
+  
+  // Timestamps
+  createdAt: { type: Date, default: Date.now, immutable: true },
+  updatedAt: { type: Date, default: Date.now }
+}, {
+  strict: true,
+  minimize: false,
+  validateBeforeSave: true
+});
+
+// ========== PRODUCTION-GRADE INDEXES ==========
+AttendanceOverrideRequestSchema.index({ attendanceRecordId: 1 }); // Lookup by attendance record
+AttendanceOverrideRequestSchema.index({ companyId: 1, status: 1 }); // Company pending requests
+AttendanceOverrideRequestSchema.index({ employeeId: 1, companyId: 1 }); // Employee override history
+AttendanceOverrideRequestSchema.index({ requestedBy: 1, createdAt: -1 }); // Requestor history
+
+const AttendanceOverrideRequestModel = mongoose.model('AttendanceOverrideRequest', AttendanceOverrideRequestSchema);
+
 const BiometricAccessOverrideModel = mongoose.model('BiometricAccessOverride', BiometricAccessOverrideSchema);
 
 // Helper function to convert Mongoose document to plain object
@@ -1820,6 +2089,29 @@ export interface IStorage {
   createPayrollRecord(record: InsertPayrollRecord): Promise<PayrollRecord>;
   updatePayrollRecord(id: number, record: Partial<InsertPayrollRecord>): Promise<PayrollRecord>;
   deletePayrollRecord(id: number): Promise<void>;
+
+  // Payroll Periods
+  createPayrollPeriod(period: InsertPayrollPeriod): Promise<PayrollPeriod>;
+  getPayrollPeriod(id: number, companyId: string): Promise<PayrollPeriod | undefined>;
+  getPayrollPeriods(companyId: string, status?: string): Promise<PayrollPeriod[]>;
+  updatePayrollPeriod(id: number, companyId: string, updates: Partial<InsertPayrollPeriod>): Promise<PayrollPeriod>;
+
+  // Payroll Entries
+  createPayrollEntry(entry: InsertPayrollEntry): Promise<PayrollEntry>;
+  getPayrollEntry(id: number, companyId: string): Promise<PayrollEntry | undefined>;
+  getPayrollEntries(payrollPeriodId: number, companyId: string): Promise<PayrollEntry[]>;
+  getPayrollEntryByEmployee(payrollPeriodId: number, employeeId: number, companyId: string): Promise<PayrollEntry | undefined>;
+  updatePayrollEntry(id: number, companyId: string, updates: Partial<InsertPayrollEntry>): Promise<PayrollEntry>;
+
+  // Payroll Override Requests
+  createPayrollOverrideRequest(request: InsertPayrollOverrideRequest): Promise<PayrollOverrideRequest>;
+  getPayrollOverrideRequests(companyId: string, status?: string): Promise<PayrollOverrideRequest[]>;
+  getPayrollOverrideRequest(id: number, companyId: string): Promise<PayrollOverrideRequest | undefined>;
+  getPayrollOverrideRequestsByEntry(payrollEntryId: number, companyId: string): Promise<PayrollOverrideRequest[]>;
+  updatePayrollOverrideRequest(id: number, companyId: string, updates: Partial<InsertPayrollOverrideRequest>): Promise<PayrollOverrideRequest>;
+
+  // Migration
+  markPayrollRecordsAsLegacy(companyId?: string): Promise<{ payrollRecords: number; payrollEntries: number; payrollPeriods: number }>;
 
   // Employee Loans and Advances
   getEmployeeLoans(employeeId?: number, companyId?: string, loanType?: "loan" | "advance"): Promise<EmployeeLoan[]>;
@@ -2190,6 +2482,46 @@ export class DatabaseStorage implements IStorage {
     );
     if (!updated) throw new Error('Employee not found');
     
+    // PART 3: Auto-reconciliation for unmapped biometric IDs
+    // If employee just got a biometricId, reprocess stored unmapped logs
+    const existingBiometricId = (existing as any).biometricId;
+    const newBiometricId = (updated as any).biometricId;
+    if (newBiometricId && newBiometricId !== existingBiometricId) {
+      const companyId = (existing as any).companyId || (updated as any).companyId;
+      
+      // Find unmapped logs for this biometricId
+      try {
+        const unmappedLogs = await this.getDeviceUnmappedLogs(undefined, companyId, 1000);
+        const matchingLogs = unmappedLogs.filter((log: any) => log.biometricId === newBiometricId);
+        
+        if (matchingLogs.length > 0) {
+          console.log(`[AUTO-RECONCILIATION] Found ${matchingLogs.length} unmapped logs for biometricId ${newBiometricId}, reprocessing...`);
+          
+          // Reprocess logs in background (don't block employee update)
+          setImmediate(async () => {
+            try {
+              const { BiometricIngestionService } = await import('./services/biometric-device-service');
+              const ingestionService = new BiometricIngestionService();
+              
+              // Get device IDs from unmapped logs
+              const deviceIds = new Set(matchingLogs.map((log: any) => log.deviceId));
+              
+              for (const deviceId of deviceIds) {
+                // Trigger sync for each device (will reprocess logs and match them now)
+                await ingestionService.syncAttendanceLogs(deviceId, undefined, "SYSTEM", false);
+              }
+              
+              console.log(`[AUTO-RECONCILIATION] Reprocessed ${matchingLogs.length} unmapped logs for employee ${id}`);
+            } catch (error: any) {
+              console.error(`[AUTO-RECONCILIATION] Failed to reprocess unmapped logs: ${error.message}`);
+            }
+          });
+        }
+      } catch (error: any) {
+        console.warn(`[AUTO-RECONCILIATION] Failed to check unmapped logs: ${error.message}`);
+      }
+    }
+    
     // Log the raw document to see what's actually in the database
     const rawDoc = updated.toObject({ minimize: false, getters: true, virtuals: false });
     console.log("Updated employee from DB (raw):", JSON.stringify(rawDoc, null, 2));
@@ -2471,11 +2803,15 @@ export class DatabaseStorage implements IStorage {
     
     const id = await this.getNextId(AttendanceRecordModel);
     
-    // CRITICAL: Reject attempts to create records with attendanceStatus='absent'
-    // Absence is derived at query-time. Never persist absent rows.
+    // CRITICAL: Allow 'absent' status only if auto-detected (via auto-absent-detection service)
+    // Manual attempts to set 'absent' are rejected
     const recordAny = record as any;
     if (recordAny.attendanceStatus === 'absent') {
-      throw new Error('Cannot create attendance record with attendanceStatus="absent". Absence is derived at query-time, not persisted.');
+      // Check if this is an auto-detected absent (has notes indicating auto-absent)
+      const isAutoAbsent = recordAny.notes && recordAny.notes.includes('Auto-absent:');
+      if (!isAutoAbsent) {
+        throw new Error('Cannot create attendance record with attendanceStatus="absent". Only auto-detected absence (≥4 hours late) is allowed.');
+      }
     }
     
     // CRITICAL: Prevent automatic clock-ins without valid biometric activity or explicit manual/system rule
@@ -4845,6 +5181,177 @@ export class DatabaseStorage implements IStorage {
     // Implementation for MongoDB
   }
 
+  // Payroll Periods
+  async createPayrollPeriod(period: InsertPayrollPeriod): Promise<PayrollPeriod> {
+    const id = await this.getNextId(PayrollPeriodModel);
+    const newPeriod = new PayrollPeriodModel({ ...period, id });
+    const saved = await newPeriod.save();
+    return toPlainObject<PayrollPeriod>(saved);
+  }
+
+  async getPayrollPeriod(id: number, companyId: string): Promise<PayrollPeriod | undefined> {
+    const period = await PayrollPeriodModel.findOne({ id, companyId }).lean();
+    return period ? toPlainObject<PayrollPeriod>(period) : undefined;
+  }
+
+  async getPayrollPeriods(companyId: string, status?: string): Promise<PayrollPeriod[]> {
+    const filter: any = { companyId };
+    if (status) filter.status = status;
+    const periods = await PayrollPeriodModel.find(filter).sort({ periodStart: -1 }).lean();
+    return periods.map(p => toPlainObject<PayrollPeriod>(p));
+  }
+
+  async updatePayrollPeriod(id: number, companyId: string, updates: Partial<InsertPayrollPeriod>): Promise<PayrollPeriod> {
+    const existing = await PayrollPeriodModel.findOne({ id, companyId });
+    if (!existing) throw new Error(`Payroll period ${id} not found`);
+    
+    // If period is locked, prevent any updates
+    if (existing.status === 'locked') {
+      throw new Error(`Payroll period ${id} is locked and cannot be modified`);
+    }
+    
+    const updated = await PayrollPeriodModel.findOneAndUpdate(
+      { id, companyId },
+      { $set: { ...updates, updatedAt: new Date() } },
+      { new: true }
+    ).lean();
+    
+    if (!updated) throw new Error(`Failed to update payroll period ${id}`);
+    return toPlainObject<PayrollPeriod>(updated);
+  }
+
+  // Payroll Entries
+  /**
+   * Hash a payroll snapshot for immutability verification
+   */
+  private hashSnapshot(snapshot: any): string {
+    // Create a deterministic JSON string (sorted keys)
+    const snapshotStr = JSON.stringify(snapshot, Object.keys(snapshot).sort());
+    return crypto.createHash('sha256').update(snapshotStr).digest('hex');
+  }
+
+  async createPayrollEntry(entry: InsertPayrollEntry): Promise<PayrollEntry> {
+    // Verify snapshot hash matches snapshot data
+    if (entry.snapshotData && entry.snapshotHash) {
+      const calculatedHash = this.hashSnapshot(entry.snapshotData);
+      if (calculatedHash !== entry.snapshotHash) {
+        throw new Error(`Snapshot hash mismatch. Expected ${calculatedHash}, got ${entry.snapshotHash}`);
+      }
+    }
+    
+    // Check if entry already exists for this employee and period
+    const existing = await PayrollEntryModel.findOne({ 
+      payrollPeriodId: entry.payrollPeriodId, 
+      employeeId: entry.employeeId 
+    });
+    if (existing) {
+      throw new Error(`Payroll entry already exists for employee ${entry.employeeId} in period ${entry.payrollPeriodId}`);
+    }
+    
+    const id = await this.getNextId(PayrollEntryModel);
+    const newEntry = new PayrollEntryModel({ ...entry, id });
+    const saved = await newEntry.save();
+    return toPlainObject<PayrollEntry>(saved);
+  }
+
+  async getPayrollEntry(id: number, companyId: string): Promise<PayrollEntry | undefined> {
+    const entry = await PayrollEntryModel.findOne({ id, companyId }).lean();
+    return entry ? toPlainObject<PayrollEntry>(entry) : undefined;
+  }
+
+  async getPayrollEntries(payrollPeriodId: number, companyId: string): Promise<PayrollEntry[]> {
+    const entries = await PayrollEntryModel.find({ payrollPeriodId, companyId })
+      .sort({ employeeId: 1 })
+      .lean();
+    return entries.map(e => toPlainObject<PayrollEntry>(e));
+  }
+
+  async getPayrollEntryByEmployee(payrollPeriodId: number, employeeId: number, companyId: string): Promise<PayrollEntry | undefined> {
+    const entry = await PayrollEntryModel.findOne({ payrollPeriodId, employeeId, companyId }).lean();
+    return entry ? toPlainObject<PayrollEntry>(entry) : undefined;
+  }
+
+  async updatePayrollEntry(id: number, companyId: string, updates: Partial<InsertPayrollEntry>): Promise<PayrollEntry> {
+    const existing = await PayrollEntryModel.findOne({ id, companyId });
+    if (!existing) throw new Error(`Payroll entry ${id} not found`);
+    
+    // Prevent editing legacy payroll records
+    if (existing.isLegacy === true) {
+      throw new Error('Cannot modify legacy payroll records. Legacy records are read-only.');
+    }
+    
+    // Prevent recalculation after approval
+    if (existing.status === 'approved' || existing.status === 'paid') {
+      const immutableFields = [
+        'baseSalary', 'regularPay', 'overtimePay', 'medicalAllowance',
+        'transportationAllowance', 'absentDeduction', 'grossPay',
+        'taxDeduction', 'loanDeduction', 'advanceDeduction', 'netPay',
+        'calculationType', 'appliedRules', 'snapshotHash', 'snapshotData',
+        'calculatedAt', 'calculatedBy'
+      ];
+      
+      for (const field of immutableFields) {
+        if (field in updates) {
+          throw new Error(`Cannot modify field '${field}' after approval. Entry status: ${existing.status}`);
+        }
+      }
+    }
+    
+    // Verify snapshot hash if snapshot data is being updated
+    if (updates.snapshotData && updates.snapshotHash) {
+      const calculatedHash = this.hashSnapshot(updates.snapshotData);
+      if (calculatedHash !== updates.snapshotHash) {
+        throw new Error(`Snapshot hash mismatch. Expected ${calculatedHash}, got ${updates.snapshotHash}`);
+      }
+    }
+    
+    const updated = await PayrollEntryModel.findOneAndUpdate(
+      { id, companyId },
+      { $set: { ...updates, updatedAt: new Date() } },
+      { new: true }
+    ).lean();
+    
+    if (!updated) throw new Error(`Failed to update payroll entry ${id}`);
+    return toPlainObject<PayrollEntry>(updated);
+  }
+
+  // Payroll Override Requests
+  async createPayrollOverrideRequest(request: InsertPayrollOverrideRequest): Promise<PayrollOverrideRequest> {
+    const id = await this.getNextId(PayrollOverrideRequestModel);
+    const newRequest = new PayrollOverrideRequestModel({ ...request, id });
+    const saved = await newRequest.save();
+    return toPlainObject<PayrollOverrideRequest>(saved);
+  }
+
+  async getPayrollOverrideRequests(companyId: string, status?: string): Promise<PayrollOverrideRequest[]> {
+    const filter: any = { companyId };
+    if (status) filter.status = status;
+    const requests = await PayrollOverrideRequestModel.find(filter).sort({ createdAt: -1 }).lean();
+    return requests.map(req => toPlainObject<PayrollOverrideRequest>(req));
+  }
+
+  async getPayrollOverrideRequest(id: number, companyId: string): Promise<PayrollOverrideRequest | undefined> {
+    const request = await PayrollOverrideRequestModel.findOne({ id, companyId }).lean();
+    return request ? toPlainObject<PayrollOverrideRequest>(request) : undefined;
+  }
+
+  async getPayrollOverrideRequestsByEntry(payrollEntryId: number, companyId: string): Promise<PayrollOverrideRequest[]> {
+    const requests = await PayrollOverrideRequestModel.find({ payrollEntryId, companyId })
+      .sort({ createdAt: -1 })
+      .lean();
+    return requests.map(req => toPlainObject<PayrollOverrideRequest>(req));
+  }
+
+  async updatePayrollOverrideRequest(id: number, companyId: string, updates: Partial<InsertPayrollOverrideRequest>): Promise<PayrollOverrideRequest> {
+    const updated = await PayrollOverrideRequestModel.findOneAndUpdate(
+      { id, companyId },
+      { $set: { ...updates, updatedAt: new Date() } },
+      { new: true }
+    ).lean();
+    if (!updated) throw new Error(`Payroll override request ${id} not found`);
+    return toPlainObject<PayrollOverrideRequest>(updated);
+  }
+
   // Employee Loans and Advances
   async getEmployeeLoans(employeeId?: number, companyId?: string, loanType?: "loan" | "advance"): Promise<EmployeeLoan[]> {
     const filter: any = {};
@@ -5818,11 +6325,12 @@ export class DatabaseStorage implements IStorage {
       throw new Error(`Original attendance record ${originalRecordId} not found or does not belong to company ${companyId}`);
     }
     
-    // Verify original is biometric
+    // PART 2: Allow overrides for both biometric and manual records (super admin corrections)
     const { getRecordSource, AttendanceSource } = await import('./constants/attendance-constants');
     const originalSource = getRecordSource(original as any);
-    if (originalSource !== AttendanceSource.BIOMETRIC) {
-      throw new Error(`Cannot create override for non-biometric record. Original record ${originalRecordId} has source: ${originalSource}`);
+    // Allow overrides for biometric and manual records (super admin can correct both)
+    if (originalSource !== AttendanceSource.BIOMETRIC && originalSource !== AttendanceSource.MANUAL) {
+      throw new Error(`Cannot create override for system-generated record. Original record ${originalRecordId} has source: ${originalSource}`);
     }
     
     // Check if override already exists for this original record
@@ -5954,6 +6462,19 @@ export class DatabaseStorage implements IStorage {
     return toPlainObject<AttendanceRecord>(saved);
   }
   
+  /**
+   * Get override record for a given original record ID
+   */
+  async getOverrideRecord(originalRecordId: number, companyId: string): Promise<AttendanceRecord | undefined> {
+    const override = await AttendanceRecordModel.findOne({
+      originalRecordId,
+      companyId,
+      isOverride: true
+    }).lean();
+    
+    return override ? toPlainObject<AttendanceRecord>(override) : undefined;
+  }
+
   /**
    * Get final resolved record for payroll/statistics
    * Returns override record if exists, otherwise returns original record
@@ -6200,6 +6721,150 @@ export class DatabaseStorage implements IStorage {
       });
       await rolePermission.save();
     }
+  }
+
+  // Attendance Override Requests
+  async createAttendanceOverrideRequest(request: { attendanceRecordId: number; companyId: string; employeeId: number; requestReason: string; requestedBy: string; requestedByRole: string }): Promise<any> {
+    const id = await this.getNextId(AttendanceOverrideRequestModel);
+    const overrideRequest = new AttendanceOverrideRequestModel({
+      id,
+      attendanceRecordId: request.attendanceRecordId,
+      companyId: request.companyId,
+      employeeId: request.employeeId,
+      fromStatus: 'absent',
+      toStatus: 'paid_leave',
+      requestedBy: request.requestedBy,
+      requestedByRole: request.requestedByRole,
+      requestReason: request.requestReason,
+      status: 'pending',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    await overrideRequest.save();
+    return toPlainObject(overrideRequest);
+  }
+
+  async getAttendanceOverrideRequests(companyId: string, status?: string): Promise<any[]> {
+    const query: any = { companyId };
+    if (status) {
+      query.status = status;
+    }
+    const requests = await AttendanceOverrideRequestModel.find(query).sort({ createdAt: -1 }).lean();
+    return requests.map(req => toPlainObject(req));
+  }
+
+  async getAttendanceOverrideRequest(id: number, companyId: string): Promise<any | undefined> {
+    const request = await AttendanceOverrideRequestModel.findOne({ id, companyId }).lean();
+    if (!request) return undefined;
+    return toPlainObject(request);
+  }
+
+  async approveAttendanceOverrideRequest(id: number, companyId: string, approvedBy: string, approvalReason: string): Promise<any> {
+    const request = await AttendanceOverrideRequestModel.findOne({ id, companyId });
+    if (!request) {
+      throw new Error('Override request not found');
+    }
+    if (request.status !== 'pending') {
+      throw new Error(`Override request is already ${request.status}`);
+    }
+    
+    // Update request status
+    request.status = 'approved';
+    request.approvedBy = approvedBy;
+    request.approvedByRole = 'super_admin';
+    request.approvalReason = approvalReason;
+    request.approvedAt = new Date();
+    request.updatedAt = new Date();
+    await request.save();
+    
+    // Update attendance record status from absent to paid_leave
+    const attendanceRecord = await AttendanceRecordModel.findOne({ id: request.attendanceRecordId, companyId });
+    if (attendanceRecord) {
+      attendanceRecord.attendanceStatus = 'paid_leave';
+      attendanceRecord.updatedAt = new Date();
+      // Add override metadata to audit
+      if (!attendanceRecord.auditMetadata) {
+        attendanceRecord.auditMetadata = {};
+      }
+      const auditAny = attendanceRecord.auditMetadata as any;
+      if (!auditAny.overrides) {
+        auditAny.overrides = [];
+      }
+      auditAny.overrides.push({
+        timestamp: new Date().toISOString(),
+        changedBy: approvedBy,
+        changedByRole: 'super_admin',
+        reason: `Override approved: ${approvalReason}`,
+        originalValues: { attendanceStatus: 'absent' },
+        overrideValues: { attendanceStatus: 'paid_leave' },
+      });
+      auditAny.lastOverrideAt = new Date().toISOString();
+      auditAny.lastOverrideBy = approvedBy;
+      auditAny.lastOverrideReason = approvalReason;
+      await attendanceRecord.save();
+    }
+    
+    return toPlainObject(request);
+  }
+
+  async rejectAttendanceOverrideRequest(id: number, companyId: string, approvedBy: string, approvalReason: string): Promise<any> {
+    const request = await AttendanceOverrideRequestModel.findOne({ id, companyId });
+    if (!request) {
+      throw new Error('Override request not found');
+    }
+    if (request.status !== 'pending') {
+      throw new Error(`Override request is already ${request.status}`);
+    }
+    
+    // Update request status
+    request.status = 'rejected';
+    request.approvedBy = approvedBy;
+    request.approvedByRole = 'super_admin';
+    request.approvalReason = approvalReason;
+    request.approvedAt = new Date();
+    request.updatedAt = new Date();
+    await request.save();
+    
+    return toPlainObject(request);
+  }
+
+  // Migration: Mark existing payroll records as legacy
+  async markPayrollRecordsAsLegacy(companyId?: string): Promise<{ payrollRecords: number; payrollEntries: number; payrollPeriods: number }> {
+    const filter: any = { isLegacy: { $ne: true } }; // Only mark records that aren't already legacy
+    if (companyId) {
+      filter.companyId = companyId;
+    }
+
+    // Mark all existing payrollRecords as legacy
+    const payrollRecordsResult = await PayrollRecordModel.updateMany(
+      filter,
+      { $set: { isLegacy: true } }
+    );
+
+    // Mark all existing payrollEntries as legacy (if they don't have snapshotData or snapshotHash)
+    const payrollEntriesResult = await PayrollEntryModel.updateMany(
+      {
+        ...filter,
+        $or: [
+          { snapshotData: { $exists: false } },
+          { snapshotHash: { $exists: false } },
+          { snapshotHash: "" },
+        ]
+      },
+      { $set: { isLegacy: true } }
+    );
+
+    // Mark all existing payrollPeriods as legacy (if they don't have proper structure)
+    const payrollPeriodsResult = await PayrollPeriodModel.updateMany(
+      filter,
+      { $set: { isLegacy: true } }
+    );
+
+    return {
+      payrollRecords: payrollRecordsResult.modifiedCount,
+      payrollEntries: payrollEntriesResult.modifiedCount,
+      payrollPeriods: payrollPeriodsResult.modifiedCount,
+    };
   }
 
   async getUserRoles(userId: string): Promise<any[]> {

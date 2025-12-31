@@ -108,6 +108,59 @@ export default function Attendance() {
     }
   }, [location]);
 
+  // FIX 2: Default to last 30 days instead of today only
+  const [dateRange, setDateRange] = useState<{ startDate: string | null; endDate: string | null }>({ startDate: null, endDate: null });
+  const [dateRangeInitialized, setDateRangeInitialized] = useState(false);
+  const { user } = useAuth();
+  const isSuperAdmin = user?.role?.toLowerCase() === 'super_admin';
+
+  // FIX 2: Default to last 30 days on initial load
+  useEffect(() => {
+    if (!dateRangeInitialized) {
+      const today = toCompanyTimezone(new Date(), companyTimezone);
+      const thirtyDaysAgo = new Date(today);
+      thirtyDaysAgo.setDate(today.getDate() - 30);
+      setDateRange({
+        startDate: format(thirtyDaysAgo, 'yyyy-MM-dd'),
+        endDate: format(today, 'yyyy-MM-dd'),
+      });
+      setDateRangeInitialized(true);
+    }
+  }, [companyTimezone, dateRangeInitialized]);
+
+  // Calculate date range based on filter period (using company timezone)
+  useEffect(() => {
+    if (!dateRangeInitialized) return; // Wait for initial date range to be set
+    
+    if (filterPeriod === 'all' && isSuperAdmin) {
+      setDateRange({ startDate: null, endDate: null });
+    } else if (filterPeriod === 'today') {
+      const today = toCompanyTimezone(new Date(), companyTimezone);
+      const todayStr = format(today, 'yyyy-MM-dd');
+      setDateRange({ startDate: todayStr, endDate: todayStr });
+    } else if (filterPeriod === 'week') {
+      const today = toCompanyTimezone(new Date(), companyTimezone);
+      const weekStart = new Date(today);
+      weekStart.setDate(today.getDate() - today.getDay()); // Start of week
+      const weekEnd = new Date(weekStart);
+      weekEnd.setDate(weekStart.getDate() + 6); // End of week
+      setDateRange({
+        startDate: format(weekStart, 'yyyy-MM-dd'),
+        endDate: format(weekEnd, 'yyyy-MM-dd'),
+      });
+    } else if (filterPeriod === 'month') {
+      const today = toCompanyTimezone(new Date(), companyTimezone);
+      const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
+      const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+      setDateRange({
+        startDate: format(monthStart, 'yyyy-MM-dd'),
+        endDate: format(monthEnd, 'yyyy-MM-dd'),
+      });
+    } else if (filterPeriod === 'custom') {
+      // Custom range is handled by the filter popover
+    }
+  }, [filterPeriod, isSuperAdmin, companyTimezone]);
+
   const { data: attendanceData, isLoading } = useQuery<{
     records: AttendanceWithEmployee[];
     total: number;
@@ -115,9 +168,13 @@ export default function Attendance() {
     limit: number;
     totalPages: number;
   }>({
-    queryKey: ["/api/attendance", currentPage, pageSize],
+    queryKey: ["/api/attendance", currentPage, pageSize, dateRange.startDate, dateRange.endDate],
     queryFn: async () => {
-      const res = await apiRequest("GET", `/api/attendance?page=${currentPage}&limit=${pageSize}`);
+      let url = `/api/attendance?page=${currentPage}&limit=${pageSize}`;
+      if (dateRange.startDate && dateRange.endDate) {
+        url += `&startDate=${dateRange.startDate}&endDate=${dateRange.endDate}`;
+      }
+      const res = await apiRequest("GET", url);
       if (!res.ok) throw new Error("Failed to fetch attendance records");
       const data = await res.json();
       // Ensure records are sorted by clockIn (newest first) immediately after fetch
@@ -203,7 +260,7 @@ export default function Attendance() {
   const { user: currentUser } = useAuth();
   
   const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
-  const isSuperAdmin = normalizedRole === "super_admin" || normalizedRole === "super admin";
+  // Reuse isSuperAdmin from line 115 (derived from user from useAuth)
   const isAdmin = normalizedRole === "admin" || normalizedRole === "company admin";
   const canEditDelete = isSuperAdmin || isAdmin;
 
@@ -597,13 +654,42 @@ export default function Attendance() {
 
   // Edit attendance mutation
   const editMutation = useMutation({
-    mutationFn: async ({ id, data }: { id: number; data: { clockIn?: string; clockOut?: string | null } }) => {
-      const res = await apiRequest("PUT", `/api/attendance/${id}`, data);
-      if (!res.ok) {
-        const error = await res.json();
-        throw new Error(error.error || "Failed to update attendance record");
+    mutationFn: async ({ id, data, isBiometric, isOverride }: { id: number; data: { clockIn?: string; clockOut?: string | null; overrideReason?: string }; isBiometric?: boolean; isOverride?: boolean }) => {
+      // Use override endpoints for biometric records or override records
+      if (isBiometric && !isOverride) {
+        // Create override for biometric record
+        const res = await apiRequest("POST", `/api/attendance/override`, {
+          originalRecordId: id,
+          clockIn: data.clockIn,
+          clockOut: data.clockOut,
+          overrideReason: data.overrideReason || "Super Admin correction",
+        });
+        if (!res.ok) {
+          const error = await res.json();
+          throw new Error(error.error || "Failed to create override");
+        }
+        return res.json();
+      } else if (isOverride) {
+        // Update existing override
+        const res = await apiRequest("PUT", `/api/attendance/override/${id}`, {
+          clockIn: data.clockIn,
+          clockOut: data.clockOut,
+          overrideReason: data.overrideReason || "Super Admin correction",
+        });
+        if (!res.ok) {
+          const error = await res.json();
+          throw new Error(error.error || "Failed to update override");
+        }
+        return res.json();
+      } else {
+        // Update non-biometric record
+        const res = await apiRequest("PUT", `/api/attendance/${id}`, data);
+        if (!res.ok) {
+          const error = await res.json();
+          throw new Error(error.error || "Failed to update attendance record");
+        }
+        return await res.json();
       }
-      return await res.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
@@ -624,15 +710,26 @@ export default function Attendance() {
     },
   });
 
-  // Delete attendance mutation
+  // Delete attendance mutation (for override revocation)
   const deleteMutation = useMutation({
-    mutationFn: async (id: number) => {
-      const res = await apiRequest("DELETE", `/api/attendance/${id}`);
-      if (!res.ok) {
-        const error = await res.json();
-        throw new Error(error.error || "Failed to delete attendance record");
+    mutationFn: async ({ id, isOverride }: { id: number; isOverride?: boolean }) => {
+      // Use override endpoint if it's an override record
+      if (isOverride) {
+        const res = await apiRequest("DELETE", `/api/attendance/override/${id}`);
+        if (!res.ok) {
+          const error = await res.json();
+          throw new Error(error.error || "Failed to revoke override");
+        }
+        return await res.json();
+      } else {
+        // Delete non-override record
+        const res = await apiRequest("DELETE", `/api/attendance/${id}`);
+        if (!res.ok) {
+          const error = await res.json();
+          throw new Error(error.error || "Failed to delete attendance record");
+        }
+        return await res.json();
       }
-      return await res.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
@@ -640,7 +737,7 @@ export default function Attendance() {
       setDeletingRecordId(null);
       toast({
         title: "Success",
-        description: "Attendance record deleted successfully",
+        description: "Override revoked successfully",
       });
     },
     onError: (error: any) => {
@@ -744,17 +841,27 @@ export default function Attendance() {
     const updateData: any = {
       clockIn: clockInUTC.toISOString(),
       clockOut: clockOutUTC ? clockOutUTC.toISOString() : null,
+      overrideReason: "Super Admin correction", // Required for override creation
     };
+    
+    const isBiometric = editingRecord.source === 'biometric' || 
+                       (editingRecord.biometricStatus === 'success' && editingRecord.deviceId && editingRecord.deviceLogHash);
+    const isOverride = (editingRecord as any).isOverride === true;
     
     editMutation.mutate({
       id: editingRecord.id,
       data: updateData,
+      isBiometric,
+      isOverride,
     });
   };
 
   const handleDeleteConfirm = () => {
     if (deletingRecordId) {
-      deleteMutation.mutate(deletingRecordId);
+      // Find the record to check if it's an override
+      const record = attendance.find(r => r.id === deletingRecordId);
+      const isOverride = record ? ((record as any).isOverride === true || (record as any).hasOverride === true) : false;
+      deleteMutation.mutate({ id: deletingRecordId, isOverride });
     }
   };
 
@@ -879,10 +986,11 @@ export default function Attendance() {
                       </p>
                       <div className="space-y-3">
                         {[
-                          { value: "all", label: "All Time" },
+                          { value: "all", label: isSuperAdmin ? "All Dates" : "All Time" },
                           { value: "today", label: "Today" },
                           { value: "week", label: "This week" },
                           { value: "month", label: "This month" },
+                          ...(isSuperAdmin ? [{ value: "custom", label: "Custom Range" }] : []),
                         ].map((option) => (
                           <button
                             key={option.value}
@@ -906,6 +1014,25 @@ export default function Attendance() {
                           </button>
                         ))}
                       </div>
+                      {/* Custom Date Range Picker (Super Admin only) */}
+                      {isSuperAdmin && tempFilterPeriod === 'custom' && (
+                        <div className="mt-4 space-y-3">
+                          <Label className="text-[12px] text-[#c3c8d9]">Start Date</Label>
+                          <DatePicker
+                            selected={customDateStart}
+                            onChange={(date: Date) => setCustomDateStart(date)}
+                            dateFormat="yyyy/MM/dd"
+                            className="w-full h-10 rounded-md border border-[rgba(38,52,83,0.5)] bg-[rgba(14,22,42,0.6)] text-[#f9faff] px-3"
+                          />
+                          <Label className="text-[12px] text-[#c3c8d9]">End Date</Label>
+                          <DatePicker
+                            selected={customDateEnd}
+                            onChange={(date: Date) => setCustomDateEnd(date)}
+                            dateFormat="yyyy/MM/dd"
+                            className="w-full h-10 rounded-md border border-[rgba(38,52,83,0.5)] bg-[rgba(14,22,42,0.6)] text-[#f9faff] px-3"
+                          />
+                        </div>
+                      )}
                     </div>
 
                     {/* Divider */}
@@ -960,6 +1087,17 @@ export default function Attendance() {
                         onClick={() => {
                           setFilterPeriod(tempFilterPeriod);
                           setFilterStatus(tempFilterStatus);
+                          // Handle date range for Super Admin
+                          if (tempFilterPeriod === 'custom' && customDateStart && customDateEnd) {
+                            setDateRange({
+                              startDate: customDateStart.toISOString().split('T')[0],
+                              endDate: customDateEnd.toISOString().split('T')[0],
+                            });
+                          } else if (tempFilterPeriod === 'all' && isSuperAdmin) {
+                            setDateRange({ startDate: null, endDate: null });
+                          } else {
+                            setDateRange({ startDate: null, endDate: null });
+                          }
                           setIsFilterPopoverOpen(false);
                         }}
                         className="flex-1 h-[46px] rounded-[14px] bg-[rgba(14,22,42,0.8)] text-[#f9faff] text-[12px] font-medium hover:bg-[rgba(14,22,42,0.9)] transition-colors shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]"
@@ -1279,7 +1417,17 @@ export default function Attendance() {
                         </div>
                         
                         {/* Status Column */}
-                        <div className="flex items-center justify-start">
+                        <div className="flex items-center justify-start gap-2">
+                          {/* FIX 4: Show override badge if record is overridden */}
+                          {(record as any).hasOverride === true || (record as any).isOverride === true ? (
+                            <div className="relative h-[28px] inline-flex items-center justify-center">
+                              <div className="relative bg-[rgba(178,76,255,0.2)] border border-[rgba(178,76,255,0.4)] flex items-center justify-center px-[10px] py-[6px] rounded-full whitespace-nowrap h-full">
+                                <p className="text-[10px] text-[#d08cff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+                                  Overridden
+                                </p>
+                              </div>
+                            </div>
+                          ) : null}
                           {(() => {
                             const attendanceStatus = (record as any).attendanceStatus || "present";
                             // Normalize status to lowercase for comparison
@@ -1410,56 +1558,90 @@ export default function Attendance() {
                         </div>
                         
                         {/* Actions Column (if canEditDelete) */}
-                        {canEditDelete ? (
+                        {canEditDelete && isSuperAdmin ? (
                           <div className="flex items-center gap-4 justify-start">
-                            <button
-                              onClick={() => handleEditClick(record)}
-                              className="relative h-8 w-8 flex items-center justify-center rounded-full overflow-hidden hover:opacity-80 transition-opacity bg-transparent"
-                              data-testid={`button-edit-${record.id}`}
-                            >
-                              {/* Liquid-button border effect */}
-                              <div 
-                                className="absolute inset-0 z-0 rounded-full"
-                                style={{
-                                  padding: '1px',
-                                  background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                  WebkitMaskComposite: 'xor',
-                                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                  maskComposite: 'exclude',
-                                  pointerEvents: 'none'
-                                }}
-                              />
-                              
-                              {/* Background layer */}
-                              <div className="absolute inset-[1px] bg-[rgba(16,23,43,0.8)] z-0 rounded-full" />
-                              
-                              <Pencil className="h-4 w-4 text-[#c3c8d9] relative z-10" />
-                            </button>
-                            <button
-                              onClick={() => setDeletingRecordId(record.id)}
-                              className="relative h-8 w-8 flex items-center justify-center rounded-full overflow-hidden hover:opacity-80 transition-opacity bg-transparent"
-                              data-testid={`button-delete-${record.id}`}
-                            >
-                              {/* Liquid-button border effect */}
-                              <div 
-                                className="absolute inset-0 z-0 rounded-full"
-                                style={{
-                                  padding: '1px',
-                                  background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                  WebkitMaskComposite: 'xor',
-                                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                  maskComposite: 'exclude',
-                                  pointerEvents: 'none'
-                                }}
-                              />
-                              
-                              {/* Background layer */}
-                              <div className="absolute inset-[1px] bg-[rgba(16,23,43,0.8)] z-0 rounded-full" />
-                              
-                              <Trash2 className="h-4 w-4 text-[#ef4444] relative z-10" />
-                            </button>
+                            {/* Show "Create Override" for biometric records without override, "Edit Override" for override records, "Edit" for manual records */}
+                            {record.source === 'biometric' && !(record as any).hasOverride && (record as any).isOverride !== true ? (
+                              <button
+                                onClick={() => handleEditClick(record)}
+                                className="relative h-8 w-8 flex items-center justify-center rounded-full overflow-hidden hover:opacity-80 transition-opacity bg-transparent"
+                                data-testid={`button-create-override-${record.id}`}
+                                title="Create Override"
+                              >
+                                {/* Liquid-button border effect */}
+                                <div 
+                                  className="absolute inset-0 z-0 rounded-full"
+                                  style={{
+                                    padding: '1px',
+                                    background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                                    WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                    WebkitMaskComposite: 'xor',
+                                    mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                    maskComposite: 'exclude',
+                                    pointerEvents: 'none'
+                                  }}
+                                />
+                                
+                                {/* Background layer */}
+                                <div className="absolute inset-[1px] bg-[rgba(16,23,43,0.8)] z-0 rounded-full" />
+                                
+                                <Pencil className="h-4 w-4 text-[#c3c8d9] relative z-10" />
+                              </button>
+                            ) : (
+                              <button
+                                onClick={() => handleEditClick(record)}
+                                className="relative h-8 w-8 flex items-center justify-center rounded-full overflow-hidden hover:opacity-80 transition-opacity bg-transparent"
+                                data-testid={`button-edit-${record.id}`}
+                                title="Edit"
+                              >
+                                {/* Liquid-button border effect */}
+                                <div 
+                                  className="absolute inset-0 z-0 rounded-full"
+                                  style={{
+                                    padding: '1px',
+                                    background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                                    WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                    WebkitMaskComposite: 'xor',
+                                    mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                    maskComposite: 'exclude',
+                                    pointerEvents: 'none'
+                                  }}
+                                />
+                                
+                                {/* Background layer */}
+                                <div className="absolute inset-[1px] bg-[rgba(16,23,43,0.8)] z-0 rounded-full" />
+                                
+                                <Pencil className="h-4 w-4 text-[#c3c8d9] relative z-10" />
+                              </button>
+                            )}
+                            {/* Show "Revoke Override" only if override exists */}
+                            {(record as any).isOverride === true || (record as any).originalRecordId ? (
+                              <button
+                                onClick={() => setDeletingRecordId(record.id)}
+                                className="relative h-8 w-8 flex items-center justify-center rounded-full overflow-hidden hover:opacity-80 transition-opacity bg-transparent"
+                                data-testid={`button-revoke-override-${record.id}`}
+                                title="Revoke Override"
+                              >
+                                {/* Liquid-button border effect */}
+                                <div 
+                                  className="absolute inset-0 z-0 rounded-full"
+                                  style={{
+                                    padding: '1px',
+                                    background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                                    WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                    WebkitMaskComposite: 'xor',
+                                    mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                    maskComposite: 'exclude',
+                                    pointerEvents: 'none'
+                                  }}
+                                />
+                                
+                                {/* Background layer */}
+                                <div className="absolute inset-[1px] bg-[rgba(16,23,43,0.8)] z-0 rounded-full" />
+                                
+                                <Trash2 className="h-4 w-4 text-[#ef4444] relative z-10" />
+                              </button>
+                            ) : null}
                           </div>
                         ) : (
                           <div />

@@ -1,9 +1,13 @@
-import { useQuery, useMutation } from "@tanstack/react-query";
 import { useState } from "react";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import {
   Table,
   TableBody,
@@ -12,13 +16,9 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Badge } from "@/components/ui/badge";
+import { useToast } from "@/hooks/use-toast";
+import { apiRequest } from "@/lib/queryClient";
 import {
   Dialog,
   DialogContent,
@@ -27,830 +27,562 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Badge } from "@/components/ui/badge";
-import { useToast } from "@/hooks/use-toast";
-import { queryClient, apiRequest } from "@/lib/queryClient";
-import type { PayrollRecordWithEmployee, Employee } from "@shared/schema";
-import { Calculator, DollarSign, Clock, TrendingUp, CreditCard, Plus, Edit, Trash2 } from "lucide-react";
+import {
+  Plus,
+  Calculator,
+  CheckCircle2,
+  Lock,
+  Calendar,
+  DollarSign,
+  Users,
+  FileText,
+} from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { format } from "date-fns";
-import { ConfirmDialog } from "@/components/confirm-dialog";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
-import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
+import { PayrollBreakdownDrawer } from "@/components/payroll-breakdown-drawer";
 
-export default function PayrollPage() {
+interface PayrollPeriod {
+  id: number;
+  companyId: string;
+  periodStart: string;
+  periodEnd: string;
+  status: "draft" | "processing" | "approved" | "locked";
+  approvedAt: string | null;
+  approvedBy: string | null;
+  lockedAt: string | null;
+  lockedBy: string | null;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface PayrollEntry {
+  id: number;
+  payrollPeriodId: number;
+  employeeId: number;
+  employee?: {
+    id: number;
+    firstName: string;
+    lastName: string;
+    employeeId: string;
+  };
+  baseSalary: number;
+  regularPay: number;
+  overtimePay: number;
+  medicalAllowance: number;
+  transportationAllowance: number;
+  absentDeduction: number;
+  grossPay: number;
+  taxDeduction: number;
+  loanDeduction: number;
+  advanceDeduction: number;
+  netPay: number;
+  currency: string;
+  calculationType: string;
+  status: "draft" | "approved" | "paid";
+  calculatedAt: string;
+  calculatedBy: string | null;
+  snapshotData?: {
+    employeeId: number;
+    periodStart: string;
+    periodEnd: string;
+    workHours: number;
+    absentDays: number;
+    overtimeHours: number;
+    totalDays: number;
+    presentDays: number;
+    leaveDays: number;
+    holidayDays: number;
+    snapshotDate: string;
+  };
+}
+
+export default function Payroll() {
   const { toast } = useToast();
-  const [activeTab, setActiveTab] = useState("payroll");
-  const [startDate, setStartDate] = useState("");
-  const [endDate, setEndDate] = useState("");
-  const [calculatedPayroll, setCalculatedPayroll] = useState<any[]>([]);
-  const [showSaveConfirm, setShowSaveConfirm] = useState(false);
-  const [pendingCalculation, setPendingCalculation] = useState<any | null>(null);
-  // Track loan and advance deductions per employee
-  const [loanAdvanceMap, setLoanAdvanceMap] = useState<Record<number, { loanDeduction: number; advanceDeduction: number }>>({});
-  
-  // Loans & Advances management state
-  const [showLoanDialog, setShowLoanDialog] = useState(false);
-  const [editingLoan, setEditingLoan] = useState<any | null>(null);
-  const [loanForm, setLoanForm] = useState({
-    employeeId: "",
-    loanType: "loan" as "loan" | "advance",
-    totalAmount: "",
-    monthlyDeduction: "",
-    startDate: "",
-    notes: "",
-  });
+  const queryClient = useQueryClient();
+  const [createPeriodOpen, setCreatePeriodOpen] = useState(false);
+  const [selectedPeriodId, setSelectedPeriodId] = useState<number | null>(null);
+  const [periodStart, setPeriodStart] = useState("");
+  const [periodEnd, setPeriodEnd] = useState("");
+  const [notes, setNotes] = useState("");
+  const [breakdownDrawerOpen, setBreakdownDrawerOpen] = useState(false);
+  const [selectedEntry, setSelectedEntry] = useState<PayrollEntry | null>(null);
 
-  const { data: payrollRecords, isLoading } = useQuery<PayrollRecordWithEmployee[]>({
-    queryKey: ["/api/payroll"],
-  });
-
-  // Fetch employees for loan/advance management
-  const { data: employees = [] } = useQuery<Employee[]>({
-    queryKey: ["/api/employees"],
-  });
-
-  // Fetch company settings to get default currency
-  const { data: companySettings } = useQuery<{ defaultCurrency?: string }>({
-    queryKey: ["/api/settings/company"],
+  // Fetch payroll periods
+  const { data: periods = [], isLoading: periodsLoading } = useQuery<PayrollPeriod[]>({
+    queryKey: ["/api/payroll/periods"],
     queryFn: async () => {
-      const res = await apiRequest("GET", "/api/settings/company");
-      if (!res.ok) return { defaultCurrency: "PKR" };
-      return await res.json();
+      const res = await apiRequest("GET", "/api/payroll/periods");
+      if (!res.ok) throw new Error("Failed to fetch payroll periods");
+      return res.json();
     },
   });
 
-  // Fetch loans and advances
-  const { data: loans = [], isLoading: loansLoading, refetch: refetchLoans } = useQuery<any[]>({
-    queryKey: ["/api/employee-loans"],
+  // Fetch payroll entries for selected period
+  const { data: entries = [], isLoading: entriesLoading } = useQuery<PayrollEntry[]>({
+    queryKey: ["/api/payroll/periods", selectedPeriodId, "entries"],
     queryFn: async () => {
-      const res = await apiRequest("GET", "/api/employee-loans");
-      if (!res.ok) throw new Error("Failed to fetch loans");
-      return await res.json();
+      if (!selectedPeriodId) return [];
+      const res = await apiRequest("GET", `/api/payroll/periods/${selectedPeriodId}/entries`);
+      if (!res.ok) throw new Error("Failed to fetch payroll entries");
+      return res.json();
     },
+    enabled: !!selectedPeriodId,
   });
 
-  // Get default currency from settings
-  const defaultCurrency = companySettings?.defaultCurrency || "PKR";
-
-  const calculateMutation = useMutation({
-    mutationFn: async () => {
-      if (!startDate || !endDate) {
-        throw new Error("Please select start and end dates");
+  // Create period mutation
+  const createPeriodMutation = useMutation({
+    mutationFn: async (data: { periodStart: string; periodEnd: string; notes?: string }) => {
+      const res = await apiRequest("POST", "/api/payroll/periods", data);
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to create payroll period");
       }
-      const res = await apiRequest("POST", "/api/payroll/calculate", {
-        startDate,
-        endDate,
-        loanAdvanceMap: Object.keys(loanAdvanceMap).length > 0 ? loanAdvanceMap : undefined,
-      });
-      return await res.json();
+      return res.json();
     },
-    onSuccess: (data: any) => {
-      const payrollData = Array.isArray(data) ? data : [data];
-      setCalculatedPayroll(payrollData);
-      // Initialize loan/advance map with existing values or zeros
-      const newMap: Record<number, { loanDeduction: number; advanceDeduction: number }> = {};
-      payrollData.forEach((calc: any) => {
-        const empId = calc.employee?.id;
-        if (empId) {
-          newMap[empId] = {
-            loanDeduction: loanAdvanceMap[empId]?.loanDeduction || calc.loanDeduction || 0,
-            advanceDeduction: loanAdvanceMap[empId]?.advanceDeduction || calc.advanceDeduction || 0,
-          };
-        }
-      });
-      setLoanAdvanceMap(newMap);
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/payroll/periods"] });
+      setCreatePeriodOpen(false);
+      setPeriodStart("");
+      setPeriodEnd("");
+      setNotes("");
       toast({
         title: "Success",
-        description: "Payroll calculated successfully",
+        description: "Payroll period created successfully",
       });
     },
-    onError: (error: any) => {
+    onError: (error: Error) => {
       toast({
         title: "Error",
-        description: error.message || "Failed to calculate payroll",
+        description: error.message,
         variant: "destructive",
       });
     },
   });
 
-  const generateRecordMutation = useMutation({
-    mutationFn: async (calculation: any) => {
-      const empId = calculation.employee.id;
-      const deductions = loanAdvanceMap[empId] || { loanDeduction: 0, advanceDeduction: 0 };
-      // Recalculate net salary with current loan/advance deductions
-      const netSalary = calculation.grossSalary - calculation.taxDeduction - deductions.loanDeduction - deductions.advanceDeduction;
-      return await apiRequest("POST", "/api/payroll", {
-        employeeId: empId,
-        payPeriodStart: startDate,
-        payPeriodEnd: endDate,
-        regularHours: calculation.regularHours.toString(),
-        overtimeHours: calculation.overtimeHours.toString(),
-        totalHours: calculation.totalHours.toString(),
-        // Salary components
-        basicSalary: calculation.basicSalary.toString(),
-        medicalAllowance: calculation.medicalAllowance.toString(),
-        transportationAllowance: calculation.transportationAllowance.toString(),
-        // Hours-based pay
-        regularPay: calculation.regularPay.toString(),
-        overtimePay: calculation.overtimePay.toString(),
-        // Calculated totals
-        grossSalary: calculation.grossSalary.toString(),
-        taxDeduction: calculation.taxDeduction.toString(),
-        loanDeduction: deductions.loanDeduction.toString(),
-        advanceDeduction: deductions.advanceDeduction.toString(),
-        netSalary: netSalary.toString(),
-        totalPay: netSalary.toString(),
-        currency: calculation.currency || "USD",
-        status: "pending",
-      });
+  // Calculate payroll mutation
+  const calculatePayrollMutation = useMutation({
+    mutationFn: async (periodId: number) => {
+      const res = await apiRequest("POST", `/api/payroll/periods/${periodId}/calculate`);
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to calculate payroll");
+      }
+      return res.json();
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/payroll"] });
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/payroll/periods"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/payroll/periods", data.periodId, "entries"] });
       toast({
         title: "Success",
-        description: "Payroll record created successfully",
+        description: `Payroll calculated: ${data.entriesCalculated} entries created`,
       });
     },
-    onError: (error: any) => {
+    onError: (error: Error) => {
       toast({
         title: "Error",
-        description: error.message || "Failed to create payroll record",
+        description: error.message,
         variant: "destructive",
       });
     },
   });
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case "paid":
-        return "bg-green-500/10 text-green-700 dark:text-green-400";
-      case "approved":
-        return "bg-blue-500/10 text-blue-700 dark:text-blue-400";
-      default:
-        return "bg-yellow-500/10 text-yellow-700 dark:text-yellow-400";
-    }
-  };
-
-  const formatCurrency = (value: string | number, currency: string = "USD") => {
-    const num = typeof value === "string" ? parseFloat(value) : value;
-    
-    // Map currency codes to locales for better formatting
-    const localeMap: Record<string, string> = {
-      USD: "en-US",
-      PKR: "en-PK",
-      AED: "ar-AE",
-      EUR: "de-DE",
-    };
-    
-    const locale = localeMap[currency] || "en-US";
-    
-    return new Intl.NumberFormat(locale, {
-      style: "currency",
-      currency: currency,
-    }).format(num);
-  };
-
-  const formatHours = (value: string | number) => {
-    const num = typeof value === "string" ? parseFloat(value) : value;
-    return `${num.toFixed(2)} hrs`;
-  };
-
-  // Loan/Advance mutations
-  const createLoanMutation = useMutation({
-    mutationFn: async (data: any) => {
-      const res = await apiRequest("POST", "/api/employee-loans", data);
-      if (!res.ok) throw new Error("Failed to create loan/advance");
-      return await res.json();
+  // Approve payroll mutation
+  const approvePayrollMutation = useMutation({
+    mutationFn: async (periodId: number) => {
+      const res = await apiRequest("PATCH", `/api/payroll/periods/${periodId}/approve`);
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to approve payroll");
+      }
+      return res.json();
     },
-    onSuccess: () => {
-      toast({ title: "Success", description: "Loan/Advance created successfully" });
-      refetchLoans();
-      setShowLoanDialog(false);
-      resetLoanForm();
-    },
-    onError: (error: any) => {
-      toast({ title: "Error", description: error.message, variant: "destructive" });
-    },
-  });
-
-  const updateLoanMutation = useMutation({
-    mutationFn: async ({ id, data }: { id: number; data: any }) => {
-      const res = await apiRequest("PATCH", `/api/employee-loans/${id}`, data);
-      if (!res.ok) throw new Error("Failed to update loan/advance");
-      return await res.json();
-    },
-    onSuccess: () => {
-      toast({ title: "Success", description: "Loan/Advance updated successfully" });
-      refetchLoans();
-      setShowLoanDialog(false);
-      setEditingLoan(null);
-      resetLoanForm();
-    },
-    onError: (error: any) => {
-      toast({ title: "Error", description: error.message, variant: "destructive" });
-    },
-  });
-
-  const deleteLoanMutation = useMutation({
-    mutationFn: async (id: number) => {
-      const res = await apiRequest("DELETE", `/api/employee-loans/${id}`);
-      if (!res.ok) throw new Error("Failed to delete loan/advance");
-    },
-    onSuccess: () => {
-      toast({ title: "Success", description: "Loan/Advance deleted successfully" });
-      refetchLoans();
-    },
-    onError: (error: any) => {
-      toast({ title: "Error", description: error.message, variant: "destructive" });
-    },
-  });
-
-  const resetLoanForm = () => {
-    setLoanForm({
-      employeeId: "",
-      loanType: "loan",
-      totalAmount: "",
-      monthlyDeduction: "",
-      startDate: "",
-      notes: "",
-    });
-    setEditingLoan(null);
-  };
-
-  const openLoanDialog = (loan?: any) => {
-    if (loan) {
-      setEditingLoan(loan);
-      setLoanForm({
-        employeeId: loan.employeeId.toString(),
-        loanType: loan.loanType,
-        totalAmount: loan.totalAmount.toString(),
-        monthlyDeduction: loan.monthlyDeduction.toString(),
-        startDate: format(new Date(loan.startDate), "yyyy-MM-dd"),
-        notes: loan.notes || "",
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/payroll/periods"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/payroll/periods", data.periodId, "entries"] });
+      toast({
+        title: "Success",
+        description: `Payroll approved: ${data.entriesApproved} entries approved, ${data.attendanceRecordsLocked} attendance records locked`,
       });
-    } else {
-      resetLoanForm();
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  // Lock payroll mutation
+  const lockPayrollMutation = useMutation({
+    mutationFn: async (periodId: number) => {
+      const res = await apiRequest("PATCH", `/api/payroll/periods/${periodId}/lock`);
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to lock payroll");
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/payroll/periods"] });
+      toast({
+        title: "Success",
+        description: "Payroll period locked successfully. This action is irreversible.",
+      });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const handleCreatePeriod = () => {
+    if (!periodStart || !periodEnd) {
+      toast({
+        title: "Error",
+        description: "Please select both start and end dates",
+        variant: "destructive",
+      });
+      return;
     }
-    setShowLoanDialog(true);
+    createPeriodMutation.mutate({ periodStart, periodEnd, notes: notes || undefined });
   };
 
-  const handleLoanSubmit = () => {
-    const data = {
-      employeeId: parseInt(loanForm.employeeId),
-      loanType: loanForm.loanType,
-      totalAmount: parseFloat(loanForm.totalAmount),
-      monthlyDeduction: parseFloat(loanForm.monthlyDeduction),
-      startDate: loanForm.startDate,
-      notes: loanForm.notes || undefined,
+  const getStatusBadge = (status: string) => {
+    const variants: Record<string, "default" | "secondary" | "destructive" | "outline"> = {
+      draft: "outline",
+      processing: "secondary",
+      approved: "default",
+      locked: "default",
     };
-
-    if (editingLoan) {
-      updateLoanMutation.mutate({ id: editingLoan.id, data });
-    } else {
-      createLoanMutation.mutate(data);
-    }
+    // TASK 5: Match Dashboard design - glassmorphism badges
+    return (
+      <Badge 
+        variant={variants[status] || "outline"} 
+        className="relative bg-transparent text-[#c3c8d9] border border-[rgba(38,52,83,0.3)] shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]"
+      >
+        {status.toUpperCase()}
+      </Badge>
+    );
   };
+
+  const totalGrossPay = entries.reduce((sum, entry) => sum + (entry.grossPay || 0), 0);
+  const totalNetPay = entries.reduce((sum, entry) => sum + (entry.netPay || 0), 0);
+  const totalDeductions = entries.reduce((sum, entry) => sum + (entry.taxDeduction + entry.loanDeduction + entry.advanceDeduction), 0);
 
   return (
-    <div className="relative w-[calc(100%+2rem)] -mx-2 max-w-none" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-      {/* Main Container */}
-      <div className="relative bg-[rgba(8,13,31,0.6)] rounded-[16px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-hidden px-[25px] py-[25px]">
-        {/* Background blur effects */}
-        <div className="absolute bg-[rgba(178,76,255,0.1)] blur-[100px] filter left-[-179px] rounded-full w-[461px] h-[461px] top-[116px]" />
-        
-        {/* Header Section */}
-        <div className="relative mb-6">
-          <h2 className="text-[16px] leading-[24px] text-[#f9faff] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-            Payroll Management
-          </h2>
-        </div>
-
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="relative">
-          <TabsList className="grid w-full grid-cols-2 bg-[rgba(14,22,42,0.6)] mb-6">
-            <TabsTrigger 
-              value="payroll"
-              className="text-[#c3c8d9] data-[state=active]:text-[#f9faff] data-[state=active]:bg-[rgba(178,76,255,0.1)]"
-              style={{ fontFamily: "'Aeonik', sans-serif" }}
-            >
-              Payroll
-            </TabsTrigger>
-            <TabsTrigger 
-              value="loans"
-              className="text-[#c3c8d9] data-[state=active]:text-[#f9faff] data-[state=active]:bg-[rgba(178,76,255,0.1)]"
-              style={{ fontFamily: "'Aeonik', sans-serif" }}
-            >
-              Loans & Advances
-            </TabsTrigger>
-          </TabsList>
-
-        <TabsContent value="payroll" className="space-y-6">
-      <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-        <div className="relative">
-          <h3 className="text-[14px] leading-[20px] text-[#f9faff] mb-4 flex items-center gap-2" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
-            <Calculator className="h-5 w-5" />
-            Calculate Payroll
-          </h3>
-          <div className="grid grid-cols-3 gap-4">
-            <div>
-              <Label htmlFor="start-date" className="text-[14px] text-[#c3c8d9] mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Pay Period Start
-              </Label>
-              <Input
-                id="start-date"
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                data-testid="input-start-date"
-                className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
-                style={{ fontFamily: "'Aeonik', sans-serif" }}
-              />
-            </div>
-            <div>
-              <Label htmlFor="end-date" className="text-[14px] text-[#c3c8d9] mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Pay Period End
-              </Label>
-              <Input
-                id="end-date"
-                type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                data-testid="input-end-date"
-                className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
-                style={{ fontFamily: "'Aeonik', sans-serif" }}
-              />
-            </div>
-            <div className="flex items-end">
-              <PurpleLiquidButton
-                onClick={() => calculateMutation.mutate()}
-                disabled={calculateMutation.isPending || !startDate || !endDate}
-                className="w-full"
-                data-testid="button-calculate"
-              >
-                {calculateMutation.isPending ? "Calculating..." : "Calculate Payroll"}
-              </PurpleLiquidButton>
-            </div>
-          </div>
-
-          {calculatedPayroll.length > 0 && (
-            <div className="mt-6">
-              <h3 className="text-lg font-semibold mb-4">Calculated Results</h3>
-              <div className="border border-border rounded-md">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Employee</TableHead>
-                      <TableHead className="text-right">Total Hours</TableHead>
-                      <TableHead className="text-right">Basic Salary</TableHead>
-                      <TableHead className="text-right">Medical</TableHead>
-                      <TableHead className="text-right">Transport</TableHead>
-                      <TableHead className="text-right">Hours Pay</TableHead>
-                      <TableHead className="text-right">Gross Salary</TableHead>
-                      <TableHead className="text-right">Tax</TableHead>
-                      <TableHead className="text-right">Loan</TableHead>
-                      <TableHead className="text-right">Advance</TableHead>
-                      <TableHead className="text-right">Net Salary</TableHead>
-                      <TableHead>Action</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {calculatedPayroll.map((calc) => {
-                      const empId = calc.employee.id;
-                      const deductions = loanAdvanceMap[empId] || { loanDeduction: 0, advanceDeduction: 0 };
-                      // Recalculate net salary with current loan/advance values
-                      const netSalary = calc.grossSalary - calc.taxDeduction - deductions.loanDeduction - deductions.advanceDeduction;
-                      const updatedCalc = { ...calc, netSalary, loanDeduction: deductions.loanDeduction, advanceDeduction: deductions.advanceDeduction };
-                      
-                      return (
-                        <TableRow key={empId}>
-                        <TableCell className="font-medium">
-                          {calc.employee.firstName} {calc.employee.lastName}
-                          <div className="text-xs text-muted-foreground">{calc.currency}</div>
-                        </TableCell>
-                        <TableCell className="text-right">{formatHours(calc.totalHours)}</TableCell>
-                        <TableCell className="text-right">{formatCurrency(calc.basicSalary, calc.currency)}</TableCell>
-                        <TableCell className="text-right">{formatCurrency(calc.medicalAllowance, calc.currency)}</TableCell>
-                        <TableCell className="text-right">{formatCurrency(calc.transportationAllowance, calc.currency)}</TableCell>
-                        <TableCell className="text-right">{formatCurrency(calc.regularPay + calc.overtimePay, calc.currency)}</TableCell>
-                        <TableCell className="text-right">{formatCurrency(calc.grossSalary, calc.currency)}</TableCell>
-                        <TableCell className="text-right text-destructive">{formatCurrency(calc.taxDeduction, calc.currency)}</TableCell>
-                          <TableCell>
-                            <Input
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              className="w-24 text-right"
-                              placeholder="0.00"
-                              value={deductions.loanDeduction || ""}
-                              onChange={(e) => {
-                                const value = parseFloat(e.target.value) || 0;
-                                setLoanAdvanceMap(prev => ({
-                                  ...prev,
-                                  [empId]: {
-                                    loanDeduction: value,
-                                    advanceDeduction: prev[empId]?.advanceDeduction || 0,
-                                  }
-                                }));
-                              }}
-                            />
-                          </TableCell>
-                          <TableCell>
-                            <Input
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              className="w-24 text-right"
-                              placeholder="0.00"
-                              value={deductions.advanceDeduction || ""}
-                              onChange={(e) => {
-                                const value = parseFloat(e.target.value) || 0;
-                                setLoanAdvanceMap(prev => ({
-                                  ...prev,
-                                  [empId]: {
-                                    loanDeduction: prev[empId]?.loanDeduction || 0,
-                                    advanceDeduction: value,
-                                  }
-                                }));
-                              }}
-                            />
-                          </TableCell>
-                        <TableCell className="text-right font-semibold">
-                            {formatCurrency(netSalary, calc.currency)}
-                        </TableCell>
-                        <TableCell>
-                          <Button
-                            size="sm"
-                            onClick={() => {
-                                setPendingCalculation(updatedCalc);
-                              setShowSaveConfirm(true);
-                            }}
-                            disabled={generateRecordMutation.isPending}
-                              data-testid={`button-save-${empId}`}
-                          >
-                            Save Record
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </div>
-            </div>
-          )}
-        </div>
+    <div className="h-full w-full bg-[#050814] flex flex-col overflow-hidden">
+      {/* Background gradient blurs - TASK 5: Match Dashboard design */}
+      <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
+        <div className="absolute bg-[rgba(47,140,255,0.2)] blur-[120px] rounded-full w-[384px] h-[384px] -left-48 top-60" />
+        <div className="absolute bg-[rgba(178,76,255,0.2)] blur-[120px] rounded-full w-[384px] h-[384px] right-48 top-80" />
+        <div className="absolute bg-[rgba(255,63,191,0.1)] blur-[150px] rounded-full w-[600px] h-[600px] left-1/4 top-44" />
       </div>
 
-      <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6 mt-6">
-        <h3 className="text-[14px] leading-[20px] text-[#f9faff] mb-4" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
-          Payroll Records
-        </h3>
-        {isLoading ? (
-          <div className="text-center py-8 text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Loading payroll records...</div>
-        ) : payrollRecords && payrollRecords.length > 0 ? (
-          <div className="border border-[rgba(38,52,83,0.5)] rounded-[10px] overflow-x-auto">
+      {/* Content */}
+      <div className="flex-1 flex flex-col overflow-hidden relative z-10 p-8 space-y-6">
+        {/* Header */}
+        <div className="relative border-b border-[rgba(38,52,83,0.3)] bg-[rgba(8,13,31,0.9)] backdrop-blur-sm pb-6">
+          <div className="absolute inset-0 bg-gradient-to-r from-[rgba(47,140,255,0.05)] to-[rgba(178,76,255,0.05)]" />
+          <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-[#2f8cff] to-transparent opacity-60" />
+          <div className="relative flex items-center justify-between">
+            <div>
+              <h2 className="text-2xl font-medium text-[#f9faff] tracking-tight" style={{ fontFamily: "'Aeonik'" }}>
+                Payroll Management
+              </h2>
+              <p className="text-sm text-[#c3c8d9] mt-1" style={{ fontFamily: "'Aeonik'" }}>
+                Manage payroll periods and calculations
+              </p>
+            </div>
+            <Button
+              onClick={() => setCreatePeriodOpen(true)}
+              className="relative bg-transparent text-white hover:opacity-80 border-0 shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]"
+            >
+              <Plus className="w-4 h-4 mr-2" />
+              Create Period
+            </Button>
+          </div>
+        </div>
+
+        {/* Periods List */}
+        <Card className="relative rounded-2xl bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] border border-[rgba(38,52,83,0.3)]">
+          <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0 rounded-2xl" />
+          <CardHeader className="relative z-10 border-b border-[rgba(38,52,83,0.3)] bg-[rgba(8,13,31,0.4)]">
+            <CardTitle className="text-lg font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
+              Payroll Periods
+            </CardTitle>
+            <CardDescription className="text-[#c3c8d9]">
+              Create and manage payroll calculation periods
+            </CardDescription>
+          </CardHeader>
+        <CardContent className="p-0">
+          {periodsLoading ? (
+            <div className="p-8 text-center text-gray-500">Loading periods...</div>
+          ) : periods.length === 0 ? (
+            <div className="p-8 text-center text-gray-500">
+              No payroll periods found. Create your first period to get started.
+            </div>
+          ) : (
             <Table>
-              <TableHeader>
-                <TableRow className="border-[rgba(38,52,83,0.5)]">
-                  <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Employee</TableHead>
-                  <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Period</TableHead>
-                  <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Hours</TableHead>
-                  <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Basic</TableHead>
-                  <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Medical</TableHead>
-                  <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Transport</TableHead>
-                  <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Gross</TableHead>
-                  <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Tax</TableHead>
-                  <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Loan</TableHead>
-                  <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Advance</TableHead>
-                  <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Net Salary</TableHead>
-                  <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Status</TableHead>
-                  <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Created</TableHead>
+              <TableHeader className="bg-gray-50">
+                <TableRow className="border-b border-gray-200">
+                  <TableHead className="text-gray-700 font-semibold">Period</TableHead>
+                  <TableHead className="text-gray-700 font-semibold">Status</TableHead>
+                  <TableHead className="text-gray-700 font-semibold">Created</TableHead>
+                  <TableHead className="text-gray-700 font-semibold">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {payrollRecords.map((record, index) => {
-                  const currency = record.currency || "USD";
-                  return (
-                    <TableRow key={record.id} className={`border-[rgba(38,52,83,0.5)] ${index % 2 === 0 ? 'bg-[rgba(38,52,83,0.3)]' : 'bg-[rgba(20,27,43,0.3)]'}`}>
-                      <TableCell className="font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                        {record.employee ? (
-                          <>
-                            {`${record.employee.firstName} ${record.employee.lastName}`}
-                            <div className="text-xs text-[#c3c8d9]">{currency}</div>
-                          </>
-                        ) : (
-                          <span className="text-[#c3c8d9]">Unknown</span>
+                {periods.map((period) => (
+                  <TableRow
+                    key={period.id}
+                    className="border-b border-gray-100 hover:bg-gray-50 cursor-pointer"
+                    onClick={() => setSelectedPeriodId(period.id === selectedPeriodId ? null : period.id)}
+                  >
+                    <TableCell className="text-gray-900">
+                      {format(new Date(period.periodStart), "MMM d")} - {format(new Date(period.periodEnd), "MMM d, yyyy")}
+                    </TableCell>
+                    <TableCell>{getStatusBadge(period.status)}</TableCell>
+                    <TableCell className="text-gray-600">
+                      {format(new Date(period.createdAt), "MMM d, yyyy")}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-2">
+                        {period.status === "draft" && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              calculatePayrollMutation.mutate(period.id);
+                            }}
+                            disabled={calculatePayrollMutation.isPending}
+                            className="border-gray-300 text-gray-700 hover:bg-gray-100"
+                          >
+                            <Calculator className="w-3 h-3 mr-1" />
+                            Calculate
+                          </Button>
                         )}
-                      </TableCell>
-                      <TableCell className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                        {format(new Date(record.payPeriodStart), "MMM d")} -{" "}
-                        {format(new Date(record.payPeriodEnd), "MMM d, yyyy")}
-                      </TableCell>
-                      <TableCell className="text-right text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{formatHours(record.totalHours)}</TableCell>
-                      <TableCell className="text-right text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{formatCurrency(record.basicSalary || "0", currency)}</TableCell>
-                      <TableCell className="text-right text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{formatCurrency(record.medicalAllowance || "0", currency)}</TableCell>
-                      <TableCell className="text-right text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{formatCurrency(record.transportationAllowance || "0", currency)}</TableCell>
-                      <TableCell className="text-right text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{formatCurrency(record.grossSalary, currency)}</TableCell>
-                      <TableCell className="text-right text-[#ff3e7a]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{formatCurrency(record.taxDeduction || "0", currency)}</TableCell>
-                      <TableCell className="text-right text-[#ff3e7a]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{formatCurrency(record.loanDeduction || "0", currency)}</TableCell>
-                      <TableCell className="text-right text-[#ff3e7a]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{formatCurrency(record.advanceDeduction || "0", currency)}</TableCell>
-                      <TableCell className="text-right font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                        {formatCurrency(record.netSalary, currency)}
-                      </TableCell>
-                      <TableCell>
-                        <Badge className={`${getStatusColor(record.status)} text-[12px]`} style={{ fontFamily: "'Aeonik', sans-serif" }}>{record.status}</Badge>
-                      </TableCell>
-                      <TableCell className="text-right text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                        {format(new Date(record.createdAt), "MMM d, yyyy")}
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
+                        {period.status === "processing" && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              calculatePayrollMutation.mutate(period.id);
+                            }}
+                            disabled={calculatePayrollMutation.isPending}
+                            className="border-gray-300 text-gray-700 hover:bg-gray-100"
+                          >
+                            <Calculator className="w-3 h-3 mr-1" />
+                            Recalculate
+                          </Button>
+                        )}
+                        {period.status === "processing" && (
+                          <Button
+                            size="sm"
+                            className="bg-blue-600 text-white hover:bg-blue-700 border-0"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              approvePayrollMutation.mutate(period.id);
+                            }}
+                            disabled={approvePayrollMutation.isPending}
+                          >
+                            <CheckCircle2 className="w-3 h-3 mr-1" />
+                            Approve
+                          </Button>
+                        )}
+                        {period.status === "approved" && (
+                          <Button
+                            size="sm"
+                            className="bg-gray-900 text-white hover:bg-gray-800 border-0"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              lockPayrollMutation.mutate(period.id);
+                            }}
+                            disabled={lockPayrollMutation.isPending}
+                          >
+                            <Lock className="w-3 h-3 mr-1" />
+                            Lock
+                          </Button>
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
               </TableBody>
             </Table>
-          </div>
-        ) : (
-          <div className="text-center py-8">
-            <DollarSign className="h-12 w-12 mx-auto text-[#c3c8d9] mb-3" />
-            <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>No payroll records found</p>
-            <p className="text-sm text-[#c3c8d9] mt-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Calculate payroll for a period to create new records
-            </p>
-          </div>
-        )}
-      </div>
-      
-      <ConfirmDialog
-        open={showSaveConfirm}
-        onOpenChange={setShowSaveConfirm}
-        onConfirm={() => {
-          if (pendingCalculation) {
-            generateRecordMutation.mutate(pendingCalculation);
-          }
-        }}
-        title="Save Payroll Record"
-        description={`Are you sure you want to save the payroll record for ${pendingCalculation?.employee.firstName} ${pendingCalculation?.employee.lastName} with a net salary of ${formatCurrency(pendingCalculation?.netSalary || 0, pendingCalculation?.currency || "USD")}? This will create a permanent record in the database.`}
-        confirmText="Save Record"
-      />
-        </TabsContent>
+          )}
+        </CardContent>
+      </Card>
 
-        <TabsContent value="loans" className="space-y-6">
-          <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-            <div className="flex items-center justify-between mb-6">
-              <div>
-                <h3 className="text-[14px] leading-[20px] text-[#f9faff] mb-2 flex items-center gap-2" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
-                  <CreditCard className="h-5 w-5" />
-                  Loans & Advances Management
-                </h3>
-                <p className="text-[12px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  Manage employee loans and salary advances. These will be automatically deducted from payroll.
-                </p>
+      {/* Payroll Entries */}
+      {selectedPeriodId && (
+        <Card className="relative rounded-2xl bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] border border-[rgba(38,52,83,0.3)]">
+          <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0 rounded-2xl" />
+          <CardHeader className="relative z-10 border-b border-[rgba(38,52,83,0.3)] bg-[rgba(8,13,31,0.4)]">
+            <CardTitle className="text-lg font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
+              Payroll Entries
+            </CardTitle>
+            <CardDescription className="text-[#c3c8d9]">
+              Employee payroll calculations for selected period
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="p-0 relative z-10">
+            {entriesLoading ? (
+              <div className="p-8 text-center text-[#c3c8d9]">Loading entries...</div>
+            ) : entries.length === 0 ? (
+              <div className="p-8 text-center text-[#c3c8d9]">
+                No payroll entries found. Calculate payroll for this period first.
               </div>
-              <PurpleLiquidButton onClick={() => openLoanDialog()} icon={Plus}>
-                Add Loan/Advance
-              </PurpleLiquidButton>
-            </div>
-            <div>
-              {loansLoading ? (
-                <div className="text-center py-8 text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Loading loans and advances...</div>
-              ) : loans.length > 0 ? (
-                <div className="border border-[rgba(38,52,83,0.5)] rounded-[10px] overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow className="border-[rgba(38,52,83,0.5)]">
-                        <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Employee</TableHead>
-                        <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Type</TableHead>
-                        <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Total Amount</TableHead>
-                        <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Monthly Deduction</TableHead>
-                        <TableHead className="text-right text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Remaining Balance</TableHead>
-                        <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Start Date</TableHead>
-                        <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Expected End</TableHead>
-                        <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Status</TableHead>
-                        <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Actions</TableHead>
+            ) : (
+              <>
+                <div className="p-4 bg-[rgba(8,13,31,0.4)] border-b border-[rgba(38,52,83,0.3)]">
+                  <div className="grid grid-cols-3 gap-4">
+                    <div>
+                      <p className="text-xs text-[#c3c8d9] mb-1">Total Gross Pay</p>
+                      <p className="text-lg font-semibold text-[#f9faff]">
+                        {entries[0]?.currency || "PKR"} {totalGrossPay.toFixed(2)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#c3c8d9] mb-1">Total Deductions</p>
+                      <p className="text-lg font-semibold text-[#f9faff]">
+                        {entries[0]?.currency || "PKR"} {totalDeductions.toFixed(2)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#c3c8d9] mb-1">Total Net Pay</p>
+                      <p className="text-lg font-semibold text-[#f9faff]">
+                        {entries[0]?.currency || "PKR"} {totalNetPay.toFixed(2)}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                <Table>
+                  <TableHeader className="bg-[rgba(8,13,31,0.4)]">
+                    <TableRow className="border-b border-[rgba(38,52,83,0.3)]">
+                      <TableHead className="text-[#f9faff] font-semibold" style={{ fontFamily: "'Aeonik'" }}>Employee</TableHead>
+                      <TableHead className="text-[#f9faff] font-semibold" style={{ fontFamily: "'Aeonik'" }}>Type</TableHead>
+                      <TableHead className="text-[#f9faff] font-semibold text-right" style={{ fontFamily: "'Aeonik'" }}>Gross Pay</TableHead>
+                      <TableHead className="text-[#f9faff] font-semibold text-right" style={{ fontFamily: "'Aeonik'" }}>Deductions</TableHead>
+                      <TableHead className="text-[#f9faff] font-semibold text-right" style={{ fontFamily: "'Aeonik'" }}>Net Pay</TableHead>
+                      <TableHead className="text-[#f9faff] font-semibold" style={{ fontFamily: "'Aeonik'" }}>Status</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {entries.map((entry) => (
+                      <TableRow 
+                        key={entry.id} 
+                        className="border-b border-[rgba(38,52,83,0.2)] hover:bg-[rgba(8,13,31,0.4)] cursor-pointer"
+                        onClick={() => {
+                          setSelectedEntry(entry);
+                          setBreakdownDrawerOpen(true);
+                        }}
+                      >
+                        <TableCell className="text-[#f9faff]">
+                          {entry.employee
+                            ? `${entry.employee.firstName} ${entry.employee.lastName}`
+                            : `Employee ${entry.employeeId}`}
+                        </TableCell>
+                        <TableCell className="text-[#c3c8d9]">{entry.calculationType}</TableCell>
+                        <TableCell className="text-right text-[#f9faff] font-medium">
+                          {entry.currency} {entry.grossPay.toFixed(2)}
+                        </TableCell>
+                        <TableCell className="text-right text-[#c3c8d9]">
+                          {entry.currency} {(entry.taxDeduction + entry.loanDeduction + entry.advanceDeduction).toFixed(2)}
+                        </TableCell>
+                        <TableCell className="text-right text-[#f9faff] font-semibold">
+                          {entry.currency} {entry.netPay.toFixed(2)}
+                        </TableCell>
+                        <TableCell>{getStatusBadge(entry.status)}</TableCell>
                       </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {loans.map((loan, index) => {
-                        const employee = employees.find(emp => emp.id === loan.employeeId);
-                        return (
-                          <TableRow key={loan.id} className={`border-[rgba(38,52,83,0.5)] ${index % 2 === 0 ? 'bg-[rgba(38,52,83,0.3)]' : 'bg-[rgba(20,27,43,0.3)]'}`}>
-                            <TableCell className="font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                              {employee ? `${employee.firstName} ${employee.lastName}` : `Employee #${loan.employeeId}`}
-                            </TableCell>
-                            <TableCell>
-                              <Badge variant={loan.loanType === "loan" ? "default" : "secondary"} className="text-[12px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                                {loan.loanType === "loan" ? "Loan" : "Advance"}
-                              </Badge>
-                            </TableCell>
-                            <TableCell className="text-right font-mono text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                              {formatCurrency(loan.totalAmount, employee?.currency || defaultCurrency)}
-                            </TableCell>
-                            <TableCell className="text-right font-mono text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                              {formatCurrency(loan.monthlyDeduction, employee?.currency || defaultCurrency)}
-                            </TableCell>
-                            <TableCell className="text-right font-mono text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                              {formatCurrency(loan.remainingBalance, employee?.currency || defaultCurrency)}
-                            </TableCell>
-                            <TableCell className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                              {format(new Date(loan.startDate), "MMM dd, yyyy")}
-                            </TableCell>
-                            <TableCell className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                              {loan.expectedEndDate ? format(new Date(loan.expectedEndDate), "MMM dd, yyyy") : "N/A"}
-                            </TableCell>
-                            <TableCell>
-                              <Badge
-                                variant={
-                                  loan.status === "active" ? "default" :
-                                  loan.status === "completed" ? "secondary" : "destructive"
-                                }
-                                className="text-[12px]"
-                                style={{ fontFamily: "'Aeonik', sans-serif" }}
-                              >
-                                {loan.status}
-                              </Badge>
-                            </TableCell>
-                            <TableCell>
-                              <div className="flex items-center gap-2">
-                                <button
-                                  className="w-8 h-8 rounded-full bg-[rgba(14,22,42,0.8)] border border-[rgba(38,52,83,0.5)] flex items-center justify-center hover:bg-[rgba(178,76,255,0.1)] transition-colors"
-                                  onClick={() => openLoanDialog(loan)}
-                                >
-                                  <Edit className="h-4 w-4 text-[#f9faff]" />
-                                </button>
-                                <button
-                                  className="w-8 h-8 rounded-full bg-[rgba(14,22,42,0.8)] border border-[rgba(38,52,83,0.5)] flex items-center justify-center hover:bg-[rgba(255,62,122,0.1)] transition-colors"
-                                  onClick={() => {
-                                    if (confirm("Are you sure you want to delete this loan/advance?")) {
-                                      deleteLoanMutation.mutate(loan.id);
-                                    }
-                                  }}
-                                >
-                                  <Trash2 className="h-4 w-4 text-[#ff3e7a]" />
-                                </button>
-                              </div>
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })}
-                    </TableBody>
-                  </Table>
-                </div>
-              ) : (
-                <div className="text-center py-8">
-                  <CreditCard className="h-12 w-12 mx-auto text-[#c3c8d9] mb-3" />
-                  <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>No loans or advances found</p>
-                  <p className="text-sm text-[#c3c8d9] mt-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                    Add a loan or advance to get started
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-        </TabsContent>
-      </Tabs>
+                    ))}
+                  </TableBody>
+                </Table>
+              </>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
-      {/* Loan/Advance Dialog */}
-      <Dialog open={showLoanDialog} onOpenChange={setShowLoanDialog}>
-        <DialogContent className="max-w-2xl bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
+      {/* Create Period Dialog */}
+      <Dialog open={createPeriodOpen} onOpenChange={setCreatePeriodOpen}>
+        <DialogContent className="bg-white border border-gray-200 shadow-lg">
           <DialogHeader>
-            <DialogTitle className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              {editingLoan ? "Edit" : "Add"} {loanForm.loanType === "loan" ? "Loan" : "Advance"}
-            </DialogTitle>
-            <DialogDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              {editingLoan 
-                ? "Update the loan/advance details below."
-                : "Enter the loan/advance details. The system will automatically calculate monthly deductions and remaining balance."}
+            <DialogTitle className="text-gray-900">Create Payroll Period</DialogTitle>
+            <DialogDescription className="text-gray-600">
+              Define the start and end dates for the payroll calculation period
             </DialogDescription>
           </DialogHeader>
-          <div className="grid gap-4 py-4">
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="employee" className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Employee *</Label>
-                <Select
-                  value={loanForm.employeeId}
-                  onValueChange={(value) => setLoanForm({ ...loanForm, employeeId: value })}
-                  disabled={!!editingLoan}
-                >
-                  <SelectTrigger className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                    <SelectValue placeholder="Select employee" />
-                  </SelectTrigger>
-                  <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
-                    {employees.map((emp) => (
-                      <SelectItem key={emp.id} value={emp.id.toString()} className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                        {emp.firstName} {emp.lastName}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="loanType" className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Type *</Label>
-                <Select
-                  value={loanForm.loanType}
-                  onValueChange={(value: "loan" | "advance") => setLoanForm({ ...loanForm, loanType: value })}
-                >
-                  <SelectTrigger className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
-                    <SelectItem value="loan" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Loan</SelectItem>
-                    <SelectItem value="advance" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Advance</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="totalAmount" className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Total Amount *</Label>
-                <Input
-                  id="totalAmount"
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={loanForm.totalAmount}
-                  onChange={(e) => setLoanForm({ ...loanForm, totalAmount: e.target.value })}
-                  placeholder="0.00"
-                  className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
-                  style={{ fontFamily: "'Aeonik', sans-serif" }}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="monthlyDeduction" className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Monthly Deduction *</Label>
-                <Input
-                  id="monthlyDeduction"
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={loanForm.monthlyDeduction}
-                  onChange={(e) => setLoanForm({ ...loanForm, monthlyDeduction: e.target.value })}
-                  placeholder="0.00"
-                  className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
-                  style={{ fontFamily: "'Aeonik', sans-serif" }}
-                />
-              </div>
-            </div>
+          <div className="space-y-4 py-4">
             <div className="space-y-2">
-              <Label htmlFor="startDate" className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Start Date *</Label>
+              <Label htmlFor="periodStart" className="text-gray-700">Period Start</Label>
               <Input
-                id="startDate"
+                id="periodStart"
                 type="date"
-                value={loanForm.startDate}
-                onChange={(e) => setLoanForm({ ...loanForm, startDate: e.target.value })}
-                className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
-                style={{ fontFamily: "'Aeonik', sans-serif" }}
+                value={periodStart}
+                onChange={(e) => setPeriodStart(e.target.value)}
+                className="bg-white border-gray-300 text-gray-900"
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="notes" className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Notes</Label>
-              <Textarea
-                id="notes"
-                value={loanForm.notes}
-                onChange={(e) => setLoanForm({ ...loanForm, notes: e.target.value })}
-                placeholder="Optional notes about this loan/advance..."
-                rows={3}
-                className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)]"
-                style={{ fontFamily: "'Aeonik', sans-serif" }}
+              <Label htmlFor="periodEnd" className="text-gray-700">Period End</Label>
+              <Input
+                id="periodEnd"
+                type="date"
+                value={periodEnd}
+                onChange={(e) => setPeriodEnd(e.target.value)}
+                className="bg-white border-gray-300 text-gray-900"
               />
             </div>
-            {loanForm.totalAmount && loanForm.monthlyDeduction && parseFloat(loanForm.monthlyDeduction) > 0 && (
-              <div className="p-3 bg-[rgba(14,22,42,0.6)] border border-[rgba(38,52,83,0.5)] rounded-md">
-                <p className="font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Estimated Completion:</p>
-                <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  {Math.ceil(parseFloat(loanForm.totalAmount) / parseFloat(loanForm.monthlyDeduction))} months
-                </p>
-              </div>
-            )}
+            <div className="space-y-2">
+              <Label htmlFor="notes" className="text-gray-700">Notes (Optional)</Label>
+              <Input
+                id="notes"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Add any notes about this period"
+                className="bg-white border-gray-300 text-gray-900"
+              />
+            </div>
           </div>
-          <DialogFooter className="flex items-center gap-2">
-            <Button 
-              variant="outline" 
-              onClick={() => {
-                setShowLoanDialog(false);
-                resetLoanForm();
-              }}
-              className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] h-[36px]"
-              style={{ fontFamily: "'Aeonik', sans-serif" }}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setCreatePeriodOpen(false)}
+              className="border-gray-300 text-gray-700 hover:bg-gray-100"
             >
               Cancel
             </Button>
-            <PurpleLiquidButton
-              onClick={handleLoanSubmit}
-              height={36}
-              disabled={
-                !loanForm.employeeId ||
-                !loanForm.totalAmount ||
-                !loanForm.monthlyDeduction ||
-                !loanForm.startDate ||
-                createLoanMutation.isPending ||
-                updateLoanMutation.isPending
-              }
+            <Button
+              onClick={handleCreatePeriod}
+              disabled={createPeriodMutation.isPending}
+              className="bg-gray-900 text-white hover:bg-gray-800 border-0"
             >
-              {editingLoan ? "Update" : "Create"} {loanForm.loanType === "loan" ? "Loan" : "Advance"}
-            </PurpleLiquidButton>
+              {createPeriodMutation.isPending ? "Creating..." : "Create Period"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Payroll Breakdown Drawer */}
+      {selectedPeriodId && periods.find((p) => p.id === selectedPeriodId) && (
+        <PayrollBreakdownDrawer
+          open={breakdownDrawerOpen}
+          onOpenChange={setBreakdownDrawerOpen}
+          entry={selectedEntry}
+          periodStart={periods.find((p) => p.id === selectedPeriodId)?.periodStart}
+          periodEnd={periods.find((p) => p.id === selectedPeriodId)?.periodEnd}
+        />
+      )}
       </div>
     </div>
   );
 }
+

@@ -10,6 +10,7 @@ import { attendanceValidationService } from './attendance-validation-service';
 import { shiftWindowService } from './shift-window-service';
 import { leaveService } from './leave-service';
 import { policyResolverService } from './policy-resolver-service';
+import { devLog, devWarn, devError } from '../utils/dev-log';
 
 export interface DeviceConnectionResult {
   success: boolean;
@@ -105,7 +106,7 @@ export class BiometricDeviceService {
         companyId,
       });
       
-      console.log(`  → Auto-closed manual record ${recordId} (past cutoff: shiftEnd + gracePeriod)`);
+      devLog(`  → Auto-closed manual record ${recordId} (past cutoff: shiftEnd + gracePeriod)`);
     } catch (error: any) {
       console.error(`  → Failed to auto-close manual record ${recordId}: ${error.message}`);
     }
@@ -674,9 +675,9 @@ export class BiometricDeviceService {
 
       // Update device sync status
       const syncSummary = `Processed: ${recordsProcessed}, Created: ${recordsCreated}, Updated: ${recordsUpdated}, Failed: ${recordsFailed}`;
-      console.log(`Sync summary for ${device.deviceName}: ${syncSummary}`);
+      devLog(`Sync summary for ${device.deviceName}: ${syncSummary}`);
       if (errors.length > 0) {
-        console.warn(`Sync errors (first 5): ${errors.slice(0, 5).join('; ')}`);
+        devWarn(`Sync errors (first 5): ${errors.slice(0, 5).join('; ')}`);
       }
       
       await storage.updateBiometricDevice(deviceId, {
@@ -742,12 +743,12 @@ export class BiometricDeviceService {
    * Sync attendance logs from device to database
    * Delegates to BiometricIngestionService for unified ingestion logic
    */
-  async syncAttendanceLogs(deviceId: number, requestSourceIp?: string, source: "USER" | "SYSTEM" = "SYSTEM"): Promise<SyncResult> {
+  async syncAttendanceLogs(deviceId: number, requestSourceIp?: string, source: "USER" | "SYSTEM" = "SYSTEM", forceBackfill: boolean = false): Promise<SyncResult> {
     // Delegate to BiometricIngestionService for unified ingestion
     // This ensures all attendance syncs (manual, scheduled, push) route through
     // a single ingestion engine with consistent normalization and processing
     const ingestionService = new BiometricIngestionService();
-    return ingestionService.syncAttendanceLogs(deviceId, requestSourceIp, source);
+    return ingestionService.syncAttendanceLogs(deviceId, requestSourceIp, source, forceBackfill);
   }
 
   /**
@@ -812,6 +813,72 @@ export interface NormalizedAttendanceLog {
   userName: string | null;
   deviceLogHash: string; // Always SHA-256, never device-provided
 }
+
+/**
+ * Vendor-agnostic punch classification
+ * Classifies punches based on system state, not vendor-specific codes
+ */
+export interface PunchClassification {
+  type: 'CLOCK_IN' | 'CLOCK_OUT' | 'IGNORE';
+  reason: string;
+}
+
+export interface PunchClassificationContext {
+  employeeId: number;
+  punchTime: Date;
+  lastAttendanceForDay?: AttendanceRecord | null;
+  companyPolicy: {
+    duplicatePunchWindowMinutes?: number;
+    maxDailySessions?: number;
+    minimumSessionGapMinutes?: number;
+  };
+}
+
+export function classifyPunch(context: PunchClassificationContext): PunchClassification {
+  const { employeeId, punchTime, lastAttendanceForDay, companyPolicy } = context;
+  
+  // Default policy values
+  const duplicatePunchWindow = (companyPolicy.duplicatePunchWindowMinutes || 2) * 60 * 1000; // Convert to ms
+  const minimumSessionGap = (companyPolicy.minimumSessionGapMinutes || 30) * 60 * 1000; // 30 minutes default
+  
+  // If no attendance record exists for today, this is a CLOCK_IN
+  if (!lastAttendanceForDay) {
+    return { type: 'CLOCK_IN', reason: 'No existing attendance record' };
+  }
+  
+  // If last record is closed, this is a CLOCK_IN
+  if (lastAttendanceForDay.clockOut) {
+    const lastClockOutTime = new Date(lastAttendanceForDay.clockOut).getTime();
+    const timeSinceLastClockOut = punchTime.getTime() - lastClockOutTime;
+    
+    // Check minimum session gap
+    if (timeSinceLastClockOut < minimumSessionGap) {
+      return { 
+        type: 'IGNORE', 
+        reason: `Punch occurs ${Math.round(timeSinceLastClockOut / 60000)} minutes after last clock-out (minimum gap: ${companyPolicy.minimumSessionGapMinutes || 30} minutes)` 
+      };
+    }
+    
+    return { type: 'CLOCK_IN', reason: 'Previous session closed' };
+  }
+  
+  // If last record is open, this is a CLOCK_OUT
+  const lastClockInTime = new Date(lastAttendanceForDay.clockIn).getTime();
+  const timeSinceClockIn = punchTime.getTime() - lastClockInTime;
+  
+  // Check duplicate punch window (too close to clock-in)
+  if (timeSinceClockIn < duplicatePunchWindow) {
+    return { 
+      type: 'IGNORE', 
+      reason: `Punch occurs ${Math.round(timeSinceClockIn / 60000)} minutes after clock-in (duplicate window: ${companyPolicy.duplicatePunchWindowMinutes || 2} minutes)` 
+    };
+  }
+  
+  return { type: 'CLOCK_OUT', reason: 'Open session exists' };
+}
+
+// PART 2: Backfill loop guard - in-memory mutex to prevent repeated backfills
+const activeBackfills = new Set<number>();
 
 // Static utility functions for normalization and ingestion
 export class BiometricIngestionService {
@@ -1245,9 +1312,9 @@ export class BiometricIngestionService {
 
       // Update device sync status
       const syncSummary = `Processed: ${recordsProcessed}, Created: ${recordsCreated}, Updated: ${recordsUpdated}, Failed: ${recordsFailed}`;
-      console.log(`Sync summary for ${device.deviceName}: ${syncSummary}`);
+      devLog(`Sync summary for ${device.deviceName}: ${syncSummary}`);
       if (errors.length > 0) {
-        console.warn(`Sync errors (first 5): ${errors.slice(0, 5).join('; ')}`);
+        devWarn(`Sync errors (first 5): ${errors.slice(0, 5).join('; ')}`);
       }
       
       await storage.updateBiometricDevice(deviceId, {
@@ -1326,6 +1393,30 @@ export class BiometricIngestionService {
         throw new Error('Device not found');
       }
 
+      // FIX 2: DEVICE CONNECTION MUTEX - Check if device is already syncing
+      if ((device as any).isSyncing === true) {
+        console.log(`[BiometricIngestionService] Sync skipped: device ${device.deviceName} (ID: ${deviceId}) already syncing`);
+        return {
+          success: true,
+          recordsProcessed: 0,
+          recordsCreated: 0,
+          recordsUpdated: 0,
+          recordsFailed: 0,
+          errors: [],
+          duration: Date.now() - startTime,
+        };
+      }
+
+      // Set syncing flag before connecting
+      const mongoose = await import("mongoose");
+      const BiometricDeviceModel = mongoose.model('BiometricDevice');
+      await BiometricDeviceModel.findOneAndUpdate(
+        { id: deviceId },
+        { $set: { isSyncing: true } }
+      ).catch((err: unknown) => {
+        console.warn(`[BiometricIngestionService] Failed to set isSyncing flag:`, err);
+      });
+
       // Ensure device has companyId (required for multi-tenancy)
       // Check for null, undefined, or empty string
       if (!device.companyId || typeof device.companyId !== 'string' || device.companyId.trim() === '') {
@@ -1344,18 +1435,22 @@ export class BiometricIngestionService {
       const companyId = device.companyId;
 
       // ========== AUTO-REPAIR BEFORE SYNC ==========
+      // TASK 1: Guard with DEV_FLAGS
       // Run auto-repair to fix historical inconsistencies before syncing new data
       try {
-        const { attendanceAutoRepairService } = await import('./attendance-auto-repair');
-        const repairResult = await attendanceAutoRepairService.repairCompanyAttendance(companyId);
-        if (repairResult.repairsApplied > 0) {
-          console.log(`[BiometricIngestionService] Auto-repair applied ${repairResult.repairsApplied} repairs before sync`);
-        }
-        if (repairResult.errors.length > 0) {
-          errors.push(...repairResult.errors.map(e => `Auto-repair: ${e}`));
+        const { DEV_FLAGS } = await import('../config/dev-flags');
+        if (DEV_FLAGS.ENABLE_AUTO_REPAIR) {
+          const { attendanceAutoRepairService } = await import('./attendance-auto-repair');
+          const repairResult = await attendanceAutoRepairService.repairCompanyAttendance(companyId, deviceId);
+          if (repairResult.repairsApplied > 0) {
+            devLog(`[BiometricIngestionService] Auto-repair applied ${repairResult.repairsApplied} repairs before sync`);
+          }
+          if (repairResult.errors.length > 0) {
+            errors.push(...repairResult.errors.map(e => `Auto-repair: ${e}`));
+          }
         }
       } catch (repairError: any) {
-        console.warn(`[BiometricIngestionService] Auto-repair failed (non-fatal): ${repairError.message}`);
+        devWarn(`[BiometricIngestionService] Auto-repair failed (non-fatal): ${repairError.message}`);
         // Don't fail sync if auto-repair fails
       }
 
@@ -1502,12 +1597,14 @@ export class BiometricIngestionService {
       console.log(`Connecting to device ${device.deviceName} at ${device.ipAddress}:${device.port}`);
       
       let zkDevice: any = null;
-      const retryCount = device.retryCount || 3;
+      // FIX 4: RETRY LIMIT HARD STOP - Max 4 connection attempts (0, 1, 2, 3)
+      const maxConnectionAttempts = 4;
+      const retryCount = Math.min(device.retryCount || 3, maxConnectionAttempts - 1); // Ensure max 4 attempts total
       const retryDelay = device.retryDelay || 1000;
       let lastConnectError: any = null;
       
       // Retry connection with exponential backoff
-      for (let attempt = 0; attempt <= retryCount; attempt++) {
+      for (let attempt = 0; attempt <= retryCount && attempt < maxConnectionAttempts; attempt++) {
         try {
           if (attempt > 0) {
             const backoffDelay = retryDelay * Math.pow(2, attempt - 1); // Exponential backoff
@@ -1546,8 +1643,8 @@ export class BiometricIngestionService {
           if (attempt < retryCount) {
             console.warn(`Connection attempt ${attempt + 1}/${retryCount + 1} failed: ${errorMsg}. Retrying...`);
           } else {
-            // Final attempt failed
-            console.error(`Failed to connect to device ${device.deviceName} at ${device.ipAddress}:${device.port} after ${retryCount + 1} attempts`);
+            // FIX 4: RETRY LIMIT HARD STOP - Final attempt failed
+            console.error(`Failed to connect to device ${device.deviceName} at ${device.ipAddress}:${device.port} after max retries (${attempt + 1} attempts)`);
             console.error(`Final connection error: ${errorMsg}`);
             
             // Update device status to reflect connection failure
@@ -1556,20 +1653,20 @@ export class BiometricIngestionService {
                 isOnline: false,
                 connectionStatus: 'disconnected',
                 lastSyncStatus: 'failed',
-                lastSyncError: `Connection failed after ${retryCount + 1} attempts: ${errorMsg}`,
+                lastSyncError: `Connection failed after max retries (${attempt + 1} attempts): ${errorMsg}`,
               });
             } catch (e) {
               // Ignore update errors
             }
             
-            // Return failure result instead of throwing
+            // Return failure result instead of throwing - DO NOT re-trigger backfill
             return {
               success: false,
               recordsProcessed: 0,
               recordsCreated: 0,
               recordsUpdated: 0,
               recordsFailed: 0,
-              errors: [`Failed to connect to device after ${retryCount + 1} attempts: ${errorMsg}`],
+              errors: [`Failed to connect to device after max retries (${attempt + 1} attempts): ${errorMsg}`],
               duration: Date.now() - startTime,
             };
           }
@@ -1608,27 +1705,52 @@ export class BiometricIngestionService {
 
       // ========== BACKFILL LOGIC ==========
       // Determine backfill window:
+      // PART 1: Forced Historical Backfill - Super Admin can force backfill to ignore lastSyncAt
+      // - If forceBackfill=true → FULL BACKFILL (from epoch), ignore lastSyncAt
       // - If never synced → FULL BACKFILL (from epoch)
       // - If device was offline and now online → BACKFILL from lastSuccessfulSyncAt
       // - Otherwise → incremental sync from lastSyncAt
       const wasOffline = device.isOnline === false;
       const isNowOnline = true; // We just connected successfully
-      const shouldBackfill = !device.lastSyncAt || (wasOffline && isNowOnline);
+      const shouldBackfill = forceBackfill || !device.lastSyncAt || (wasOffline && isNowOnline);
+      
+      // PART 2: Backfill loop guard - prevent repeated backfills
+      if (shouldBackfill && activeBackfills.has(deviceId)) {
+        devLog(`[BiometricIngestionService] Backfill skipped: device ${device.deviceName} (ID: ${deviceId}) already has active backfill`);
+        return {
+          success: true,
+          recordsProcessed: 0,
+          recordsCreated: 0,
+          recordsUpdated: 0,
+          recordsFailed: 0,
+          errors: ['Backfill already in progress'],
+          duration: Date.now() - startTime,
+        };
+      }
+      
+      // Mark backfill as active
+      if (shouldBackfill) {
+        activeBackfills.add(deviceId);
+      }
       
       let lastSyncTime: Date;
       if (shouldBackfill) {
         // Full backfill: fetch all logs
         lastSyncTime = new Date(0); // From epoch
-        console.log(`[BiometricIngestionService] Backfill mode: fetching all logs from device (device was offline or never synced)`);
+        if (forceBackfill) {
+          devLog(`[BiometricIngestionService] FORCED BACKFILL: Super Admin requested full backfill, ignoring lastSyncAt`);
+        } else {
+          devLog(`[BiometricIngestionService] Backfill mode: fetching all logs from device (device was offline or never synced)`);
+        }
       } else {
         // Incremental sync: fetch logs since last sync
         lastSyncTime = device.lastSyncAt 
           ? new Date(new Date(device.lastSyncAt).getTime() - 60000) // 1 minute before last sync
           : new Date(0);
-        console.log(`[BiometricIngestionService] Incremental sync: fetching logs after ${lastSyncTime.toISOString()}`);
+        devLog(`[BiometricIngestionService] Incremental sync: fetching logs after ${lastSyncTime.toISOString()}`);
       }
       
-      console.log(`Last sync time (UTC): ${lastSyncTime.toISOString()}, filtering logs after this time`);
+      devLog(`Last sync time (UTC): ${lastSyncTime.toISOString()}, filtering logs after this time`);
 
       // CRITICAL: Device timestamps are in company timezone, but lastSyncTime is in UTC
       // We must convert device timestamps to UTC before comparison
@@ -1692,17 +1814,17 @@ export class BiometricIngestionService {
           return cleanLog;
         });
       
-      console.log(`Processing ${deviceLogs.length} new logs in strict chronological order (oldest first)`);
+      devLog(`Processing ${deviceLogs.length} new logs in strict chronological order (oldest first)`);
 
       // Get all employees for matching (filtered by company)
       // Always use the device's companyId (already validated above)
       const employees = await storage.getEmployees(companyId);
       
-      // Log employee biometric IDs for debugging
+      // Log employee biometric IDs for debugging (verbose only)
       const employeesWithBiometricId = employees.filter(emp => emp.biometricId);
-      console.log(`Found ${employees.length} employees for company ${companyId}, ${employeesWithBiometricId.length} have biometricId set`);
-      if (employeesWithBiometricId.length > 0) {
-        console.log(`Employee biometricIds: ${employeesWithBiometricId.map(e => `${e.firstName} ${e.lastName}=${e.biometricId}`).join(', ')}`);
+      devLog(`Found ${employees.length} employees for company ${companyId}, ${employeesWithBiometricId.length} have biometricId set`);
+      if (employeesWithBiometricId.length > 0 && process.env.DEBUG_VERBOSE === "true") {
+        devLog(`Employee biometricIds: ${employeesWithBiometricId.map(e => `${e.firstName} ${e.lastName}=${e.biometricId}`).join(', ')}`);
       }
 
       // Process logs one by one in strict chronological order
@@ -1739,7 +1861,7 @@ export class BiometricIngestionService {
           const deviceLogHash = `${device.deviceId}_${logTime.getTime()}_${biometricUserId}_${verifyMode}`;
           
           recordsProcessed++;
-          console.log(`\n[${recordsProcessed}] Processing log: deviceTime=${deviceLogTime}, companyTZ=${companyTimezone}, UTC=${logTime.toISOString()}, biometricId=${biometricUserId}, hash=${deviceLogHash}`);
+          devLog(`\n[${recordsProcessed}] Processing log: deviceTime=${deviceLogTime}, companyTZ=${companyTimezone}, UTC=${logTime.toISOString()}, biometricId=${biometricUserId}, hash=${deviceLogHash}`);
           
           // ========== HARDENED RULE #1: biometricId MUST exist ==========
           // Biometric logs MUST be processed ONLY if biometricId exists
@@ -1760,7 +1882,7 @@ export class BiometricIngestionService {
               // Ignore log errors
             }
             
-            console.log(`  → IGNORED: Log has no biometricId, skipping attendance creation`);
+            devLog(`  → IGNORED: Log has no biometricId, skipping attendance creation`);
             continue; // Skip logs without biometricId
           }
           
@@ -1772,7 +1894,7 @@ export class BiometricIngestionService {
           const existingRecordByHash = await storage.findAttendanceByDeviceLogHash(deviceLogHash, companyId);
           
           if (existingRecordByHash) {
-            console.log(`  → SKIP (idempotent): deviceLogHash ${deviceLogHash} already processed in record ${existingRecordByHash.id}`);
+            devLog(`  → SKIP (idempotent): deviceLogHash ${deviceLogHash} already processed in record ${existingRecordByHash.id}`);
             continue; // Skip silently - already processed (idempotent)
           }
           
@@ -1821,13 +1943,13 @@ export class BiometricIngestionService {
               });
             } catch (e) {
               // Ignore log errors, but log warning
-              console.warn(`  ⚠ Failed to create unmapped log entry: ${e}`);
+              devWarn(`  ⚠ Failed to create unmapped log entry: ${e}`);
             }
             
             recordsFailed++;
             const errorMsg = `[UNMAPPED] Employee not found for biometricId=${biometricUserId}, name=${deviceUserName || '(empty)'}, companyId=${companyId}. Logged to DeviceUnmappedLog.`;
             errors.push(errorMsg);
-            console.warn(`  ⚠ ${errorMsg}`);
+            devWarn(`  ⚠ ${errorMsg}`);
             continue; // Do NOT attempt attendance creation
           }
           
@@ -1853,11 +1975,11 @@ export class BiometricIngestionService {
             recordsFailed++;
             const errorMsg = `[SECURITY REJECTED] Employee ${employee.id} (${employee.firstName} ${employee.lastName}) belongs to different company. Device companyId: ${companyId}, Employee companyId: ${employee.companyId || 'missing'}. Logged to DeviceUnmappedLog.`;
             errors.push(errorMsg);
-            console.error(`  ✗ ${errorMsg}`);
+            devError(`  ✗ ${errorMsg}`);
             continue; // Do NOT attempt attendance creation
           }
           
-          console.log(`  → [VALID] Matched employee: ${employee.firstName} ${employee.lastName} (ID: ${employee.id}, companyId: ${employee.companyId})`);
+          devLog(`  → [VALID] Matched employee: ${employee.firstName} ${employee.lastName} (ID: ${employee.id}, companyId: ${employee.companyId})`);
           
           // Use the validated companyId (device's companyId, which matches employee's companyId)
           const recordCompanyId = companyId;
@@ -1869,62 +1991,216 @@ export class BiometricIngestionService {
                 biometricId: biometricUserId,
               });
               employee.biometricId = biometricUserId;
-              console.log(`  → Updated employee biometricId to ${biometricUserId}`);
+              devLog(`  → Updated employee biometricId to ${biometricUserId}`);
             } catch (e) {
               // Ignore
             }
+          }
+          
+          // ========== EDGE-CASE HARDENING: Multiple open sessions ==========
+          // Check for multiple open sessions for same employee/day
+          const allActiveSessions = await storage.getActiveAttendances(companyId);
+          const employeeActiveSessions = allActiveSessions.filter((s: any) => s.employeeId === employee.id);
+          
+          if (employeeActiveSessions.length > 1) {
+            // Multiple open sessions detected - keep earliest, close others
+            devLog(`  → [EDGE-CASE] Multiple open sessions (${employeeActiveSessions.length}) detected for employee ${employee.id}`);
+            employeeActiveSessions.sort((a: any, b: any) => 
+              new Date(a.clockIn).getTime() - new Date(b.clockIn).getTime()
+            );
+            const keepSession = employeeActiveSessions[0];
+            const closeSessions = employeeActiveSessions.slice(1);
+            
+            // Get company settings for auto-close
+            const companySettings = await storage.getCompanySettings(companyId);
+            const shiftEndTime = companySettings?.defaultShiftEndTime || '17:00';
+            const [hours, minutes] = shiftEndTime.split(':').map(Number);
+            
+            for (const sessionToClose of closeSessions) {
+              try {
+                // Check if payroll locked
+                if ((sessionToClose as any).payrollLocked === true) {
+                  devLog(`  → Skipping payroll-locked session ${sessionToClose.id}`);
+                  continue;
+                }
+                
+                // Auto-close using shift end time or current time (whichever is earlier)
+                const clockInDate = new Date(sessionToClose.clockIn);
+                const autoCloseTime = new Date(clockInDate);
+                autoCloseTime.setHours(hours, minutes, 0, 0);
+                const closeTime = autoCloseTime < logTime ? autoCloseTime : logTime;
+                
+                // FIX: Enforce strict write-once behavior for biometric records
+                if (sessionToClose.source === 'biometric') {
+                  // Create override record instead of updating biometric record
+                  const overrideData: Partial<AttendanceRecord> = {
+                    clockOut: closeTime,
+                    attendanceStatus: sessionToClose.attendanceStatus || 'present',
+                  };
+                  
+                  await storage.createOverrideRecord(
+                    sessionToClose.id,
+                    overrideData,
+                    'BIOMETRIC_CLOCK_OUT',
+                    { id: 'system', role: 'system' },
+                    companyId
+                  );
+                  devLog(`  → [EDGE-CASE] Auto-closed duplicate biometric session ${sessionToClose.id} via override, kept earliest (ID: ${keepSession.id})`);
+                } else {
+                  // Non-biometric record - can be updated normally
+                  await storage.updateAttendanceRecord(sessionToClose.id, {
+                    clockOut: closeTime,
+                    source: sessionToClose.source || 'manual',
+                    ...({ meta: { autoClosed: true, autoCloseReason: 'Multiple open sessions - kept earliest' } } as any),
+                  }, {
+                    allowManualOverride: false,
+                    companyId,
+                  });
+                  devLog(`  → [EDGE-CASE] Auto-closed duplicate session ${sessionToClose.id}, kept earliest (ID: ${keepSession.id})`);
+                }
+              } catch (e: any) {
+                devWarn(`  → Failed to auto-close duplicate session ${sessionToClose.id}: ${e.message}`);
+              }
+            }
+          }
+          
+          // ========== VENDOR-AGNOSTIC PUNCH CLASSIFICATION ==========
+          // Get company settings for policy values
+          const companySettings = await storage.getCompanySettings(companyId);
+          const duplicatePunchWindow = companySettings?.duplicatePunchWindowMinutes || 2;
+          
+          // Get last attendance record for this employee (for classification)
+          const allEmployeeRecords = await storage.getAllAttendanceRecords(companyId);
+          const employeeRecords = allEmployeeRecords.filter((r: any) => r.employeeId === employee.id);
+          const lastAttendanceForDay = employeeRecords
+            .filter((r: any) => {
+              const recordDate = r.workDate ? new Date(r.workDate).toISOString().split('T')[0] : 
+                               new Date(r.clockIn).toISOString().split('T')[0];
+              const punchDate = logTime.toISOString().split('T')[0];
+              return recordDate === punchDate;
+            })
+            .sort((a: any, b: any) => new Date(b.clockIn).getTime() - new Date(a.clockIn).getTime())[0];
+          
+          // Classify punch using vendor-agnostic logic
+          const classification = classifyPunch({
+            employeeId: employee.id,
+            punchTime: logTime,
+            lastAttendanceForDay: lastAttendanceForDay || null,
+            companyPolicy: {
+              duplicatePunchWindowMinutes: duplicatePunchWindow,
+              minimumSessionGapMinutes: 30, // Default 30 minutes
+            },
+          });
+          
+          // Handle IGNORE classification
+          if (classification.type === 'IGNORE') {
+            devLog(`  → [CLASSIFICATION] ${classification.reason}`);
+            recordsFailed++;
+            errors.push(`Punch ignored: ${classification.reason}`);
+            continue;
           }
           
           // CRITICAL: Always query database directly for active session (most up-to-date)
           // Use companyId to ensure we only get sessions for this company
           const activeSession = await storage.getActiveAttendance(employee.id, companyId);
           
+          // ========== EDGE-CASE: Cross-day sessions ==========
           if (activeSession) {
-            // SIMPLIFIED LOGIC: If an open record exists, close it
-            // A biometric punch represents a timestamp only - alternate IN/OUT behavior
+            const clockInDate = new Date(activeSession.clockIn);
+            const clockInDay = clockInDate.toISOString().split('T')[0];
+            const punchDay = logTime.toISOString().split('T')[0];
             
-            const clockInTime = new Date(activeSession.clockIn).getTime();
-            const logTimeMs = logTime.getTime();
-            const timeDiff = logTimeMs - clockInTime;
-            
-            // DEBOUNCE: Ignore punches < 2 minutes apart (prevent accidental duplicate scans)
-            const DEBOUNCE_INTERVAL_MS = 2 * 60 * 1000; // 2 minutes
-            if (Math.abs(timeDiff) < DEBOUNCE_INTERVAL_MS) {
-              console.log(`  → Skipping punch (debounce: ${Math.abs(timeDiff)}ms < ${DEBOUNCE_INTERVAL_MS}ms from clock-in)`);
-              continue;
-            }
-            
-            // Check if record is already closed (shouldn't happen, but safety check)
-            if (activeSession.clockOut) {
-              console.log(`  → Active session ${activeSession.id} already has clockOut, skipping`);
-              continue;
-            }
-            
-            console.log(`  → Active session found: ID=${activeSession.id}, ClockIn=${activeSession.clockIn.toISOString()}, closing with punch at ${logTime.toISOString()}`);
+            // If clockIn is on Day N and punch is on Day N+1, close Day N at 23:59:59
+            if (clockInDay !== punchDay) {
+              devLog(`  → [EDGE-CASE] Cross-day session detected: clockIn=${clockInDay}, punch=${punchDay}`);
+              
+              // Close Day N at 23:59:59 company timezone
+              const dayEndTime = new Date(clockInDate);
+              dayEndTime.setHours(23, 59, 59, 999);
+              
+              try {
+                if ((activeSession as any).payrollLocked !== true) {
+                  // FIX: Enforce strict write-once behavior for biometric records
+                  if (activeSession.source === 'biometric') {
+                    // Create override record instead of updating biometric record
+                    const overrideData: Partial<AttendanceRecord> = {
+                      clockOut: dayEndTime,
+                      attendanceStatus: activeSession.attendanceStatus || 'present',
+                    };
+                    
+                    const overrideRecord = await storage.createOverrideRecord(
+                      activeSession.id,
+                      overrideData,
+                      'BIOMETRIC_CLOCK_OUT',
+                      { id: 'system', role: 'system' },
+                      companyId
+                    );
+                    devLog(`  → [EDGE-CASE] Closed cross-day biometric session ${activeSession.id} via override at ${dayEndTime.toISOString()}`);
+                    
+                    // Emit event (use override record ID)
+                    const { attendanceEventsService } = await import('./attendance-events-service');
+                    attendanceEventsService.emitUpdated(overrideRecord.id, companyId);
+                    recordsUpdated++;
+                  } else {
+                    // Non-biometric record - can be updated normally
+                    await storage.updateAttendanceRecord(activeSession.id, {
+                      clockOut: dayEndTime,
+                      source: activeSession.source || 'manual',
+                      ...({ meta: { autoClosed: true, autoCloseReason: 'Cross-day session - closed at day end' } } as any),
+                    }, {
+                      allowManualOverride: false,
+                      companyId,
+                    });
+                    devLog(`  → [EDGE-CASE] Closed cross-day session ${activeSession.id} at ${dayEndTime.toISOString()}`);
+                    
+                    // Emit event
+                    const { attendanceEventsService } = await import('./attendance-events-service');
+                    attendanceEventsService.emitUpdated(activeSession.id, companyId);
+                    recordsUpdated++;
+                  }
+                }
+              } catch (e: any) {
+                devWarn(`  → Failed to close cross-day session: ${e.message}`);
+              }
+              
+              // Continue to create new session for Day N+1 below
+            } else {
+              // Same day - proceed with normal clock-out logic
+              const clockInTime = new Date(activeSession.clockIn).getTime();
+              const logTimeMs = logTime.getTime();
+              
+              // Check if record is already closed (shouldn't happen, but safety check)
+              if (activeSession.clockOut) {
+                devLog(`  → Active session ${activeSession.id} already has clockOut, skipping`);
+                continue;
+              }
+              
+              devLog(`  → [CLASSIFICATION] ${classification.type}: ${classification.reason}`);
+              devLog(`  → Active session found: ID=${activeSession.id}, ClockIn=${activeSession.clockIn.toISOString()}, closing with punch at ${logTime.toISOString()}`);
             
             // ========== IDEMPOTENCY CHECK: deviceLogHash before update ==========
             // CRITICAL: Check hash again before update (race condition protection)
             // If hash already exists in another record, skip silently (idempotent)
             const existingHashRecord = await storage.findAttendanceByDeviceLogHash(deviceLogHash, companyId);
             if (existingHashRecord && existingHashRecord.id !== activeSession.id) {
-              console.log(`  → SKIP (idempotent): deviceLogHash ${deviceLogHash} already processed in record ${existingHashRecord.id}`);
+              devLog(`  → SKIP (idempotent): deviceLogHash ${deviceLogHash} already processed in record ${existingHashRecord.id}`);
               continue; // Skip silently - already processed (idempotent)
             }
             
             // If hash exists in the same record, check if clock-out is already set
             // This handles the case where the same log was processed twice (idempotent)
             if ((activeSession as any).deviceLogHash === deviceLogHash && activeSession.clockOut) {
-              console.log(`  → SKIP (idempotent): deviceLogHash ${deviceLogHash} already processed for this record (clock-out already set)`);
+              devLog(`  → SKIP (idempotent): deviceLogHash ${deviceLogHash} already processed for this record (clock-out already set)`);
               continue; // Skip silently - already processed (idempotent)
             }
             
             try {
-              console.log(`  → UPDATING clock out for record ${activeSession.id}...`);
+              devLog(`  → UPDATING clock out for record ${activeSession.id}...`);
               
               // CRITICAL: Check if record is locked for payroll
               // When payrollLocked=true, no biometric updates are allowed
               if ((activeSession as any).payrollLocked === true) {
-                console.log(`  → SKIPPING: Active session ${activeSession.id} is locked for payroll. Biometric sync cannot update locked records.`);
+                devLog(`  → SKIPPING: Active session ${activeSession.id} is locked for payroll. Biometric sync cannot update locked records.`);
                 continue; // Skip this log - payroll lock takes precedence
               }
               
@@ -1963,7 +2239,7 @@ export class BiometricIngestionService {
                 
                 if (isPastCutoff) {
                   // Manual record is past cutoff - auto-close it and proceed with biometric update
-                  console.log(`  → Manual record ${activeSession.id} is past cutoff (shiftEnd + gracePeriod), auto-closing...`);
+                  devLog(`  → Manual record ${activeSession.id} is past cutoff (shiftEnd + gracePeriod), auto-closing...`);
                   await biometricDeviceService.autoCloseManualRecord(
                     activeSession.id,
                     manualShiftWindow.shiftEndDatetime,
@@ -1982,79 +2258,126 @@ export class BiometricIngestionService {
               // Even if clock-out occurs on the next calendar day, workDate stays the same
               // This ensures attendance is never auto-split across dates
               
-              // Only set attendanceStatus if it's a biometric entry (not manual)
-              // CRITICAL: deviceLogHash is IMMUTABLE after initial insert - NEVER include in UPDATE
-              // deviceLogHash is set only on CREATE (clock-in), never on UPDATE (clock-out)
-              const updateData: any = {
-                clockOut: logTime,
-                // deviceLogHash is EXCLUDED - it's immutable after initial insert
-                source: 'biometric', // Ensure source is set
-                // CRITICAL: DO NOT include workDate in update - it must remain unchanged
-                // workDate is immutable and should never be recalculated on clock-out update
-                // workDate is always based on the original clock-in time and shift start date
-              };
+              // FIX: Enforce strict write-once behavior for biometric records
+              // If activeSession is biometric, create override record instead of updating
+              const isBiometricRecord = activeSession.source === 'biometric';
               
-              // Use validation service to determine attendance status for biometric records
-              // Normalize biometricStatus: never null, only set when applicable
-              const normalizedBiometricStatus: string | undefined = activeSession.biometricStatus || undefined;
-              const statusValidation = await attendanceValidationService.validateAttendanceStatus({
-                clockIn: activeSession.clockIn,
-                clockOut: logTime,
-                biometricStatus: normalizedBiometricStatus,
-              }, { allowDefaults: true });
-              
-              // Use validation service result - do not calculate status here
-              // This service should not assign attendance states - validation service handles that
-              if (statusValidation.validatedData?.attendanceStatus) {
-                updateData.attendanceStatus = statusValidation.validatedData.attendanceStatus;
-              } else {
-                // If validation doesn't provide status, default to present
-                // Status resolution is handled by validation service, not this ingestion service
-                updateData.attendanceStatus = "present";
-              }
-              
-              // Ensure source is set to biometric
-              updateData.source = 'biometric';
-              
-              // TENANT-SAFE: Include companyId for tenant isolation
-              // CRITICAL: workDate is NOT included in updateData - it remains unchanged from clock-in
-              const updateResult = await storage.updateAttendanceRecord(activeSession.id, updateData, {
-                allowManualOverride: false, // Never allow biometric to override manual
-                companyId, // TENANT-SAFE: Always provide companyId
-              });
-              
-              // Determine new state and transition if needed (clock-out should transition to PRESENT)
-              // Import state machine service - AttendanceState is an enum, use it correctly
-              const { attendanceStateMachineService, TransitionReason, AttendanceState } = await import('./attendance-state-machine-service');
-              // Normalize updateResult for determineState: ensure biometricStatus is not null
-              // determineState accepts Partial<AttendanceRecord>, normalize the record
-              const normalizedRecord: Partial<AttendanceRecord> = {
-                ...updateResult,
-                biometricStatus: (updateResult as any).biometricStatus ?? undefined,
-              };
-              const newState = await attendanceStateMachineService.determineState(normalizedRecord);
-              // AttendanceState is an enum - use the enum value directly, TypeScript infers correctly
-              const currentState = (updateResult as any).stateMachineState || AttendanceState.INCOMPLETE;
-              
-              // If state changed, transition it
-              if (newState !== currentState) {
-                await attendanceStateMachineService.transitionState(
+              if (isBiometricRecord) {
+                // Use validation service to determine attendance status for biometric records
+                const normalizedBiometricStatus: string | undefined = activeSession.biometricStatus || undefined;
+                const statusValidation = await attendanceValidationService.validateAttendanceStatus({
+                  clockIn: activeSession.clockIn,
+                  clockOut: logTime,
+                  biometricStatus: normalizedBiometricStatus,
+                }, { allowDefaults: true });
+                
+                // Create override record instead of updating biometric record
+                const overrideData: Partial<AttendanceRecord> = {
+                  clockOut: logTime,
+                  attendanceStatus: statusValidation.validatedData?.attendanceStatus || 'present',
+                };
+                
+                const overrideRecord = await storage.createOverrideRecord(
                   activeSession.id,
-                  newState,
-                  TransitionReason.CLOCK_OUT,
-                  { id: "system", role: "system" },
-                  { biometric: true, deviceId: device.deviceId },
-                  companyId // TENANT-SAFE: Always provide companyId
+                  overrideData,
+                  'BIOMETRIC_CLOCK_OUT',
+                  { id: 'system', role: 'system' },
+                  companyId
                 );
+                
+                // Determine new state and transition if needed (clock-out should transition to PRESENT)
+                const { attendanceStateMachineService, TransitionReason, AttendanceState } = await import('./attendance-state-machine-service');
+                const normalizedRecord: Partial<AttendanceRecord> = {
+                  ...overrideRecord,
+                  biometricStatus: (overrideRecord as any).biometricStatus ?? undefined,
+                };
+                const newState = await attendanceStateMachineService.determineState(normalizedRecord);
+                const currentState = (overrideRecord as any).stateMachineState || AttendanceState.INCOMPLETE;
+                
+                // If state changed, transition it (use override record ID)
+                if (newState !== currentState) {
+                  await attendanceStateMachineService.transitionState(
+                    overrideRecord.id,
+                    newState,
+                    TransitionReason.CLOCK_OUT,
+                    { id: "system", role: "system" },
+                    { biometric: true, deviceId: device.deviceId },
+                    companyId
+                  );
+                }
+                
+                // Emit event for real-time sync (use override record ID)
+                const { attendanceEventsService } = await import('./attendance-events-service');
+                attendanceEventsService.emitUpdated(overrideRecord.id, companyId);
+                
+                recordsUpdated++;
+                const hoursWorked = timeDiff / (1000 * 60 * 60);
+                console.log(`  ✓✓✓ SUCCESS: Clock OUT override created! Original record ${activeSession.id}, Override record ${overrideRecord.id}: ${hoursWorked.toFixed(2)} hours worked`);
+              } else {
+                // Non-biometric record (manual/system) - can be updated normally
+                // Only set attendanceStatus if it's a biometric entry (not manual)
+                // CRITICAL: deviceLogHash is IMMUTABLE after initial insert - NEVER include in UPDATE
+                // deviceLogHash is set only on CREATE (clock-in), never on UPDATE (clock-out)
+                const updateData: any = {
+                  clockOut: logTime,
+                  // deviceLogHash is EXCLUDED - it's immutable after initial insert
+                  source: activeSession.source || 'manual', // Preserve original source
+                  // CRITICAL: DO NOT include workDate in update - it must remain unchanged
+                  // workDate is immutable and should never be recalculated on clock-out update
+                  // workDate is always based on the original clock-in time and shift start date
+                };
+                
+                // Use validation service to determine attendance status
+                const normalizedBiometricStatus: string | undefined = activeSession.biometricStatus || undefined;
+                const statusValidation = await attendanceValidationService.validateAttendanceStatus({
+                  clockIn: activeSession.clockIn,
+                  clockOut: logTime,
+                  biometricStatus: normalizedBiometricStatus,
+                }, { allowDefaults: true });
+                
+                // Use validation service result - do not calculate status here
+                if (statusValidation.validatedData?.attendanceStatus) {
+                  updateData.attendanceStatus = statusValidation.validatedData.attendanceStatus;
+                } else {
+                  updateData.attendanceStatus = "present";
+                }
+                
+                // TENANT-SAFE: Include companyId for tenant isolation
+                // CRITICAL: workDate is NOT included in updateData - it remains unchanged from clock-in
+                const updateResult = await storage.updateAttendanceRecord(activeSession.id, updateData, {
+                  allowManualOverride: false, // Never allow biometric to override manual
+                  companyId, // TENANT-SAFE: Always provide companyId
+                });
+                
+                // Determine new state and transition if needed (clock-out should transition to PRESENT)
+                const { attendanceStateMachineService, TransitionReason, AttendanceState } = await import('./attendance-state-machine-service');
+                const normalizedRecord: Partial<AttendanceRecord> = {
+                  ...updateResult,
+                  biometricStatus: (updateResult as any).biometricStatus ?? undefined,
+                };
+                const newState = await attendanceStateMachineService.determineState(normalizedRecord);
+                const currentState = (updateResult as any).stateMachineState || AttendanceState.INCOMPLETE;
+                
+                // If state changed, transition it
+                if (newState !== currentState) {
+                  await attendanceStateMachineService.transitionState(
+                    activeSession.id,
+                    newState,
+                    TransitionReason.CLOCK_OUT,
+                    { id: "system", role: "system" },
+                    { biometric: true, deviceId: device.deviceId },
+                    companyId
+                  );
+                }
+                
+                // Emit event for real-time sync
+                const { attendanceEventsService } = await import('./attendance-events-service');
+                attendanceEventsService.emitUpdated(activeSession.id, companyId);
+                
+                recordsUpdated++;
+                const hoursWorked = timeDiff / (1000 * 60 * 60);
+                console.log(`  ✓✓✓ SUCCESS: Clock OUT updated! Record ${activeSession.id}: ${hoursWorked.toFixed(2)} hours worked`);
               }
-              
-              // Emit event for real-time sync
-              const { attendanceEventsService } = await import('./attendance-events-service');
-              attendanceEventsService.emitUpdated(activeSession.id, companyId);
-              
-              recordsUpdated++;
-              const hoursWorked = timeDiff / (1000 * 60 * 60);
-              console.log(`  ✓✓✓ SUCCESS: Clock OUT updated! Record ${activeSession.id}: ${hoursWorked.toFixed(2)} hours worked`);
             } catch (updateError: any) {
               // Check if error is due to duplicate hash (race condition)
               if (updateError.code === 11000 || updateError.message?.includes('duplicate')) {
@@ -2068,8 +2391,17 @@ export class BiometricIngestionService {
               }
             }
             continue; // Skip to next log - don't create new record
+            }
           } else {
-            // NO ACTIVE SESSION: Create new clock-in record
+            // NO ACTIVE SESSION: Verify classification allows CLOCK_IN
+            if (classification.type !== 'CLOCK_IN') {
+              console.log(`  → [CLASSIFICATION] Expected CLOCK_IN but got ${classification.type}: ${classification.reason}`);
+              recordsFailed++;
+              errors.push(`Punch classification mismatch: ${classification.reason}`);
+              continue;
+            }
+            
+            console.log(`  → [CLASSIFICATION] ${classification.type}: ${classification.reason}`);
             console.log(`  → No active session found - creating new clock-in record`);
           }
           
@@ -2197,7 +2529,7 @@ export class BiometricIngestionService {
               
               if (isPastCutoff) {
                 // Manual record is past cutoff - auto-close it and mark as overridden
-                console.log(`  → Manual record ${recordToCheck.id} is past cutoff (shiftEnd + gracePeriod), auto-closing and marking as overridden`);
+                devLog(`  → Manual record ${recordToCheck.id} is past cutoff (shiftEnd + gracePeriod), auto-closing and marking as overridden`);
                 
                 await biometricDeviceService.autoCloseManualRecord(
                   recordToCheck.id,
@@ -2208,14 +2540,14 @@ export class BiometricIngestionService {
                 // Delete the auto-closed manual record to allow biometric record creation
                 // The unique index enforces one record per workDate, so we must delete before creating
                 await storage.deleteAttendanceRecord(recordToCheck.id);
-                console.log(`  → Deleted auto-closed manual record ${recordToCheck.id} to allow biometric record creation`);
+                devLog(`  → Deleted auto-closed manual record ${recordToCheck.id} to allow biometric record creation`);
                 
                 // Continue to create biometric record below (don't skip)
                 // The record will be created with the biometric data
               } else {
                 // Manual record is still within cutoff - it takes precedence
                 // Mark it as overridden but don't delete (biometric is source of truth after cutoff)
-                console.log(`  → Manual record ${recordToCheck.id} exists but is within cutoff. Marking as overridden but preserving.`);
+                devLog(`  → Manual record ${recordToCheck.id} exists but is within cutoff. Marking as overridden but preserving.`);
                 
                 try {
                   await storage.updateAttendanceRecord(recordToCheck.id, {
@@ -2423,9 +2755,9 @@ export class BiometricIngestionService {
 
       // Update device sync status
       const syncSummary = `Processed: ${recordsProcessed}, Created: ${recordsCreated}, Updated: ${recordsUpdated}, Failed: ${recordsFailed}`;
-      console.log(`Sync summary for ${device.deviceName}: ${syncSummary}`);
+      devLog(`Sync summary for ${device.deviceName}: ${syncSummary}`);
       if (errors.length > 0) {
-        console.warn(`Sync errors (first 5): ${errors.slice(0, 5).join('; ')}`);
+        devWarn(`Sync errors (first 5): ${errors.slice(0, 5).join('; ')}`);
       }
       
       // Update device sync status and backfill metadata
@@ -2497,6 +2829,22 @@ export class BiometricIngestionService {
         errors,
         duration: Date.now() - startTime,
       };
+    } finally {
+      // FIX 2: DEVICE CONNECTION MUTEX - Always reset syncing flag
+      try {
+        const mongoose = await import("mongoose");
+        const BiometricDeviceModel = mongoose.model('BiometricDevice');
+        await BiometricDeviceModel.findOneAndUpdate(
+          { id: deviceId },
+          { $set: { isSyncing: false } }
+        );
+      } catch (e) {
+        // Ignore errors when resetting flag
+        devWarn(`[BiometricIngestionService] Failed to reset isSyncing flag:`, e);
+      }
+      
+      // PART 2: Clear backfill mutex on error/completion
+      activeBackfills.delete(deviceId);
     }
   }
 
@@ -2647,17 +2995,34 @@ export async function ingestAttendanceLogs(
             biometricStatus: activeSession.biometricStatus,
           }, { allowDefaults: true });
 
-          // CRITICAL: deviceLogHash is IMMUTABLE after initial insert - NEVER include in UPDATE
-          // deviceLogHash is set only on CREATE (clock-in), never on UPDATE (clock-out)
-          // CRITICAL: Set source to 'biometric' to allow biometric sync to close sessions
-          await storage.updateAttendanceRecord(activeSession.id, {
-            clockOut: log.logTime,
-            attendanceStatus: statusValidation.validatedData?.attendanceStatus || 'present',
-            source: 'biometric', // Ensure source is set for biometric sync close detection
-            // deviceLogHash is EXCLUDED - it's immutable after initial insert
-          } as any, { companyId: device.companyId });
-
-          recordsUpdated++;
+          // FIX: Enforce strict write-once behavior for biometric records
+          if (activeSession.source === 'biometric') {
+            // Create override record instead of updating biometric record
+            const overrideData: Partial<AttendanceRecord> = {
+              clockOut: log.logTime,
+              attendanceStatus: statusValidation.validatedData?.attendanceStatus || 'present',
+            };
+            
+            await storage.createOverrideRecord(
+              activeSession.id,
+              overrideData,
+              'BIOMETRIC_CLOCK_OUT',
+              { id: 'system', role: 'system' },
+              device.companyId
+            );
+            recordsUpdated++;
+          } else {
+            // Non-biometric record - can be updated normally
+            // CRITICAL: deviceLogHash is IMMUTABLE after initial insert - NEVER include in UPDATE
+            // deviceLogHash is set only on CREATE (clock-in), never on UPDATE (clock-out)
+            await storage.updateAttendanceRecord(activeSession.id, {
+              clockOut: log.logTime,
+              attendanceStatus: statusValidation.validatedData?.attendanceStatus || 'present',
+              source: activeSession.source || 'manual', // Preserve original source
+              // deviceLogHash is EXCLUDED - it's immutable after initial insert
+            } as any, { companyId: device.companyId });
+            recordsUpdated++;
+          }
         } else {
           // Create new clock-in record
           const { attendanceValidationService } = await import('./attendance-validation-service');

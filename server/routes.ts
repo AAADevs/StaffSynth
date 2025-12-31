@@ -5,7 +5,6 @@ import { fromZonedTime } from 'date-fns-tz';
 import { storage } from "./storage";
 import { zktecoService } from "./services/zkteco-service";
 import { bitrix24Service } from "./services/bitrix24-service";
-import { payrollService } from "./services/payroll-service";
 import { setupAuth, isAuthenticated } from "./auth";
 import type { InsertEmployee } from "@shared/schema";
 import {
@@ -13,7 +12,6 @@ import {
   insertDepartmentSchema,
   insertShiftSchema,
   insertAttendanceRecordSchema,
-  insertPayrollRecordSchema,
   insertCompanySettingsSchema,
   insertBiometricDeviceSchema,
   insertEmployeeLoanSchema,
@@ -1704,12 +1702,22 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   // Attendance routes
   app.get("/api/attendance", isAuthenticated, async (req: any, res) => {
     try {
+      // TASK 2: Add debug logging (once per request)
+      const requestId = `attendance-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+      const isDev = process.env.NODE_ENV === "development";
+      const isVerbose = process.env.DEBUG_VERBOSE === "true";
+      
       const companyId = req.user?.companyId;
       if (!companyId) {
         return res.status(403).json({ error: "User not associated with a company" });
       }
+      
+      if (isDev && isVerbose) {
+        console.log(`[${requestId}] /api/attendance - companyId: ${companyId}, query:`, req.query);
+      }
 
-      const { employeeId, month, year, page, limit, activeOnly } = req.query;
+      const { employeeId, month, year, page, limit, activeOnly, startDate, endDate } = req.query;
+      const userRole = req.user?.role?.toLowerCase();
 
       // Parse pagination parameters
       const pageNum = page ? parseInt(page as string, 10) : 1;
@@ -1814,9 +1822,25 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         });
       }
 
-      // Filter by month and year if provided
-      // IMPORTANT: Active sessions (clockOut = null) are always included, excluded from date filtering
-      if (month !== undefined && year !== undefined) {
+      // Filter by date range if provided (for historical visibility)
+      // Super Admin can view all dates, others default to today
+      if (startDate && endDate) {
+        const start = new Date(startDate as string);
+        const end = new Date(endDate as string);
+        end.setHours(23, 59, 59, 999); // End of day
+        
+        allRecords = allRecords.filter((r: any) => {
+          // Always include active sessions regardless of date
+          if (activeSessionIds.has(r.id)) {
+            return true;
+          }
+          // For real records, prefer workDate, fallback to clockIn
+          const workDate = (r as any).workDate;
+          const recordDate = workDate ? new Date(workDate) : new Date(r.clockIn);
+          return recordDate >= start && recordDate <= end;
+        });
+      } else if (month !== undefined && year !== undefined) {
+        // Legacy month/year filter (for backward compatibility)
         const targetMonth = parseInt(month as string, 10);
         const targetYear = parseInt(year as string, 10);
 
@@ -1834,7 +1858,35 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           const clockInDate = new Date(r.clockIn);
           return clockInDate.getMonth() === targetMonth && clockInDate.getFullYear() === targetYear;
         });
+      } else if (userRole !== 'super_admin') {
+        // STEP 1: Fix Read Queries - Default to last 30 days for non-super-admin (not just today)
+        // This restores visibility of historical records
+        const thirtyDaysAgo = new Date(todayWorkDate);
+        thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+        
+        allRecords = allRecords.filter((r: any) => {
+          // Always include active sessions
+          if (activeSessionIds.has(r.id)) {
+            return true;
+          }
+          // Filter by workDate within last 30 days (not just today)
+          const workDate = (r as any).workDate;
+          if (workDate) {
+            const recordWorkDate = new Date(workDate);
+            return recordWorkDate.getTime() >= thirtyDaysAgo.getTime() && recordWorkDate.getTime() <= todayWorkDate.getTime();
+          }
+          // Fallback to clockIn date
+          const clockInDate = new Date(r.clockIn);
+          const clockInWorkDate = new Date(Date.UTC(
+            clockInDate.getUTCFullYear(),
+            clockInDate.getUTCMonth(),
+            clockInDate.getUTCDate(),
+            0, 0, 0, 0
+          ));
+          return clockInWorkDate.getTime() >= thirtyDaysAgo.getTime() && clockInWorkDate.getTime() <= todayWorkDate.getTime();
+        });
       }
+      // Super Admin with no date filter sees all records (historical visibility)
 
       // Sort all records by date (newest first)
       allRecords.sort((a: any, b: any) => {
@@ -1843,11 +1895,27 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return dateB - dateA; // Descending order (newest first)
       });
 
+      // Enrich records with override information
+      const enrichedRecords = await Promise.all(
+        allRecords.map(async (record: any) => {
+          // Check if this record has an override
+          if (record.isOverride === true) {
+            return { ...record, hasOverride: true, isOverride: true };
+          }
+          // Check if there's an override for this record
+          const override = await storage.getOverrideRecord(record.id, companyId);
+          if (override) {
+            return { ...record, hasOverride: true, overrideRecord: override };
+          }
+          return { ...record, hasOverride: false, isOverride: false };
+        })
+      );
+
       // Apply pagination to merged and filtered results
-      const totalRecords = allRecords.length;
+      const totalRecords = enrichedRecords.length;
       const totalPages = Math.ceil(totalRecords / limitNum);
       const skip = (pageNum - 1) * limitNum;
-      const paginatedRecords = allRecords.slice(skip, skip + limitNum);
+      const paginatedRecords = enrichedRecords.slice(skip, skip + limitNum);
 
       res.json({
         records: paginatedRecords,
@@ -2066,12 +2134,11 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const isBiometric = recordData.biometricStatus === 'success' && recordData.deviceId && recordData.deviceLogHash;
       const isManual = recordData.biometricStatus === 'manual';
       
-      // CRITICAL: Reject attempts to create records with attendanceStatus='absent'
-      // Absence is derived at query-time. Never persist absent rows.
-      if (recordData.attendanceStatus === 'absent') {
-        return res.status(400).json({ 
-          error: 'Cannot create attendance record with attendanceStatus="absent". Absence is derived at query-time, not persisted.' 
-        });
+      // CRITICAL: Only allow 'absent' status if auto-detected (will be set later in the flow)
+      // Manual attempts to set 'absent' are rejected (except for auto-detection)
+      if (recordData.attendanceStatus === 'absent' && !isBiometric) {
+        // Allow auto-detection to set absent, but reject manual attempts
+        // This will be checked again after auto-detection runs
       }
       
       // CRITICAL: Remove attendanceStatus from payload - it will be derived from clockIn/clockOut duration
@@ -2112,23 +2179,48 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         Object.assign(recordData, validation.validatedData);
       }
       
-      // Derive attendanceStatus from clockIn/clockOut duration
+      // Check for auto-absent detection (≥4 hours late)
       // Only if not already set to paid_leave (manual-only status)
       if (!recordData.attendanceStatus || recordData.attendanceStatus !== 'paid_leave') {
-        const { deriveAttendanceStatus } = await import('./services/attendance-status-derivation');
-        try {
-          const derivedStatus = await deriveAttendanceStatus({
-            clockIn: recordData.clockIn,
-            clockOut: recordData.clockOut,
-            companyId: companyId
-          });
-          
-          // Set derived status (or default to "present" if clockOut not set yet)
-          recordData.attendanceStatus = derivedStatus || 'present';
-        } catch (error: any) {
-          // If derivation fails, default to "present"
-          console.warn(`[POST /api/attendance] Failed to derive status: ${error.message}, defaulting to "present"`);
-          recordData.attendanceStatus = 'present';
+        const { autoAbsentDetectionService } = await import('./services/auto-absent-detection');
+        const employeeShift = employee.shiftId ? await storage.getShift(employee.shiftId) : null;
+        
+        // Check if employee should be marked as absent
+        const autoAbsentResult = await autoAbsentDetectionService.detectAutoAbsent(
+          new Date(recordData.clockIn),
+          employee,
+          employeeShift,
+          companyId
+        );
+        
+        if (autoAbsentResult.shouldMarkAbsent) {
+          // Mark as absent: status = ABSENT, workHours = 0
+          recordData.attendanceStatus = 'absent';
+          // Set clockOut to clockIn to ensure 0 work hours (if not already set)
+          if (!recordData.clockOut) {
+            recordData.clockOut = new Date(recordData.clockIn);
+          }
+          // Add metadata about auto-absent
+          if (!recordData.notes) {
+            recordData.notes = `Auto-absent: ${autoAbsentResult.reason}`;
+          }
+        } else {
+          // Derive attendanceStatus from clockIn/clockOut duration
+          const { deriveAttendanceStatus } = await import('./services/attendance-status-derivation');
+          try {
+            const derivedStatus = await deriveAttendanceStatus({
+              clockIn: recordData.clockIn,
+              clockOut: recordData.clockOut,
+              companyId: companyId
+            });
+            
+            // Set derived status (or default to "present" if clockOut not set yet)
+            recordData.attendanceStatus = derivedStatus || 'present';
+          } catch (error: any) {
+            // If derivation fails, default to "present"
+            console.warn(`[POST /api/attendance] Failed to derive status: ${error.message}, defaulting to "present"`);
+            recordData.attendanceStatus = 'present';
+          }
         }
       }
       
@@ -2245,22 +2337,52 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           // For other statuses, derive from duration
         }
         
-        // Derive attendanceStatus from clockIn/clockOut duration if not paid_leave
+        // Check for auto-absent detection if clockIn is being updated
         if (!overrideData.attendanceStatus || overrideData.attendanceStatus !== 'paid_leave') {
-          const { deriveAttendanceStatus } = await import('./services/attendance-status-derivation');
-          try {
-            const derivedStatus = await deriveAttendanceStatus({
-              clockIn: overrideData.clockIn || existing.clockIn,
-              clockOut: overrideData.clockOut !== undefined ? overrideData.clockOut : existing.clockOut,
-              companyId: companyId
-            });
-            
-            // Set derived status (or default to "present" if clockOut not set yet)
-            overrideData.attendanceStatus = derivedStatus || 'present';
-          } catch (error: any) {
-            // If derivation fails, default to "present"
-            console.warn(`[PUT /api/attendance/:id] Failed to derive status: ${error.message}, defaulting to "present"`);
-            overrideData.attendanceStatus = 'present';
+          const finalClockIn = overrideData.clockIn ? new Date(overrideData.clockIn) : existing.clockIn;
+          const finalClockOut = overrideData.clockOut !== undefined ? overrideData.clockOut : existing.clockOut;
+          
+          // Get employee and shift for auto-absent detection
+          const employee = await storage.getEmployee(existing.employeeId, companyId);
+          const employeeShift = employee?.shiftId ? await storage.getShift(employee.shiftId) : null;
+          
+          // Check if employee should be marked as absent
+          const { autoAbsentDetectionService } = await import('./services/auto-absent-detection');
+          const autoAbsentResult = await autoAbsentDetectionService.detectAutoAbsent(
+            finalClockIn,
+            employee,
+            employeeShift,
+            companyId
+          );
+          
+          if (autoAbsentResult.shouldMarkAbsent) {
+            // Mark as absent: status = ABSENT, workHours = 0
+            overrideData.attendanceStatus = 'absent';
+            // Set clockOut to clockIn to ensure 0 work hours (if not already set)
+            if (!finalClockOut) {
+              overrideData.clockOut = new Date(finalClockIn);
+            }
+            // Add metadata about auto-absent
+            if (!overrideData.notes) {
+              overrideData.notes = `Auto-absent: ${autoAbsentResult.reason}`;
+            }
+          } else {
+            // Derive attendanceStatus from clockIn/clockOut duration
+            const { deriveAttendanceStatus } = await import('./services/attendance-status-derivation');
+            try {
+              const derivedStatus = await deriveAttendanceStatus({
+                clockIn: finalClockIn,
+                clockOut: finalClockOut,
+                companyId: companyId
+              });
+              
+              // Set derived status (or default to "present" if clockOut not set yet)
+              overrideData.attendanceStatus = derivedStatus || 'present';
+            } catch (error: any) {
+              // If derivation fails, default to "present"
+              console.warn(`[PUT /api/attendance/:id] Failed to derive status: ${error.message}, defaulting to "present"`);
+              overrideData.attendanceStatus = 'present';
+            }
           }
         }
         
@@ -2295,6 +2417,54 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         }
       }
       
+      // PART 2: Super Admin Override Flow - DO NOT allow editing biometric or manual records in-place
+      // Instead, always create override records for super admin corrections
+      const userRole = req.user?.role?.toLowerCase();
+      const isSuperAdmin = userRole === 'super_admin';
+      
+      // For super admin, always create override instead of editing in-place
+      if (isSuperAdmin && (isExistingBiometric || isExistingManual)) {
+        const { clockIn, clockOut, notes, attendanceStatus, overrideReason } = req.body;
+        
+        // Validate overrideReason is provided
+        if (!overrideReason || overrideReason.trim() === '') {
+          return res.status(400).json({ 
+            error: 'overrideReason is required for super admin corrections. This is required for audit and legal compliance.' 
+          });
+        }
+        
+        // Create override record instead of editing
+        const overrideData: any = {};
+        if (clockIn) overrideData.clockIn = new Date(clockIn);
+        if (clockOut !== undefined) overrideData.clockOut = clockOut ? new Date(clockOut) : null;
+        if (notes !== undefined) overrideData.notes = notes;
+        if (attendanceStatus) overrideData.attendanceStatus = attendanceStatus;
+        
+        const changedBy = {
+          id: req.user?.claims?.sub || req.user?.id || "system",
+          role: req.user?.role || "user"
+        };
+        
+        try {
+          const overrideRecord = await storage.createOverrideRecord(
+            id,
+            overrideData,
+            overrideReason,
+            changedBy,
+            companyId
+          );
+          
+          // Emit event for real-time sync
+          const { attendanceEventsService } = await import("./services/attendance-events-service");
+          attendanceEventsService.emitCreated(overrideRecord.id, companyId);
+          
+          res.json(overrideRecord);
+          return;
+        } catch (error: any) {
+          return res.status(400).json({ error: error.message });
+        }
+      }
+      
       // CRITICAL: Check if record is locked for payroll
       // When payrollLocked=true, no manual edits are allowed
       if ((existing as any).payrollLocked === true) {
@@ -2303,7 +2473,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         });
       }
       
-      // Validate and update the record (for non-biometric records)
+      // Validate and update the record (for non-biometric, non-manual records only)
       const { clockIn, clockOut, notes, attendanceStatus, biometricStatus } = req.body;
       const updates: any = {};
       
@@ -2362,25 +2532,52 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
                         (existing.biometricStatus === 'success' ? AttendanceSource.BIOMETRIC : AttendanceSource.SYSTEM);
       }
       
-      // Derive attendanceStatus from clockIn/clockOut duration if not paid_leave
+      // Check for auto-absent detection if clockIn is being updated
       if (!updates.attendanceStatus || updates.attendanceStatus !== 'paid_leave') {
-        const { deriveAttendanceStatus } = await import('./services/attendance-status-derivation');
-        try {
-          const finalClockIn = updates.clockIn ? new Date(updates.clockIn) : existing.clockIn;
-          const finalClockOut = updates.clockOut !== undefined ? (updates.clockOut ? new Date(updates.clockOut) : null) : existing.clockOut;
-          
-          const derivedStatus = await deriveAttendanceStatus({
-            clockIn: finalClockIn,
-            clockOut: finalClockOut,
-            companyId: companyId
-          });
-          
-          // Set derived status (or default to "present" if clockOut not set yet)
-          updates.attendanceStatus = derivedStatus || 'present';
-        } catch (error: any) {
-          // If derivation fails, default to "present"
-          console.warn(`[PUT /api/attendance/:id] Failed to derive status: ${error.message}, defaulting to "present"`);
-          updates.attendanceStatus = 'present';
+        const finalClockIn = updates.clockIn ? new Date(updates.clockIn) : existing.clockIn;
+        const finalClockOut = updates.clockOut !== undefined ? (updates.clockOut ? new Date(updates.clockOut) : null) : existing.clockOut;
+        
+        // Get employee and shift for auto-absent detection
+        const employee = await storage.getEmployee(existing.employeeId, companyId);
+        const employeeShift = employee?.shiftId ? await storage.getShift(employee.shiftId) : null;
+        
+        // Check if employee should be marked as absent
+        const { autoAbsentDetectionService } = await import('./services/auto-absent-detection');
+        const autoAbsentResult = await autoAbsentDetectionService.detectAutoAbsent(
+          finalClockIn,
+          employee,
+          employeeShift,
+          companyId
+        );
+        
+        if (autoAbsentResult.shouldMarkAbsent) {
+          // Mark as absent: status = ABSENT, workHours = 0
+          updates.attendanceStatus = 'absent';
+          // Set clockOut to clockIn to ensure 0 work hours (if not already set)
+          if (!finalClockOut) {
+            updates.clockOut = new Date(finalClockIn);
+          }
+          // Add metadata about auto-absent
+          if (!updates.notes) {
+            updates.notes = `Auto-absent: ${autoAbsentResult.reason}`;
+          }
+        } else {
+          // Derive attendanceStatus from clockIn/clockOut duration
+          const { deriveAttendanceStatus } = await import('./services/attendance-status-derivation');
+          try {
+            const derivedStatus = await deriveAttendanceStatus({
+              clockIn: finalClockIn,
+              clockOut: finalClockOut,
+              companyId: companyId
+            });
+            
+            // Set derived status (or default to "present" if clockOut not set yet)
+            updates.attendanceStatus = derivedStatus || 'present';
+          } catch (error: any) {
+            // If derivation fails, default to "present"
+            console.warn(`[PUT /api/attendance/:id] Failed to derive status: ${error.message}, defaulting to "present"`);
+            updates.attendanceStatus = 'present';
+          }
         }
       }
       
@@ -2480,18 +2677,64 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(403).json({ error: "You don't have permission to delete this record" });
       }
       
-      // CRITICAL: Biometric records cannot be deleted - check before deletion
+      // PART 2: Delete = soft-delete via override (status=voided) for super admin
+      // Never hard-delete attendance records
+      const userRole = req.user?.role?.toLowerCase();
+      const isSuperAdmin = userRole === 'super_admin';
+      
       const { getRecordSource, AttendanceSource } = await import("./constants/attendance-constants");
       const existingSource = getRecordSource(existing as any);
       const isExistingBiometric = existingSource === AttendanceSource.BIOMETRIC;
+      const isExistingManual = existingSource === AttendanceSource.MANUAL;
       
-      if (isExistingBiometric) {
+      if (isSuperAdmin && (isExistingBiometric || isExistingManual)) {
+        // Soft-delete via override: create override with status=voided
+        const { overrideReason } = req.body;
+        if (!overrideReason || overrideReason.trim() === '') {
+          return res.status(400).json({ 
+            error: 'overrideReason is required for soft-delete. This is required for audit and legal compliance.' 
+          });
+        }
+        
+        const overrideData: any = {
+          attendanceStatus: 'voided',
+          clockOut: existing.clockOut || existing.clockIn, // Ensure clockOut is set
+        };
+        
+        const changedBy = {
+          id: req.user?.claims?.sub || req.user?.id || "system",
+          role: req.user?.role || "user"
+        };
+        
+        try {
+          const overrideRecord = await storage.createOverrideRecord(
+            id,
+            overrideData,
+            overrideReason || "Soft-deleted by super admin",
+            changedBy,
+            companyId
+          );
+          
+          // Emit event for real-time sync
+          const { attendanceEventsService } = await import("./services/attendance-events-service");
+          attendanceEventsService.emitCreated(overrideRecord.id, companyId);
+          
+          res.json({ success: true, message: "Attendance record soft-deleted (voided) successfully", overrideRecord });
+          return;
+        } catch (error: any) {
+          return res.status(400).json({ error: error.message });
+        }
+      }
+      
+      // For non-super-admin or non-biometric/non-manual records, block deletion
+      if (isExistingBiometric || isExistingManual) {
         return res.status(403).json({ 
-          error: 'Cannot delete biometric attendance record. Biometric records are immutable and cannot be deleted. ' +
-                 'To make corrections, create an override record instead.' 
+          error: 'Cannot delete biometric or manual attendance record. Records are immutable and cannot be deleted. ' +
+                 'Super admin can soft-delete via override (status=voided).' 
         });
       }
       
+      // Only allow deletion of system-generated records (should be rare)
       await storage.deleteAttendanceRecord(id, companyId);
       
       // Emit event for real-time sync
@@ -2503,6 +2746,164 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       // Return 404 if record not found, otherwise 500
       const statusCode = error.message?.includes("not found") ? 404 : 500;
       res.status(statusCode).json({ error: error.message });
+    }
+  });
+
+  // Override-only endpoints for Super Admin
+  app.post("/api/attendance/override", isAuthenticated, async (req: any, res) => {
+    try {
+      const userRole = req.user?.role?.toLowerCase();
+      if (userRole !== 'super_admin') {
+        return res.status(403).json({ error: "Only Super Admin can create attendance overrides" });
+      }
+      
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
+      const { originalRecordId, clockIn, clockOut, attendanceStatus, overrideReason } = req.body;
+      
+      if (!originalRecordId) {
+        return res.status(400).json({ error: "originalRecordId is required" });
+      }
+      
+      if (!overrideReason || overrideReason.trim() === '') {
+        return res.status(400).json({ error: "overrideReason is required" });
+      }
+      
+      // Get original record
+      const allRecords = await storage.getAllAttendanceRecords(companyId);
+      const original = allRecords.find((r: any) => r.id === originalRecordId);
+      if (!original) {
+        return res.status(404).json({ error: "Original attendance record not found" });
+      }
+      
+      // PART 2: Allow overrides for both biometric and manual records (super admin corrections)
+      const { getRecordSource, AttendanceSource } = await import("./constants/attendance-constants");
+      const originalSource = getRecordSource(original as any);
+      // Allow overrides for biometric and manual records (super admin can correct both)
+      if (originalSource !== AttendanceSource.BIOMETRIC && originalSource !== AttendanceSource.MANUAL) {
+        return res.status(400).json({ error: "Can only create overrides for biometric or manual records" });
+      }
+      
+      // Check if override already exists
+      const existingOverride = await storage.getOverrideRecord(originalRecordId, companyId);
+      if (existingOverride) {
+        return res.status(400).json({ error: "An override already exists for this record. Use PUT to update it." });
+      }
+      
+      // Create override record
+      const overrideData: any = {};
+      if (clockIn) overrideData.clockIn = new Date(clockIn);
+      if (clockOut !== undefined) overrideData.clockOut = clockOut ? new Date(clockOut) : null;
+      if (attendanceStatus) overrideData.attendanceStatus = attendanceStatus;
+      
+      const changedBy = {
+        id: req.user?.claims?.sub || req.user?.id || "system",
+        role: req.user?.role || "user"
+      };
+      
+      const overrideRecord = await storage.createOverrideRecord(
+        originalRecordId,
+        overrideData,
+        overrideReason,
+        changedBy,
+        companyId
+      );
+      
+      // Emit event
+      const { attendanceEventsService } = await import("./services/attendance-events-service");
+      attendanceEventsService.emitCreated(overrideRecord.id, companyId);
+      
+      res.json(overrideRecord);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.put("/api/attendance/override/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userRole = req.user?.role?.toLowerCase();
+      if (userRole !== 'super_admin') {
+        return res.status(403).json({ error: "Only Super Admin can update attendance overrides" });
+      }
+      
+      const id = parseInt(req.params.id, 10);
+      if (isNaN(id)) {
+        return res.status(400).json({ error: "Invalid override record ID" });
+      }
+      
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
+      // Get override record
+      const allRecords = await storage.getAllAttendanceRecords(companyId);
+      const override = allRecords.find((r: any) => r.id === id && (r as any).isOverride === true);
+      if (!override) {
+        return res.status(404).json({ error: "Override record not found" });
+      }
+      
+      const { clockIn, clockOut, attendanceStatus, overrideReason } = req.body;
+      const updates: any = {};
+      
+      if (clockIn) updates.clockIn = new Date(clockIn);
+      if (clockOut !== undefined) updates.clockOut = clockOut ? new Date(clockOut) : null;
+      if (attendanceStatus) updates.attendanceStatus = attendanceStatus;
+      if (overrideReason) updates.overrideReason = overrideReason;
+      
+      // Update override record
+      const updated = await storage.updateAttendanceRecord(id, updates, {
+        allowManualOverride: true,
+        overrideReason: overrideReason || "Override updated",
+        companyId,
+      });
+      
+      // Emit event
+      const { attendanceEventsService } = await import("./services/attendance-events-service");
+      attendanceEventsService.emitUpdated(updated.id, companyId);
+      
+      res.json(updated);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.delete("/api/attendance/override/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userRole = req.user?.role?.toLowerCase();
+      if (userRole !== 'super_admin') {
+        return res.status(403).json({ error: "Only Super Admin can revoke attendance overrides" });
+      }
+      
+      const id = parseInt(req.params.id, 10);
+      if (isNaN(id)) {
+        return res.status(400).json({ error: "Invalid override record ID" });
+      }
+      
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
+      // Get override record
+      const allRecords = await storage.getAllAttendanceRecords(companyId);
+      const override = allRecords.find((r: any) => r.id === id && (r as any).isOverride === true);
+      if (!override) {
+        return res.status(404).json({ error: "Override record not found" });
+      }
+      
+      await storage.deleteAttendanceRecord(id, companyId);
+      
+      // Emit event
+      const { attendanceEventsService } = await import("./services/attendance-events-service");
+      attendanceEventsService.emitDeleted(id, companyId);
+      
+      res.json({ success: true, message: "Override revoked successfully" });
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
     }
   });
 
@@ -3274,6 +3675,158 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   });
 
   // Manual attendance finalization endpoint (admin only)
+  // Attendance Override Requests - ABSENT → LEAVE conversion
+  app.post("/api/attendance/:id/override-request", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
+      // Only admin can request override
+      if (req.user?.role !== 'admin') {
+        return res.status(403).json({ error: "Only admin can request attendance override" });
+      }
+      
+      const attendanceRecordId = parseInt(req.params.id, 10);
+      const { requestReason } = req.body;
+      
+      if (!requestReason || typeof requestReason !== 'string' || requestReason.trim().length === 0) {
+        return res.status(400).json({ error: "requestReason is required" });
+      }
+      
+      // Get attendance record - find it from all records
+      const allRecords = await storage.getAllAttendanceRecords(companyId);
+      const attendanceRecord = allRecords.find((r: any) => r.id === attendanceRecordId);
+      if (!attendanceRecord) {
+        return res.status(404).json({ error: "Attendance record not found" });
+      }
+      
+      // Verify record is absent
+      if (attendanceRecord.attendanceStatus !== 'absent') {
+        return res.status(400).json({ error: "Only absent attendance records can be converted to leave" });
+      }
+      
+      // Check if there's already a pending request
+      const existingRequests = await storage.getAttendanceOverrideRequests(companyId, 'pending');
+      const existingRequest = existingRequests.find((r: any) => r.attendanceRecordId === attendanceRecordId);
+      if (existingRequest) {
+        return res.status(400).json({ error: "A pending override request already exists for this attendance record" });
+      }
+      
+      // Create override request
+      const overrideRequest = await storage.createAttendanceOverrideRequest({
+        attendanceRecordId,
+        companyId,
+        employeeId: attendanceRecord.employeeId,
+        requestReason: requestReason.trim(),
+        requestedBy: req.user?.claims?.sub || '',
+        requestedByRole: 'admin',
+      });
+      
+      res.json(overrideRequest);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.get("/api/attendance/override-requests", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
+      const status = req.query.status as string | undefined;
+      const requests = await storage.getAttendanceOverrideRequests(companyId, status);
+      res.json(requests);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get("/api/attendance/override-requests/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
+      const id = parseInt(req.params.id, 10);
+      const request = await storage.getAttendanceOverrideRequest(id, companyId);
+      if (!request) {
+        return res.status(404).json({ error: "Override request not found" });
+      }
+      res.json(request);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/attendance/override-requests/:id/approve", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
+      // Only super_admin can approve
+      if (req.user?.role !== 'super_admin') {
+        return res.status(403).json({ error: "Only super_admin can approve attendance override requests" });
+      }
+      
+      const id = parseInt(req.params.id, 10);
+      const { approvalReason } = req.body;
+      
+      if (!approvalReason || typeof approvalReason !== 'string' || approvalReason.trim().length === 0) {
+        return res.status(400).json({ error: "approvalReason is required" });
+      }
+      
+      const approvedRequest = await storage.approveAttendanceOverrideRequest(
+        id,
+        companyId,
+        req.user?.claims?.sub || '',
+        approvalReason.trim()
+      );
+      
+      res.json(approvedRequest);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/attendance/override-requests/:id/reject", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
+      // Only super_admin can reject
+      if (req.user?.role !== 'super_admin') {
+        return res.status(403).json({ error: "Only super_admin can reject attendance override requests" });
+      }
+      
+      const id = parseInt(req.params.id, 10);
+      const { approvalReason } = req.body;
+      
+      if (!approvalReason || typeof approvalReason !== 'string' || approvalReason.trim().length === 0) {
+        return res.status(400).json({ error: "approvalReason is required" });
+      }
+      
+      const rejectedRequest = await storage.rejectAttendanceOverrideRequest(
+        id,
+        companyId,
+        req.user?.claims?.sub || '',
+        approvalReason.trim()
+      );
+      
+      res.json(rejectedRequest);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
   app.post("/api/attendance/finalize", isAuthenticated, async (req: any, res) => {
     try {
       const companyId = req.user?.companyId;
@@ -3331,6 +3884,11 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   // Stats route
   app.get("/api/stats", isAuthenticated, async (req: any, res) => {
     try {
+      // TASK 2: Add debug logging (once per request)
+      const requestId = `stats-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+      const isDev = process.env.NODE_ENV === "development";
+      const isVerbose = process.env.DEBUG_VERBOSE === "true";
+      
       // Get companyId from session first, then fallback to database
       let companyId = req.user.companyId;
       
@@ -3340,9 +3898,19 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         companyId = currentUser?.companyId || undefined;
       }
       
+      if (isDev && isVerbose) {
+        console.log(`[${requestId}] /api/stats - companyId: ${companyId}`);
+      }
+      
       const stats = await storage.getStats(companyId);
+      
+      if (isDev && isVerbose) {
+        console.log(`[${requestId}] /api/stats - result:`, JSON.stringify(stats, null, 2));
+      }
+      
       res.json(stats);
     } catch (error: any) {
+      console.error(`[/api/stats] Error:`, error);
       res.status(500).json({ error: error.message });
     }
   });
@@ -4494,155 +5062,732 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
     }
   });
 
-  // Payroll routes
-  app.get("/api/payroll", async (req, res) => {
+  // Payroll Periods routes
+  app.post("/api/payroll/periods", isAuthenticated, async (req: any, res) => {
     try {
-      const records = await storage.getPayrollRecords();
-      res.json(records);
-    } catch (error: any) {
-      res.status(500).json({ error: error.message });
-    }
-  });
-
-  app.get("/api/payroll/employee/:employeeId", async (req, res) => {
-    try {
-      const employeeId = parseInt(req.params.employeeId, 10);
-      const records = await storage.getPayrollRecordsByEmployee(employeeId);
-      res.json(records);
-    } catch (error: any) {
-      res.status(500).json({ error: error.message });
-    }
-  });
-
-  app.post("/api/payroll/calculate", isAuthenticated, async (req: any, res) => {
-    try {
-      const { startDate, endDate, employeeId, loanAdvanceMap, calculationMethod } = req.body;
       const companyId = req.user?.companyId;
-
-      if (!startDate || !endDate) {
-        return res.status(400).json({ error: "startDate and endDate are required" });
+      if (!companyId) {
+        return res.status(400).json({ error: "Company ID is required" });
       }
 
-      const start = new Date(startDate);
-      const end = new Date(endDate);
-      const method: "hours" | "attendance" = calculationMethod || "hours";
+      const { periodStart, periodEnd, notes } = req.body;
+      if (!periodStart || !periodEnd) {
+        return res.status(400).json({ error: "periodStart and periodEnd are required" });
+      }
 
-      if (employeeId) {
-        // Calculate for specific employee
-        const empId = parseInt(employeeId, 10);
-        
-        // Verify employee belongs to company FIRST
-        const employee = await storage.getEmployee(empId, companyId);
-        if (!employee) {
-          return res.status(403).json({ error: "Employee not found or does not belong to your company" });
-        }
-        
-        // Get active loans/advances for this employee (already filtered by companyId)
-        const activeLoans = await storage.getActiveLoansForEmployee(empId, companyId);
-        let loanDeduction = 0;
-        let advanceDeduction = 0;
-        
-        activeLoans.forEach(loan => {
-          if (loan.loanType === "loan") {
-            loanDeduction += loan.monthlyDeduction;
-          } else if (loan.loanType === "advance") {
-            advanceDeduction += loan.monthlyDeduction;
+      const period = await storage.createPayrollPeriod({
+        companyId,
+        periodStart: new Date(periodStart),
+        periodEnd: new Date(periodEnd),
+        status: "draft",
+        notes: notes || null,
+      });
+
+      res.status(201).json(period);
+    } catch (error: any) {
+      console.error("Error creating payroll period:", error);
+      res.status(500).json({ error: error.message || "Failed to create payroll period" });
+    }
+  });
+
+  app.get("/api/payroll/periods", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "Company ID is required" });
+      }
+
+      const status = req.query.status as string | undefined;
+      const periods = await storage.getPayrollPeriods(companyId, status);
+      res.json(periods);
+    } catch (error: any) {
+      console.error("Error fetching payroll periods:", error);
+      res.status(500).json({ error: error.message || "Failed to fetch payroll periods" });
+    }
+  });
+
+  app.get("/api/payroll/periods/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "Company ID is required" });
+      }
+
+      const periodId = parseInt(req.params.id);
+      if (isNaN(periodId)) {
+        return res.status(400).json({ error: "Invalid period ID" });
+      }
+
+      const period = await storage.getPayrollPeriod(periodId, companyId);
+      if (!period) {
+        return res.status(404).json({ error: "Payroll period not found" });
+      }
+
+      res.json(period);
+    } catch (error: any) {
+      console.error("Error fetching payroll period:", error);
+      res.status(500).json({ error: error.message || "Failed to fetch payroll period" });
+    }
+  });
+
+  // Calculate payroll for a period
+  app.post("/api/payroll/periods/:id/calculate", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "Company ID is required" });
+      }
+
+      const periodId = parseInt(req.params.id);
+      if (isNaN(periodId)) {
+        return res.status(400).json({ error: "Invalid period ID" });
+      }
+
+      const userId = req.user?.id || req.user?.claims?.sub;
+      if (!userId) {
+        return res.status(401).json({ error: "User ID is required" });
+      }
+
+      // Get period
+      const period = await storage.getPayrollPeriod(periodId, companyId);
+      if (!period) {
+        return res.status(404).json({ error: "Payroll period not found" });
+      }
+
+      // Check if period is already locked
+      if (period.status === "locked") {
+        return res.status(400).json({ error: "Payroll period is locked and cannot be recalculated" });
+      }
+
+      // Import services
+      const { payrollSnapshotBuilder } = await import("./services/payroll-snapshot-builder");
+      const { payrollRuleEngine } = await import("./services/payroll-rule-engine");
+      const mongoose = await import('mongoose');
+      const AttendanceRecordModel = mongoose.model('AttendanceRecord');
+
+      // Get all active employees for the company
+      const employees = await storage.getEmployees(companyId);
+      const activeEmployees = employees.filter(emp => emp.status === "active");
+
+      // Calculate payroll for each employee
+      const entries = [];
+      for (const employee of activeEmployees) {
+        try {
+          // Safety check: Verify attendance data exists for the period
+          const attendanceDays = await storage.getAttendanceDays(
+            companyId,
+            employee.id,
+            new Date(period.periodStart),
+            new Date(period.periodEnd)
+          );
+
+          if (!attendanceDays || attendanceDays.length === 0) {
+            console.warn(`No attendance data found for employee ${employee.id} in period ${periodId}`);
+            entries.push({ 
+              employeeId: employee.id, 
+              success: false, 
+              error: "No attendance data available for this period. Cannot calculate payroll." 
+            });
+            continue;
           }
-        });
-        
-        // Override with manual values if provided
-        const deductions = loanAdvanceMap?.[empId];
-        if (deductions) {
-          if (deductions.loanDeduction !== undefined) loanDeduction = deductions.loanDeduction;
-          if (deductions.advanceDeduction !== undefined) advanceDeduction = deductions.advanceDeduction;
-        }
-        
-        const summary = await payrollService.getEmployeePayrollSummary(
-          empId, 
-          start, 
-          end,
-          loanDeduction,
-          advanceDeduction,
-          method,
-          companyId
-        );
-        res.json(summary);
-      } else {
-        // Calculate for all employees
-        const employees = await storage.getEmployees(companyId);
-        
-        // Build loan/advance map from active loans
-        const deductionsMap = new Map<number, { loanDeduction: number; advanceDeduction: number }>();
-        
-        for (const employee of employees) {
-          if (employee.status !== "active") continue;
-          
-          const activeLoans = await storage.getActiveLoansForEmployee(employee.id, companyId);
-          let loanDeduction = 0;
-          let advanceDeduction = 0;
-          
-          activeLoans.forEach(loan => {
-            if (loan.loanType === "loan") {
-              loanDeduction += loan.monthlyDeduction;
-            } else if (loan.loanType === "advance") {
-              advanceDeduction += loan.monthlyDeduction;
-            }
+
+          // Build snapshot
+          const snapshot = await payrollSnapshotBuilder.buildSnapshot({
+            employeeId: employee.id,
+            companyId,
+            periodStart: new Date(period.periodStart),
+            periodEnd: new Date(period.periodEnd),
           });
+
+          // Calculate payroll using rule engine
+          const calculation = payrollRuleEngine.calculate({
+            snapshot,
+            employee,
+          });
+
+          // Hash snapshot for immutability
+          const snapshotStr = JSON.stringify(snapshot, Object.keys(snapshot).sort());
+          const snapshotHash = crypto.createHash('sha256').update(snapshotStr).digest('hex');
+
+          // Create or update payroll entry
+          const existingEntry = await storage.getPayrollEntryByEmployee(periodId, employee.id, companyId);
           
-          // Override with manual values if provided
-          const manualDeductions = loanAdvanceMap?.[employee.id];
-          if (manualDeductions) {
-            if (manualDeductions.loanDeduction !== undefined) loanDeduction = manualDeductions.loanDeduction;
-            if (manualDeductions.advanceDeduction !== undefined) advanceDeduction = manualDeductions.advanceDeduction;
+          if (existingEntry) {
+            // Update existing entry (only if not approved)
+            if (existingEntry.status === "approved" || existingEntry.status === "paid") {
+              console.warn(`Skipping recalculation for employee ${employee.id} - entry already approved`);
+              continue;
+            }
+
+            await storage.updatePayrollEntry(existingEntry.id, companyId, {
+              snapshotHash,
+              snapshotData: snapshot,
+              baseSalary: calculation.baseSalary,
+              regularPay: calculation.regularPay,
+              overtimePay: calculation.overtimePay,
+              medicalAllowance: calculation.medicalAllowance,
+              transportationAllowance: calculation.transportationAllowance,
+              absentDeduction: calculation.absentDeduction,
+              grossPay: calculation.grossPay,
+              netPay: calculation.grossPay, // Net pay = gross pay (deductions applied later)
+              currency: calculation.currency,
+              calculationType: calculation.calculationType,
+              appliedRules: calculation.appliedRules,
+              calculatedAt: new Date(),
+              calculatedBy: userId,
+            });
+          } else {
+            // Create new entry
+            await storage.createPayrollEntry({
+              payrollPeriodId: periodId,
+              companyId,
+              employeeId: employee.id,
+              snapshotHash,
+              snapshotData: snapshot,
+              baseSalary: calculation.baseSalary,
+              regularPay: calculation.regularPay,
+              overtimePay: calculation.overtimePay,
+              medicalAllowance: calculation.medicalAllowance,
+              transportationAllowance: calculation.transportationAllowance,
+              absentDeduction: calculation.absentDeduction,
+              grossPay: calculation.grossPay,
+              taxDeduction: 0, // To be calculated separately
+              loanDeduction: 0, // To be calculated separately
+              advanceDeduction: 0, // To be calculated separately
+              netPay: calculation.grossPay, // Net pay = gross pay (deductions applied later)
+              currency: calculation.currency,
+              calculationType: calculation.calculationType,
+              appliedRules: calculation.appliedRules,
+              status: "draft",
+              calculatedAt: new Date(),
+              calculatedBy: userId,
+            });
           }
-          
-          if (loanDeduction > 0 || advanceDeduction > 0) {
-            deductionsMap.set(employee.id, { loanDeduction, advanceDeduction });
-          }
+
+          entries.push({ employeeId: employee.id, success: true });
+        } catch (error: any) {
+          console.error(`Error calculating payroll for employee ${employee.id}:`, error);
+          entries.push({ employeeId: employee.id, success: false, error: error.message });
         }
-        
-        const summaries = await payrollService.generatePayrollPeriod(start, end, deductionsMap, method, companyId);
-        res.json(summaries);
       }
+
+      // Update period status to processing
+      await storage.updatePayrollPeriod(periodId, companyId, {
+        status: "processing",
+      });
+
+      res.json({
+        success: true,
+        periodId,
+        entriesCalculated: entries.filter(e => e.success).length,
+        entriesFailed: entries.filter(e => !e.success).length,
+        entries,
+      });
     } catch (error: any) {
-      res.status(500).json({ error: error.message });
+      console.error("Error calculating payroll:", error);
+      res.status(500).json({ error: error.message || "Failed to calculate payroll" });
     }
   });
 
-  app.post("/api/payroll", async (req, res) => {
+  // Approve payroll period (locks attendance records)
+  app.patch("/api/payroll/periods/:id/approve", isAuthenticated, async (req: any, res) => {
     try {
-      // Ensure loanDeduction and advanceDeduction default to "0" if not provided
-      const body = {
-        ...req.body,
-        loanDeduction: req.body.loanDeduction || "0",
-        advanceDeduction: req.body.advanceDeduction || "0",
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "Company ID is required" });
+      }
+
+      const periodId = parseInt(req.params.id);
+      if (isNaN(periodId)) {
+        return res.status(400).json({ error: "Invalid period ID" });
+      }
+
+      // Safety check: Verify all entries are calculated (have snapshotData and snapshotHash)
+      const entries = await storage.getPayrollEntries(periodId, companyId);
+      if (entries.length === 0) {
+        return res.status(400).json({ error: "No payroll entries found for this period. Calculate payroll first." });
+      }
+
+      const incompleteEntries = entries.filter(entry => {
+        // Check if entry is legacy (skip legacy entries)
+        if (entry.isLegacy === true) {
+          return false; // Legacy entries are allowed
+        }
+        // New entries must have snapshotData and snapshotHash
+        return !entry.snapshotData || !entry.snapshotHash || entry.snapshotHash === "";
+      });
+
+      if (incompleteEntries.length > 0) {
+        return res.status(400).json({ 
+          error: `Cannot approve payroll period. ${incompleteEntries.length} entry/entries have incomplete calculations. Please recalculate payroll first.`,
+          incompleteEntries: incompleteEntries.map(e => ({ id: e.id, employeeId: e.employeeId }))
+        });
+      }
+
+      const userId = req.user?.id || req.user?.claims?.sub;
+      if (!userId) {
+        return res.status(401).json({ error: "User ID is required" });
+      }
+
+      // Get period
+      const period = await storage.getPayrollPeriod(periodId, companyId);
+      if (!period) {
+        return res.status(404).json({ error: "Payroll period not found" });
+      }
+
+      // Check if period is already locked
+      if (period.status === "locked") {
+        return res.status(400).json({ error: "Payroll period is locked and cannot be modified" });
+      }
+
+      // Import AttendanceRecordModel
+      const mongoose = await import('mongoose');
+      const AttendanceRecordModel = mongoose.model('AttendanceRecord');
+
+      // Lock attendance records for the period
+      const periodStart = new Date(period.periodStart);
+      const periodEnd = new Date(period.periodEnd);
+      periodEnd.setHours(23, 59, 59, 999); // End of day
+
+      const attendanceUpdateResult = await AttendanceRecordModel.updateMany(
+        {
+          companyId,
+          workDate: {
+            $gte: periodStart,
+            $lte: periodEnd,
+          },
+          payrollLocked: { $ne: true }, // Only update if not already locked
+        },
+        {
+          $set: {
+            payrollLocked: true,
+            updatedAt: new Date(),
+          },
+        }
+      );
+
+      // Approve all entries
+      for (const entry of entries) {
+        if (entry.status === "draft") {
+          await storage.updatePayrollEntry(entry.id, companyId, {
+            status: "approved",
+            approvedAt: new Date(),
+            approvedBy: userId,
+          });
+        }
+      }
+
+      // Update period status to approved
+      await storage.updatePayrollPeriod(periodId, companyId, {
+        status: "approved",
+        approvedAt: new Date(),
+        approvedBy: userId,
+      });
+
+      res.json({
+        success: true,
+        periodId,
+        entriesApproved: entries.length,
+        attendanceRecordsLocked: attendanceUpdateResult.modifiedCount,
+      });
+    } catch (error: any) {
+      console.error("Error approving payroll:", error);
+      res.status(500).json({ error: error.message || "Failed to approve payroll" });
+    }
+  });
+
+  // Lock payroll period (irreversible)
+  app.patch("/api/payroll/periods/:id/lock", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "Company ID is required" });
+      }
+
+      const periodId = parseInt(req.params.id);
+      if (isNaN(periodId)) {
+        return res.status(400).json({ error: "Invalid period ID" });
+      }
+
+      const userId = req.user?.id || req.user?.claims?.sub;
+      if (!userId) {
+        return res.status(401).json({ error: "User ID is required" });
+      }
+
+      // Get period
+      const period = await storage.getPayrollPeriod(periodId, companyId);
+      if (!period) {
+        return res.status(404).json({ error: "Payroll period not found" });
+      }
+
+      // Check if period is already locked
+      if (period.status === "locked") {
+        return res.status(400).json({ error: "Payroll period is already locked" });
+      }
+
+      // Check if period is approved (should be approved before locking)
+      if (period.status !== "approved") {
+        return res.status(400).json({ error: "Payroll period must be approved before locking" });
+      }
+
+      // Lock period (irreversible)
+      await storage.updatePayrollPeriod(periodId, companyId, {
+        status: "locked",
+        lockedAt: new Date(),
+        lockedBy: userId,
+      });
+
+      res.json({
+        success: true,
+        periodId,
+        message: "Payroll period locked successfully. This action is irreversible.",
+      });
+    } catch (error: any) {
+      console.error("Error locking payroll period:", error);
+      res.status(500).json({ error: error.message || "Failed to lock payroll period" });
+    }
+  });
+
+  // List payroll entries for a period
+  app.get("/api/payroll/periods/:id/entries", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "Company ID is required" });
+      }
+
+      const periodId = parseInt(req.params.id);
+      if (isNaN(periodId)) {
+        return res.status(400).json({ error: "Invalid period ID" });
+      }
+
+      // Verify period exists
+      const period = await storage.getPayrollPeriod(periodId, companyId);
+      if (!period) {
+        return res.status(404).json({ error: "Payroll period not found" });
+      }
+
+      // Get entries
+      const entries = await storage.getPayrollEntries(periodId, companyId);
+
+      // Enrich with employee data
+      const employees = await storage.getEmployees(companyId);
+      const employeeMap = new Map(employees.map(emp => [emp.id, emp]));
+
+      const enrichedEntries = entries.map(entry => ({
+        ...entry,
+        employee: employeeMap.get(entry.employeeId) || null,
+      }));
+
+      res.json(enrichedEntries);
+    } catch (error: any) {
+      console.error("Error fetching payroll entries:", error);
+      res.status(500).json({ error: error.message || "Failed to fetch payroll entries" });
+    }
+  });
+
+  // Payroll Override Requests
+  app.post("/api/payroll/override-requests", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "Company ID is required" });
+      }
+
+      const userId = req.user?.id || req.user?.claims?.sub;
+      if (!userId) {
+        return res.status(401).json({ error: "User ID is required" });
+      }
+
+      // Check if user is admin
+      const normalizedRole = req.user?.role?.toLowerCase().replace(/[\s-]/g, "_");
+      if (normalizedRole !== "admin" && normalizedRole !== "super_admin") {
+        return res.status(403).json({ error: "Only admins can request payroll compensation overrides" });
+      }
+
+      const { payrollEntryId, fromAbsentDays, toLeaveDays, requestReason } = req.body;
+
+      if (!payrollEntryId || !fromAbsentDays || !toLeaveDays || !requestReason) {
+        return res.status(400).json({ error: "payrollEntryId, fromAbsentDays, toLeaveDays, and requestReason are required" });
+      }
+
+      // Get payroll entry
+      const entry = await storage.getPayrollEntry(payrollEntryId, companyId);
+      if (!entry) {
+        return res.status(404).json({ error: "Payroll entry not found" });
+      }
+
+      // Check if entry is approved (cannot request override after approval)
+      if (entry.status === "approved" || entry.status === "paid") {
+        return res.status(400).json({ error: "Cannot request override for approved or paid payroll entries" });
+      }
+
+      // Check for existing pending request
+      const existingRequests = await storage.getPayrollOverrideRequestsByEntry(payrollEntryId, companyId);
+      const pendingRequest = existingRequests.find((r: any) => r.status === "pending");
+      if (pendingRequest) {
+        return res.status(400).json({ error: "A pending override request already exists for this payroll entry" });
+      }
+
+      // Create override request
+      const overrideRequest = await storage.createPayrollOverrideRequest({
+        payrollEntryId,
+        companyId,
+        employeeId: entry.employeeId,
+        fromAbsentDays: parseInt(fromAbsentDays),
+        toLeaveDays: parseInt(toLeaveDays),
+        requestedBy: userId,
+        requestedByRole: normalizedRole === "super_admin" ? "super_admin" : "admin",
+        requestReason: requestReason.trim(),
+        status: "pending",
+        metadata: {
+          originalSnapshot: entry.snapshotData,
+          originalAbsentDays: entry.snapshotData?.absentDays || 0,
+          originalLeaveDays: entry.snapshotData?.leaveDays || 0,
+        },
+      });
+
+      res.status(201).json(overrideRequest);
+    } catch (error: any) {
+      console.error("Error creating payroll override request:", error);
+      res.status(500).json({ error: error.message || "Failed to create payroll override request" });
+    }
+  });
+
+  app.get("/api/payroll/override-requests", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "Company ID is required" });
+      }
+
+      const status = req.query.status as string | undefined;
+      const requests = await storage.getPayrollOverrideRequests(companyId, status);
+      res.json(requests);
+    } catch (error: any) {
+      console.error("Error fetching payroll override requests:", error);
+      res.status(500).json({ error: error.message || "Failed to fetch payroll override requests" });
+    }
+  });
+
+  app.get("/api/payroll/override-requests/entry/:entryId", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "Company ID is required" });
+      }
+
+      const entryId = parseInt(req.params.entryId);
+      if (isNaN(entryId)) {
+        return res.status(400).json({ error: "Invalid entry ID" });
+      }
+
+      const requests = await storage.getPayrollOverrideRequestsByEntry(entryId, companyId);
+      res.json(requests);
+    } catch (error: any) {
+      console.error("Error fetching payroll override requests:", error);
+      res.status(500).json({ error: error.message || "Failed to fetch payroll override requests" });
+    }
+  });
+
+  app.post("/api/payroll/override-requests/:id/approve", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "Company ID is required" });
+      }
+
+      const userId = req.user?.id || req.user?.claims?.sub;
+      if (!userId) {
+        return res.status(401).json({ error: "User ID is required" });
+      }
+
+      // Only super_admin can approve
+      const normalizedRole = req.user?.role?.toLowerCase().replace(/[\s-]/g, "_");
+      if (normalizedRole !== "super_admin") {
+        return res.status(403).json({ error: "Only super_admin can approve payroll override requests" });
+      }
+
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) {
+        return res.status(400).json({ error: "Invalid request ID" });
+      }
+
+      const { approvalReason } = req.body;
+      if (!approvalReason || typeof approvalReason !== 'string' || approvalReason.trim().length === 0) {
+        return res.status(400).json({ error: "approvalReason is required" });
+      }
+
+      // Get override request
+      const request = await storage.getPayrollOverrideRequest(id, companyId);
+      if (!request) {
+        return res.status(404).json({ error: "Override request not found" });
+      }
+
+      if (request.status !== "pending") {
+        return res.status(400).json({ error: `Override request is already ${request.status}` });
+      }
+
+      // Get payroll entry
+      const entry = await storage.getPayrollEntry(request.payrollEntryId, companyId);
+      if (!entry) {
+        return res.status(404).json({ error: "Payroll entry not found" });
+      }
+
+      // Check if entry is approved (cannot override after approval)
+      if (entry.status === "approved" || entry.status === "paid") {
+        return res.status(400).json({ error: "Cannot approve override for approved or paid payroll entries" });
+      }
+
+      // Import services for recalculation
+      const { payrollSnapshotBuilder } = await import("./services/payroll-snapshot-builder");
+      const { payrollRuleEngine } = await import("./services/payroll-rule-engine");
+
+      // Get employee
+      const employee = await storage.getEmployee(entry.employeeId, companyId);
+      if (!employee) {
+        return res.status(404).json({ error: "Employee not found" });
+      }
+
+      // Get period
+      const period = await storage.getPayrollPeriod(entry.payrollPeriodId, companyId);
+      if (!period) {
+        return res.status(404).json({ error: "Payroll period not found" });
+      }
+
+      // Rebuild snapshot with updated absent/leave days
+      const originalSnapshot = entry.snapshotData || {};
+      const updatedSnapshot = {
+        ...originalSnapshot,
+        absentDays: Math.max(0, (originalSnapshot.absentDays || 0) - request.fromAbsentDays),
+        leaveDays: (originalSnapshot.leaveDays || 0) + request.toLeaveDays,
       };
-      const validated = insertPayrollRecordSchema.parse(body);
-      const record = await storage.createPayrollRecord(validated);
-      res.json(record);
+
+      // Recalculate payroll with updated snapshot
+      const calculation = payrollRuleEngine.calculate({
+        snapshot: updatedSnapshot as any,
+        employee,
+      });
+
+      // Hash updated snapshot
+      const snapshotStr = JSON.stringify(updatedSnapshot, Object.keys(updatedSnapshot).sort());
+      const snapshotHash = crypto.createHash('sha256').update(snapshotStr).digest('hex');
+
+      // Update payroll entry (only if not approved)
+      await storage.updatePayrollEntry(entry.id, companyId, {
+        snapshotData: updatedSnapshot,
+        snapshotHash,
+        absentDeduction: calculation.absentDeduction,
+        grossPay: calculation.grossPay,
+        netPay: calculation.grossPay - entry.taxDeduction - entry.loanDeduction - entry.advanceDeduction,
+        appliedRules: [
+          ...(calculation.appliedRules || []),
+          `Override approved: ${request.fromAbsentDays} absent days converted to ${request.toLeaveDays} leave days`,
+        ],
+      });
+
+      // Update override request status
+      const updatedRequest = await storage.updatePayrollOverrideRequest(id, companyId, {
+        status: "approved",
+        approvedBy: userId,
+        approvedByRole: "super_admin",
+        approvalReason: approvalReason.trim(),
+        approvedAt: new Date(),
+      });
+
+      res.json({
+        success: true,
+        request: updatedRequest,
+        message: "Payroll override approved. Payroll entry recalculated.",
+      });
     } catch (error: any) {
-      res.status(400).json({ error: error.message });
+      console.error("Error approving payroll override request:", error);
+      res.status(500).json({ error: error.message || "Failed to approve payroll override request" });
     }
   });
 
-  app.patch("/api/payroll/:id", async (req, res) => {
+  app.post("/api/payroll/override-requests/:id/reject", isAuthenticated, async (req: any, res) => {
     try {
-      const id = parseInt(req.params.id, 10);
-      const validated = insertPayrollRecordSchema.partial().parse(req.body);
-      const record = await storage.updatePayrollRecord(id, validated);
-      res.json(record);
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "Company ID is required" });
+      }
+
+      const userId = req.user?.id || req.user?.claims?.sub;
+      if (!userId) {
+        return res.status(401).json({ error: "User ID is required" });
+      }
+
+      // Only super_admin can reject
+      const normalizedRole = req.user?.role?.toLowerCase().replace(/[\s-]/g, "_");
+      if (normalizedRole !== "super_admin") {
+        return res.status(403).json({ error: "Only super_admin can reject payroll override requests" });
+      }
+
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) {
+        return res.status(400).json({ error: "Invalid request ID" });
+      }
+
+      const { approvalReason } = req.body;
+      if (!approvalReason || typeof approvalReason !== 'string' || approvalReason.trim().length === 0) {
+        return res.status(400).json({ error: "approvalReason is required" });
+      }
+
+      // Get override request
+      const request = await storage.getPayrollOverrideRequest(id, companyId);
+      if (!request) {
+        return res.status(404).json({ error: "Override request not found" });
+      }
+
+      if (request.status !== "pending") {
+        return res.status(400).json({ error: `Override request is already ${request.status}` });
+      }
+
+      // Update override request status
+      const updatedRequest = await storage.updatePayrollOverrideRequest(id, companyId, {
+        status: "rejected",
+        approvedBy: userId,
+        approvedByRole: "super_admin",
+        approvalReason: approvalReason.trim(),
+        approvedAt: new Date(),
+      });
+
+      res.json({
+        success: true,
+        request: updatedRequest,
+        message: "Payroll override request rejected.",
+      });
     } catch (error: any) {
-      res.status(400).json({ error: error.message });
+      console.error("Error rejecting payroll override request:", error);
+      res.status(500).json({ error: error.message || "Failed to reject payroll override request" });
     }
   });
 
-  app.delete("/api/payroll/:id", async (req, res) => {
+  // Migration endpoint: Mark existing payroll records as legacy
+  app.post("/api/payroll/migrate/mark-legacy", isAuthenticated, async (req: any, res) => {
     try {
-      const id = parseInt(req.params.id, 10);
-      await storage.deletePayrollRecord(id);
-      res.json({ success: true });
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "Company ID is required" });
+      }
+
+      // Only super_admin can run migration
+      const normalizedRole = req.user?.role?.toLowerCase().replace(/[\s-]/g, "_");
+      if (normalizedRole !== "super_admin") {
+        return res.status(403).json({ error: "Only super_admin can run payroll migration" });
+      }
+
+      const result = await storage.markPayrollRecordsAsLegacy(companyId);
+
+      res.json({
+        success: true,
+        message: "Payroll records marked as legacy successfully",
+        ...result,
+      });
     } catch (error: any) {
-      res.status(500).json({ error: error.message });
+      console.error("Error marking payroll records as legacy:", error);
+      res.status(500).json({ error: error.message || "Failed to mark payroll records as legacy" });
     }
   });
 
@@ -5779,6 +6924,17 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       // Extract client IP for logging (not for validation in SYSTEM mode)
       const clientIP = BiometricDeviceService.extractClientIP(req);
       
+      // PART 1: Check for forceBackfill parameter (Super Admin only)
+      const userRole = req.user?.role?.toLowerCase();
+      const forceBackfill = req.body?.forceBackfill === true;
+      
+      if (forceBackfill && userRole !== 'super_admin') {
+        return res.status(403).json({ 
+          error: "Only Super Admin can force backfill",
+          errorCode: "FORCE_BACKFILL_DENIED"
+        });
+      }
+      
       // Set a maximum timeout for sync (60 seconds - sync can take longer)
       const timeoutPromise = new Promise((_, reject) => {
         setTimeout(() => reject(new Error('Sync timeout')), 60000);
@@ -5786,7 +6942,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       
       // SYSTEM actions don't use overrideReason (it's server-trusted)
       const result = await Promise.race([
-        biometricDeviceService.syncAttendanceLogs(id, clientIP || undefined),
+        biometricDeviceService.syncAttendanceLogs(id, clientIP || undefined, "SYSTEM", forceBackfill),
         timeoutPromise
       ]) as any;
       

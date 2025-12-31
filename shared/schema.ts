@@ -45,10 +45,12 @@ export const employees = pgTable("employees", {
   medicalAllowance: numeric("medical_allowance", { precision: 10, scale: 2 }).default("0"), // Monthly medical allowance
   transportationAllowance: numeric("transportation_allowance", { precision: 10, scale: 2 }).default("0"), // Monthly transportation allowance
   hourlyRate: numeric("hourly_rate", { precision: 10, scale: 2 }), // Hourly wage rate (for hourly employees)
+  overtimeHourlyRate: numeric("overtime_hourly_rate", { precision: 10, scale: 2 }), // Overtime hourly rate (for hourly employees, optional)
   monthlySalary: numeric("monthly_salary", { precision: 10, scale: 2 }), // Fixed monthly salary (deprecated - use basicSalary + allowances)
-  salaryType: text("salary_type").default("monthly"), // "hourly" or "monthly"
+  salaryType: text("salary_type").default("MONTHLY"), // "MONTHLY" or "HOURLY" (uppercase)
   overtimeRate: numeric("overtime_rate", { precision: 10, scale: 2 }).default("1.5"), // Overtime multiplier (e.g., 1.5x)
   monthlyTaxDeduction: numeric("monthly_tax_deduction", { precision: 10, scale: 2 }), // Optional monthly tax deduction (if empty, auto-calculated)
+  isExemptEmployee: boolean("is_exempt_employee").default(false).notNull(), // Whether employee is exempt from overtime (managers default to true)
   currency: varchar("currency", { length: 3 }).default("PKR").notNull(), // Currency code: USD, PKR, AED, EUR
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
@@ -127,6 +129,31 @@ export const attendanceStateTransitions = pgTable("attendance_state_transitions"
   metadata: jsonb("metadata"), // Additional context
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
+
+// Attendance override requests table - tracks ABSENT → LEAVE conversion requests
+export const attendanceOverrideRequests = pgTable("attendance_override_requests", {
+  id: serial("id").primaryKey(),
+  attendanceRecordId: integer("attendance_record_id").references(() => attendanceRecords.id).notNull(),
+  companyId: varchar("company_id", { length: 255 }).notNull(),
+  employeeId: integer("employee_id").references(() => employees.id).notNull(),
+  fromStatus: text("from_status").notNull(), // "absent"
+  toStatus: text("to_status").notNull(), // "paid_leave"
+  requestedBy: text("requested_by").notNull(), // User ID of admin who requested
+  requestedByRole: text("requested_by_role").notNull(), // "admin"
+  requestReason: text("request_reason").notNull(), // Reason for conversion request
+  status: text("status").notNull().default("pending"), // "pending", "approved", "rejected"
+  approvedBy: text("approved_by"), // User ID of super_admin who approved/rejected
+  approvedByRole: text("approved_by_role"), // "super_admin"
+  approvalReason: text("approval_reason"), // Reason for approval/rejection
+  approvedAt: timestamp("approved_at"), // When approved/rejected
+  metadata: jsonb("metadata"), // Additional context
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  index("IDX_override_requests_attendance_record").on(table.attendanceRecordId),
+  index("IDX_override_requests_company").on(table.companyId),
+  index("IDX_override_requests_status").on(table.status),
+]);
 
 // Leaves and holidays table
 export const leaves = pgTable("leaves", {
@@ -368,10 +395,123 @@ export const payrollRecords = pgTable("payroll_records", {
   totalPay: numeric("total_pay", { precision: 10, scale: 2 }).notNull(), // Deprecated - use netSalary
   currency: varchar("currency", { length: 3 }).default("USD").notNull(), // Currency code: USD, PKR, AED, EUR
   status: text("status").notNull().default("pending"), // pending, approved, paid
+  isLegacy: boolean("is_legacy").notNull().default(false), // Legacy payroll records (old system)
   notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
+
+// Payroll periods table - track payroll periods
+export const payrollPeriods = pgTable("payroll_periods", {
+  id: serial("id").primaryKey(),
+  companyId: varchar("company_id", { length: 255 }).notNull(),
+  periodStart: date("period_start").notNull(),
+  periodEnd: date("period_end").notNull(),
+  status: text("status").notNull().default("draft"), // draft, processing, approved, locked
+  approvedAt: timestamp("approved_at"),
+  approvedBy: varchar("approved_by", { length: 255 }), // User ID who approved
+  lockedAt: timestamp("locked_at"), // When period was locked (immutable after this)
+  lockedBy: varchar("locked_by", { length: 255 }), // User ID who locked
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  // Unique constraint: one period per company per date range
+  sql`UNIQUE(${table.companyId}, ${table.periodStart}, ${table.periodEnd})`,
+  index("IDX_payroll_periods_company").on(table.companyId),
+  index("IDX_payroll_periods_status").on(table.status),
+]);
+
+// Payroll entries table - individual employee payroll entries per period
+export const payrollEntries = pgTable("payroll_entries", {
+  id: serial("id").primaryKey(),
+  payrollPeriodId: integer("payroll_period_id").references(() => payrollPeriods.id).notNull(),
+  companyId: varchar("company_id", { length: 255 }).notNull(),
+  employeeId: integer("employee_id").references(() => employees.id).notNull(),
+  
+  // Snapshot hash for immutability verification
+  snapshotHash: varchar("snapshot_hash", { length: 255 }).notNull(), // SHA-256 hash of snapshot JSON
+  
+  // Payroll calculation results (from PayrollCalculation)
+  baseSalary: numeric("base_salary", { precision: 10, scale: 2 }).default("0"),
+  regularPay: numeric("regular_pay", { precision: 10, scale: 2 }).default("0"),
+  overtimePay: numeric("overtime_pay", { precision: 10, scale: 2 }).default("0"),
+  medicalAllowance: numeric("medical_allowance", { precision: 10, scale: 2 }).default("0"),
+  transportationAllowance: numeric("transportation_allowance", { precision: 10, scale: 2 }).default("0"),
+  absentDeduction: numeric("absent_deduction", { precision: 10, scale: 2 }).default("0"),
+  grossPay: numeric("gross_pay", { precision: 10, scale: 2 }).notNull(),
+  
+  // Additional deductions (tax, loans, advances)
+  taxDeduction: numeric("tax_deduction", { precision: 10, scale: 2 }).default("0"),
+  loanDeduction: numeric("loan_deduction", { precision: 10, scale: 2 }).default("0"),
+  advanceDeduction: numeric("advance_deduction", { precision: 10, scale: 2 }).default("0"),
+  netPay: numeric("net_pay", { precision: 10, scale: 2 }).notNull(),
+  
+  // Metadata
+  currency: varchar("currency", { length: 3 }).default("PKR").notNull(),
+  calculationType: text("calculation_type").notNull(), // MONTHLY, HOURLY, EXEMPT
+  appliedRules: jsonb("applied_rules"), // Array of rule strings
+  
+  // Snapshot data (stored for reference, but hash is the source of truth)
+  snapshotData: jsonb("snapshot_data"), // Full PayrollSnapshot JSON
+  
+  // Status and audit
+  status: text("status").notNull().default("draft"), // draft, approved, paid
+  isLegacy: boolean("is_legacy").notNull().default(false), // Legacy payroll records (old system)
+  calculatedAt: timestamp("calculated_at").defaultNow().notNull(),
+  calculatedBy: varchar("calculated_by", { length: 255 }), // User ID who calculated
+  approvedAt: timestamp("approved_at"),
+  approvedBy: varchar("approved_by", { length: 255 }), // User ID who approved
+  paidAt: timestamp("paid_at"),
+  paidBy: varchar("paid_by", { length: 255 }), // User ID who marked as paid
+  notes: text("notes"),
+  
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  // CRITICAL: Unique constraint ensures one entry per employee per period
+  sql`UNIQUE(${table.payrollPeriodId}, ${table.employeeId})`,
+  index("IDX_payroll_entries_period").on(table.payrollPeriodId),
+  index("IDX_payroll_entries_employee").on(table.employeeId),
+  index("IDX_payroll_entries_company").on(table.companyId),
+  index("IDX_payroll_entries_status").on(table.status),
+  index("IDX_payroll_entries_snapshot_hash").on(table.snapshotHash),
+]);
+
+// Payroll override requests table - tracks compensation requests (absent days → paid leave in payroll)
+export const payrollOverrideRequests = pgTable("payroll_override_requests", {
+  id: serial("id").primaryKey(),
+  payrollEntryId: integer("payroll_entry_id").references(() => payrollEntries.id).notNull(),
+  companyId: varchar("company_id", { length: 255 }).notNull(),
+  employeeId: integer("employee_id").references(() => employees.id).notNull(),
+  
+  // Override Details
+  fromAbsentDays: integer("from_absent_days").notNull(), // Number of absent days to convert
+  toLeaveDays: integer("to_leave_days").notNull(), // Number of leave days to add
+  
+  // Request Details
+  requestedBy: varchar("requested_by", { length: 255 }).notNull(), // User ID of admin
+  requestedByRole: varchar("requested_by_role", { length: 50 }).notNull(), // "admin"
+  requestReason: text("request_reason").notNull(), // Reason for compensation request
+  
+  // Approval Details
+  status: text("status").notNull().default("pending"), // "pending", "approved", "rejected"
+  approvedBy: varchar("approved_by", { length: 255 }), // User ID of super_admin
+  approvedByRole: varchar("approved_by_role", { length: 50 }), // "super_admin"
+  approvalReason: text("approval_reason"), // Reason for approval/rejection
+  approvedAt: timestamp("approved_at"), // When approved/rejected
+  
+  // Metadata
+  metadata: jsonb("metadata"), // Additional context (original snapshot data, etc.)
+  
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  index("IDX_payroll_override_requests_entry").on(table.payrollEntryId),
+  index("IDX_payroll_override_requests_company").on(table.companyId),
+  index("IDX_payroll_override_requests_status").on(table.status),
+  index("IDX_payroll_override_requests_employee").on(table.employeeId),
+]);
 
 // Employee loans table - track employee loans and repayments
 export const employeeLoans = pgTable("employee_loans", {
@@ -522,11 +662,22 @@ export const insertEmployeeSchema = createInsertSchema(employees).omit({
     const num = typeof val === 'string' ? parseFloat(val) : val;
     return isNaN(num) ? undefined : num;
   }),
+  overtimeHourlyRate: z.union([z.string(), z.number()]).optional().transform((val) => {
+    if (val === undefined || val === null || val === "") return undefined;
+    const num = typeof val === 'string' ? parseFloat(val) : val;
+    return isNaN(num) ? undefined : num;
+  }),
   monthlySalary: z.union([z.string(), z.number()]).optional().transform((val) => {
     if (val === undefined || val === null || val === "") return undefined;
     const num = typeof val === 'string' ? parseFloat(val) : val;
     return isNaN(num) ? undefined : num;
   }),
+  salaryType: z.enum(["MONTHLY", "HOURLY", "monthly", "hourly"]).optional().transform((val) => {
+    // Normalize to uppercase for backward compatibility
+    if (!val) return "MONTHLY";
+    const upper = val.toUpperCase();
+    return upper === "MONTHLY" || upper === "HOURLY" ? upper : "MONTHLY";
+  }).default("MONTHLY"),
   overtimeRate: z.union([z.string(), z.number()]).optional().transform((val) => {
     if (val === undefined || val === null || val === "") return 1.5;
     const num = typeof val === 'string' ? parseFloat(val) : val;
@@ -537,7 +688,14 @@ export const insertEmployeeSchema = createInsertSchema(employees).omit({
     const num = typeof val === 'string' ? parseFloat(val) : val;
     return isNaN(num) ? undefined : num;
   }),
+  isExemptEmployee: z.boolean().optional().default(false),
   currency: z.string().optional().default("PKR"),
+});
+
+export const insertAttendanceOverrideRequestSchema = createInsertSchema(attendanceOverrideRequests).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
 });
 
 export const insertAttendanceRecordSchema = createInsertSchema(attendanceRecords).omit({
@@ -576,6 +734,24 @@ export const upsertUserSchema = createInsertSchema(users).omit({
 });
 
 export const insertPayrollRecordSchema = createInsertSchema(payrollRecords).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertPayrollPeriodSchema = createInsertSchema(payrollPeriods).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertPayrollEntrySchema = createInsertSchema(payrollEntries).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertPayrollOverrideRequestSchema = createInsertSchema(payrollOverrideRequests).omit({
   id: true,
   createdAt: true,
   updatedAt: true,
@@ -744,6 +920,8 @@ export type InsertEmployee = z.infer<typeof insertEmployeeSchema>;
 
 export type AttendanceRecord = typeof attendanceRecords.$inferSelect;
 export type InsertAttendanceRecord = z.infer<typeof insertAttendanceRecordSchema>;
+export type AttendanceOverrideRequest = typeof attendanceOverrideRequests.$inferSelect;
+export type InsertAttendanceOverrideRequest = z.infer<typeof insertAttendanceOverrideRequestSchema>;
 
 export type SyncLog = typeof syncLogs.$inferSelect;
 export type InsertSyncLog = z.infer<typeof insertSyncLogSchema>;
@@ -757,6 +935,15 @@ export type UpsertUser = z.infer<typeof upsertUserSchema>;
 
 export type PayrollRecord = typeof payrollRecords.$inferSelect;
 export type InsertPayrollRecord = z.infer<typeof insertPayrollRecordSchema>;
+
+export type PayrollPeriod = typeof payrollPeriods.$inferSelect;
+export type InsertPayrollPeriod = z.infer<typeof insertPayrollPeriodSchema>;
+
+export type PayrollEntry = typeof payrollEntries.$inferSelect;
+export type InsertPayrollEntry = z.infer<typeof insertPayrollEntrySchema>;
+
+export type PayrollOverrideRequest = typeof payrollOverrideRequests.$inferSelect;
+export type InsertPayrollOverrideRequest = z.infer<typeof insertPayrollOverrideRequestSchema>;
 
 export type EmployeeLoan = typeof employeeLoans.$inferSelect;
 export type InsertEmployeeLoan = z.infer<typeof insertEmployeeLoanSchema>;

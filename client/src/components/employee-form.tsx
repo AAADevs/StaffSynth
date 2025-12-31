@@ -13,6 +13,7 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Select,
   SelectContent,
@@ -34,8 +35,10 @@ const formSchema = insertEmployeeSchema.extend({
   medicalAllowance: z.coerce.number().min(0).default(0),
   transportationAllowance: z.coerce.number().min(0).default(0),
   hourlyRate: z.coerce.number().min(0).optional(),
+  overtimeHourlyRate: z.coerce.number().min(0).optional(),
   overtimeRate: z.coerce.number().min(1).default(1.5),
   monthlyTaxDeduction: z.coerce.number().min(0).optional(),
+  isExemptEmployee: z.boolean().default(false),
   currency: z.string().default("PKR"),
   photoUrl: z.string().optional().default(""),
 });
@@ -111,9 +114,11 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
       medicalAllowance: typeof employee?.medicalAllowance === "number" ? employee.medicalAllowance : 0,
       transportationAllowance: typeof employee?.transportationAllowance === "number" ? employee.transportationAllowance : 0,
       hourlyRate: typeof employee?.hourlyRate === "number" ? employee.hourlyRate : undefined,
-      salaryType: employee?.salaryType || "monthly",
+      overtimeHourlyRate: typeof employee?.overtimeHourlyRate === "number" ? employee.overtimeHourlyRate : undefined,
+      salaryType: employee?.salaryType ? (employee.salaryType.toUpperCase() === "MONTHLY" || employee.salaryType.toUpperCase() === "HOURLY" ? employee.salaryType.toUpperCase() : "MONTHLY") : "MONTHLY",
       overtimeRate: typeof employee?.overtimeRate === "number" ? employee.overtimeRate : 1.5,
       monthlyTaxDeduction: typeof employee?.monthlyTaxDeduction === "number" ? employee.monthlyTaxDeduction : undefined,
+      isExemptEmployee: employee?.isExemptEmployee ?? (employee?.position?.toLowerCase().includes("manager") ? true : false),
       currency: employee?.currency || companySettings?.defaultCurrency || "PKR",
       photoUrl: employee?.photoUrl || "",
     },
@@ -123,9 +128,20 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
   const currentCurrency = form.watch("currency") || companySettings?.defaultCurrency || "PKR";
   const currencySymbol = getCurrencySymbol(currentCurrency);
 
-  const isHourly = form.watch("salaryType") === "hourly";
-  const taxTop = 922 + 93 + (isHourly ? 93 : 0);
-  const dividerTop = taxTop + 126;
+  const salaryType = form.watch("salaryType");
+  const isHourly = salaryType === "HOURLY" || salaryType === "hourly";
+  const position = form.watch("position");
+  
+  // Auto-set isExemptEmployee to true if position contains "manager" (case insensitive)
+  useEffect(() => {
+    if (position && position.toLowerCase().includes("manager")) {
+      form.setValue("isExemptEmployee", true);
+    }
+  }, [position, form]);
+
+  const taxTop = 922 + 93 + (isHourly ? 93 + 93 : 0); // Added space for overtimeHourlyRate and overtimeRate
+  const exemptTop = taxTop + 93; // Position for isExemptEmployee checkbox (after tax deduction)
+  const dividerTop = exemptTop + 93; // Added space for isExemptEmployee checkbox
 
   // Reset form when employee changes (for editing) or when company settings load
   useEffect(() => {
@@ -146,9 +162,11 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
         medicalAllowance: typeof employee.medicalAllowance === "number" ? employee.medicalAllowance : 0,
         transportationAllowance: typeof employee.transportationAllowance === "number" ? employee.transportationAllowance : 0,
         hourlyRate: typeof employee.hourlyRate === "number" ? employee.hourlyRate : undefined,
-        salaryType: employee.salaryType || "monthly",
+        overtimeHourlyRate: typeof employee.overtimeHourlyRate === "number" ? employee.overtimeHourlyRate : undefined,
+        salaryType: employee.salaryType ? (employee.salaryType.toUpperCase() === "MONTHLY" || employee.salaryType.toUpperCase() === "HOURLY" ? employee.salaryType.toUpperCase() : "MONTHLY") : "MONTHLY",
         overtimeRate: typeof employee.overtimeRate === "number" ? employee.overtimeRate : 1.5,
         monthlyTaxDeduction: typeof employee.monthlyTaxDeduction === "number" ? employee.monthlyTaxDeduction : undefined,
+        isExemptEmployee: employee.isExemptEmployee ?? (employee.position?.toLowerCase().includes("manager") ? true : false),
         currency: employee.currency || companySettings?.defaultCurrency || "PKR",
         photoUrl: employee.photoUrl || "",
       });
@@ -210,11 +228,13 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
       
       // Handle optional numeric fields - ensure they're numbers or undefined
       hourlyRate: data.hourlyRate || undefined,
+      overtimeHourlyRate: data.overtimeHourlyRate || undefined,
       
       // Ensure other fields have proper defaults
       currency: data.currency || "PKR",
-      salaryType: data.salaryType || "monthly",
+      salaryType: data.salaryType || "MONTHLY",
       monthlyTaxDeduction: data.monthlyTaxDeduction || undefined,
+      isExemptEmployee: data.isExemptEmployee ?? false,
       photoUrl: data.photoUrl || "",
     };
     
@@ -617,7 +637,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Salary Type
               </FormLabel>
-                  <Select onValueChange={field.onChange} value={field.value ?? "monthly"}>
+                  <Select onValueChange={(val) => field.onChange(val.toUpperCase())} value={field.value ?? "MONTHLY"}>
                     <FormControl>
                   <SelectTrigger 
                     data-testid="select-salary-type"
@@ -628,8 +648,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                       </SelectTrigger>
                     </FormControl>
                 <SelectContent className="bg-[rgba(14,22,42,0.95)] border-[rgba(38,52,83,0.5)]">
-                  <SelectItem value="hourly" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Hourly</SelectItem>
-                  <SelectItem value="monthly" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Monthly</SelectItem>
+                  <SelectItem value="HOURLY" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Hourly</SelectItem>
+                  <SelectItem value="MONTHLY" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Monthly</SelectItem>
                     </SelectContent>
                   </Select>
                   <FormMessage />
@@ -787,9 +807,36 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
               />
               <FormField
                 control={form.control}
-                name="overtimeRate"
+                name="overtimeHourlyRate"
                 render={({ field }) => (
                 <FormItem className="absolute left-[267px] top-[1015px] w-[225px]">
+                  <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Overtime Hourly Rate (Optional)
+                  </FormLabel>
+                    <FormControl>
+                      <Input 
+                        type="number" 
+                        step="0.01" 
+                        placeholder="37.50" 
+                        value={field.value || ""}
+                        onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
+                        name={field.name}
+                        onBlur={field.onBlur}
+                        ref={field.ref}
+                        data-testid="input-overtime-hourly-rate" 
+                      className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
+                      style={{ fontFamily: "'Aeonik', sans-serif" }}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="overtimeRate"
+                render={({ field }) => (
+                <FormItem className="absolute left-[32px] top-[1108px] w-[225px]">
                   <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                     Overtime Multiplier
                   </FormLabel>
@@ -844,6 +891,33 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                 Enter the monthly tax deduction amount, or leave empty to set as 0.
                 </p>
               </FormItem>
+            )}
+          />
+
+        {/* Exempt Employee Checkbox - dynamic top */}
+          <FormField
+            control={form.control}
+            name="isExemptEmployee"
+            render={({ field }) => (
+            <FormItem className={`absolute left-[32px] top-[${exemptTop}px] w-[459px] flex flex-row items-start space-x-3 space-y-0`}>
+              <FormControl>
+                <Checkbox
+                  checked={field.value}
+                  onCheckedChange={field.onChange}
+                  data-testid="checkbox-exempt-employee"
+                  className="mt-1"
+                />
+              </FormControl>
+              <div className="space-y-1 leading-none">
+                <FormLabel className="text-xs text-[#f9faff] leading-5" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  Exempt Employee
+                </FormLabel>
+                <p className="text-xs text-[#c3c8d9] leading-5" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  Check if employee is exempt from overtime pay (e.g., managers). Automatically set for positions containing "manager".
+                </p>
+              </div>
+              <FormMessage />
+            </FormItem>
             )}
           />
 

@@ -27,6 +27,9 @@ export async function computeDailyAttendance(
   return finalizeAttendanceForCompany(companyId, date);
 }
 
+// STEP 2: Restore Daily Finalization - Prevent duplicate execution
+const finalizationLocks = new Map<string, Promise<void>>(); // key: `${companyId}:${date}`
+
 /**
  * Run daily attendance finalization for a specific company and date
  * 
@@ -44,32 +47,58 @@ export async function finalizeAttendanceForCompany(
   companyId: string,
   targetDate: Date
 ): Promise<void> {
-  try {
-    console.log(`[DailyAttendanceJob] Finalizing attendance for company ${companyId} on ${targetDate.toISOString().split('T')[0]}`);
-    
-    // Get all active employees for this company
-    const employees = await storage.getEmployees(companyId);
-    const activeEmployees = employees.filter(emp => emp.status === 'active');
-    
-    // Finalize AttendanceDay for each employee
-    // attendanceDayService.recomputeAttendanceDay is idempotent and ensures exactly ONE per employee per date
-    for (const employee of activeEmployees) {
-      try {
-        await attendanceDayService.recomputeAttendanceDay(companyId, employee.id, targetDate);
-      } catch (error: any) {
-        console.error(
-          `[DailyAttendanceJob] Failed to finalize attendance for employee ${employee.id} on ${targetDate.toISOString().split('T')[0]}:`,
-          error.message
-        );
-        // Continue with other employees
-      }
-    }
-    
-    console.log(`[DailyAttendanceJob] Completed finalizing attendance for company ${companyId} on ${targetDate.toISOString().split('T')[0]}`);
-  } catch (error: any) {
-    console.error(`[DailyAttendanceJob] Error finalizing attendance for company ${companyId}:`, error);
-    throw error;
+  const lockKey = `${companyId}:${targetDate.toISOString().split('T')[0]}`;
+  
+  // STEP 2: Prevent duplicate execution - if already running, wait for it
+  if (finalizationLocks.has(lockKey)) {
+    await finalizationLocks.get(lockKey);
+    return; // Already finalized or in progress
   }
+  
+  // Create lock promise
+  const lockPromise = (async () => {
+    try {
+      // STEP 5: Stop log flooding - log once per company per day
+      const { devLog, devError } = await import('../utils/dev-log');
+      devLog(`[DailyAttendanceJob] Finalizing attendance for company ${companyId} on ${targetDate.toISOString().split('T')[0]}`);
+      
+      // Get all active employees for this company
+      const employees = await storage.getEmployees(companyId);
+      const activeEmployees = employees.filter(emp => emp.status === 'active');
+      
+      let successCount = 0;
+      let errorCount = 0;
+      
+      // Finalize AttendanceDay for each employee
+      // attendanceDayService.recomputeAttendanceDay is idempotent and ensures exactly ONE per employee per date
+      for (const employee of activeEmployees) {
+        try {
+          await attendanceDayService.recomputeAttendanceDay(companyId, employee.id, targetDate);
+          successCount++;
+        } catch (error: any) {
+          errorCount++;
+          // STEP 5: Stop log flooding - only log errors, not per-employee
+          if (errorCount <= 3) { // Log first 3 errors only
+            devError(`[DailyAttendanceJob] Failed to finalize employee ${employee.id}: ${error.message}`);
+          }
+          // Continue with other employees
+        }
+      }
+      
+      // STEP 5: Stop log flooding - log summary only
+      devLog(`[DailyAttendanceJob] Completed: ${successCount} employees finalized, ${errorCount} errors for company ${companyId} on ${targetDate.toISOString().split('T')[0]}`);
+    } catch (error: any) {
+      const { devError } = await import('../utils/dev-log');
+      devError(`[DailyAttendanceJob] Error finalizing attendance for company ${companyId}:`, error);
+      throw error;
+    } finally {
+      // Remove lock after completion
+      finalizationLocks.delete(lockKey);
+    }
+  })();
+  
+  finalizationLocks.set(lockKey, lockPromise);
+  await lockPromise;
 }
 
 /**
@@ -81,7 +110,9 @@ export async function finalizeAttendanceForCompany(
  */
 export async function runDailyAttendanceJob(): Promise<void> {
   try {
-    console.log('[DailyAttendanceJob] Starting daily attendance finalization job...');
+    // STEP 5: Stop log flooding - log once only
+    const { devLog, devWarn, devError } = await import('../utils/dev-log');
+    devLog('[DailyAttendanceJob] Starting daily attendance finalization job...');
     
     // Get all unique company IDs from employees
     const allEmployees = await storage.getEmployees();
@@ -93,7 +124,7 @@ export async function runDailyAttendanceJob(): Promise<void> {
     });
     
     if (companyIds.size === 0) {
-      console.warn('[DailyAttendanceJob] No companies found. Skipping daily attendance finalization.');
+      devWarn('[DailyAttendanceJob] No companies found. Skipping daily attendance finalization.');
       return;
     }
     
@@ -116,15 +147,15 @@ export async function runDailyAttendanceJob(): Promise<void> {
         // Finalize attendance for today (job runs at 11:59 PM, so finalize today)
         await finalizeAttendanceForCompany(companyId, todayWorkDate);
       } catch (error: any) {
-        console.error(`[DailyAttendanceJob] Failed to finalize attendance for company ${companyId}:`, error);
+        devError(`[DailyAttendanceJob] Failed to finalize attendance for company ${companyId}:`, error);
         // Continue with other companies
       }
     }
     
-    console.log('[DailyAttendanceJob] Daily attendance finalization job completed');
+    devLog('[DailyAttendanceJob] Daily attendance finalization job completed');
   } catch (error: any) {
-    console.error('[DailyAttendanceJob] Error in daily attendance finalization job:', error);
+    const { devError } = await import('../utils/dev-log');
+    devError('[DailyAttendanceJob] Error in daily attendance finalization job:', error);
     throw error;
   }
 }
-

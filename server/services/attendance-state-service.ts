@@ -77,16 +77,73 @@ export async function computeAttendanceState(
   const todayEnd = new Date(tomorrowWorkDate);
   todayEnd.setMilliseconds(todayEnd.getMilliseconds() - 1);
   
-  // Read from AttendanceDay for present/absent counts
+  // Read from AttendanceDay for present/absent counts (finalized days)
   const attendanceDays = await storage.getAttendanceDays(companyId, undefined, workDate, workDate);
   
-  // Count present: status "present" or "half_day"
-  const presentToday = attendanceDays.filter(
-    d => d.status === "present" || d.status === "half_day"
-  ).length;
+  // FIX 1: Dashboard Visibility - Use AttendanceRecord for realtime if no finalized days
+  let presentToday = 0;
+  let absentToday = 0;
   
-  // Count absent: status "absent"
-  const absentToday = attendanceDays.filter(d => d.status === "absent").length;
+  if (attendanceDays.length > 0) {
+    // Use finalized AttendanceDay records
+    presentToday = attendanceDays.filter(
+      d => d.status === "present" || d.status === "half_day"
+    ).length;
+    absentToday = attendanceDays.filter(d => d.status === "absent").length;
+  } else {
+    // Fallback: Use raw AttendanceRecord for realtime stats
+    // Count employees with biometric OR override records for today
+    const allRecords = await storage.getAllAttendanceRecords(companyId);
+    const todayRecords = allRecords.filter((record: any) => {
+      const recordWorkDate = (record as any).workDate;
+      if (!recordWorkDate) return false;
+      const recordWorkDateObj = new Date(recordWorkDate);
+      return recordWorkDateObj.getTime() === workDate.getTime();
+    });
+    
+    // PART 4: Dashboard Visibility - Include overridden records, exclude voided originals
+    // Get unique employee IDs with present records (biometric or override)
+    const presentEmployeeIds = new Set<number>();
+    for (const record of todayRecords) {
+      // Exclude voided records
+      if ((record as any).attendanceStatus === 'voided') {
+        continue;
+      }
+      
+      // Include biometric records and override records
+      const isOverride = (record as any).isOverride === true;
+      const isBiometric = record.source === 'biometric' || 
+                         (record.biometricStatus === 'success' && record.deviceId);
+      
+      // If override exists, use override; otherwise use original (if not voided)
+      if (isOverride) {
+        // Override record - use it
+        if (record.attendanceStatus !== 'absent' && record.attendanceStatus !== 'paid_leave' && record.attendanceStatus !== 'voided') {
+          presentEmployeeIds.add(record.employeeId);
+        }
+      } else if (isBiometric) {
+        // Check if there's an override for this record
+        const override = await storage.getOverrideRecord(record.id, companyId);
+        if (override) {
+          // Use override instead of original
+          if (override.attendanceStatus !== 'absent' && override.attendanceStatus !== 'paid_leave' && override.attendanceStatus !== 'voided') {
+            presentEmployeeIds.add(record.employeeId);
+          }
+        } else {
+          // No override, use original
+          if (record.attendanceStatus !== 'absent' && record.attendanceStatus !== 'paid_leave' && record.attendanceStatus !== 'voided') {
+            presentEmployeeIds.add(record.employeeId);
+          }
+        }
+      }
+    }
+    
+    presentToday = presentEmployeeIds.size;
+    
+    // Absent is derived only after finalization - for realtime, show 0
+    // (Absent computation requires scheduled job to finalize days)
+    absentToday = 0;
+  }
   
   // Count active sessions: ONLY from AttendanceRecords with strict criteria
   const activeSessionsQuery: any = {
@@ -96,7 +153,7 @@ export async function computeAttendanceState(
       { clockOut: null },
       { clockOut: { $exists: false } }
     ], // clockOut IS NULL
-    attendanceStatus: { $ne: 'absent' }, // attendanceStatus != 'absent'
+    attendanceStatus: { $nin: ['absent', 'voided'] }, // attendanceStatus != 'absent' and != 'voided'
     workDate: workDate, // workDate = targetDate (company timezone)
     $and: [
       // payrollLocked != true

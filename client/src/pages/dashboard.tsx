@@ -42,7 +42,6 @@ const menuItems = [
   { title: "Departments", url: "/departments", icon: imgIcon3 },
   { title: "Attendance", url: "/attendance", icon: imgIcon4 },
   { title: "Stats", url: "/stats", icon: imgIcon5 },
-  { title: "Payroll", url: "/payroll", icon: imgIcon6 },
   { title: "Reports", url: "/reports", icon: imgIcon5 },
   { title: "Integrations", url: "/integrations", icon: imgIcon7 },
   { title: "Users", url: "/users", icon: imgIcon8 },

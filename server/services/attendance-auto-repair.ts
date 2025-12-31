@@ -17,6 +17,10 @@
 import { storage } from '../storage';
 import { attendanceValidationService } from './attendance-validation-service';
 import { shiftWindowService } from './shift-window-service';
+import { devLog, devWarn, devError } from '../utils/dev-log';
+
+// PART 3: Auto-repair rate limiting - track last repair time per device
+const lastAutoRepairAt = new Map<string, Date>(); // key: `${companyId}:${deviceId}`
 
 export interface RepairResult {
   success: boolean;
@@ -36,8 +40,9 @@ export class AttendanceAutoRepairService {
   /**
    * Run auto-repair for a specific company
    * Called before every biometric sync to ensure data integrity
+   * PART 3: Rate limited to once per device per day
    */
-  async repairCompanyAttendance(companyId: string): Promise<RepairResult> {
+  async repairCompanyAttendance(companyId: string, deviceId?: number): Promise<RepairResult> {
     const result: RepairResult = {
       success: true,
       repairsApplied: 0,
@@ -46,7 +51,21 @@ export class AttendanceAutoRepairService {
     };
 
     try {
-      console.log(`[AutoRepair] Starting repair for company ${companyId}`);
+      // PART 3: Rate limit auto-repair to once per device per day
+      const repairKey = deviceId ? `${companyId}:${deviceId}` : companyId;
+      const lastRepair = lastAutoRepairAt.get(repairKey);
+      const now = new Date();
+      const oneDayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+      
+      if (lastRepair && lastRepair > oneDayAgo) {
+        devLog(`[AutoRepair] Skipped repair for ${repairKey} (last run ${Math.round((now.getTime() - lastRepair.getTime()) / 1000 / 60)} minutes ago)`);
+        return result; // Return empty result, skip repair
+      }
+      
+      // Update last repair time
+      lastAutoRepairAt.set(repairKey, now);
+      
+      devLog(`[AutoRepair] Starting repair for company ${companyId}${deviceId ? `, device ${deviceId}` : ''}`);
 
       // Repair 1: Multiple open sessions for same employee/day
       const multipleOpenResult = await this.repairMultipleOpenSessions(companyId);
@@ -66,11 +85,11 @@ export class AttendanceAutoRepairService {
       result.details.push(...missingDeviceResult.details);
       result.errors.push(...missingDeviceResult.errors);
 
-      console.log(`[AutoRepair] Completed repair for company ${companyId}: ${result.repairsApplied} repairs applied`);
+      devLog(`[AutoRepair] Completed repair for company ${companyId}: ${result.repairsApplied} repairs applied`);
     } catch (error: any) {
       result.success = false;
       result.errors.push(`Auto-repair failed: ${error.message}`);
-      console.error(`[AutoRepair] Error repairing company ${companyId}:`, error);
+      devError(`[AutoRepair] Error repairing company ${companyId}:`, error);
     }
 
     return result;
@@ -123,11 +142,23 @@ export class AttendanceAutoRepairService {
           const keepRecord = dayRecords[0];
           const closeRecords = dayRecords.slice(1);
 
-          console.log(`[AutoRepair] Found ${dayRecords.length} open sessions for employee ${employeeId} on ${workDate}, keeping earliest (ID: ${keepRecord.id})`);
+          devLog(`[AutoRepair] Found ${dayRecords.length} open sessions for employee ${employeeId} on ${workDate}, keeping earliest (ID: ${keepRecord.id})`);
 
           // Close duplicate records
           for (const recordToClose of closeRecords) {
             try {
+              // TASK 3: Skip immutable records (biometric and manual)
+              const { getRecordSource, AttendanceSource, isManualEntry } = await import('../constants/attendance-constants');
+              const recordSource = getRecordSource(recordToClose as any);
+              const isBiometric = recordSource === AttendanceSource.BIOMETRIC;
+              const isManual = isManualEntry(recordToClose as any);
+              
+              if (isBiometric || isManual) {
+                // Log once and skip permanently
+                devLog(`[AutoRepair] Skipping immutable record ${recordToClose.id} (${isBiometric ? 'biometric' : 'manual'}) - cannot be repaired`);
+                continue;
+              }
+
               // Check if payroll locked
               if ((recordToClose as any).payrollLocked === true) {
                 errors.push(`Cannot repair record ${recordToClose.id}: payroll locked`);
@@ -197,6 +228,18 @@ export class AttendanceAutoRepairService {
       for (const record of allRecords) {
         if (!record.clockOut) continue; // Skip open sessions
         if (record.clockIn.getTime() === record.clockOut.getTime()) {
+          // TASK 3: Skip immutable records (biometric and manual)
+          const { getRecordSource, AttendanceSource, isManualEntry } = await import('../constants/attendance-constants');
+          const recordSource = getRecordSource(record as any);
+          const isBiometric = recordSource === AttendanceSource.BIOMETRIC;
+          const isManual = isManualEntry(record as any);
+          
+          if (isBiometric || isManual) {
+            // Log once and skip permanently
+            devLog(`[AutoRepair] Skipping immutable record ${record.id} (${isBiometric ? 'biometric' : 'manual'}) - cannot be repaired`);
+            continue;
+          }
+
           // Check if payroll locked
           if ((record as any).payrollLocked === true) {
             continue; // Skip payroll-locked records
@@ -270,7 +313,21 @@ export class AttendanceAutoRepairService {
           // This would require querying biometric logs, which may not be stored separately
           // For now, skip this repair - deviceId can be set during next sync
           // TODO: If biometric logs are stored separately, query them here
-          console.log(`[AutoRepair] Record ${record.id} missing deviceId but has deviceLogHash - will be set during next sync`);
+          // FIX 7: AUTO-REPAIR LOGGING - Only log once per record per sync cycle
+          const meta = (record as any).meta || {};
+          const lastLoggedAt = meta.missingDeviceIdLoggedAt;
+          const now = Date.now();
+          // Only log if not logged in the last hour (prevents spam)
+          if (!lastLoggedAt || (now - new Date(lastLoggedAt).getTime()) > 3600000) {
+            devLog(`[AutoRepair] Record ${record.id} missing deviceId but has deviceLogHash - will be set during next sync`);
+            // Mark as logged
+            await storage.updateAttendanceRecord(record.id, {
+              ...({ meta: { ...meta, missingDeviceIdLoggedAt: new Date().toISOString() } } as any),
+            }, {
+              allowManualOverride: false,
+              companyId,
+            });
+          }
         } catch (error: any) {
           errors.push(`Failed to repair missing deviceId for record ${record.id}: ${error.message}`);
         }
