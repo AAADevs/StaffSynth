@@ -4,6 +4,41 @@ import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
 import { validateImmutableFields } from "./utils/immutable-fields";
 
+// ===== PAYROLL DOMAIN TYPES (STABILIZATION ONLY) =====
+
+export interface PayrollPeriod {
+  id: number;
+  companyId: string;
+  startDate: Date;
+  endDate: Date;
+  status: "open" | "closed";
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+export interface InsertPayrollPeriod {
+  companyId: string;
+  startDate: Date;
+  endDate: Date;
+}
+
+export interface PayrollEntry {
+  id: number;
+  payrollPeriodId: number;
+  employeeId: number;
+  hoursWorked: number;
+  baseAmount: number;
+  overtimeAmount?: number;
+  totalAmount: number;
+  createdAt?: Date;
+}
+
+export interface InsertPayrollEntry {
+  payrollPeriodId: number;
+  employeeId: number;
+  hoursWorked: number;
+}
+
 // Define MongoDB-compatible interfaces with proper null handling
 interface User {
   id: string;

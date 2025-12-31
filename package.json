@@ -74,6 +74,7 @@
     "connect-mongo": "^5.1.0",
     "date-fns": "^3.6.0",
     "date-fns-tz": "^3.2.0",
+    "dayjs": "^1.11.19",
     "dotenv": "^17.2.3",
     "drizzle-orm": "^0.39.1",
     "drizzle-zod": "^0.7.0",
