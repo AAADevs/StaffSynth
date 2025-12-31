@@ -144,7 +144,7 @@ async function startDeviceStatusChangeListener() {
           
           // Trigger sync in background (don't await - non-blocking)
           // Use numeric id for syncAttendanceLogs (not MongoDB _id)
-          biometricDeviceService.syncAttendanceLogs(device.id, undefined, "SYSTEM")
+          biometricDeviceService.syncAttendanceLogs(device.id, { source: "device_online" })
             .then(async (result: unknown) => {
               const { devLog, devWarn } = await import('./utils/dev-log');
               const syncResult = result as { success: boolean; recordsCreated: number; recordsUpdated: number; errors: string[] };
@@ -204,7 +204,7 @@ async function startAttendanceSyncScheduler() {
         const ipAddress = deviceData.ipAddress as string | undefined;
         log(`Syncing attendance for device: ${deviceData.deviceName} (${ipAddress || 'N/A'})`);
       }
-      const result = await biometricDeviceService.syncAttendanceLogs(deviceData.id);
+      const result = await biometricDeviceService.syncAttendanceLogs(deviceData.id, { source: "scheduler" });
       
       // Reset failure count on success
       if (result.success) {

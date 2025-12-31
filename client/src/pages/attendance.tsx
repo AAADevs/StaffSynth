@@ -111,8 +111,8 @@ export default function Attendance() {
   // FIX 2: Default to last 30 days instead of today only
   const [dateRange, setDateRange] = useState<{ startDate: string | null; endDate: string | null }>({ startDate: null, endDate: null });
   const [dateRangeInitialized, setDateRangeInitialized] = useState(false);
-  const { user } = useAuth();
-  const isSuperAdmin = user?.role?.toLowerCase() === 'super_admin';
+  const { user: currentUser } = useAuth();
+  const isSuperAdmin = currentUser?.role?.toLowerCase() === 'super_admin';
 
   // FIX 2: Default to last 30 days on initial load
   useEffect(() => {
@@ -257,10 +257,9 @@ export default function Attendance() {
   }, [employeesWithActiveSessions.length]);
 
   // Check user role for admin access
-  const { user: currentUser } = useAuth();
-  
+  // Reuse currentUser from line 114 (from useAuth hook)
   const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
-  // Reuse isSuperAdmin from line 115 (derived from user from useAuth)
+  // Reuse isSuperAdmin from line 115 (derived from currentUser from useAuth)
   const isAdmin = normalizedRole === "admin" || normalizedRole === "company admin";
   const canEditDelete = isSuperAdmin || isAdmin;
 

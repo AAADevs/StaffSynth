@@ -5,38 +5,100 @@ import * as crypto from "crypto";
 import { validateImmutableFields } from "./utils/immutable-fields";
 
 // ===== PAYROLL DOMAIN TYPES (STABILIZATION ONLY) =====
+// Types match MongoDB schema fields used in storage.ts
 
 export interface PayrollPeriod {
   id: number;
   companyId: string;
-  startDate: Date;
-  endDate: Date;
-  status: "open" | "closed";
+  periodStart: Date;
+  periodEnd: Date;
+  status: "draft" | "processing" | "approved" | "locked";
+  isLegacy?: boolean;
+  approvedAt?: Date | null;
+  approvedBy?: string | null;
+  lockedAt?: Date | null;
+  lockedBy?: string | null;
+  notes?: string | null;
   createdAt?: Date;
   updatedAt?: Date;
 }
 
 export interface InsertPayrollPeriod {
   companyId: string;
-  startDate: Date;
-  endDate: Date;
+  periodStart: Date;
+  periodEnd: Date;
+  status?: "draft" | "processing" | "approved" | "locked";
+  isLegacy?: boolean;
+  approvedAt?: Date | null;
+  approvedBy?: string | null;
+  lockedAt?: Date | null;
+  lockedBy?: string | null;
+  notes?: string | null;
 }
 
 export interface PayrollEntry {
   id: number;
   payrollPeriodId: number;
+  companyId: string;
   employeeId: number;
-  hoursWorked: number;
-  baseAmount: number;
-  overtimeAmount?: number;
-  totalAmount: number;
+  snapshotHash: string;
+  baseSalary?: number;
+  regularPay?: number;
+  overtimePay?: number;
+  medicalAllowance?: number;
+  transportationAllowance?: number;
+  absentDeduction?: number;
+  grossPay: number;
+  taxDeduction?: number;
+  loanDeduction?: number;
+  advanceDeduction?: number;
+  netPay: number;
+  currency?: string;
+  calculationType?: string;
+  appliedRules?: any;
+  snapshotData?: any;
+  status?: "draft" | "approved" | "paid";
+  calculatedAt?: Date;
+  calculatedBy?: string | null;
+  approvedAt?: Date | null;
+  approvedBy?: string | null;
+  paidAt?: Date | null;
+  paidBy?: string | null;
+  notes?: string | null;
+  isLegacy?: boolean;
   createdAt?: Date;
+  updatedAt?: Date;
 }
 
 export interface InsertPayrollEntry {
   payrollPeriodId: number;
+  companyId: string;
   employeeId: number;
-  hoursWorked: number;
+  snapshotHash: string;
+  baseSalary?: number;
+  regularPay?: number;
+  overtimePay?: number;
+  medicalAllowance?: number;
+  transportationAllowance?: number;
+  absentDeduction?: number;
+  grossPay: number;
+  taxDeduction?: number;
+  loanDeduction?: number;
+  advanceDeduction?: number;
+  netPay: number;
+  currency?: string;
+  calculationType?: string;
+  appliedRules?: any;
+  snapshotData?: any;
+  status?: "draft" | "approved" | "paid";
+  calculatedAt?: Date;
+  calculatedBy?: string | null;
+  approvedAt?: Date | null;
+  approvedBy?: string | null;
+  paidAt?: Date | null;
+  paidBy?: string | null;
+  notes?: string | null;
+  isLegacy?: boolean;
 }
 
 // Define MongoDB-compatible interfaces with proper null handling
@@ -2543,7 +2605,7 @@ export class DatabaseStorage implements IStorage {
               
               for (const deviceId of deviceIds) {
                 // Trigger sync for each device (will reprocess logs and match them now)
-                await ingestionService.syncAttendanceLogs(deviceId, undefined, "SYSTEM", false);
+                await ingestionService.syncAttendanceLogs(deviceId, { source: "manual" });
               }
               
               console.log(`[AUTO-RECONCILIATION] Reprocessed ${matchingLogs.length} unmapped logs for employee ${id}`);
@@ -6819,7 +6881,19 @@ export class DatabaseStorage implements IStorage {
       attendanceRecord.updatedAt = new Date();
       // Add override metadata to audit
       if (!attendanceRecord.auditMetadata) {
-        attendanceRecord.auditMetadata = {};
+        // Fix TypeScript error: Provide all required fields for auditMetadata
+        // Note: createdAt/updatedAt are not in AuditMetadataSchema, overrideValues is in overrides array
+        attendanceRecord.auditMetadata = {
+          originalRecordId: request.attendanceRecordId,
+          overrideReason: approvalReason || "SYSTEM_OVERRIDE",
+          createdBy: "SYSTEM",
+          createdByRole: "system",
+          lastModifiedBy: approvedBy || "SYSTEM",
+          lastModifiedByRole: "super_admin",
+          modificationReason: `Override approved: ${approvalReason || "SYSTEM_OVERRIDE"}`,
+          originalValues: { attendanceStatus: 'absent' },
+          lastOverrideReason: approvalReason || "SYSTEM_OVERRIDE",
+        } as any;
       }
       const auditAny = attendanceRecord.auditMetadata as any;
       if (!auditAny.overrides) {

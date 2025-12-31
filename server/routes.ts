@@ -6940,9 +6940,9 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         setTimeout(() => reject(new Error('Sync timeout')), 60000);
       });
       
-      // SYSTEM actions don't use overrideReason (it's server-trusted)
+      // Manual button trigger (source: "manual")
       const result = await Promise.race([
-        biometricDeviceService.syncAttendanceLogs(id, clientIP || undefined, "SYSTEM", forceBackfill),
+        biometricDeviceService.syncAttendanceLogs(id, forceBackfill ? { forceBackfill: true, source: "manual" } : { source: "manual" }),
         timeoutPromise
       ]) as any;
       

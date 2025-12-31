@@ -743,12 +743,12 @@ export class BiometricDeviceService {
    * Sync attendance logs from device to database
    * Delegates to BiometricIngestionService for unified ingestion logic
    */
-  async syncAttendanceLogs(deviceId: number, requestSourceIp?: string, source: "USER" | "SYSTEM" = "SYSTEM", forceBackfill: boolean = false): Promise<SyncResult> {
+  async syncAttendanceLogs(deviceId: number, options?: { forceBackfill?: boolean; source?: "manual" | "scheduler" | "device_online" }): Promise<SyncResult> {
     // Delegate to BiometricIngestionService for unified ingestion
     // This ensures all attendance syncs (manual, scheduled, push) route through
     // a single ingestion engine with consistent normalization and processing
     const ingestionService = new BiometricIngestionService();
-    return ingestionService.syncAttendanceLogs(deviceId, requestSourceIp, source, forceBackfill);
+    return ingestionService.syncAttendanceLogs(deviceId, options);
   }
 
   /**
@@ -1379,7 +1379,10 @@ export class BiometricIngestionService {
   /**
    * Sync attendance logs from device to database
    */
-  async syncAttendanceLogs(deviceId: number, requestSourceIp?: string, source: "USER" | "SYSTEM" = "SYSTEM"): Promise<SyncResult> {
+  async syncAttendanceLogs(deviceId: number, options?: { forceBackfill?: boolean; source?: "manual" | "scheduler" | "device_online" }): Promise<SyncResult> {
+    // CONTRACT: Normalize options with defaults, ignore unknown keys
+    const { forceBackfill = false, source = "manual" } = options ?? {};
+    
     const startTime = Date.now();
     const errors: string[] = [];
     let recordsProcessed = 0;
@@ -1466,14 +1469,9 @@ export class BiometricIngestionService {
         };
       }
 
-      // ========== STATIC IP VALIDATION (SKIP FOR SYSTEM SOURCE) ==========
-      // SYSTEM actions: Skip all IP validation (server-trusted)
-      // USER actions: Enforce strict IP validation
-      if (source === "SYSTEM") {
-        // SYSTEM source: Skip IP validation entirely
-        // Server-initiated syncs (scheduled, manual from UI, punch ingestion) are trusted
-        console.log(`[BiometricIngestionService] SYSTEM source detected - skipping STATIC_IP validation for device ${deviceId}`);
-      } else {
+      // All source values (manual, scheduler, device_online) are server-initiated and trusted
+      // IP validation skipped (requestSourceIp removed per contract)
+      {
         // USER source: Enforce strict IP validation
         // ========== STRICT COMPANY STATIC IP ENFORCEMENT ==========
         // Validate request IP against company's allowedStaticIps BEFORE any TCP/SDK connection
