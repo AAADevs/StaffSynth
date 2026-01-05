@@ -376,6 +376,27 @@ export class AttendanceStateMachineService {
     // Determine initial state
     const initialState = await this.determineState(record);
 
+    // STABILITY FIX: Skip update for biometric records to preserve immutability
+    // Biometric records are write-once and should not be updated after creation
+    const isBiometric = (record as any).source === "biometric";
+    const hasClockIn = (record as any).clockIn != null;
+    
+    if (isBiometric && hasClockIn) {
+      // DO NOT call updateAttendanceRecord for biometric records
+      // Return transition log without updating the record
+      return await this.logTransition({
+        attendanceRecordId: record.id,
+        fromState: null,
+        toState: initialState,
+        transitionReason: reason,
+        triggeredBy: triggeredBy.id,
+        triggeredByRole: triggeredBy.role,
+        recordSnapshotBefore: null,
+        recordSnapshotAfter: JSON.parse(JSON.stringify(record)),
+        metadata: metadata || {},
+      });
+    }
+
     // TENANT-SAFE: Update record with initial state, including companyId for tenant isolation
     await storage.updateAttendanceRecord((record as any).id, {
       stateMachineState: initialState as any,

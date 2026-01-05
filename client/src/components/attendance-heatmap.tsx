@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { format } from "date-fns";
@@ -80,18 +80,36 @@ export function AttendanceHeatmap({
   const [, setLocation] = useLocation();
   const [hoveredCell, setHoveredCell] = useState<{ date: string; employeeId?: number } | null>(null);
 
+  // STEP 3: Calculate explicit date range (last 30 days from today)
+  const dateRange = useMemo(() => {
+    const today = new Date();
+    today.setHours(23, 59, 59, 999);
+    const startDate = new Date();
+    startDate.setDate(startDate.getDate() - (days || 30));
+    startDate.setHours(0, 0, 0, 0);
+    return {
+      startDate: startDate.toISOString().split('T')[0], // YYYY-MM-DD
+      endDate: today.toISOString().split('T')[0], // YYYY-MM-DD
+    };
+  }, [days]);
+
   const { data: heatmapData, isLoading } = useQuery<HeatmapDataPoint[]>({
-    queryKey: ["/api/attendance/heatmap", variant, employeeId, days],
+    queryKey: ["/api/attendance/heatmap", variant, employeeId, days, dateRange.startDate, dateRange.endDate],
     queryFn: async () => {
       const params = new URLSearchParams();
       if (employeeId) params.append("employeeId", employeeId.toString());
       if (days) params.append("days", days.toString());
+      // STEP 3: Add explicit date range parameters
+      params.append("startDate", dateRange.startDate);
+      params.append("endDate", dateRange.endDate);
       if (variant === "dashboard") params.append("variant", "dashboard");
 
       const res = await apiRequest("GET", `/api/attendance/heatmap?${params.toString()}`);
       if (!res.ok) throw new Error("Failed to fetch heatmap data");
       return await res.json();
     },
+    // STEP 5: Only enable query if employeeId is defined (for employee variant)
+    enabled: variant !== "employee" || employeeId !== undefined,
   });
 
   const handleCellClick = (dataPoint: HeatmapDataPoint) => {
@@ -105,6 +123,21 @@ export function AttendanceHeatmap({
   };
 
   const renderGrid = () => {
+    // STEP 7: Show empty state ONLY IF data is loaded and empty (not while loading)
+    if (isLoading) {
+      return null; // Loading state handled in main render
+    }
+    
+    // STEP 5: For employee variant, don't render if employeeId is undefined
+    if (variant === "employee" && !employeeId) {
+      return (
+        <div className="flex items-center justify-center h-full text-[#8a90a3] text-sm" style={{ fontFamily: "'Aeonik'" }}>
+          Select an employee to view heatmap
+        </div>
+      );
+    }
+    
+    // STEP 7: Show empty state ONLY IF employee exists and attendance array is empty
     if (!heatmapData || heatmapData.length === 0) {
       return (
         <div className="flex items-center justify-center h-full text-[#8a90a3] text-sm" style={{ fontFamily: "'Aeonik'" }}>

@@ -144,7 +144,7 @@ async function startDeviceStatusChangeListener() {
           
           // Trigger sync in background (don't await - non-blocking)
           // Use numeric id for syncAttendanceLogs (not MongoDB _id)
-          biometricDeviceService.syncAttendanceLogs(device.id, { source: "device_online" })
+          biometricDeviceService.syncAttendanceLogs(device.id, { source: "device_online", requestSourceIp: null })
             .then(async (result: unknown) => {
               const { devLog, devWarn } = await import('./utils/dev-log');
               const syncResult = result as { success: boolean; recordsCreated: number; recordsUpdated: number; errors: string[] };
@@ -204,7 +204,7 @@ async function startAttendanceSyncScheduler() {
         const ipAddress = deviceData.ipAddress as string | undefined;
         log(`Syncing attendance for device: ${deviceData.deviceName} (${ipAddress || 'N/A'})`);
       }
-      const result = await biometricDeviceService.syncAttendanceLogs(deviceData.id, { source: "scheduler" });
+      const result = await biometricDeviceService.syncAttendanceLogs(deviceData.id, { source: "scheduler", requestSourceIp: null });
       
       // Reset failure count on success
       if (result.success) {
@@ -604,8 +604,20 @@ async function killProcessOnPort(port: number): Promise<void> {
   try {
     // Connect to MongoDB first
     log("Connecting to MongoDB...");
-    await connectDB();
-    log("MongoDB connected successfully");
+    try {
+      await connectDB();
+      log("MongoDB connected successfully");
+    } catch (error: unknown) {
+      if (
+        process.env.NODE_ENV === "development" &&
+        process.env.DEV_DB_TOLERANT !== "false"
+      ) {
+        console.warn("[DEV MODE] MongoDB unavailable. Continuing without DB.");
+        log("[DEV MODE] MongoDB unavailable. Continuing without DB.", "warn");
+      } else {
+        throw error;
+      }
+    }
     
     // Run startup validations (indexes, unique constraints, etc.)
     try {

@@ -24,6 +24,28 @@ import { emailService, EmailService } from "./services/email-service";
 import * as path from "path";
 import * as fs from "fs";
 
+// ============================================================================
+// SHARED HELPERS (defined once at top level in namespace)
+// ============================================================================
+
+namespace DevDbGuard {
+  export const DEV_DB_TOLERANT =
+    process.env.NODE_ENV === "development" &&
+    process.env.DEV_DB_TOLERANT !== "false";
+
+  export function isMongoError(err: unknown): boolean {
+    return (
+      err instanceof Error &&
+      (
+        err.name === "MongoServerSelectionError" ||
+        err.name === "MongoNetworkError" ||
+        err.message.includes("ETIMEDOUT") ||
+        err.message.includes("ECONNREFUSED")
+      )
+    );
+  }
+}
+
 // Helper function to check if user has admin access (legacy role or custom roles)
 async function hasAdminAccess(userId: string): Promise<boolean> {
   const user = await storage.getUser(userId);
@@ -1925,6 +1947,19 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         totalPages: totalPages,
       });
     } catch (error: any) {
+      // STEP 4: Handle Mongo reconnect errors gracefully
+      if (DevDbGuard.isMongoError(error) && DevDbGuard.DEV_DB_TOLERANT) {
+        console.warn(`[/api/attendance] Mongo reconnect error (tolerated in dev):`, error.message);
+        // Return HTTP 200 with fallback payload
+        res.status(200).json({
+          records: [],
+          total: 0,
+          page: pageNum || 1,
+          limit: limitNum || 50,
+          totalPages: 0,
+        });
+        return;
+      }
       res.status(500).json({ error: error.message });
     }
   });
@@ -1939,6 +1974,13 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const filteredRecords = records.filter((r: any) => r.attendanceStatus !== 'absent');
       res.json(filteredRecords);
     } catch (error: any) {
+      // STEP 4: Handle Mongo reconnect errors gracefully
+      if (DevDbGuard.isMongoError(error) && DevDbGuard.DEV_DB_TOLERANT) {
+        console.warn(`[/api/attendance/recent] Mongo reconnect error (tolerated in dev):`, error.message);
+        // Return HTTP 200 with fallback payload
+        res.status(200).json([]);
+        return;
+      }
       res.status(500).json({ error: error.message });
     }
   });
@@ -3910,6 +3952,26 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       
       res.json(stats);
     } catch (error: any) {
+      // STEP 4: Handle Mongo reconnect errors gracefully
+      if (DevDbGuard.isMongoError(error) && DevDbGuard.DEV_DB_TOLERANT) {
+        console.warn(`[/api/stats] Mongo reconnect error (tolerated in dev):`, error.message);
+        // Return HTTP 200 with fallback payload
+        res.status(200).json({
+          totalEmployees: 0,
+          presentToday: 0,
+          absentToday: 0,
+          activeSessions: 0,
+          comparison: {
+            period: 'yesterday',
+            label: 'yesterday',
+            presentToday: 0,
+            absentToday: 0,
+            totalEmployees: 0,
+            activeSessions: 0,
+          }
+        });
+        return;
+      }
       console.error(`[/api/stats] Error:`, error);
       res.status(500).json({ error: error.message });
     }
@@ -6924,25 +6986,19 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       // Extract client IP for logging (not for validation in SYSTEM mode)
       const clientIP = BiometricDeviceService.extractClientIP(req);
       
-      // PART 1: Check for forceBackfill parameter (Super Admin only)
-      const userRole = req.user?.role?.toLowerCase();
-      const forceBackfill = req.body?.forceBackfill === true;
-      
-      if (forceBackfill && userRole !== 'super_admin') {
-        return res.status(403).json({ 
-          error: "Only Super Admin can force backfill",
-          errorCode: "FORCE_BACKFILL_DENIED"
-        });
-      }
-      
       // Set a maximum timeout for sync (60 seconds - sync can take longer)
       const timeoutPromise = new Promise((_, reject) => {
         setTimeout(() => reject(new Error('Sync timeout')), 60000);
       });
       
       // Manual button trigger (source: "manual")
+      // Manual sync MUST perform a historical backfill (forceBackfill: true)
       const result = await Promise.race([
-        biometricDeviceService.syncAttendanceLogs(id, forceBackfill ? { forceBackfill: true, source: "manual" } : { source: "manual" }),
+        biometricDeviceService.syncAttendanceLogs(id, { 
+          forceBackfill: true, 
+          source: "manual", 
+          requestSourceIp: clientIP || null 
+        }),
         timeoutPromise
       ]) as any;
       

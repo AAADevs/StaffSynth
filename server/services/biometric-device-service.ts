@@ -743,7 +743,7 @@ export class BiometricDeviceService {
    * Sync attendance logs from device to database
    * Delegates to BiometricIngestionService for unified ingestion logic
    */
-  async syncAttendanceLogs(deviceId: number, options?: { forceBackfill?: boolean; source?: "manual" | "scheduler" | "device_online" }): Promise<SyncResult> {
+  async syncAttendanceLogs(deviceId: number, options?: { forceBackfill?: boolean; source?: "manual" | "scheduler" | "device_online"; requestSourceIp?: string | null; reconciliation?: boolean }): Promise<SyncResult> {
     // Delegate to BiometricIngestionService for unified ingestion
     // This ensures all attendance syncs (manual, scheduled, push) route through
     // a single ingestion engine with consistent normalization and processing
@@ -1379,9 +1379,14 @@ export class BiometricIngestionService {
   /**
    * Sync attendance logs from device to database
    */
-  async syncAttendanceLogs(deviceId: number, options?: { forceBackfill?: boolean; source?: "manual" | "scheduler" | "device_online" }): Promise<SyncResult> {
+  async syncAttendanceLogs(deviceId: number, options?: { forceBackfill?: boolean; source?: "manual" | "scheduler" | "device_online"; requestSourceIp?: string | null; reconciliation?: boolean }): Promise<SyncResult> {
     // CONTRACT: Normalize options with defaults, ignore unknown keys
-    const { forceBackfill = false, source = "manual" } = options ?? {};
+    const {
+      forceBackfill = false,
+      source = "manual",
+      requestSourceIp = null,
+      reconciliation = false
+    } = options ?? {};
     
     const startTime = Date.now();
     const errors: string[] = [];
@@ -1470,126 +1475,7 @@ export class BiometricIngestionService {
       }
 
       // All source values (manual, scheduler, device_online) are server-initiated and trusted
-      // IP validation skipped (requestSourceIp removed per contract)
-      {
-        // USER source: Enforce strict IP validation
-        // ========== STRICT COMPANY STATIC IP ENFORCEMENT ==========
-        // Validate request IP against company's allowedStaticIps BEFORE any TCP/SDK connection
-        // Handle null gracefully (return structured 403, never throw)
-        if (requestSourceIp && typeof requestSourceIp === 'string' && requestSourceIp.trim() !== '') {
-          const companyIpValidation = await this.validateCompanyStaticIP(companyId, requestSourceIp);
-          if (!companyIpValidation.valid) {
-            const errorMsg = companyIpValidation.reason || `STATIC_IP_VALIDATION: IP validation failed`;
-            console.warn(`[BiometricDeviceService] Security warning: ${errorMsg}`);
-            
-            // Log security violation
-            try {
-              await storage.createDeviceSyncLog({
-                deviceId: deviceId,
-                syncType: 'attendance',
-                success: false,
-                recordsProcessed: 0,
-                recordsCreated: 0,
-                recordsUpdated: 0,
-                recordsFailed: 0,
-                errorMessage: errorMsg,
-                companyId: companyId,
-                completedAt: new Date(),
-                duration: Date.now() - startTime,
-              });
-            } catch (e) {
-              // Ignore log errors
-            }
-            
-            return {
-              success: false,
-              recordsProcessed: 0,
-              recordsCreated: 0,
-              recordsUpdated: 0,
-              recordsFailed: 0,
-              errors: [errorMsg],
-              duration: Date.now() - startTime,
-            };
-          }
-        } else if (requestSourceIp === null) {
-          // Client IP is null (unresolvable) - return structured 403 for USER actions
-          const errorMsg = 'STATIC_IP_VALIDATION: Client IP could not be resolved';
-          return {
-            success: false,
-            recordsProcessed: 0,
-            recordsCreated: 0,
-            recordsUpdated: 0,
-            recordsFailed: 0,
-            errors: [errorMsg],
-            duration: Date.now() - startTime,
-          };
-        }
-
-        // ========== STRICT STATIC IP ENFORCEMENT ==========
-        // Validate static IP BEFORE any TCP/SDK connection
-        // For outgoing connections (server -> device), we validate device.ipAddress is configured
-        // The connection will use device.ipAddress, so validation passes if configured
-        const ipValidation = this.validateStaticIP(device, requestSourceIp);
-        
-        if (!ipValidation.valid) {
-          const errorMsg = ipValidation.reason || `STATIC_IP_MISMATCH: IP validation failed`;
-          
-          // Log the rejection with required fields
-          await storage.createDeviceSyncLog({
-            deviceId,
-            syncType: 'attendance',
-            status: 'failed',
-            recordsProcessed: 0,
-            recordsCreated: 0,
-            recordsUpdated: 0,
-            recordsFailed: 0,
-            errorMessage: errorMsg,
-            companyId: companyId,
-            completedAt: new Date(),
-            duration: Date.now() - startTime,
-          });
-
-          // Return { success: false, skipped: true } - do NOT throw
-          return {
-            success: false,
-            recordsProcessed: 0,
-            recordsCreated: 0,
-            recordsUpdated: 0,
-            recordsFailed: 0,
-            errors: [errorMsg],
-            duration: Date.now() - startTime,
-          };
-        }
-
-        // Additional check: device.ipAddress must be configured for outgoing connections
-        if (!device.ipAddress || typeof device.ipAddress !== 'string' || device.ipAddress.trim() === '') {
-          const errorMsg = 'Device IP address is not configured. Static IP enforcement requires device.ipAddress to be set.';
-          
-          await storage.createDeviceSyncLog({
-            deviceId,
-            syncType: 'attendance',
-            status: 'failed',
-            recordsProcessed: 0,
-            recordsCreated: 0,
-            recordsUpdated: 0,
-            recordsFailed: 0,
-            errorMessage: `STATIC_IP_MISMATCH: ${errorMsg}`,
-            companyId: companyId,
-            completedAt: new Date(),
-            duration: Date.now() - startTime,
-          });
-
-          return {
-            success: false,
-            recordsProcessed: 0,
-            recordsCreated: 0,
-            recordsUpdated: 0,
-            recordsFailed: 0,
-            errors: [errorMsg],
-            duration: Date.now() - startTime,
-          };
-        }
-      }
+      // requestSourceIp is available but unused (kept for contract compatibility)
 
       // Connect to device with retry logic
       console.log(`Connecting to device ${device.deviceName} at ${device.ipAddress}:${device.port}`);
@@ -1825,6 +1711,9 @@ export class BiometricIngestionService {
         devLog(`Employee biometricIds: ${employeesWithBiometricId.map(e => `${e.firstName} ${e.lastName}=${e.biometricId}`).join(', ')}`);
       }
 
+      // CRITICAL FIX: Track workDates for finalization after record creation
+      const workDatesToFinalize = new Set<string>(); // Set of workDate strings (YYYY-MM-DD)
+      
       // Process logs one by one in strict chronological order
       // This ensures clock-ins are created before clock-outs are processed
       for (const deviceLog of deviceLogs) {
@@ -2245,9 +2134,16 @@ export class BiometricIngestionService {
                   );
                   // Continue to process biometric clock-out below
                 } else {
-                  // Manual entry is still within cutoff - skip biometric update
-                  console.log(`  → SKIPPING: Active session ${activeSession.id} is a manual entry (within cutoff). Manual entry takes precedence.`);
-                  continue; // Skip this log - manual entry takes precedence
+                  // Manual entry is still within cutoff
+                  if (reconciliation) {
+                    // RECONCILIATION MODE: Skip manual entry silently
+                    devLog(`  → [RECONCILIATION] Skipping manual entry ${activeSession.id} (within cutoff) - silent skip in reconciliation mode`);
+                    continue; // Skip silently, do NOT mark as failed
+                  } else {
+                    // Normal mode: Manual entry takes precedence
+                    console.log(`  → SKIPPING: Active session ${activeSession.id} is a manual entry (within cutoff). Manual entry takes precedence.`);
+                    continue; // Skip this log - manual entry takes precedence
+                  }
                 }
               }
               
@@ -2307,6 +2203,18 @@ export class BiometricIngestionService {
                 // Emit event for real-time sync (use override record ID)
                 const { attendanceEventsService } = await import('./attendance-events-service');
                 attendanceEventsService.emitUpdated(overrideRecord.id, companyId);
+                
+                // CRITICAL FIX: Track workDate for finalization (override records also need finalization)
+                const overrideWorkDate = (overrideRecord as any).workDate || (activeSession as any).workDate;
+                if (overrideWorkDate) {
+                  // Convert workDate to string format (YYYY-MM-DD) if it's a Date object
+                  const workDateStr = overrideWorkDate instanceof Date 
+                    ? overrideWorkDate.toISOString().split('T')[0]
+                    : typeof overrideWorkDate === 'string'
+                    ? overrideWorkDate
+                    : new Date(overrideWorkDate).toISOString().split('T')[0];
+                  workDatesToFinalize.add(workDateStr);
+                }
                 
                 recordsUpdated++;
                 const hoursWorked = timeDiff / (1000 * 60 * 60);
@@ -2371,6 +2279,18 @@ export class BiometricIngestionService {
                 // Emit event for real-time sync
                 const { attendanceEventsService } = await import('./attendance-events-service');
                 attendanceEventsService.emitUpdated(activeSession.id, companyId);
+                
+                // CRITICAL FIX: Track workDate for finalization
+                const updatedWorkDate = (updateResult as any).workDate || (activeSession as any).workDate;
+                if (updatedWorkDate) {
+                  // Convert workDate to string format (YYYY-MM-DD) if it's a Date object
+                  const workDateStr = updatedWorkDate instanceof Date 
+                    ? updatedWorkDate.toISOString().split('T')[0]
+                    : typeof updatedWorkDate === 'string'
+                    ? updatedWorkDate
+                    : new Date(updatedWorkDate).toISOString().split('T')[0];
+                  workDatesToFinalize.add(workDateStr);
+                }
                 
                 recordsUpdated++;
                 const hoursWorked = timeDiff / (1000 * 60 * 60);
@@ -2543,26 +2463,33 @@ export class BiometricIngestionService {
                 // Continue to create biometric record below (don't skip)
                 // The record will be created with the biometric data
               } else {
-                // Manual record is still within cutoff - it takes precedence
-                // Mark it as overridden but don't delete (biometric is source of truth after cutoff)
-                devLog(`  → Manual record ${recordToCheck.id} exists but is within cutoff. Marking as overridden but preserving.`);
-                
-                try {
-                  await storage.updateAttendanceRecord(recordToCheck.id, {
-                    ...({ overriddenByBiometric: true } as any),
-                    autoClosedReason: null, // Not auto-closed, just marked as overridden
-                  }, {
-                    allowManualOverride: true,
-                    overrideReason: 'Marking manual record as overridden by biometric (within cutoff, preserving record)',
-                    companyId,
-                  });
-                } catch (e) {
-                  console.warn(`  → Failed to mark manual record as overridden: ${e}`);
+                // Manual record is still within cutoff
+                if (reconciliation) {
+                  // RECONCILIATION MODE: Skip manual record silently
+                  devLog(`  → [RECONCILIATION] Skipping manual record ${recordToCheck.id} (within cutoff) - silent skip in reconciliation mode`);
+                  continue; // Skip silently, do NOT mark as failed
+                } else {
+                  // Normal mode: Manual record takes precedence
+                  // Mark it as overridden but don't delete (biometric is source of truth after cutoff)
+                  devLog(`  → Manual record ${recordToCheck.id} exists but is within cutoff. Marking as overridden but preserving.`);
+                  
+                  try {
+                    await storage.updateAttendanceRecord(recordToCheck.id, {
+                      ...({ overriddenByBiometric: true } as any),
+                      autoClosedReason: null, // Not auto-closed, just marked as overridden
+                    }, {
+                      allowManualOverride: true,
+                      overrideReason: 'Marking manual record as overridden by biometric (within cutoff, preserving record)',
+                      companyId,
+                    });
+                  } catch (e) {
+                    console.warn(`  → Failed to mark manual record as overridden: ${e}`);
+                  }
+                  
+                  // Skip creating new biometric record - manual record takes precedence within cutoff
+                  console.log(`  → Skipping biometric record creation - manual record within cutoff takes precedence`);
+                  continue;
                 }
-                
-                // Skip creating new biometric record - manual record takes precedence within cutoff
-                console.log(`  → Skipping biometric record creation - manual record within cutoff takes precedence`);
-                continue;
               }
             } else {
               // Non-manual record exists (biometric or system) - this is a duplicate
@@ -2595,6 +2522,71 @@ export class BiometricIngestionService {
             if (!isManualEntry(finalWorkDateCheck as any)) {
               console.log(`  → SKIP (idempotent): Record already exists for employee ${employee.id} on workDate ${workDateForDedup.toISOString().split('T')[0]} (ID: ${finalWorkDateCheck.id})`);
               continue; // Skip silently - duplicate session prevented (idempotent)
+            }
+          }
+          
+          // RECONCILIATION MODE: Handle overlapping active sessions
+          // Before creating new clock-in, check for active session that would cause overlap
+          if (reconciliation) {
+            const activeSession = await storage.getActiveAttendance(employee.id, companyId);
+            if (activeSession && !activeSession.clockOut) {
+              // RECONCILIATION: Auto-close overlapping session at newClockInTime - 1 minute
+              const autoCloseTime = new Date(logTime.getTime() - 60000); // 1 minute before new clock-in
+              
+              devLog(`  → [RECONCILIATION] Auto-closing overlapping session ${activeSession.id} at ${autoCloseTime.toISOString()} to allow new clock-in`);
+              
+              try {
+                // Check if payroll locked
+                if ((activeSession as any).payrollLocked === true) {
+                  devLog(`  → [RECONCILIATION] Skipping payroll-locked session ${activeSession.id}`);
+                } else {
+                  // Auto-close the overlapping session
+                  if (activeSession.source === 'biometric') {
+                    // Create override record for biometric session
+                    const overrideData: Partial<AttendanceRecord> = {
+                      clockOut: autoCloseTime,
+                      attendanceStatus: activeSession.attendanceStatus || 'present',
+                    };
+                    
+                    const overrideRecord = await storage.createOverrideRecord(
+                      activeSession.id,
+                      overrideData,
+                      'INITIAL_BIOMETRIC_RECONCILIATION',
+                      { id: 'system', role: 'system' },
+                      companyId
+                    );
+                    
+                    // AUDIT: Log reconciliation action
+                    devLog(`  → [RECONCILIATION] Auto-closed session ${activeSession.id} via override ${overrideRecord.id} - employeeId: ${employee.id}, originalSessionId: ${activeSession.id}, autoClosedTime: ${autoCloseTime.toISOString()}, reason: INITIAL_BIOMETRIC_RECONCILIATION`);
+                    
+                    // Emit event
+                    const { attendanceEventsService } = await import('./attendance-events-service');
+                    attendanceEventsService.emitUpdated(overrideRecord.id, companyId);
+                    recordsUpdated++;
+                  } else {
+                    // Non-biometric record - can be updated normally
+                    await storage.updateAttendanceRecord(activeSession.id, {
+                      clockOut: autoCloseTime,
+                      source: activeSession.source || 'manual',
+                      ...({ meta: { autoClosed: true, autoCloseReason: 'INITIAL_BIOMETRIC_RECONCILIATION' } } as any),
+                    }, {
+                      allowManualOverride: false,
+                      companyId,
+                    });
+                    
+                    // AUDIT: Log reconciliation action
+                    devLog(`  → [RECONCILIATION] Auto-closed session ${activeSession.id} - employeeId: ${employee.id}, originalSessionId: ${activeSession.id}, autoClosedTime: ${autoCloseTime.toISOString()}, reason: INITIAL_BIOMETRIC_RECONCILIATION`);
+                    
+                    // Emit event
+                    const { attendanceEventsService } = await import('./attendance-events-service');
+                    attendanceEventsService.emitUpdated(activeSession.id, companyId);
+                    recordsUpdated++;
+                  }
+                }
+              } catch (reconcileError: any) {
+                devWarn(`  → [RECONCILIATION] Failed to auto-close overlapping session ${activeSession.id}: ${reconcileError.message}`);
+                // Continue with new record creation - reconciliation is best-effort
+              }
             }
           }
           
@@ -2704,12 +2696,82 @@ export class BiometricIngestionService {
             const validatedRecord = recordToCreate as unknown as InsertAttendanceRecord;
             
             // Additional type assertion at call site to ensure companyId is recognized as string
-            const newRecord = await storage.createAttendanceRecord(
-              validatedRecord as InsertAttendanceRecord & { companyId: string },
-              {
-                validationResult: validation,
+            let newRecord: AttendanceRecord;
+            try {
+              newRecord = await storage.createAttendanceRecord(
+                validatedRecord as InsertAttendanceRecord & { companyId: string },
+                {
+                  validationResult: validation,
+                }
+              );
+            } catch (createError: any) {
+              // RECONCILIATION MODE: Handle overlap violations by auto-closing conflicting session
+              if (reconciliation && (createError.message?.includes('overlap') || createError.message?.includes('Overlapping session'))) {
+                devLog(`  → [RECONCILIATION] Overlap violation detected, attempting to resolve...`);
+                
+                // Get active session and auto-close it
+                const conflictingSession = await storage.getActiveAttendance(employee.id, companyId);
+                if (conflictingSession && !conflictingSession.clockOut) {
+                  const autoCloseTime = new Date(logTime.getTime() - 60000); // 1 minute before new clock-in
+                  
+                  try {
+                    if (conflictingSession.source === 'biometric') {
+                      const overrideData: Partial<AttendanceRecord> = {
+                        clockOut: autoCloseTime,
+                        attendanceStatus: conflictingSession.attendanceStatus || 'present',
+                      };
+                      
+                      const overrideRecord = await storage.createOverrideRecord(
+                        conflictingSession.id,
+                        overrideData,
+                        'INITIAL_BIOMETRIC_RECONCILIATION',
+                        { id: 'system', role: 'system' },
+                        companyId
+                      );
+                      
+                      devLog(`  → [RECONCILIATION] Auto-closed conflicting session ${conflictingSession.id} via override ${overrideRecord.id} - employeeId: ${employee.id}, originalSessionId: ${conflictingSession.id}, autoClosedTime: ${autoCloseTime.toISOString()}, reason: INITIAL_BIOMETRIC_RECONCILIATION`);
+                      
+                      const { attendanceEventsService } = await import('./attendance-events-service');
+                      attendanceEventsService.emitUpdated(overrideRecord.id, companyId);
+                      recordsUpdated++;
+                    } else {
+                      await storage.updateAttendanceRecord(conflictingSession.id, {
+                        clockOut: autoCloseTime,
+                        source: conflictingSession.source || 'manual',
+                        ...({ meta: { autoClosed: true, autoCloseReason: 'INITIAL_BIOMETRIC_RECONCILIATION' } } as any),
+                      }, {
+                        allowManualOverride: false,
+                        companyId,
+                      });
+                      
+                      devLog(`  → [RECONCILIATION] Auto-closed conflicting session ${conflictingSession.id} - employeeId: ${employee.id}, originalSessionId: ${conflictingSession.id}, autoClosedTime: ${autoCloseTime.toISOString()}, reason: INITIAL_BIOMETRIC_RECONCILIATION`);
+                      
+                      const { attendanceEventsService } = await import('./attendance-events-service');
+                      attendanceEventsService.emitUpdated(conflictingSession.id, companyId);
+                      recordsUpdated++;
+                    }
+                    
+                    // Retry creation after auto-closing
+                    newRecord = await storage.createAttendanceRecord(
+                      validatedRecord as InsertAttendanceRecord & { companyId: string },
+                      {
+                        validationResult: validation,
+                      }
+                    );
+                    devLog(`  → [RECONCILIATION] Successfully created record after resolving overlap`);
+                  } catch (retryError: any) {
+                    // If retry also fails, throw original error
+                    throw createError;
+                  }
+                } else {
+                  // No conflicting session found, rethrow original error
+                  throw createError;
+                }
+              } else {
+                // Not reconciliation mode or different error - rethrow
+                throw createError;
               }
-            );
+            }
             
             // Initialize state machine state for biometric clock-in
             // Storage layer returns AttendanceRecord, but TypeScript may not infer all fields
@@ -2728,12 +2790,28 @@ export class BiometricIngestionService {
             const { attendanceEventsService } = await import('./attendance-events-service');
             attendanceEventsService.emitCreated(newRecord.id, companyId);
             
+            // CRITICAL FIX: Track workDate for finalization
+            const recordWorkDate = (newRecord as any).workDate;
+            if (recordWorkDate) {
+              // Convert workDate to string format (YYYY-MM-DD) if it's a Date object
+              const workDateStr = recordWorkDate instanceof Date 
+                ? recordWorkDate.toISOString().split('T')[0]
+                : typeof recordWorkDate === 'string'
+                ? recordWorkDate
+                : new Date(recordWorkDate).toISOString().split('T')[0];
+              workDatesToFinalize.add(workDateStr);
+            }
+            
             recordsCreated++;
             console.log(`  ✓✓ SUCCESS: Clock IN created! Record ID: ${newRecord.id}, Time: ${logTime.toISOString()}`);
           } catch (createError: any) {
             // Check if error is due to duplicate hash (race condition)
             if (createError.code === 11000 || createError.message?.includes('duplicate')) {
               console.log(`  → Duplicate detected during creation (race condition), skipping`);
+            } else if (reconciliation && (createError.message?.includes('overlap') || createError.message?.includes('Overlapping session'))) {
+              // RECONCILIATION MODE: Overlap errors should have been handled above, but if they slip through, log and continue
+              devWarn(`  → [RECONCILIATION] Overlap error not resolved: ${createError.message} - skipping this record`);
+              // Do NOT mark as failed in reconciliation mode
             } else {
               recordsFailed++;
               const errorMsg = `Failed to create clock in: ${createError.message}`;
@@ -2749,6 +2827,62 @@ export class BiometricIngestionService {
           console.error(`✗ ERROR processing log:`, error);
           console.error(`  Error stack:`, error.stack);
         }
+      }
+
+      // CRITICAL FIX: Finalize attendanceDays for all workDates with created/updated records
+      // This ensures biometric records appear in dashboard, stats, payroll, and reports
+      // RECONCILIATION MODE: Always run finalization even if some records were skipped
+      // Also finalize ALL existing biometric records' workDates to backfill past records
+      try {
+        const { finalizeAttendanceForCompany } = await import('./daily-attendance-job');
+        const { devLog, devWarn } = await import('../utils/dev-log');
+        
+        // Collect workDates from existing biometric records (for backfill)
+        const allBiometricRecords = await storage.getAllAttendanceRecords(companyId);
+        const existingBiometricWorkDates = new Set<string>();
+        for (const record of allBiometricRecords) {
+          if ((record as any).source === 'biometric' && (record as any).workDate) {
+            const workDate = (record as any).workDate;
+            const workDateStr = workDate instanceof Date 
+              ? workDate.toISOString().split('T')[0]
+              : typeof workDate === 'string'
+              ? workDate
+              : new Date(workDate).toISOString().split('T')[0];
+            existingBiometricWorkDates.add(workDateStr);
+          }
+        }
+        
+        // Merge with workDates from this sync
+        const allWorkDatesToFinalize = new Set([...workDatesToFinalize, ...existingBiometricWorkDates]);
+        
+        // RECONCILIATION MODE: Always finalize, even if no new records were created
+        const shouldFinalize = reconciliation || allWorkDatesToFinalize.size > 0;
+        
+        if (shouldFinalize) {
+          if (reconciliation) {
+            devLog(`[BiometricIngestionService] [RECONCILIATION] Finalizing attendanceDays for ${allWorkDatesToFinalize.size} workDate(s) (reconciliation mode - always finalize)`);
+          } else {
+            devLog(`[BiometricIngestionService] Finalizing attendanceDays for ${allWorkDatesToFinalize.size} workDate(s) (${workDatesToFinalize.size} from this sync, ${existingBiometricWorkDates.size} from existing records)`);
+          }
+          
+          // Finalize each unique workDate
+          for (const workDateStr of allWorkDatesToFinalize) {
+            try {
+              // Convert workDate string (YYYY-MM-DD) to Date object
+              const workDate = new Date(workDateStr + 'T00:00:00.000Z');
+              await finalizeAttendanceForCompany(companyId, workDate);
+            } catch (finalizeError: any) {
+              // FAILURE SAFETY: Do NOT rollback biometric records on finalization failure
+              // Log error and continue with other workDates
+              devWarn(`[BiometricIngestionService] Failed to finalize workDate ${workDateStr}: ${finalizeError.message}`);
+              errors.push(`Finalization failed for ${workDateStr}: ${finalizeError.message}`);
+            }
+          }
+        }
+      } catch (finalizeError: any) {
+        // FAILURE SAFETY: Do NOT rollback biometric records on finalization failure
+        devWarn(`[BiometricIngestionService] Failed to trigger finalization: ${finalizeError.message}`);
+        errors.push(`Finalization error: ${finalizeError.message}`);
       }
 
       // Update device sync status

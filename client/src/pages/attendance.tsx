@@ -328,10 +328,62 @@ export default function Attendance() {
     return true;
     }) || []).slice();
     
-    // Sort based on selected column and direction
-    if (!sortField) return filtered;
+    // STEP 1: Filter out duplicate rows - if override exists, hide original biometric record
+    // Group records by originalRecordId or deviceLogHash
+    const recordMap = new Map<string, AttendanceWithEmployee[]>();
+    const overrideIds = new Set<number>();
     
-    return filtered.sort((a, b) => {
+    // First pass: identify all override records and their original IDs
+    filtered.forEach((record) => {
+      const isOverride = (record as any).isOverride === true;
+      const originalRecordId = (record as any).originalRecordId;
+      const deviceLogHash = (record as any).deviceLogHash;
+      
+      if (isOverride && originalRecordId) {
+        overrideIds.add(originalRecordId);
+      }
+      
+      // Group by originalRecordId if override, or by deviceLogHash if biometric
+      const groupKey = isOverride && originalRecordId 
+        ? `override-${originalRecordId}`
+        : deviceLogHash 
+        ? `hash-${deviceLogHash}`
+        : `id-${record.id}`;
+        
+      if (!recordMap.has(groupKey)) {
+        recordMap.set(groupKey, []);
+      }
+      recordMap.get(groupKey)!.push(record);
+    });
+    
+    // Second pass: filter - prefer override if exists, otherwise keep original
+    const deduplicated: AttendanceWithEmployee[] = [];
+    recordMap.forEach((records) => {
+      // Find override record if exists
+      const overrideRecord = records.find(r => (r as any).isOverride === true);
+      const originalRecord = records.find(r => (r as any).isOverride !== true);
+      
+      if (overrideRecord) {
+        // If override exists, only show override
+        deduplicated.push(overrideRecord);
+      } else if (originalRecord) {
+        // If no override, show original (but only if it's not overridden by another record)
+        const recordId = originalRecord.id;
+        if (!overrideIds.has(recordId)) {
+          deduplicated.push(originalRecord);
+        }
+      } else {
+        // Fallback: add all records if no override/original distinction
+        deduplicated.push(...records);
+      }
+    });
+    
+    const finalFiltered = deduplicated;
+    
+    // Sort based on selected column and direction
+    if (!sortField) return finalFiltered;
+    
+    return finalFiltered.sort((a, b) => {
       let comparison = 0;
       
       switch (sortField) {
@@ -1243,7 +1295,7 @@ export default function Attendance() {
                     
                     return (
                       <div
-                      key={record.id} 
+                      key={(record as any)._id || record.id} 
                         className={`h-[44px] grid grid-cols-[175px_95px_120px_90px_120px_80px_105px_130px] gap-0 px-4 items-center ${
                           isEven ? "bg-[rgba(38,52,83,0.7)]" : "bg-[rgba(20,27,43,0.7)]"
                         }`}
@@ -1311,54 +1363,22 @@ export default function Attendance() {
                         {/* Duration Column */}
                         <div className="flex items-center justify-start">
                         {(() => {
-                            const attendanceStatus = (record as any).attendanceStatus || "present";
+                            // STEP 4: Work Hours rules
+                            const isOverride = (record as any).isOverride === true;
+                            const overriddenWorkHours = (record as any).overriddenWorkHours;
                             
-                            // Show sleeping zzz icon if status is absent or paid_leave (regardless of clockOut)
-                            const normalizedStatusForIcon = attendanceStatus?.toLowerCase() || "present";
-                            if (normalizedStatusForIcon === "absent" || normalizedStatusForIcon === "paid_leave") {
+                            if (isOverride && overriddenWorkHours) {
+                              // Use overridden work hours if present
                               return (
-                                <div className="flex items-center justify-start">
-                                  <div className="relative flex items-center gap-[2px]">
-                                    <span 
-                                      className="text-[16px] text-[#c3c8d9] relative"
-                                      style={{ 
-                                        fontFamily: "'Aeonik', sans-serif",
-                                        fontWeight: 400,
-                                        transform: 'rotate(-5deg)',
-                                        display: 'inline-block',
-                                        marginRight: '-2px'
-                                      }}
-                                    >
-                                      z
-                                    </span>
-                                    <span 
-                                      className="text-[18px] text-[#c3c8d9] relative"
-                                      style={{ 
-                                        fontFamily: "'Aeonik', sans-serif",
-                                        fontWeight: 400,
-                                        transform: 'rotate(0deg)',
-                                        display: 'inline-block',
-                                        marginRight: '-2px'
-                                      }}
-                                    >
-                                      z
-                                    </span>
-                                    <span 
-                                      className="text-[16px] text-[#c3c8d9] relative"
-                                      style={{ 
-                                        fontFamily: "'Aeonik', sans-serif",
-                                        fontWeight: 400,
-                                        transform: 'rotate(5deg)',
-                                        display: 'inline-block'
-                                      }}
-                                    >
-                                      z
-                                    </span>
-                                  </div>
-                                </div>
+                                <p 
+                                  className="text-[12px] leading-[24px] text-[#f9faff]"
+                                  style={{ fontFamily: "'Aeonik', sans-serif" }}
+                                >
+                                  {overriddenWorkHours}
+                                </p>
                               );
-                            } else if (record.clockOut) {
-                              // Show duration for present/half_day with clockOut
+                            } else if (record.clockOut && record.clockIn) {
+                              // Calculate (clockOut - clockIn)
                               return (
                                 <p 
                                   className="text-[12px] leading-[24px] text-[#f9faff]"
@@ -1368,31 +1388,14 @@ export default function Attendance() {
                                 </p>
                               );
                             } else {
-                              // Default "Active" badge for present/half_day without clockOut
+                              // If clockOut is missing, display "—"
                               return (
-                                <div className="relative h-[20px] px-2 overflow-hidden rounded-full">
-                                  <div 
-                                    className="absolute inset-0 z-0 rounded-full"
-                                    style={{
-                                      padding: '1px',
-                                      background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                                      WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                      WebkitMaskComposite: 'xor',
-                                      mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                      maskComposite: 'exclude',
-                                      pointerEvents: 'none'
-                                    }}
-                                  />
-                                  <div className="absolute inset-0 bg-transparent z-0 rounded-full" />
-                                  <div className="relative flex items-center justify-center h-[20px] px-2 z-10">
-                                    <p 
-                                      className="text-[12px] leading-[16px] text-[#f9faff] relative z-10"
-                                      style={{ fontFamily: "'Aeonik', sans-serif" }}
-                                    >
-                                      Active
-                                    </p>
-                                  </div>
-                                </div>
+                                <p 
+                                  className="text-[12px] leading-[24px] text-[#c3c8d9]"
+                                  style={{ fontFamily: "'Aeonik', sans-serif" }}
+                                >
+                                  —
+                                </p>
                               );
                             }
                           })()}
@@ -1417,242 +1420,175 @@ export default function Attendance() {
                         
                         {/* Status Column */}
                         <div className="flex items-center justify-start gap-2">
-                          {/* FIX 4: Show override badge if record is overridden */}
-                          {(record as any).hasOverride === true || (record as any).isOverride === true ? (
-                            <div className="relative h-[28px] inline-flex items-center justify-center">
-                              <div className="relative bg-[rgba(178,76,255,0.2)] border border-[rgba(178,76,255,0.4)] flex items-center justify-center px-[10px] py-[6px] rounded-full whitespace-nowrap h-full">
-                                <p className="text-[10px] text-[#d08cff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
-                                  Overridden
-                                </p>
-                              </div>
-                            </div>
-                          ) : null}
                           {(() => {
-                            const attendanceStatus = (record as any).attendanceStatus || "present";
-                            // Normalize status to lowercase for comparison
-                            const normalizedStatus = attendanceStatus?.toLowerCase() || "present";
-                            const isClockedIn = record.biometricStatus === "success" && !record.clockOut;
-                            const isClockedOut = record.clockOut !== null && record.clockOut !== undefined;
+                            // STEP 2: Status badge logic with EXACT priority
+                            const isOverride = (record as any).isOverride === true;
+                            const hasClockOut = record.clockOut !== null && record.clockOut !== undefined;
                             
-                            // Calculate hours worked to check for half day
-                            const hoursWorked = isClockedOut 
-                              ? calculateHours(record.clockIn, record.clockOut)
-                              : 0;
-                            const isHalfDay = hoursWorked >= 4.4 && hoursWorked <= 4.6; // Allow small margin for rounding
+                            // Priority 1: Overridden
+                            if (isOverride) {
+                              return (
+                                <div className="relative h-[28px] inline-flex items-center justify-center whitespace-nowrap">
+                                  <div className="relative bg-[rgba(178,76,255,0.2)] border border-[rgba(178,76,255,0.4)] flex items-center justify-center px-[10px] py-[6px] rounded-full h-full">
+                                    <p className="text-[10px] text-[#d08cff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+                                      Overridden
+                                    </p>
+                                  </div>
+                                </div>
+                              );
+                            }
                             
-                            // Show Absent or Paid Leave badge if status is absent or paid_leave (regardless of clockOut)
-                            if (normalizedStatus === "absent") {
+                            // Priority 2: Clocked Out
+                            if (hasClockOut) {
                               return (
-                                <div className="relative h-[28px] inline-flex items-center justify-center">
-                                  <div className="relative bg-[rgba(255,62,122,0.2)] overflow-hidden rounded-full flex items-center justify-center px-[13px] py-[7px] whitespace-nowrap h-full">
-                                    <div 
-                                      className="absolute inset-0 z-0 rounded-full"
-                                      style={{
-                                        padding: '1px',
-                                        background: 'linear-gradient(-45deg, rgba(255,62,122,0.4) 0%, rgba(255,62,122,0.15) 25%, rgba(255,62,122,0.05) 50%, rgba(255,62,122,0.15) 75%, rgba(255,62,122,0.4) 100%)',
-                                        WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                        WebkitMaskComposite: 'xor',
-                                        mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                        maskComposite: 'exclude',
-                                        pointerEvents: 'none'
-                                      }}
-                                    />
-                                    <p 
-                                      className="text-xs text-[#ff3e7a] relative z-10 capitalize"
-                                      style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
-                                    >
-                                      Absent
-                                    </p>
-                                  </div>
-                                </div>
-                              );
-                            } else if (normalizedStatus === "paid_leave" || normalizedStatus === "paidleave") {
-                              return (
-                                <div className="relative h-[28px] inline-flex items-center justify-center">
-                                  <div className="relative bg-[rgba(168,85,247,0.2)] overflow-hidden rounded-full flex items-center justify-center px-[13px] py-[7px] whitespace-nowrap h-full">
-                                    <div 
-                                      className="absolute inset-0 z-0 rounded-full"
-                                      style={{
-                                        padding: '1px',
-                                        background: 'linear-gradient(-45deg, rgba(168,85,247,0.4) 0%, rgba(168,85,247,0.15) 25%, rgba(168,85,247,0.05) 50%, rgba(168,85,247,0.15) 75%, rgba(168,85,247,0.4) 100%)',
-                                        WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                        WebkitMaskComposite: 'xor',
-                                        mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                        maskComposite: 'exclude',
-                                        pointerEvents: 'none'
-                                      }}
-                                    />
-                                    <p 
-                                      className="text-xs text-[#a855f7] relative z-10 capitalize"
-                                      style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
-                                    >
-                                      Paid Leave
-                                    </p>
-                                  </div>
-                                </div>
-                              );
-                            } else if (isClockedOut && isHalfDay) {
-                              // Half Day - Orange/Yellow badge (when clocked out and has worked 4.5 hours)
-                              return (
-                                <div className="relative h-[28px] inline-flex items-center justify-center">
-                                  <div className="relative bg-[rgba(255,165,0,0.2)] overflow-hidden rounded-full flex items-center justify-center px-[13px] py-[7px] whitespace-nowrap h-full">
-                                    <div 
-                                      className="absolute inset-0 z-0 rounded-full"
-                                      style={{
-                                        padding: '1px',
-                                        background: 'linear-gradient(-45deg, rgba(255,165,0,0.4) 0%, rgba(255,165,0,0.15) 25%, rgba(255,165,0,0.05) 50%, rgba(255,165,0,0.15) 75%, rgba(255,165,0,0.4) 100%)',
-                                        WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                        WebkitMaskComposite: 'xor',
-                                        mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                        maskComposite: 'exclude',
-                                        pointerEvents: 'none'
-                                      }}
-                                    />
-                                    <p 
-                                      className="text-xs text-[#ffb84d] relative z-10 capitalize"
-                                      style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
-                                    >
-                                      Half Day
-                                    </p>
-                                  </div>
-                                </div>
-                              );
-                            } else if (isClockedIn) {
-                              // Clocked In - Green badge
-                              return (
-                                <div className="relative h-[28px] inline-flex items-center justify-center">
-                                  <div className="relative bg-[rgba(92,255,113,0.2)] border border-[rgba(92,255,113,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full whitespace-nowrap h-full">
-                                    <p className="text-xs text-[#c4ffd0]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                                      Clocked In
-                                    </p>
-                                  </div>
-                                </div>
-                              );
-                            } else if (isClockedOut) {
-                              // Clocked Out - Blue badge
-                              return (
-                                <div className="relative h-[28px] inline-flex items-center justify-center">
-                                  <div className="relative bg-[rgba(47,140,255,0.2)] border border-[rgba(47,140,255,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full whitespace-nowrap h-full">
+                                <div className="relative h-[28px] inline-flex items-center justify-center whitespace-nowrap">
+                                  <div className="relative bg-[rgba(47,140,255,0.2)] border border-[rgba(47,140,255,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full h-full">
                                     <p className="text-xs text-[#76b4ff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                                       Clocked Out
                                     </p>
                                   </div>
                                 </div>
                               );
-                            } else {
-                              // Default fallback (shouldn't normally happen)
-                              return null;
                             }
+                            
+                            // Priority 3: Active
+                            return (
+                              <div className="relative h-[28px] inline-flex items-center justify-center whitespace-nowrap">
+                                <div className="relative bg-[rgba(92,255,113,0.2)] border border-[rgba(92,255,113,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full h-full">
+                                  <p className="text-xs text-[#c4ffd0]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                                    Active
+                                  </p>
+                                </div>
+                              </div>
+                            );
                           })()}
                         </div>
                         
                         {/* Date Column */}
-                        <div className="flex items-center justify-start">
+                        <div className="flex items-center justify-start min-w-[95px]">
                           <p 
-                            className="text-[12px] leading-[24px] text-[#f9faff]"
+                            className="text-[12px] leading-[24px] text-[#f9faff] whitespace-nowrap"
                             style={{ fontFamily: "'Aeonik', sans-serif" }}
                           >
-                            {formatInCompanyTimezone(new Date(record.clockIn), "MM/dd/yyyy", companyTimezone)}
+                            {(() => {
+                              // STEP 3: Date column must ALWAYS display workDate
+                              const workDate = (record as any).workDate;
+                              if (workDate) {
+                                try {
+                                  const date = workDate instanceof Date ? workDate : new Date(workDate);
+                                  if (!isNaN(date.getTime())) {
+                                    return format(date, "MM/dd/yyyy");
+                                  }
+                                } catch (e) {
+                                  // Fallback to clockIn if workDate is invalid
+                                }
+                              }
+                              // Fallback to clockIn if workDate is missing
+                              return formatInCompanyTimezone(new Date(record.clockIn), "MM/dd/yyyy", companyTimezone);
+                            })()}
                           </p>
                         </div>
                         
                         {/* Actions Column (if canEditDelete) */}
-                        {canEditDelete && isSuperAdmin ? (
-                          <div className="flex items-center gap-4 justify-start">
-                            {/* Show "Create Override" for biometric records without override, "Edit Override" for override records, "Edit" for manual records */}
-                            {record.source === 'biometric' && !(record as any).hasOverride && (record as any).isOverride !== true ? (
-                              <button
-                                onClick={() => handleEditClick(record)}
-                                className="relative h-8 w-8 flex items-center justify-center rounded-full overflow-hidden hover:opacity-80 transition-opacity bg-transparent"
-                                data-testid={`button-create-override-${record.id}`}
-                                title="Create Override"
-                              >
-                                {/* Liquid-button border effect */}
-                                <div 
-                                  className="absolute inset-0 z-0 rounded-full"
-                                  style={{
-                                    padding: '1px',
-                                    background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                                    WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                    WebkitMaskComposite: 'xor',
-                                    mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                    maskComposite: 'exclude',
-                                    pointerEvents: 'none'
-                                  }}
-                                />
-                                
-                                {/* Background layer */}
-                                <div className="absolute inset-[1px] bg-[rgba(16,23,43,0.8)] z-0 rounded-full" />
-                                
-                                <Pencil className="h-4 w-4 text-[#c3c8d9] relative z-10" />
-                              </button>
-                            ) : (
-                              <button
-                                onClick={() => handleEditClick(record)}
-                                className="relative h-8 w-8 flex items-center justify-center rounded-full overflow-hidden hover:opacity-80 transition-opacity bg-transparent"
-                                data-testid={`button-edit-${record.id}`}
-                                title="Edit"
-                              >
-                                {/* Liquid-button border effect */}
-                                <div 
-                                  className="absolute inset-0 z-0 rounded-full"
-                                  style={{
-                                    padding: '1px',
-                                    background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                                    WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                    WebkitMaskComposite: 'xor',
-                                    mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                    maskComposite: 'exclude',
-                                    pointerEvents: 'none'
-                                  }}
-                                />
-                                
-                                {/* Background layer */}
-                                <div className="absolute inset-[1px] bg-[rgba(16,23,43,0.8)] z-0 rounded-full" />
-                                
-                                <Pencil className="h-4 w-4 text-[#c3c8d9] relative z-10" />
-                              </button>
-                            )}
-                            {/* Show "Revoke Override" only if override exists */}
-                            {(record as any).isOverride === true || (record as any).originalRecordId ? (
-                              <button
-                                onClick={() => setDeletingRecordId(record.id)}
-                                className="relative h-8 w-8 flex items-center justify-center rounded-full overflow-hidden hover:opacity-80 transition-opacity bg-transparent"
-                                data-testid={`button-revoke-override-${record.id}`}
-                                title="Revoke Override"
-                              >
-                                {/* Liquid-button border effect */}
-                                <div 
-                                  className="absolute inset-0 z-0 rounded-full"
-                                  style={{
-                                    padding: '1px',
-                                    background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                                    WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                    WebkitMaskComposite: 'xor',
-                                    mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                    maskComposite: 'exclude',
-                                    pointerEvents: 'none'
-                                  }}
-                                />
-                                
-                                {/* Background layer */}
-                                <div className="absolute inset-[1px] bg-[rgba(16,23,43,0.8)] z-0 rounded-full" />
-                                
-                                <Trash2 className="h-4 w-4 text-[#ef4444] relative z-10" />
-                              </button>
-                            ) : null}
-                          </div>
-                        ) : (
-                          <div />
-                        )}
+                        {(() => {
+                          // STEP 6: Action button visibility rules
+                          const isOverride = (record as any).isOverride === true;
+                          const isBiometric = record.source === 'biometric';
+                          const isManual = record.source === 'manual' || !isBiometric;
+                          
+                          // IF source === "biometric" AND NOT overridden: Hide Edit and Delete
+                          // IF overridden OR manual: Show Edit and Delete
+                          const canEdit = (isOverride || isManual) && canEditDelete && isSuperAdmin;
+                          const canDelete = (isOverride || isManual) && canEditDelete && isSuperAdmin;
+                          
+                          if (!canEdit && !canDelete) {
+                            return <div />;
+                          }
+                          
+                          return (
+                            <div className="flex items-center gap-4 justify-start">
+                              {canEdit && (
+                                <button
+                                  onClick={() => handleEditClick(record)}
+                                  className="relative h-8 w-8 flex items-center justify-center rounded-full overflow-hidden hover:opacity-80 transition-opacity bg-transparent"
+                                  data-testid={`button-edit-${record.id}`}
+                                  title={isOverride ? "Edit Override" : "Edit"}
+                                >
+                                  {/* Liquid-button border effect */}
+                                  <div 
+                                    className="absolute inset-0 z-0 rounded-full"
+                                    style={{
+                                      padding: '1px',
+                                      background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                                      WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                      WebkitMaskComposite: 'xor',
+                                      mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                      maskComposite: 'exclude',
+                                      pointerEvents: 'none'
+                                    }}
+                                  />
+                                  
+                                  {/* Background layer */}
+                                  <div className="absolute inset-[1px] bg-[rgba(16,23,43,0.8)] z-0 rounded-full" />
+                                  
+                                  <Pencil className="h-4 w-4 text-[#c3c8d9] relative z-10" />
+                                </button>
+                              )}
+                              {canDelete && (
+                                <button
+                                  onClick={() => setDeletingRecordId(record.id)}
+                                  className="relative h-8 w-8 flex items-center justify-center rounded-full overflow-hidden hover:opacity-80 transition-opacity bg-transparent"
+                                  data-testid={`button-delete-${record.id}`}
+                                  title={isOverride ? "Revoke Override" : "Delete"}
+                                >
+                                  {/* Liquid-button border effect */}
+                                  <div 
+                                    className="absolute inset-0 z-0 rounded-full"
+                                    style={{
+                                      padding: '1px',
+                                      background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                                      WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                      WebkitMaskComposite: 'xor',
+                                      mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                      maskComposite: 'exclude',
+                                      pointerEvents: 'none'
+                                    }}
+                                  />
+                                  
+                                  {/* Background layer */}
+                                  <div className="absolute inset-[1px] bg-[rgba(16,23,43,0.8)] z-0 rounded-full" />
+                                  
+                                  <Trash2 className="h-4 w-4 text-[#ef4444] relative z-10" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
                         
                         {/* Device Column */}
                         <div className="pr-8 overflow-hidden">
                           <p 
-                            className="text-[12px] leading-[24px] text-[#f9faff] break-words"
+                            className="text-[12px] leading-[24px] text-[#f9faff] truncate"
                             style={{ fontFamily: "'Aeonik', sans-serif" }}
+                            title={(() => {
+                              // STEP 5: Device column rules
+                              if (record.source === 'biometric') {
+                                const deviceName = record.deviceId ? deviceMap.get(record.deviceId) : null;
+                                const deviceModel = (record as any).deviceModel;
+                                return deviceName || deviceModel || record.deviceId || "Manual";
+                              }
+                              return "Manual";
+                            })()}
                           >
-                            {record.deviceId ? (deviceMap.get(record.deviceId) || record.deviceId) : "N/A"}
+                            {(() => {
+                              // STEP 5: Device column rules
+                              if (record.source === 'biometric') {
+                                const deviceName = record.deviceId ? deviceMap.get(record.deviceId) : null;
+                                const deviceModel = (record as any).deviceModel;
+                                return deviceName || deviceModel || record.deviceId || "Manual";
+                              }
+                              return "Manual";
+                            })()}
                           </p>
                         </div>
             </div>

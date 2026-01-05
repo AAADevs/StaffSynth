@@ -81,6 +81,11 @@ if (process.env.NODE_ENV === 'development' || process.env.NODE_ENV !== 'producti
 let isConnected = false;
 let connectionPromise: Promise<void> | null = null;
 
+// Global MongoDB readiness flag
+// Set to true ONLY on successful initial connection AND on 'reconnected'
+// Set to false on 'disconnected' or 'error'
+export let isMongoReady = false;
+
 // MongoDB connection
 export const connectDB = async () => {
   // If already connected, return immediately
@@ -105,12 +110,13 @@ export const connectDB = async () => {
         serverSelectionTimeoutMS: 10000, // 10s timeout for Vercel
         socketTimeoutMS: 45000, // Close sockets after 45s of inactivity
         maxPoolSize: 10, // Maintain up to 10 socket connections
-        minPoolSize: 1, // Maintain at least 1 socket connection
+        minPoolSize: 2, // Maintain at least 2 socket connections (increased for stability)
         dbName: process.env.NODE_ENV === 'production' ? 'staffsynth' : (process.env.NODE_ENV === 'development' ? 'test' : undefined), // Explicitly use "staffsynth" in production, "test" in development
       };
 
       await mongoose.connect(databaseUrl, options);
       isConnected = true;
+      isMongoReady = true; // Set ready flag on successful initial connection
       const dbName = mongoose.connection.db?.databaseName || 'unknown';
       console.log(`MongoDB connected successfully to database: ${dbName}`);
       
@@ -119,21 +125,25 @@ export const connectDB = async () => {
         mongoose.connection.on('error', (err) => {
           console.error('MongoDB connection error:', err);
           isConnected = false;
+          isMongoReady = false; // Set ready flag to false on error
         });
 
         mongoose.connection.on('disconnected', () => {
           console.warn('MongoDB disconnected');
           isConnected = false;
+          isMongoReady = false; // Set ready flag to false on disconnect
         });
 
         mongoose.connection.on('reconnected', () => {
           console.log('MongoDB reconnected successfully');
           isConnected = true;
+          isMongoReady = true; // Set ready flag to true on reconnection
         });
       }
 
     } catch (error: any) {
       isConnected = false;
+      isMongoReady = false; // Set ready flag to false on connection failure
       connectionPromise = null;
       console.error('MongoDB connection error:', error.message);
       throw error;

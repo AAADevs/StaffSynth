@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Bell, ChevronUp, ChevronDown, Users as UsersIcon, Activity as ActivityIcon, Clock as ClockIcon, ArrowLeft, ArrowRight } from "lucide-react";
 import { StatCard } from "@/components/stat-card";
 import { format } from "date-fns";
-import { formatInCompanyTimezone } from "@/lib/timezone";
+import { formatInCompanyTimezone, toCompanyTimezone } from "@/lib/timezone";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { useState, useMemo, useEffect, useRef } from "react";
 import type { Employee, AttendanceWithEmployee } from "@shared/schema";
@@ -74,6 +74,8 @@ export default function Dashboard() {
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
   const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
   const [expandedEmployeeId, setExpandedEmployeeId] = useState<number | null>(null);
+  // STEP 1: Force employee selection - default to first employee
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | undefined>(undefined);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize] = useState<number>(12);
   const hasInitializedRef = useRef(false);
@@ -135,6 +137,36 @@ export default function Dashboard() {
 
   const { data: employees, isLoading: employeesLoading } = useQuery<Employee[]>({
     queryKey: ["/api/employees"],
+  });
+
+  // STEP 2: Fetch attendance data with date range (last 30 days) for selected employee
+  const dateRange = useMemo(() => {
+    const today = toCompanyTimezone(new Date(), companyTimezone);
+    const startDate = new Date(today);
+    startDate.setDate(startDate.getDate() - 30);
+    return {
+      startDate: format(startDate, 'yyyy-MM-dd'),
+      endDate: format(today, 'yyyy-MM-dd'),
+    };
+  }, [companyTimezone]);
+
+  const { data: employeeAttendanceData, isLoading: employeeAttendanceLoading } = useQuery<{
+    records: AttendanceWithEmployee[];
+    total: number;
+  }>({
+    queryKey: ["/api/attendance", "employee", selectedEmployeeId, dateRange.startDate, dateRange.endDate],
+    queryFn: async () => {
+      if (!selectedEmployeeId) return { records: [], total: 0 };
+      let url = `/api/attendance?startDate=${dateRange.startDate}&endDate=${dateRange.endDate}&employeeId=${selectedEmployeeId}`;
+      const res = await apiRequest("GET", url);
+      if (!res.ok) throw new Error("Failed to fetch attendance records");
+      const data = await res.json();
+      return {
+        records: data.records || [],
+        total: data.total || 0,
+      };
+    },
+    enabled: selectedEmployeeId !== undefined,
   });
 
   // Fetch active attendance sessions (employees currently clocked in)
@@ -301,14 +333,28 @@ export default function Dashboard() {
     })
     .filter((emp): emp is Employee & { activeSession: AttendanceWithEmployee } => emp !== null);
 
-  // Auto-expand first employee's heatmap on initial load only
+  // STEP 1: Force employee selection - default to first employee from employees list
+  useEffect(() => {
+    if (employees && employees.length > 0 && selectedEmployeeId === undefined) {
+      const firstEmployeeId = employees[0].id;
+      setSelectedEmployeeId(firstEmployeeId);
+      setExpandedEmployeeId(firstEmployeeId);
+    }
+  }, [employees, selectedEmployeeId]);
+
+  // Auto-expand first employee's heatmap on initial load only (for active sessions)
   useEffect(() => {
     if (employeesWithActiveSessions.length > 0 && !hasInitializedRef.current) {
-      setExpandedEmployeeId(employeesWithActiveSessions[0].id);
+      const firstActiveEmployeeId = employeesWithActiveSessions[0].id;
+      setExpandedEmployeeId(firstActiveEmployeeId);
+      // STEP 1: Also set selectedEmployeeId if not already set
+      if (selectedEmployeeId === undefined) {
+        setSelectedEmployeeId(firstActiveEmployeeId);
+      }
       hasInitializedRef.current = true;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [employeesWithActiveSessions.length]);
+  }, [employeesWithActiveSessions.length, selectedEmployeeId]);
 
   const statsCards = [
     {
@@ -706,10 +752,23 @@ export default function Dashboard() {
                                 marginTop: isExpanded ? '0' : '0',
                               }}
                             >
-                              {isExpanded && (
+                              {isExpanded && employee.id && (
                                 <AttendanceHeatmap 
                                   variant="employee"
                                   employeeId={employee.id}
+                                  rows={5}
+                                  columns={6}
+                                  cellSize={38}
+                                  gap={8}
+                                  days={30}
+                                  className="w-full"
+                                />
+                              )}
+                              {/* STEP 5: Also render heatmap for selectedEmployeeId if different from expanded */}
+                              {selectedEmployeeId && selectedEmployeeId === employee.id && !isExpanded && (
+                                <AttendanceHeatmap 
+                                  variant="employee"
+                                  employeeId={selectedEmployeeId}
                                   rows={5}
                                   columns={6}
                                   cellSize={38}
@@ -724,25 +783,46 @@ export default function Dashboard() {
                       })}
                     </div>
                   ) : (
+                    // STEP 4: Show empty state ONLY if employees exist but no attendance data
                     <div className="flex flex-col items-center justify-center flex-1">
-                      <div className="relative w-16 h-16 mb-4">
-                        <div className="absolute inset-0 bg-[rgba(255,63,191,0.2)] blur-lg rounded-full" />
-                        <div className="relative w-full h-full flex items-center justify-center">
-                          {!iconErrors["noEmployees"] ? (
-                            <img
-                              src={imgIcon19}
-                              alt="No employees icon"
-                              className="w-8 h-8"
-                              onError={() => setIconErrors((prev) => ({ ...prev, noEmployees: true }))}
-                            />
-                          ) : (
-                            <ActivityIcon className="w-8 h-8 text-[#ff7bd4]" />
-                          )}
+                      {employeeAttendanceLoading ? (
+                        <div className="space-y-3">
+                          <Skeleton className="h-16 w-full rounded-lg" style={{ fontFamily: "'Aeonik'" }} />
                         </div>
-                      </div>
-                      <p className="text-sm text-[#8a90a3] text-center" style={{ fontFamily: "'Aeonik'" }}>
-                        Add more employees to see them here
-                      </p>
+                      ) : employeeAttendanceData && employeeAttendanceData.records.length === 0 && selectedEmployeeId ? (
+                        <div className="flex flex-col items-center justify-center">
+                          <div className="relative w-16 h-16 mb-4">
+                            <div className="absolute inset-0 bg-[rgba(255,63,191,0.2)] blur-lg rounded-full" />
+                            <div className="relative w-full h-full flex items-center justify-center">
+                              <ActivityIcon className="w-8 h-8 text-[#ff7bd4]" />
+                            </div>
+                          </div>
+                          <p className="text-sm text-[#8a90a3] text-center" style={{ fontFamily: "'Aeonik'" }}>
+                            No attendance data available
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="flex flex-col items-center justify-center">
+                          <div className="relative w-16 h-16 mb-4">
+                            <div className="absolute inset-0 bg-[rgba(255,63,191,0.2)] blur-lg rounded-full" />
+                            <div className="relative w-full h-full flex items-center justify-center">
+                              {!iconErrors["noEmployees"] ? (
+                                <img
+                                  src={imgIcon19}
+                                  alt="No employees icon"
+                                  className="w-8 h-8"
+                                  onError={() => setIconErrors((prev) => ({ ...prev, noEmployees: true }))}
+                                />
+                              ) : (
+                                <ActivityIcon className="w-8 h-8 text-[#ff7bd4]" />
+                              )}
+                            </div>
+                          </div>
+                          <p className="text-sm text-[#8a90a3] text-center" style={{ fontFamily: "'Aeonik'" }}>
+                            {employees && employees.length === 0 ? "Add more employees to see them here" : "No active sessions"}
+                          </p>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

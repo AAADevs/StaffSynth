@@ -1,6 +1,6 @@
 import { Link, useLocation } from "wouter";
 import { useState, useEffect } from "react";
-import { LogOut, ChevronLeft, ChevronRight, LayoutDashboard, Users, Building2, Calendar, DollarSign, FileText, Plug, UserCog, Settings } from "lucide-react";
+import { LogOut, ChevronLeft, ChevronRight, LayoutDashboard, Users, Building2, Calendar, DollarSign, FileText, Plug, UserCog, Settings, Timer } from "lucide-react";
 import { APP_LOGO } from "@/lib/constants";
 
 // Figma asset URLs (exact from Figma design)
@@ -133,6 +133,7 @@ export function NewSidebar() {
                 "Shifts": "w-[40px]",
                 "Stats": "w-[31.875px]",
                 "Reports": "w-[48.188px]",
+                "Payroll": "w-[48.188px]",
                 "Integrations": "w-[73.516px]",
                 "Users": "w-[35.5px]",
                 "Settings": "w-[50.625px]",
@@ -145,6 +146,7 @@ export function NewSidebar() {
                 "Shifts": "left-[20.5px]",
                 "Stats": "left-[16px]",
                 "Reports": "left-[24.5px]",
+                "Payroll": "left-[24.5px]",
                 "Integrations": "left-[37px]",
                 "Users": "left-[18px]",
                 "Settings": "left-[25.5px]",
@@ -176,8 +178,26 @@ export function NewSidebar() {
                         style={{ width: isCollapsed ? '40px' : '224px' }}
                       />
                     )}
-                    <div className={`absolute flex items-center justify-center ${isCollapsed ? 'inset-0' : 'left-3 top-3 w-4 h-4'}`}>
-                      {!iconErrors[item.title] ? (
+                    <div className={`absolute flex items-center justify-center shrink-0 ${isCollapsed ? 'inset-0' : 'left-3 top-3 w-4 h-4'}`}>
+                      {item.title === "Shifts" ? (
+                        // Use Timer icon directly for Shifts
+                        <Timer 
+                          className="w-4 h-4 shrink-0"
+                          style={{
+                            color: isActive ? '#76b4ff' : '#c3c8d9',
+                            opacity: isActive ? 1 : 0.75
+                          }}
+                        />
+                      ) : item.title === "Payroll" ? (
+                        // Use DollarSign icon directly for Payroll
+                        <DollarSign 
+                          className="w-4 h-4 shrink-0"
+                          style={{
+                            color: isActive ? '#76b4ff' : '#c3c8d9',
+                            opacity: isActive ? 1 : 0.75
+                          }}
+                        />
+                      ) : !iconErrors[item.title] ? (
                       <img
                         src={item.icon}
                         alt=""
@@ -197,8 +217,9 @@ export function NewSidebar() {
                             "Employees": Users,
                             "Departments": Building2,
                             "Attendance": Calendar,
-                            "Shifts": Calendar,
+                            "Shifts": Timer,
                             "Reports": FileText,
+                            "Payroll": DollarSign,
                             "Integrations": Plug,
                             "Users": UserCog,
                             "Settings": Settings,

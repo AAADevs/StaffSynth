@@ -2002,7 +2002,7 @@ const BiometricAccessOverrideSchema = new mongoose.Schema({
   action: { 
     type: String, 
     required: true,
-    enum: ["test-connection", "sync-attendance", "sync-users", "sync", "manual"]
+    enum: ["test-connection", "sync-attendance", "sync-users", "sync", "manual", "ATTENDANCE_SYNC"]
   },
   
   // Metadata
@@ -2076,6 +2076,11 @@ const BiometricAccessOverrideModel = mongoose.model('BiometricAccessOverride', B
 // Helper function to convert Mongoose document to plain object
 function toPlainObject<T>(doc: any): T {
   if (!doc) return doc;
+  // CRITICAL FIX: Check if toObject is a function before calling
+  // Mongoose .lean() results OR aggregation results are plain objects
+  if (typeof doc.toObject !== 'function') {
+    return doc as T; // Already a plain object, return as-is
+  }
   // Use toObject with options to ensure all fields are included
   const plain = doc.toObject({
     // Include virtuals if any
@@ -2605,7 +2610,7 @@ export class DatabaseStorage implements IStorage {
               
               for (const deviceId of deviceIds) {
                 // Trigger sync for each device (will reprocess logs and match them now)
-                await ingestionService.syncAttendanceLogs(deviceId, { source: "manual" });
+                await ingestionService.syncAttendanceLogs(deviceId, { source: "manual", requestSourceIp: null });
               }
               
               console.log(`[AUTO-RECONCILIATION] Reprocessed ${matchingLogs.length} unmapped logs for employee ${id}`);
@@ -2754,6 +2759,16 @@ export class DatabaseStorage implements IStorage {
    * TENANT-SAFE: Filters by companyId if provided
    */
   async getAttendanceRecords(companyId?: string, page?: number, limit?: number): Promise<{ records: AttendanceWithEmployee[]; total: number; page: number; limit: number; totalPages: number } | AttendanceWithEmployee[]> {
+    // HARD GUARD: Return safe fallback if Mongo is not ready
+    const { isMongoReady } = await import('./db');
+    if (!isMongoReady) {
+      console.warn('[getAttendanceRecords] MongoDB not ready, returning safe fallback');
+      if (page !== undefined || limit !== undefined) {
+        return { records: [], total: 0, page: page || 1, limit: limit || 50, totalPages: 0 };
+      }
+      return [];
+    }
+    
     const filter = companyId ? { companyId } : {};
     
     // If pagination not requested, return all records (backward compatibility)
@@ -2815,6 +2830,13 @@ export class DatabaseStorage implements IStorage {
    * TENANT-SAFE: Filters by companyId if provided
    */
   async getAllAttendanceRecords(companyId?: string): Promise<AttendanceWithEmployee[]> {
+    // HARD GUARD: Return safe fallback if Mongo is not ready
+    const { isMongoReady } = await import('./db');
+    if (!isMongoReady) {
+      console.warn('[getAllAttendanceRecords] MongoDB not ready, returning safe fallback');
+      return [];
+    }
+    
     const filter = companyId ? { companyId } : {};
     // Get ONLY real database records - no synthetic entries
     // Explicitly select attendanceStatus to ensure it's included
@@ -3803,6 +3825,26 @@ export class DatabaseStorage implements IStorage {
       activeSessions: number;
     };
   }> {
+    // HARD GUARD: Return safe fallback if Mongo is not ready
+    const { isMongoReady } = await import('./db');
+    if (!isMongoReady) {
+      console.warn('[getStats] MongoDB not ready, returning safe fallback');
+      return {
+        totalEmployees: 0,
+        presentToday: 0,
+        absentToday: 0,
+        activeSessions: 0,
+        comparison: {
+          period: 'yesterday',
+          label: 'yesterday',
+          presentToday: 0,
+          absentToday: 0,
+          totalEmployees: 0,
+          activeSessions: 0,
+        }
+      };
+    }
+    
     try {
       // Get today's workDate in company timezone (if companyId provided)
       // Otherwise use UTC
@@ -5550,6 +5592,13 @@ export class DatabaseStorage implements IStorage {
 
   // Company Settings
   async getCompanySettings(companyId?: string): Promise<CompanySettings | null> {
+    // HARD GUARD: Return safe fallback if Mongo is not ready
+    const { isMongoReady } = await import('./db');
+    if (!isMongoReady) {
+      console.warn('[getCompanySettings] MongoDB not ready, returning null (cached or default settings should be used)');
+      return null; // Return null - caller should use cached or default settings
+    }
+    
     if (!companyId) {
       // Legacy fallback: try to find settings with id: 1 (for backward compatibility)
       const settings = await CompanySettingsModel.findOne({ id: 1 });
