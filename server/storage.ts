@@ -2789,7 +2789,7 @@ export class DatabaseStorage implements IStorage {
     // Explicitly select attendanceStatus to ensure it's included
     const records = await AttendanceRecordModel.find(filter)
       .select('+attendanceStatus') // Explicitly include attendanceStatus
-      .sort({ clockIn: -1 })
+      .sort({ workDate: -1, clockIn: -1 })
       .skip(skip)
       .limit(limitNum);
     

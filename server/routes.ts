@@ -1910,11 +1910,18 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
       // Super Admin with no date filter sees all records (historical visibility)
 
-      // Sort all records by date (newest first)
+      // Sort all records by workDate (newest first), then by clockIn (newest first)
       allRecords.sort((a: any, b: any) => {
-        const dateA = a.clockIn ? new Date(a.clockIn).getTime() : 0;
-        const dateB = b.clockIn ? new Date(b.clockIn).getTime() : 0;
-        return dateB - dateA; // Descending order (newest first)
+        // First sort by workDate
+        const workDateA = a.workDate ? new Date(a.workDate).getTime() : (a.clockIn ? new Date(a.clockIn).getTime() : 0);
+        const workDateB = b.workDate ? new Date(b.workDate).getTime() : (b.clockIn ? new Date(b.clockIn).getTime() : 0);
+        if (workDateB !== workDateA) {
+          return workDateB - workDateA; // Descending order (newest first)
+        }
+        // If workDate is the same, sort by clockIn
+        const clockInA = a.clockIn ? new Date(a.clockIn).getTime() : 0;
+        const clockInB = b.clockIn ? new Date(b.clockIn).getTime() : 0;
+        return clockInB - clockInA; // Descending order (newest first)
       });
 
       // Enrich records with override information

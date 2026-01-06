@@ -46,6 +46,7 @@ import jsPDF from "jspdf";
 import { autoTable } from "jspdf-autotable";
 import { AttendanceHeatmap } from "@/components/attendance-heatmap";
 import { AttendanceOverrideModal } from "@/components/attendance-override-modal";
+import { StatusBadge } from "@/components/attendance/StatusBadge";
 export default function Attendance() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -109,31 +110,39 @@ export default function Attendance() {
   }, [location]);
 
   // FIX 2: Default to last 30 days instead of today only
-  const [dateRange, setDateRange] = useState<{ startDate: string | null; endDate: string | null }>({ startDate: null, endDate: null });
-  const [dateRangeInitialized, setDateRangeInitialized] = useState(false);
   const { user: currentUser } = useAuth();
   const isSuperAdmin = currentUser?.role?.toLowerCase() === 'super_admin';
-
-  // FIX 2: Default to last 30 days on initial load
-  useEffect(() => {
-    if (!dateRangeInitialized) {
-      const today = toCompanyTimezone(new Date(), companyTimezone);
-      const thirtyDaysAgo = new Date(today);
-      thirtyDaysAgo.setDate(today.getDate() - 30);
-      setDateRange({
-        startDate: format(thirtyDaysAgo, 'yyyy-MM-dd'),
-        endDate: format(today, 'yyyy-MM-dd'),
-      });
-      setDateRangeInitialized(true);
-    }
-  }, [companyTimezone, dateRangeInitialized]);
+  
+  // Calculate initial date range immediately (matching Dashboard)
+  const initialDateRange = useMemo(() => {
+    const today = toCompanyTimezone(new Date(), companyTimezone);
+    const startDate = new Date(today);
+    startDate.setDate(startDate.getDate() - 30);
+    return {
+      startDate: format(startDate, 'yyyy-MM-dd'),
+      endDate: format(today, 'yyyy-MM-dd'),
+    };
+  }, [companyTimezone]);
+  
+  const [dateRange, setDateRange] = useState<{ startDate: string | null; endDate: string | null }>(initialDateRange);
+  const [dateRangeInitialized, setDateRangeInitialized] = useState(true);
 
   // Calculate date range based on filter period (using company timezone)
   useEffect(() => {
-    if (!dateRangeInitialized) return; // Wait for initial date range to be set
-    
+    // Always use explicit date range to match Dashboard behavior
     if (filterPeriod === 'all' && isSuperAdmin) {
-      setDateRange({ startDate: null, endDate: null });
+      // For super admin with 'all', still send date range to ensure consistent filtering
+      // Use a very wide range (e.g., last year) instead of null
+      const today = toCompanyTimezone(new Date(), companyTimezone);
+      const startDate = new Date(today);
+      startDate.setFullYear(startDate.getFullYear() - 1); // Last year
+      setDateRange({
+        startDate: format(startDate, 'yyyy-MM-dd'),
+        endDate: format(today, 'yyyy-MM-dd'),
+      });
+    } else if (filterPeriod === 'all' && !isSuperAdmin) {
+      // For non-super admin, use last 30 days (same as Dashboard)
+      setDateRange(initialDateRange);
     } else if (filterPeriod === 'today') {
       const today = toCompanyTimezone(new Date(), companyTimezone);
       const todayStr = format(today, 'yyyy-MM-dd');
@@ -159,7 +168,7 @@ export default function Attendance() {
     } else if (filterPeriod === 'custom') {
       // Custom range is handled by the filter popover
     }
-  }, [filterPeriod, isSuperAdmin, companyTimezone]);
+  }, [filterPeriod, isSuperAdmin, companyTimezone, initialDateRange]);
 
   const { data: attendanceData, isLoading } = useQuery<{
     records: AttendanceWithEmployee[];
@@ -176,16 +185,8 @@ export default function Attendance() {
       }
       const res = await apiRequest("GET", url);
       if (!res.ok) throw new Error("Failed to fetch attendance records");
-      const data = await res.json();
-      // Ensure records are sorted by clockIn (newest first) immediately after fetch
-      if (data.records && Array.isArray(data.records)) {
-        data.records.sort((a: AttendanceWithEmployee, b: AttendanceWithEmployee) => {
-          const dateA = a.clockIn ? new Date(a.clockIn).getTime() : 0;
-          const dateB = b.clockIn ? new Date(b.clockIn).getTime() : 0;
-          return dateB - dateA; // Descending order (newest first)
-        });
-      }
-      return data;
+      // Backend already sorts by workDate: -1, clockIn: -1, so return data directly
+      return await res.json();
     },
     // No refetchInterval - updates come via Change Streams SSE
     refetchOnWindowFocus: true, // Keep for safety
@@ -426,9 +427,16 @@ export default function Attendance() {
           break;
           
         case 'date':
-          const dateTimeA = a.clockIn ? new Date(a.clockIn).getTime() : 0;
-          const dateTimeB = b.clockIn ? new Date(b.clockIn).getTime() : 0;
-          comparison = dateTimeA - dateTimeB;
+          // Sort by workDate first, then clockIn (matching backend default and Dashboard)
+          const workDateA = (a as any).workDate ? new Date((a as any).workDate).getTime() : (a.clockIn ? new Date(a.clockIn).getTime() : 0);
+          const workDateB = (b as any).workDate ? new Date((b as any).workDate).getTime() : (b.clockIn ? new Date(b.clockIn).getTime() : 0);
+          if (workDateB !== workDateA) {
+            comparison = workDateB - workDateA;
+          } else {
+            const clockInA = a.clockIn ? new Date(a.clockIn).getTime() : 0;
+            const clockInB = b.clockIn ? new Date(b.clockIn).getTime() : 0;
+            comparison = clockInB - clockInA;
+          }
           break;
           
         case 'device':
@@ -1420,48 +1428,7 @@ export default function Attendance() {
                         
                         {/* Status Column */}
                         <div className="flex items-center justify-start gap-2">
-                          {(() => {
-                            // STEP 2: Status badge logic with EXACT priority
-                            const isOverride = (record as any).isOverride === true;
-                            const hasClockOut = record.clockOut !== null && record.clockOut !== undefined;
-                            
-                            // Priority 1: Overridden
-                            if (isOverride) {
-                              return (
-                                <div className="relative h-[28px] inline-flex items-center justify-center whitespace-nowrap">
-                                  <div className="relative bg-[rgba(178,76,255,0.2)] border border-[rgba(178,76,255,0.4)] flex items-center justify-center px-[10px] py-[6px] rounded-full h-full">
-                                    <p className="text-[10px] text-[#d08cff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
-                                      Overridden
-                                    </p>
-                                  </div>
-                                </div>
-                              );
-                            }
-                            
-                            // Priority 2: Clocked Out
-                            if (hasClockOut) {
-                              return (
-                                <div className="relative h-[28px] inline-flex items-center justify-center whitespace-nowrap">
-                                  <div className="relative bg-[rgba(47,140,255,0.2)] border border-[rgba(47,140,255,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full h-full">
-                                    <p className="text-xs text-[#76b4ff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                                      Clocked Out
-                                    </p>
-                                  </div>
-                                </div>
-                              );
-                            }
-                            
-                            // Priority 3: Active
-                            return (
-                              <div className="relative h-[28px] inline-flex items-center justify-center whitespace-nowrap">
-                                <div className="relative bg-[rgba(92,255,113,0.2)] border border-[rgba(92,255,113,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full h-full">
-                                  <p className="text-xs text-[#c4ffd0]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                                    Active
-                                  </p>
-                                </div>
-                              </div>
-                            );
-                          })()}
+                          <StatusBadge record={record} />
                         </div>
                         
                         {/* Date Column */}

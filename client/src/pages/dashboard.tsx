@@ -14,6 +14,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { AttendanceHeatmap } from "@/components/attendance-heatmap";
 import { startAttendanceEventSource, stopAttendanceEventSource } from "@/lib/attendance-events";
 import { useQueryClient } from "@tanstack/react-query";
+import { StatusBadge } from "@/components/attendance/StatusBadge";
 
 // Figma asset URLs (exact from Figma design)
 const imgIcon1 = "https://www.figma.com/api/mcp/asset/4bcdbaaa-73c9-437c-97a2-2365b26043f7";
@@ -109,36 +110,6 @@ export default function Dashboard() {
     refetchOnWindowFocus: true, // Keep for safety
   });
 
-  const { data: attendanceData, isLoading: attendanceLoading } = useQuery<{
-    records: AttendanceWithEmployee[];
-    total: number;
-    page: number;
-    limit: number;
-    totalPages: number;
-  }>({
-    queryKey: ["/api/attendance", currentPage, pageSize],
-    queryFn: async () => {
-      const res = await fetch(`/api/attendance?page=${currentPage}&limit=${pageSize}`);
-      if (!res.ok) throw new Error("Failed to fetch attendance records");
-      const data = await res.json();
-      // Ensure records are sorted by clockIn (newest first) immediately after fetch
-      if (data.records && Array.isArray(data.records)) {
-        data.records.sort((a: AttendanceWithEmployee, b: AttendanceWithEmployee) => {
-          const dateA = a.clockIn ? new Date(a.clockIn).getTime() : 0;
-          const dateB = b.clockIn ? new Date(b.clockIn).getTime() : 0;
-          return dateB - dateA; // Descending order (newest first)
-        });
-      }
-      return data;
-    },
-    // No refetchInterval - updates come via Change Streams SSE
-    refetchOnWindowFocus: true, // Keep for safety
-  });
-
-  const { data: employees, isLoading: employeesLoading } = useQuery<Employee[]>({
-    queryKey: ["/api/employees"],
-  });
-
   // STEP 2: Fetch attendance data with date range (last 30 days) for selected employee
   const dateRange = useMemo(() => {
     const today = toCompanyTimezone(new Date(), companyTimezone);
@@ -149,6 +120,31 @@ export default function Dashboard() {
       endDate: format(today, 'yyyy-MM-dd'),
     };
   }, [companyTimezone]);
+
+  const { data: attendanceData, isLoading: attendanceLoading } = useQuery<{
+    records: AttendanceWithEmployee[];
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  }>({
+    queryKey: ["/api/attendance", currentPage, pageSize, dateRange.startDate, dateRange.endDate],
+    queryFn: async () => {
+      let url = `/api/attendance?page=${currentPage}&limit=${pageSize}`;
+      if (dateRange.startDate && dateRange.endDate) {
+        url += `&startDate=${dateRange.startDate}&endDate=${dateRange.endDate}`;
+      }
+      const res = await apiRequest("GET", url);
+      if (!res.ok) throw new Error("Failed to fetch attendance records");
+      return await res.json();
+    },
+    // No refetchInterval - updates come via Change Streams SSE
+    refetchOnWindowFocus: true, // Keep for safety
+  });
+
+  const { data: employees, isLoading: employeesLoading } = useQuery<Employee[]>({
+    queryKey: ["/api/employees"],
+  });
 
   const { data: employeeAttendanceData, isLoading: employeeAttendanceLoading } = useQuery<{
     records: AttendanceWithEmployee[];
@@ -262,6 +258,17 @@ export default function Dashboard() {
           break;
           
         case 'date':
+          // Sort by workDate first, then clockIn (matching backend default)
+          const workDateA = (a as any).workDate ? new Date((a as any).workDate).getTime() : (a.clockIn ? new Date(a.clockIn).getTime() : 0);
+          const workDateB = (b as any).workDate ? new Date((b as any).workDate).getTime() : (b.clockIn ? new Date(b.clockIn).getTime() : 0);
+          if (workDateB !== workDateA) {
+            comparison = workDateB - workDateA;
+          } else {
+            const clockInA = a.clockIn ? new Date(a.clockIn).getTime() : 0;
+            const clockInB = b.clockIn ? new Date(b.clockIn).getTime() : 0;
+            comparison = clockInB - clockInA;
+          }
+          break;
         case 'clockIn':
           const dateA = a.clockIn ? new Date(a.clockIn).getTime() : 0;
           const dateB = b.clockIn ? new Date(b.clockIn).getTime() : 0;
@@ -1053,59 +1060,8 @@ export default function Dashboard() {
                           {/* Status */}
                           <div className="absolute left-[720px] top-1/2 -translate-y-1/2 flex items-center">
                             {(() => {
-                              // Show Absent or Paid Leave badge if status is absent or paid_leave
-                              if (attendanceStatus === "absent") {
-                                return (
-                                  <div className="relative h-[28px] inline-flex items-center justify-center">
-                                    <div className="relative bg-[rgba(255,62,122,0.2)] overflow-hidden rounded-full flex items-center justify-center px-[13px] py-[7px] whitespace-nowrap h-full">
-                                      <div 
-                                        className="absolute inset-0 z-0 rounded-full"
-                                        style={{
-                                          padding: '1px',
-                                          background: 'linear-gradient(-45deg, rgba(255,62,122,0.4) 0%, rgba(255,62,122,0.15) 25%, rgba(255,62,122,0.05) 50%, rgba(255,62,122,0.15) 75%, rgba(255,62,122,0.4) 100%)',
-                                          WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                          WebkitMaskComposite: 'xor',
-                                          mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                          maskComposite: 'exclude',
-                                          pointerEvents: 'none'
-                                        }}
-                                      />
-                                      <p 
-                                        className="text-xs text-[#ff3e7a] relative z-10 capitalize"
-                                        style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
-                                      >
-                                        Absent
-                                      </p>
-                                    </div>
-                                  </div>
-                                );
-                              } else if (attendanceStatus === "paid_leave") {
-                                return (
-                                  <div className="relative h-[28px] inline-flex items-center justify-center">
-                                    <div className="relative bg-[rgba(168,85,247,0.2)] overflow-hidden rounded-full flex items-center justify-center px-[13px] py-[7px] whitespace-nowrap h-full">
-                                      <div 
-                                        className="absolute inset-0 z-0 rounded-full"
-                                        style={{
-                                          padding: '1px',
-                                          background: 'linear-gradient(-45deg, rgba(168,85,247,0.4) 0%, rgba(168,85,247,0.15) 25%, rgba(168,85,247,0.05) 50%, rgba(168,85,247,0.15) 75%, rgba(168,85,247,0.4) 100%)',
-                                          WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                          WebkitMaskComposite: 'xor',
-                                          mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                          maskComposite: 'exclude',
-                                          pointerEvents: 'none'
-                                        }}
-                                      />
-                                      <p 
-                                        className="text-xs text-[#a855f7] relative z-10 capitalize"
-                                        style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
-                                      >
-                                        Paid Leave
-                                      </p>
-                                    </div>
-                                  </div>
-                                );
-                              } else if (isClockedOut && isHalfDay) {
-                                // Half Day - Orange/Yellow badge (when clocked out and has worked 4.5 hours)
+                              // Half Day - special case (when clocked out and has worked 4.5 hours)
+                              if (isClockedOut && isHalfDay) {
                                 return (
                                   <div className="relative h-[28px] inline-flex items-center justify-center">
                                     <div className="relative bg-[rgba(255,165,0,0.2)] overflow-hidden rounded-full flex items-center justify-center px-[13px] py-[7px] whitespace-nowrap h-full">
@@ -1130,40 +1086,9 @@ export default function Dashboard() {
                                     </div>
                                   </div>
                                 );
-                              } else if (isClockedIn) {
-                                // Clocked In - Green badge
-                                return (
-                                  <div className="relative h-[28px] inline-flex items-center justify-center">
-                                    <div className="relative bg-[rgba(92,255,113,0.2)] border border-[rgba(92,255,113,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full whitespace-nowrap h-full">
-                                      <p className="text-xs text-[#c4ffd0]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                                        Clocked In
-                                      </p>
-                                    </div>
-                                  </div>
-                                );
-                              } else if (isClockedOut) {
-                                // Clocked Out - Blue badge
-                                return (
-                                  <div className="relative h-[28px] inline-flex items-center justify-center">
-                                    <div className="relative bg-[rgba(47,140,255,0.2)] border border-[rgba(47,140,255,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full whitespace-nowrap h-full">
-                                      <p className="text-xs text-[#76b4ff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                                        Clocked Out
-                                      </p>
-                                    </div>
-                                  </div>
-                                );
-                              } else {
-                                // Default fallback (shouldn't normally happen)
-                                return (
-                                  <div className="relative h-[28px] inline-flex items-center justify-center">
-                                    <div className="relative bg-[rgba(47,140,255,0.2)] border border-[rgba(47,140,255,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full whitespace-nowrap h-full">
-                                      <p className="text-xs text-[#76b4ff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                                        Clocked Out
-                                      </p>
-                                    </div>
-                                  </div>
-                                );
                               }
+                              // Use shared StatusBadge component for all other cases
+                              return <StatusBadge record={record} />;
                             })()}
                           </div>
                         </div>
