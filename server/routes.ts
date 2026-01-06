@@ -1754,7 +1754,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       // Use the same logic as the centralized service
       const companySettings = await storage.getCompanySettings(companyId);
       const timezone = companySettings?.timezone || 'UTC';
-      const { toZonedTime } = await import('date-fns-tz');
+      const { toZonedTime, fromZonedTime } = await import('date-fns-tz');
       const now = new Date();
       const zonedNow = toZonedTime(now, timezone);
       const todayWorkDate = new Date(Date.UTC(
@@ -1847,9 +1847,20 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       // Filter by date range if provided (for historical visibility)
       // Super Admin can view all dates, others default to today
       if (startDate && endDate) {
-        const start = new Date(startDate as string);
-        const end = new Date(endDate as string);
-        end.setHours(23, 59, 59, 999); // End of day
+        // Parse dates in company timezone to ensure correct filtering
+        // Date strings like "2026-01-05" should be interpreted as that date in company timezone
+        const startDateStr = startDate as string;
+        const endDateStr = endDate as string;
+        
+        // Parse as start of day in company timezone, then convert to UTC
+        const startParts = startDateStr.split('-').map(Number);
+        const endParts = endDateStr.split('-').map(Number);
+        const startLocal = new Date(startParts[0], startParts[1] - 1, startParts[2], 0, 0, 0, 0);
+        const endLocal = new Date(endParts[0], endParts[1] - 1, endParts[2], 23, 59, 59, 999);
+        
+        // Convert to UTC using company timezone
+        const start = fromZonedTime(startLocal, timezone);
+        const end = fromZonedTime(endLocal, timezone);
         
         allRecords = allRecords.filter((r: any) => {
           // Always include active sessions regardless of date
@@ -7009,7 +7020,34 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         timeoutPromise
       ]) as any;
       
-      res.json(result);
+      // STEP 5: Return 200 OK if >=1 log processed, include summary
+      // This removes false red toast errors when sync processes logs successfully
+      if (result.recordsProcessed > 0) {
+        return res.status(200).json({
+          success: true,
+          recordsProcessed: result.recordsProcessed,
+          recordsCreated: result.recordsCreated || 0,
+          recordsUpdated: result.recordsUpdated || 0,
+          recordsSkipped: (result.recordsProcessed || 0) - (result.recordsCreated || 0) - (result.recordsUpdated || 0) - (result.recordsFailed || 0),
+          recordsFailed: result.recordsFailed || 0,
+          errors: result.errors || [],
+          duration: result.duration || 0,
+          message: `Sync completed: ${result.recordsProcessed} log(s) processed, ${result.recordsCreated || 0} created, ${result.recordsUpdated || 0} updated, ${result.recordsFailed || 0} failed`
+        });
+      }
+      
+      // If zero logs processed, return error
+      return res.status(400).json({
+        success: false,
+        recordsProcessed: 0,
+        recordsCreated: 0,
+        recordsUpdated: 0,
+        recordsSkipped: 0,
+        recordsFailed: 0,
+        errors: result.errors || ['No logs were processed. Check device connectivity and ensure logs are available.'],
+        duration: result.duration || 0,
+        message: 'No logs were processed. Check device connectivity and ensure logs are available.'
+      });
     } catch (error: any) {
       // Handle timeout specifically
       if (error.message === 'Sync timeout') {

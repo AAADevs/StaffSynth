@@ -2801,22 +2801,52 @@ export class DatabaseStorage implements IStorage {
     const mappedRecords = records.map(record => {
       const plain = toPlainObject<AttendanceRecord>(record);
       const attendanceStatus = (plain as any).attendanceStatus;
-      // Log if attendanceStatus is missing or unexpected
-      if (!attendanceStatus || attendanceStatus === undefined) {
-        console.log(`[GET RECORDS] WARNING: Record ${plain.id} missing attendanceStatus. Full record:`, JSON.stringify(plain, null, 2));
-      }
       return {
         ...plain,
         employee: employeeMap.get(record.employeeId) || null
       };
     });
+
+    // STEP 2: Resolve effective records - eliminate duplicates
+    // Group by (employeeId, workDate) and keep only effective record
+    const effectiveMap = new Map<string, AttendanceWithEmployee>();
+    
+    for (const record of mappedRecords) {
+      const workDate = (record as any).workDate;
+      const normalizedDate = workDate ? new Date(workDate) : new Date((record as any).clockIn);
+      normalizedDate.setHours(0, 0, 0, 0);
+      
+      const key = `${(record as any).employeeId}_${normalizedDate.toISOString()}`;
+      
+      if (!effectiveMap.has(key)) {
+        effectiveMap.set(key, record);
+      } else {
+        const existing = effectiveMap.get(key)!;
+        // Priority: override > biometric > manual > system
+        const existingIsOverride = (existing as any).isOverride === true;
+        const recordIsOverride = (record as any).isOverride === true;
+        
+        if (recordIsOverride && !existingIsOverride) {
+          effectiveMap.set(key, record);
+        } else if (!existingIsOverride && !recordIsOverride) {
+          const existingSource = (existing as any).source || 'system';
+          const recordSource = (record as any).source || 'system';
+          const sourcePriority: Record<string, number> = { manual: 3, biometric: 2, system: 1 };
+          if ((sourcePriority[recordSource] || 0) > (sourcePriority[existingSource] || 0)) {
+            effectiveMap.set(key, record);
+          }
+        }
+      }
+    }
+
+    const effectiveRecords = Array.from(effectiveMap.values());
     
     return {
-      records: mappedRecords,
-      total,
+      records: effectiveRecords,
+      total: effectiveRecords.length, // Use effective count
       page: pageNum,
       limit: limitNum,
-      totalPages
+      totalPages: Math.ceil(effectiveRecords.length / limitNum)
     };
   }
 
@@ -2849,18 +2879,47 @@ export class DatabaseStorage implements IStorage {
     const employeeMap = new Map();
     employees.forEach(emp => employeeMap.set(emp.id, toPlainObject<Employee>(emp)));
 
-    return records.map(record => {
+    const mappedRecords = records.map(record => {
       const plain = toPlainObject<AttendanceRecord>(record);
-      const attendanceStatus = (plain as any).attendanceStatus;
-      // Log if attendanceStatus is missing or unexpected
-      if (!attendanceStatus || attendanceStatus === undefined) {
-        console.log(`[GET ALL RECORDS] WARNING: Record ${plain.id} missing attendanceStatus. Full record:`, JSON.stringify(plain, null, 2));
-      }
       return {
         ...plain,
         employee: employeeMap.get(record.employeeId) || null
       };
     });
+
+    // STEP 2: Resolve effective records - eliminate duplicates
+    // Group by (employeeId, workDate) and keep only effective record
+    const effectiveMap = new Map<string, AttendanceWithEmployee>();
+    
+    for (const record of mappedRecords) {
+      const workDate = (record as any).workDate;
+      const normalizedDate = workDate ? new Date(workDate) : new Date((record as any).clockIn);
+      normalizedDate.setHours(0, 0, 0, 0);
+      
+      const key = `${(record as any).employeeId}_${normalizedDate.toISOString()}`;
+      
+      if (!effectiveMap.has(key)) {
+        effectiveMap.set(key, record);
+      } else {
+        const existing = effectiveMap.get(key)!;
+        // Priority: override > biometric > manual > system
+        const existingIsOverride = (existing as any).isOverride === true;
+        const recordIsOverride = (record as any).isOverride === true;
+        
+        if (recordIsOverride && !existingIsOverride) {
+          effectiveMap.set(key, record);
+        } else if (!existingIsOverride && !recordIsOverride) {
+          const existingSource = (existing as any).source || 'system';
+          const recordSource = (record as any).source || 'system';
+          const sourcePriority: Record<string, number> = { manual: 3, biometric: 2, system: 1 };
+          if ((sourcePriority[recordSource] || 0) > (sourcePriority[existingSource] || 0)) {
+            effectiveMap.set(key, record);
+          }
+        }
+      }
+    }
+
+    return Array.from(effectiveMap.values());
   }
 
   /**
@@ -6649,6 +6708,73 @@ export class DatabaseStorage implements IStorage {
     
     // If no override, return original record
     return this.findAttendanceByWorkDate(employeeId, companyId, normalizedDate);
+  }
+
+  /**
+   * Resolve effective attendance record from a group of records for the same (employeeId, workDate)
+   * Priority: Manual override > Biometric > System-generated
+   * Returns only the effective record, never both original and override
+   */
+  resolveEffectiveAttendanceRecord(records: AttendanceRecord[]): AttendanceRecord | null {
+    if (!records || records.length === 0) {
+      return null;
+    }
+
+    // Group by (employeeId, workDate) - normalize workDate to midnight
+    const grouped = new Map<string, AttendanceRecord[]>();
+    
+    for (const record of records) {
+      const workDate = (record as any).workDate;
+      const normalizedDate = workDate ? new Date(workDate) : new Date((record as any).clockIn);
+      normalizedDate.setHours(0, 0, 0, 0);
+      
+      const key = `${(record as any).employeeId}_${normalizedDate.toISOString()}`;
+      if (!grouped.has(key)) {
+        grouped.set(key, []);
+      }
+      grouped.get(key)!.push(record);
+    }
+
+    const effectiveRecords: AttendanceRecord[] = [];
+
+    // For each group, select the effective record
+    for (const [key, groupRecords] of grouped.entries()) {
+      // Priority: isOverride=true (manual override) > source=biometric > source=manual > source=system
+      const override = groupRecords.find(r => (r as any).isOverride === true);
+      if (override) {
+        effectiveRecords.push(override);
+        continue;
+      }
+
+      // No override, find best source record
+      const biometric = groupRecords.find(r => (r as any).source === 'biometric');
+      if (biometric) {
+        effectiveRecords.push(biometric);
+        continue;
+      }
+
+      const manual = groupRecords.find(r => (r as any).source === 'manual');
+      if (manual) {
+        effectiveRecords.push(manual);
+        continue;
+      }
+
+      const system = groupRecords.find(r => (r as any).source === 'system');
+      if (system) {
+        effectiveRecords.push(system);
+        continue;
+      }
+
+      // Fallback: use first record if no source matches
+      if (groupRecords.length > 0) {
+        effectiveRecords.push(groupRecords[0]);
+      }
+    }
+
+    // Return first effective record (or null if empty)
+    // Note: This function is designed to be called per-group, but for backward compatibility
+    // we return the first effective record. Callers should use this per (employeeId, workDate) group.
+    return effectiveRecords.length > 0 ? effectiveRecords[0] : null;
   }
   
   async upsertAttendanceDay(day: any): Promise<AttendanceDay> {

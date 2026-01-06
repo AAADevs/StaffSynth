@@ -106,7 +106,16 @@ export function AttendanceHeatmap({
 
       const res = await apiRequest("GET", `/api/attendance/heatmap?${params.toString()}`);
       if (!res.ok) throw new Error("Failed to fetch heatmap data");
-      return await res.json();
+      const data = await res.json();
+      
+      // STEP 3: Normalize heatmap data - always return an array
+      if (Array.isArray(data)) {
+        return data;
+      }
+      if (data && typeof data === 'object' && 'records' in data && Array.isArray(data.records)) {
+        return data.records;
+      }
+      return [];
     },
     // STEP 5: Only enable query if employeeId is defined (for employee variant)
     enabled: variant !== "employee" || employeeId !== undefined,
@@ -137,24 +146,27 @@ export function AttendanceHeatmap({
       );
     }
     
+    // STEP 3: Normalize heatmap data - always use an array
+    const safeHeatmapData = Array.isArray(heatmapData) ? heatmapData : [];
+    
     // STEP 7: Show empty state ONLY IF employee exists and attendance array is empty
-    if (!heatmapData || heatmapData.length === 0) {
+    if (safeHeatmapData.length === 0) {
       return (
         <div className="flex items-center justify-center h-full text-[#8a90a3] text-sm" style={{ fontFamily: "'Aeonik'" }}>
-          No attendance data available
+          No activity
         </div>
       );
     }
 
     if (variant === "employee" && employeeId) {
-      return renderEmployeeTimeline();
+      return renderEmployeeTimeline(safeHeatmapData);
     }
 
-    return renderDashboardGrid();
+    return renderDashboardGrid(safeHeatmapData);
   };
 
-  const renderEmployeeTimeline = () => {
-    if (!heatmapData) return null;
+  const renderEmployeeTimeline = (data: HeatmapDataPoint[]) => {
+    if (!data || data.length === 0) return null;
 
     const timelineRows = rows || 5;
     const timelineColumns = columns || 6;
@@ -162,7 +174,7 @@ export function AttendanceHeatmap({
 
     // Create a map of date strings to data points
     const dataMap = new Map<string, HeatmapDataPoint>();
-    heatmapData.forEach((point) => {
+    data.forEach((point) => {
       dataMap.set(point.date, point);
     });
 
@@ -261,21 +273,21 @@ export function AttendanceHeatmap({
     );
   };
 
-  const renderDashboardGrid = () => {
-    if (!heatmapData) return null;
+  const renderDashboardGrid = (data: HeatmapDataPoint[]) => {
+    if (!data || data.length === 0) return null;
 
     const gridRows = rows || 5;
     const gridColumns = columns || 8;
     const totalCells = gridRows * gridColumns;
 
     const dataMap = new Map<string, HeatmapDataPoint>();
-    heatmapData.forEach((point) => {
+    data.forEach((point) => {
       const key = `${point.employeeId}-${point.date}`;
       dataMap.set(key, point);
     });
 
     const sortedEmployees = Array.from(
-      new Set(heatmapData.map((d) => d.employeeId))
+      new Set(data.map((d) => d.employeeId))
     ).slice(0, gridRows);
 
     return (

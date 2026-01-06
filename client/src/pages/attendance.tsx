@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { Calendar, Download, Filter, Clock, User, ChevronUp, ChevronDown, Pencil, Trash2, ArrowRight, ArrowLeft, X, Check, Users as UsersIcon, Activity as ActivityIcon } from "lucide-react";
+import { Calendar, Download, Filter, Clock, User, Pencil, Trash2, ArrowRight, ArrowLeft, X, Check, Users as UsersIcon, Activity as ActivityIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import { Link } from "wouter";
@@ -47,6 +47,8 @@ import { autoTable } from "jspdf-autotable";
 import { AttendanceHeatmap } from "@/components/attendance-heatmap";
 import { AttendanceOverrideModal } from "@/components/attendance-override-modal";
 import { StatusBadge } from "@/components/attendance/StatusBadge";
+import { AttendanceTable } from "@/components/attendance/AttendanceTable";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 export default function Attendance() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -71,13 +73,13 @@ export default function Attendance() {
   const [filterEmployeeId, setFilterEmployeeId] = useState<number | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(12);
-  const [sortField, setSortField] = useState<'employee' | 'clockIn' | 'clockOut' | 'duration' | 'status' | 'date' | 'device' | null>('clockIn');
-  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
   const [editingRecord, setEditingRecord] = useState<AttendanceWithEmployee | null>(null);
   const [deletingRecordId, setDeletingRecordId] = useState<number | null>(null);
   const [editFormData, setEditFormData] = useState<{
     clockIn: string;
     clockOut: string;
+    attendanceStatus: string;
+    reason: string;
   } | null>(null);
   const [overrideRecord, setOverrideRecord] = useState<AttendanceWithEmployee | null>(null);
   const [expandedEmployeeId, setExpandedEmployeeId] = useState<number | null>(null);
@@ -112,15 +114,15 @@ export default function Attendance() {
   // FIX 2: Default to last 30 days instead of today only
   const { user: currentUser } = useAuth();
   const isSuperAdmin = currentUser?.role?.toLowerCase() === 'super_admin';
-  
+
   // Calculate initial date range immediately (matching Dashboard)
   const initialDateRange = useMemo(() => {
-    const today = toCompanyTimezone(new Date(), companyTimezone);
+      const today = toCompanyTimezone(new Date(), companyTimezone);
     const startDate = new Date(today);
     startDate.setDate(startDate.getDate() - 30);
     return {
       startDate: format(startDate, 'yyyy-MM-dd'),
-      endDate: format(today, 'yyyy-MM-dd'),
+        endDate: format(today, 'yyyy-MM-dd'),
     };
   }, [companyTimezone]);
   
@@ -381,74 +383,9 @@ export default function Attendance() {
     
     const finalFiltered = deduplicated;
     
-    // Sort based on selected column and direction
-    if (!sortField) return finalFiltered;
-    
-    return finalFiltered.sort((a, b) => {
-      let comparison = 0;
-      
-      switch (sortField) {
-        case 'employee':
-          const nameA = a.employee 
-            ? `${a.employee.firstName} ${a.employee.lastName}`.toLowerCase()
-            : `Employee #${a.employeeId}`.toLowerCase();
-          const nameB = b.employee 
-            ? `${b.employee.firstName} ${b.employee.lastName}`.toLowerCase()
-            : `Employee #${b.employeeId}`.toLowerCase();
-          comparison = nameA.localeCompare(nameB);
-          break;
-          
-        case 'clockIn':
-          const dateA = a.clockIn ? new Date(a.clockIn).getTime() : 0;
-          const dateB = b.clockIn ? new Date(b.clockIn).getTime() : 0;
-          comparison = dateA - dateB;
-          break;
-          
-        case 'clockOut':
-          const outA = a.clockOut ? new Date(a.clockOut).getTime() : 0;
-          const outB = b.clockOut ? new Date(b.clockOut).getTime() : 0;
-          comparison = outA - outB;
-          break;
-          
-        case 'duration':
-          const durA = a.clockOut && a.clockIn 
-            ? new Date(a.clockOut).getTime() - new Date(a.clockIn).getTime()
-            : 0;
-          const durB = b.clockOut && b.clockIn
-            ? new Date(b.clockOut).getTime() - new Date(b.clockIn).getTime()
-            : 0;
-          comparison = durA - durB;
-          break;
-          
-        case 'status':
-          const statusA = (a.biometricStatus || 'manual').toLowerCase();
-          const statusB = (b.biometricStatus || 'manual').toLowerCase();
-          comparison = statusA.localeCompare(statusB);
-          break;
-          
-        case 'date':
-          // Sort by workDate first, then clockIn (matching backend default and Dashboard)
-          const workDateA = (a as any).workDate ? new Date((a as any).workDate).getTime() : (a.clockIn ? new Date(a.clockIn).getTime() : 0);
-          const workDateB = (b as any).workDate ? new Date((b as any).workDate).getTime() : (b.clockIn ? new Date(b.clockIn).getTime() : 0);
-          if (workDateB !== workDateA) {
-            comparison = workDateB - workDateA;
-          } else {
-            const clockInA = a.clockIn ? new Date(a.clockIn).getTime() : 0;
-            const clockInB = b.clockIn ? new Date(b.clockIn).getTime() : 0;
-            comparison = clockInB - clockInA;
-          }
-          break;
-          
-        case 'device':
-          const deviceA = (a.deviceId || 'N/A').toLowerCase();
-          const deviceB = (b.deviceId || 'N/A').toLowerCase();
-          comparison = deviceA.localeCompare(deviceB);
-          break;
-      }
-      
-      return sortDirection === 'asc' ? comparison : -comparison;
-    });
-  }, [attendance, filterEmployeeId, filterStatus, filterPeriod, sortField, sortDirection]);
+    // Sorting is now handled by AttendanceTable component (latest first by workDate, then clockIn)
+    return finalFiltered;
+  }, [attendance, filterEmployeeId, filterStatus, filterPeriod]);
 
   // Sync horizontal scroll between header and body
   useEffect(() => {
@@ -478,24 +415,6 @@ export default function Attendance() {
     };
   }, [filteredAttendance]);
   
-  const handleSort = (field: typeof sortField) => {
-    if (sortField === field) {
-      setSortDirection(sortDirection === 'asc' ? 'desc' : 'asc');
-    } else {
-      setSortField(field);
-      setSortDirection('desc');
-    }
-  };
-  
-  const SortArrow = ({ field }: { field: typeof sortField }) => {
-    if (sortField !== field) {
-      return <ChevronUp className="w-3 h-3 opacity-30" />;
-    }
-    return sortDirection === 'asc' 
-      ? <ChevronUp className="w-3 h-3" />
-      : <ChevronDown className="w-3 h-3" />;
-  };
-
   // Export to PDF function
   const handleExportPDF = () => {
     if (filteredAttendance.length === 0) {
@@ -881,12 +800,24 @@ export default function Attendance() {
       setEditFormData({
         clockIn: formatLocalDateTime(clockInCompanyTz),
         clockOut: clockOutCompanyTz ? formatLocalDateTime(clockOutCompanyTz) : "",
+        attendanceStatus: (record as any).attendanceStatus || 'present',
+        reason: (record as any).overrideReason || '',
       });
     }
   };
 
   const handleEditSubmit = () => {
     if (!editingRecord || !editFormData) return;
+    
+    // Validate reason is provided
+    if (!editFormData.reason || editFormData.reason.trim() === '') {
+      toast({
+        title: "Validation Error",
+        description: "Reason is required for audit compliance",
+        variant: "destructive",
+      });
+      return;
+    }
     
     // Parse local datetime strings and convert to UTC for storage
     const clockInCompanyTz = parseLocalDateTime(editFormData.clockIn);
@@ -896,11 +827,12 @@ export default function Attendance() {
     const clockInUTC = fromCompanyTimezone(clockInCompanyTz, companyTimezone);
     const clockOutUTC = clockOutCompanyTz ? fromCompanyTimezone(clockOutCompanyTz, companyTimezone) : null;
     
-    // CRITICAL: Remove attendanceStatus from payload - it will be derived from clockIn/clockOut duration
+    // STEP 7: Include attendanceStatus and reason in payload
     const updateData: any = {
       clockIn: clockInUTC.toISOString(),
       clockOut: clockOutUTC ? clockOutUTC.toISOString() : null,
-      overrideReason: "Super Admin correction", // Required for override creation
+      attendanceStatus: editFormData.attendanceStatus || 'present',
+      overrideReason: editFormData.reason.trim(), // Required for override creation
     };
     
     const isBiometric = editingRecord.source === 'biometric' || 
@@ -1187,392 +1119,17 @@ export default function Attendance() {
           
           {/* Table Container */}
           <div className="relative rounded-[14px] overflow-hidden flex-1 min-h-0 flex flex-col w-full">
-            {/* Table Header */}
-            <div className="relative bg-[rgba(14,22,42,0.6)] h-[64px] rounded-tl-[14px] rounded-tr-[14px] overflow-hidden">
-              <div 
-                ref={headerScrollRef}
-                className="relative h-full overflow-x-hidden overflow-y-hidden"
-                style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-              >
-                <div className="relative h-full grid grid-cols-[175px_95px_120px_90px_120px_80px_105px_130px] gap-0 px-4 items-center" style={{ width: '947px' }}>
-                <button
-                  onClick={() => handleSort('employee')}
-                  className="flex items-center gap-1 text-[#c3c8d9] text-[14px] leading-[24px] hover:text-[#f9faff] transition-colors justify-start"
-                  style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
-                >
-                  Employee
-                  <SortArrow field="employee" />
-                </button>
-                <button
-                  onClick={() => handleSort('clockIn')}
-                  className="flex items-center gap-1 text-[#c3c8d9] text-[14px] leading-[24px] hover:text-[#f9faff] transition-colors justify-start"
-                  style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
-                >
-                  Clock in
-                  <SortArrow field="clockIn" />
-                </button>
-                <button
-                  onClick={() => handleSort('duration')}
-                  className="flex items-center gap-1 text-[#c3c8d9] text-[14px] leading-[24px] hover:text-[#f9faff] transition-colors justify-start whitespace-nowrap"
-                  style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
-                >
-                  Work Hours
-                  <SortArrow field="duration" />
-                </button>
-                <button
-                  onClick={() => handleSort('clockOut')}
-                  className="flex items-center gap-1 text-[#c3c8d9] text-[14px] leading-[24px] hover:text-[#f9faff] transition-colors justify-start"
-                  style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
-                >
-                  Clock out
-                  <SortArrow field="clockOut" />
-                </button>
-                <button
-                  onClick={() => handleSort('status')}
-                  className="flex items-center gap-1 text-[#c3c8d9] text-[14px] leading-[24px] hover:text-[#f9faff] transition-colors justify-start"
-                  style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
-                >
-                  Status
-                  <SortArrow field="status" />
-                </button>
-                <button
-                  onClick={() => handleSort('date')}
-                  className="flex items-center gap-1 text-[#c3c8d9] text-[14px] leading-[24px] hover:text-[#f9faff] transition-colors justify-start"
-                  style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
-                >
-                  Date
-                  <SortArrow field="date" />
-                </button>
-                {canEditDelete && (
-                  <div className="flex items-center gap-6 justify-start">
-                    <p
-                      className="text-[#c3c8d9] text-[14px] leading-[24px]"
-                      style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
-                    >
-                      Edit
-                    </p>
-                    <p
-                      className="text-[#c3c8d9] text-[14px] leading-[24px]"
-                      style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
-                    >
-                      Delete
-                    </p>
-                  </div>
-                )}
-                {!canEditDelete && <div />}
-                <div className="pr-8">
-                  <button
-                    onClick={() => handleSort('device')}
-                    className="flex items-center gap-1 text-[#c3c8d9] text-[14px] leading-[24px] hover:text-[#f9faff] transition-colors justify-start"
-                    style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 400 }}
-                  >
-                    Device
-                    <SortArrow field="device" />
-                  </button>
-                </div>
-                </div>
-              </div>
-              {/* Blur effects */}
-              <div className="absolute bg-[rgba(178,76,255,0.4)] blur-[100px] filter left-[-19px] rounded-[10px] w-[137px] h-[137px] top-[55.5px] pointer-events-none" />
-              <div className="absolute bg-[rgba(47,140,255,0.4)] blur-[100px] filter h-[92px] left-[806px] rounded-[10px] top-[-74px] w-[376px] pointer-events-none" />
-            </div>
-            
-            {/* Table Body */}
-          {isLoading ? (
-              <div className="space-y-0">
-              {[...Array(8)].map((_, i) => (
-                  <div key={i} className="h-[44px] bg-[rgba(38,52,83,0.7)]" />
-              ))}
-            </div>
-          ) : filteredAttendance && filteredAttendance.length > 0 ? (
-            <>
-                <div 
-                  ref={bodyScrollRef}
-                  className="space-y-0 flex-1 overflow-y-auto overflow-x-hidden min-h-0"
-                  style={{ scrollbarWidth: 'thin' }}
-                >
-                  {filteredAttendance.map((record, index) => {
-                    const isEven = index % 2 === 0;
-                    const attendanceStatus = (record as any).attendanceStatus || "present";
-                    const stateMachineState = (record as any).stateMachineState || "NO_RECORD";
-                    const duration = record.clockOut 
-                      ? calculateDuration(record.clockIn, record.clockOut)
-                      : (attendanceStatus?.toLowerCase() === "absent" || attendanceStatus?.toLowerCase() === "paid_leave")
-                        ? attendanceStatus
-                        : "Active";
-                    
-                    return (
-                      <div
-                      key={(record as any)._id || record.id} 
-                        className={`h-[44px] grid grid-cols-[175px_95px_120px_90px_120px_80px_105px_130px] gap-0 px-4 items-center ${
-                          isEven ? "bg-[rgba(38,52,83,0.7)]" : "bg-[rgba(20,27,43,0.7)]"
-                        }`}
-                        style={{ width: '947px', minWidth: '947px' }}
-                      data-testid={`row-attendance-${record.id}`}
-                      data-record-id={record.id}
-                      >
-                        {/* Employee Column */}
-                        <div className="flex items-center gap-[10px] justify-start">
-                          <div className="relative w-[30px] h-[30px] rounded-full overflow-hidden flex-shrink-0">
-                            {/* Liquid-button border effect */}
-                            <div 
-                              className="absolute inset-0 z-0 rounded-full"
-                              style={{
-                                padding: '1px',
-                                background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                                WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                WebkitMaskComposite: 'xor',
-                                mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                maskComposite: 'exclude',
-                                pointerEvents: 'none'
-                              }}
-                            />
-                            {record.employee?.photoUrl ? (
-                              <img 
-                                src={record.employee.photoUrl} 
-                                alt={`${record.employee.firstName} ${record.employee.lastName}`}
-                                className="w-full h-full object-cover rounded-full relative z-10"
-                              />
-                            ) : (
-                              <div className="w-full h-full bg-[rgba(38,52,83,0.5)] flex items-center justify-center rounded-full relative z-10">
-                                <span className="text-[12px] font-semibold text-[#c3c8d9]">
-                                  {record.employee?.firstName?.[0]}{record.employee?.lastName?.[0]}
-                              </span>
-                            </div>
-                            )}
-                          </div>
-                          <Link href={`/employees?view=${record.employeeId}`}>
-                            <p 
-                              className="text-[12px] leading-[24px] text-[#f9faff] cursor-pointer hover:opacity-80 transition-opacity"
-                              style={{ fontFamily: "'Aeonik', sans-serif" }}
-                            >
-                              {record.employee?.firstName} {record.employee?.lastName}
-                            </p>
-                        </Link>
-                        </div>
-                        
-                        {/* Clock in Column */}
-                        <div className="flex items-center gap-[8px] justify-start">
-                          <p 
-                            className="text-[12px] leading-[24px] text-[#f9faff]"
-                            style={{ fontFamily: "'Aeonik', sans-serif" }}
-                          >
-                            {(() => {
-                              const attendanceStatus = (record as any).attendanceStatus || "present";
-                              const normalizedStatus = attendanceStatus?.toLowerCase() || "present";
-                              if (normalizedStatus === "absent" || normalizedStatus === "paid_leave") {
-                                return "—";
-                              }
-                              return formatInCompanyTimezone(new Date(record.clockIn), "hh:mm a", companyTimezone);
-                            })()}
-                          </p>
-                        </div>
-                        
-                        {/* Duration Column */}
-                        <div className="flex items-center justify-start">
-                        {(() => {
-                            // STEP 4: Work Hours rules
-                            const isOverride = (record as any).isOverride === true;
-                            const overriddenWorkHours = (record as any).overriddenWorkHours;
-                            
-                            if (isOverride && overriddenWorkHours) {
-                              // Use overridden work hours if present
-                              return (
-                                <p 
-                                  className="text-[12px] leading-[24px] text-[#f9faff]"
-                                  style={{ fontFamily: "'Aeonik', sans-serif" }}
-                                >
-                                  {overriddenWorkHours}
-                                </p>
-                              );
-                            } else if (record.clockOut && record.clockIn) {
-                              // Calculate (clockOut - clockIn)
-                              return (
-                                <p 
-                                  className="text-[12px] leading-[24px] text-[#f9faff]"
-                                  style={{ fontFamily: "'Aeonik', sans-serif" }}
-                                >
-                                  {duration}
-                                </p>
-                              );
-                            } else {
-                              // If clockOut is missing, display "—"
-                              return (
-                                <p 
-                                  className="text-[12px] leading-[24px] text-[#c3c8d9]"
-                                  style={{ fontFamily: "'Aeonik', sans-serif" }}
-                                >
-                                  —
-                                </p>
-                              );
-                            }
-                          })()}
-                        </div>
-                        
-                        {/* Clock out Column */}
-                        <div className="flex items-center gap-[8px] justify-start">
-                          <p 
-                            className="text-[12px] leading-[24px] text-[#f9faff]"
-                            style={{ fontFamily: "'Aeonik', sans-serif" }}
-                          >
-                            {(() => {
-                              const attendanceStatus = (record as any).attendanceStatus || "present";
-                              const normalizedStatusForClockOut = attendanceStatus?.toLowerCase() || "present";
-                              if (normalizedStatusForClockOut === "absent" || normalizedStatusForClockOut === "paid_leave") {
-                                return "—";
-                              }
-                              return record.clockOut ? formatInCompanyTimezone(new Date(record.clockOut), "hh:mm a", companyTimezone) : "—";
-                            })()}
-                          </p>
-                        </div>
-                        
-                        {/* Status Column */}
-                        <div className="flex items-center justify-start gap-2">
-                          <StatusBadge record={record} />
-                        </div>
-                        
-                        {/* Date Column */}
-                        <div className="flex items-center justify-start min-w-[95px]">
-                          <p 
-                            className="text-[12px] leading-[24px] text-[#f9faff] whitespace-nowrap"
-                            style={{ fontFamily: "'Aeonik', sans-serif" }}
-                          >
-                            {(() => {
-                              // STEP 3: Date column must ALWAYS display workDate
-                              const workDate = (record as any).workDate;
-                              if (workDate) {
-                                try {
-                                  const date = workDate instanceof Date ? workDate : new Date(workDate);
-                                  if (!isNaN(date.getTime())) {
-                                    return format(date, "MM/dd/yyyy");
-                                  }
-                                } catch (e) {
-                                  // Fallback to clockIn if workDate is invalid
-                                }
-                              }
-                              // Fallback to clockIn if workDate is missing
-                              return formatInCompanyTimezone(new Date(record.clockIn), "MM/dd/yyyy", companyTimezone);
-                            })()}
-                          </p>
-                        </div>
-                        
-                        {/* Actions Column (if canEditDelete) */}
-                        {(() => {
-                          // STEP 6: Action button visibility rules
-                          const isOverride = (record as any).isOverride === true;
-                          const isBiometric = record.source === 'biometric';
-                          const isManual = record.source === 'manual' || !isBiometric;
-                          
-                          // IF source === "biometric" AND NOT overridden: Hide Edit and Delete
-                          // IF overridden OR manual: Show Edit and Delete
-                          const canEdit = (isOverride || isManual) && canEditDelete && isSuperAdmin;
-                          const canDelete = (isOverride || isManual) && canEditDelete && isSuperAdmin;
-                          
-                          if (!canEdit && !canDelete) {
-                            return <div />;
-                          }
-                          
-                          return (
-                            <div className="flex items-center gap-4 justify-start">
-                              {canEdit && (
-                                <button
-                                  onClick={() => handleEditClick(record)}
-                                  className="relative h-8 w-8 flex items-center justify-center rounded-full overflow-hidden hover:opacity-80 transition-opacity bg-transparent"
-                                  data-testid={`button-edit-${record.id}`}
-                                  title={isOverride ? "Edit Override" : "Edit"}
-                                >
-                                  {/* Liquid-button border effect */}
-                                  <div 
-                                    className="absolute inset-0 z-0 rounded-full"
-                                    style={{
-                                      padding: '1px',
-                                      background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                                      WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                      WebkitMaskComposite: 'xor',
-                                      mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                      maskComposite: 'exclude',
-                                      pointerEvents: 'none'
-                                    }}
-                                  />
-                                  
-                                  {/* Background layer */}
-                                  <div className="absolute inset-[1px] bg-[rgba(16,23,43,0.8)] z-0 rounded-full" />
-                                  
-                                  <Pencil className="h-4 w-4 text-[#c3c8d9] relative z-10" />
-                                </button>
-                              )}
-                              {canDelete && (
-                                <button
-                                  onClick={() => setDeletingRecordId(record.id)}
-                                  className="relative h-8 w-8 flex items-center justify-center rounded-full overflow-hidden hover:opacity-80 transition-opacity bg-transparent"
-                                  data-testid={`button-delete-${record.id}`}
-                                  title={isOverride ? "Revoke Override" : "Delete"}
-                                >
-                                  {/* Liquid-button border effect */}
-                                  <div 
-                                    className="absolute inset-0 z-0 rounded-full"
-                                    style={{
-                                      padding: '1px',
-                                      background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                                      WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                      WebkitMaskComposite: 'xor',
-                                      mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                      maskComposite: 'exclude',
-                                      pointerEvents: 'none'
-                                    }}
-                                  />
-                                  
-                                  {/* Background layer */}
-                                  <div className="absolute inset-[1px] bg-[rgba(16,23,43,0.8)] z-0 rounded-full" />
-                                  
-                                  <Trash2 className="h-4 w-4 text-[#ef4444] relative z-10" />
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })()}
-                        
-                        {/* Device Column */}
-                        <div className="pr-8 overflow-hidden">
-                          <p 
-                            className="text-[12px] leading-[24px] text-[#f9faff] truncate"
-                            style={{ fontFamily: "'Aeonik', sans-serif" }}
-                            title={(() => {
-                              // STEP 5: Device column rules
-                              if (record.source === 'biometric') {
-                                const deviceName = record.deviceId ? deviceMap.get(record.deviceId) : null;
-                                const deviceModel = (record as any).deviceModel;
-                                return deviceName || deviceModel || record.deviceId || "Manual";
-                              }
-                              return "Manual";
-                            })()}
-                          >
-                            {(() => {
-                              // STEP 5: Device column rules
-                              if (record.source === 'biometric') {
-                                const deviceName = record.deviceId ? deviceMap.get(record.deviceId) : null;
-                                const deviceModel = (record as any).deviceModel;
-                                return deviceName || deviceModel || record.deviceId || "Manual";
-                              }
-                              return "Manual";
-                            })()}
-                          </p>
-                        </div>
-            </div>
-                    );
-                  })}
-                </div>
-          </>
-          ) : (
-            <div className="text-center py-12">
-                <div className="w-16 h-16 rounded-full bg-[rgba(38,52,83,0.5)] mx-auto mb-4 flex items-center justify-center">
-                  <Clock className="h-8 w-8 text-[#c3c8d9]" />
-                </div>
-                <p className="text-[14px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  No attendance records found
-                </p>
-              </div>
-            )}
+            {/* Unified Attendance Table */}
+            <ErrorBoundary>
+              <AttendanceTable
+                records={filteredAttendance || []}
+                isLoading={isLoading}
+                variant="attendance"
+                onEdit={handleEditClick}
+                onDelete={(recordId) => setDeletingRecordId(recordId)}
+                deviceMap={deviceMap}
+              />
+            </ErrorBoundary>
           </div>
           
           {/* Pagination - Inside Content Container, after table */}
@@ -2067,6 +1624,55 @@ export default function Attendance() {
                         />
                       </div>
                     </div>
+                  </div>
+                  
+                  {/* Attendance Status Field */}
+                  <div className="mb-[15px]">
+                    <Label 
+                      htmlFor="edit-attendanceStatus"
+                      className="text-[12px] leading-[20px] text-[#f9faff] mb-2 block"
+                      style={{ fontFamily: "'Aeonik', sans-serif" }}
+                    >
+                      Attendance Status
+                    </Label>
+                    <Select
+                      value={editFormData.attendanceStatus || 'present'}
+                      onValueChange={(value) => {
+                        setEditFormData({ ...editFormData, attendanceStatus: value });
+                      }}
+                    >
+                      <SelectTrigger className="w-full bg-[rgba(14,22,42,0.8)] border-[rgba(38,52,83,0.5)] text-[#f9faff]">
+                        <SelectValue placeholder="Select status" />
+                      </SelectTrigger>
+                      <SelectContent className="bg-[rgba(14,22,42,0.95)] border-[rgba(38,52,83,0.5)]">
+                        <SelectItem value="present" className="text-[#f9faff]">Present</SelectItem>
+                        <SelectItem value="absent" className="text-[#f9faff]">Absent</SelectItem>
+                        <SelectItem value="paid_leave" className="text-[#f9faff]">Paid Leave</SelectItem>
+                        <SelectItem value="half_day" className="text-[#f9faff]">Half Day</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {/* Reason Field (Mandatory) */}
+                  <div className="mb-[15px]">
+                    <Label 
+                      htmlFor="edit-reason"
+                      className="text-[12px] leading-[20px] text-[#f9faff] mb-2 block"
+                      style={{ fontFamily: "'Aeonik', sans-serif" }}
+                    >
+                      Reason <span className="text-[#ff3e7a]">*</span>
+                    </Label>
+                    <textarea
+                      id="edit-reason"
+                      value={editFormData.reason || ''}
+                      onChange={(e) => {
+                        setEditFormData({ ...editFormData, reason: e.target.value });
+                      }}
+                      placeholder="Enter reason for this edit (required for audit)"
+                      className="w-full min-h-[80px] px-3 py-2 bg-[rgba(14,22,42,0.8)] border border-[rgba(38,52,83,0.5)] rounded-[8px] text-[#f9faff] text-[14px] placeholder:text-[#8a90a3] focus:outline-none focus:ring-2 focus:ring-[rgba(178,76,255,0.5)] resize-none"
+                      style={{ fontFamily: "'Aeonik', sans-serif" }}
+                      required
+                    />
                   </div>
                   
                   {/* Divider */}

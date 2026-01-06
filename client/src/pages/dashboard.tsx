@@ -15,6 +15,8 @@ import { AttendanceHeatmap } from "@/components/attendance-heatmap";
 import { startAttendanceEventSource, stopAttendanceEventSource } from "@/lib/attendance-events";
 import { useQueryClient } from "@tanstack/react-query";
 import { StatusBadge } from "@/components/attendance/StatusBadge";
+import { AttendanceTable } from "@/components/attendance/AttendanceTable";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 
 // Figma asset URLs (exact from Figma design)
 const imgIcon1 = "https://www.figma.com/api/mcp/asset/4bcdbaaa-73c9-437c-97a2-2365b26043f7";
@@ -65,14 +67,9 @@ interface StatsData {
   };
 }
 
-type SortField = 'employee' | 'date' | 'clockIn' | 'clockOut' | 'type' | null;
-type SortDirection = 'asc' | 'desc';
-
 export default function Dashboard() {
   const { user } = useAuth();
   const companyTimezone = useCompanyTimezone();
-  const [sortField, setSortField] = useState<SortField>('date');
-  const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
   const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
   const [expandedEmployeeId, setExpandedEmployeeId] = useState<number | null>(null);
   // STEP 1: Force employee selection - default to first employee
@@ -237,79 +234,6 @@ export default function Dashboard() {
     };
   };
 
-  // Sort attendance records based on selected column and direction
-  const recentAttendance = useMemo(() => {
-    const records = (attendanceData?.records || []).slice();
-    
-    if (!sortField) return records;
-    
-    return records.sort((a, b) => {
-      let comparison = 0;
-      
-      switch (sortField) {
-        case 'employee':
-          const nameA = a.employee 
-            ? `${a.employee.firstName} ${a.employee.lastName}`.toLowerCase()
-            : `Employee #${a.employeeId}`.toLowerCase();
-          const nameB = b.employee 
-            ? `${b.employee.firstName} ${b.employee.lastName}`.toLowerCase()
-            : `Employee #${b.employeeId}`.toLowerCase();
-          comparison = nameA.localeCompare(nameB);
-          break;
-          
-        case 'date':
-          // Sort by workDate first, then clockIn (matching backend default)
-          const workDateA = (a as any).workDate ? new Date((a as any).workDate).getTime() : (a.clockIn ? new Date(a.clockIn).getTime() : 0);
-          const workDateB = (b as any).workDate ? new Date((b as any).workDate).getTime() : (b.clockIn ? new Date(b.clockIn).getTime() : 0);
-          if (workDateB !== workDateA) {
-            comparison = workDateB - workDateA;
-          } else {
-            const clockInA = a.clockIn ? new Date(a.clockIn).getTime() : 0;
-            const clockInB = b.clockIn ? new Date(b.clockIn).getTime() : 0;
-            comparison = clockInB - clockInA;
-          }
-          break;
-        case 'clockIn':
-          const dateA = a.clockIn ? new Date(a.clockIn).getTime() : 0;
-          const dateB = b.clockIn ? new Date(b.clockIn).getTime() : 0;
-          comparison = dateA - dateB;
-          break;
-          
-        case 'clockOut':
-          const outA = a.clockOut ? new Date(a.clockOut).getTime() : 0;
-          const outB = b.clockOut ? new Date(b.clockOut).getTime() : 0;
-          comparison = outA - outB;
-          break;
-          
-        case 'type':
-          const typeA = (a.biometricStatus || 'manual').toLowerCase();
-          const typeB = (b.biometricStatus || 'manual').toLowerCase();
-          comparison = typeA.localeCompare(typeB);
-          break;
-      }
-      
-      return sortDirection === 'asc' ? comparison : -comparison;
-    });
-  }, [attendanceData?.records, sortField, sortDirection]);
-  
-  const handleSort = (field: SortField) => {
-    if (sortField === field) {
-      setSortDirection(sortDirection === 'asc' ? 'desc' : 'asc');
-    } else {
-      setSortField(field);
-      setSortDirection('desc');
-    }
-  };
-  
-  const SortArrow = ({ field }: { field: SortField }) => {
-    if (sortField !== field) {
-      return <ChevronUp className="w-3 h-3 opacity-30" />;
-    }
-    return sortDirection === 'asc' 
-      ? <ChevronUp className="w-3 h-3" />
-      : <ChevronDown className="w-3 h-3" />;
-  };
-  
   // Get employees with active sessions
   // CRITICAL: Frontend should only render values returned by APIs
   // The backend API already filters active sessions by workDate === today (company timezone)
@@ -571,7 +495,7 @@ export default function Dashboard() {
             {/* Right: Subscription Status and Employee Overview */}
             <div className="absolute left-[976px] top-8 w-[380px] flex flex-col gap-4">
               {/* Subscription Status */}
-              <div className="relative h-[336px] rounded-2xl overflow-hidden bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
+              <div className="relative min-h-[336px] rounded-2xl overflow-visible bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
                 {/* -45 degree static light sweep on border only */}
                 <div
                   className="absolute inset-0 rounded-2xl"
@@ -598,10 +522,10 @@ export default function Dashboard() {
 
               {/* Employee Overview */}
               <div 
-                className="relative rounded-2xl bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] transition-all duration-300"
+                className="relative rounded-2xl bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] transition-all duration-300 min-h-[592px]"
                 style={{
-                  height: '592px',
-                  overflow: expandedEmployeeId ? 'auto' : 'hidden',
+                  maxHeight: 'none',
+                  overflow: 'visible',
                 }}
               >
                 {/* -45 degree static light sweep on border only */}
@@ -858,250 +782,15 @@ export default function Dashboard() {
                     pointerEvents: 'none'
                   }}
                 />
-                {/* Table Header */}
-                <div className="relative bg-[#080d1f] h-16 overflow-hidden z-10 flex-shrink-0" style={{ fontFamily: "'Aeonik'" }}>
-                  <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)]" />
-                  <button
-                    onClick={() => handleSort('employee')}
-                    className="absolute left-[50px] top-5 flex items-center gap-1 text-base font-medium text-[#c3c8d9] hover:text-[#f9faff] transition-colors cursor-pointer"
-                    style={{ fontFamily: "'Aeonik'" }}
-                  >
-                    <span style={{ fontFamily: "'Aeonik'" }}>Employee</span>
-                    <SortArrow field="employee" />
-                  </button>
-                  <button
-                    onClick={() => handleSort('date')}
-                    className="absolute left-[200px] top-5 flex items-center gap-1 text-base font-medium text-[#c3c8d9] hover:text-[#f9faff] transition-colors cursor-pointer"
-                    style={{ fontFamily: "'Aeonik'" }}
-                  >
-                    <span style={{ fontFamily: "'Aeonik'" }}>Date</span>
-                    <SortArrow field="date" />
-                  </button>
-                  <button
-                    onClick={() => handleSort('clockIn')}
-                    className="absolute left-[300px] top-5 flex items-center gap-1 text-base font-medium text-[#c3c8d9] hover:text-[#f9faff] transition-colors cursor-pointer"
-                    style={{ fontFamily: "'Aeonik'" }}
-                  >
-                    <span style={{ fontFamily: "'Aeonik'" }}>Clock in</span>
-                    <SortArrow field="clockIn" />
-                  </button>
-                  <p className="absolute left-[420px] top-5 text-base font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
-                    Work Hours
-                  </p>
-                  <button
-                    onClick={() => handleSort('clockOut')}
-                    className="absolute left-[580px] top-5 flex items-center gap-1 text-base font-medium text-[#c3c8d9] hover:text-[#f9faff] transition-colors cursor-pointer"
-                    style={{ fontFamily: "'Aeonik'" }}
-                  >
-                    <span style={{ fontFamily: "'Aeonik'" }}>Clock out</span>
-                    <SortArrow field="clockOut" />
-                  </button>
-                  <button
-                    onClick={() => handleSort('type')}
-                    className="absolute left-[720px] top-5 flex items-center gap-1 text-base font-medium text-[#c3c8d9] hover:text-[#f9faff] transition-colors cursor-pointer"
-                    style={{ fontFamily: "'Aeonik'" }}
-                  >
-                    <span style={{ fontFamily: "'Aeonik'" }}>Status</span>
-                    <SortArrow field="type" />
-                  </button>
-                </div>
-                {/* Table Body */}
-                <div className="relative flex-1 min-h-0 flex flex-col z-10" style={{ fontFamily: "'Aeonik'" }}>
-                  <div className="flex-1 overflow-y-auto min-h-0 pb-4" style={{ scrollbarWidth: 'thin' }}>
-                  {attendanceLoading ? (
-                    <div className="space-y-0">
-                      {[...Array(10)].map((_, i) => (
-                        <div key={i} className={`h-11 overflow-hidden ${i % 2 === 0 ? "bg-[rgba(38,52,83,0.7)]" : "bg-[rgba(20,27,43,0.7)]"}`}>
-                          <Skeleton className="h-4 w-32 absolute left-[50px] top-1/2 -translate-y-1/2" style={{ fontFamily: "'Aeonik'" }} />
-                          <Skeleton className="h-4 w-20 absolute left-[200px] top-1/2 -translate-y-1/2" style={{ fontFamily: "'Aeonik'" }} />
-                        </div>
-                      ))}
-                    </div>
-                  ) : recentAttendance.length > 0 ? (
-                    recentAttendance.map((record, index) => {
-                      const attendanceStatus = (record as any).attendanceStatus || "present";
-                      const duration = calculateDuration(record.clockIn, record.clockOut);
-                      const isClockedIn = record.biometricStatus === "success" && !record.clockOut;
-                      const isClockedOut = record.clockOut !== null && record.clockOut !== undefined;
-                      
-                      // Calculate hours worked to check for half day
-                      const hoursWorked = isClockedOut 
-                        ? calculateHours(record.clockIn, record.clockOut)
-                        : 0;
-                      const isHalfDay = hoursWorked >= 4.4 && hoursWorked <= 4.6; // Allow small margin for rounding
-                      
-                      return (
-                        <div
-                          key={record.id}
-                          className={`h-11 overflow-hidden relative ${
-                            index % 2 === 0 ? "bg-[rgba(38,52,83,0.7)]" : "bg-[rgba(20,27,43,0.7)]"
-                          }`}
-                        >
-                          {/* Employee */}
-                          <p className="absolute left-[50px] top-1/2 -translate-y-1/2 text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
-                            {record.employee 
-                              ? `${record.employee.firstName} ${record.employee.lastName}`
-                              : `Employee #${record.employeeId}`
-                            }
-                          </p>
-                          {/* Date */}
-                          <p className="absolute left-[200px] top-1/2 -translate-y-1/2 text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
-                            {formatInCompanyTimezone(new Date(record.clockIn), "MM/dd/yyyy", companyTimezone)}
-                          </p>
-                          {/* Clock in */}
-                          <p className="absolute left-[300px] top-1/2 -translate-y-1/2 text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
-                            {(() => {
-                              if (attendanceStatus === "absent" || attendanceStatus === "paid_leave") {
-                                return "—";
-                              }
-                              return formatInCompanyTimezone(new Date(record.clockIn), "hh:mm a", companyTimezone);
-                            })()}
-                          </p>
-                          {/* Work Hours (Duration) */}
-                          <div className="absolute left-[420px] top-1/2 -translate-y-1/2 flex items-center gap-[5px]">
-                            {(() => {
-                              // Show sleeping zzz icon if status is absent or paid_leave
-                              if (attendanceStatus === "absent" || attendanceStatus === "paid_leave") {
-                                return (
-                                  <div className="flex items-center justify-start">
-                                    <div className="relative flex items-center gap-[2px]">
-                                      <span 
-                                        className="text-[16px] text-[#c3c8d9] relative"
-                                        style={{ 
-                                          fontFamily: "'Aeonik', sans-serif",
-                                          fontWeight: 400,
-                                          transform: 'rotate(-5deg)',
-                                          display: 'inline-block',
-                                          marginRight: '-2px'
-                                        }}
-                                      >
-                                        z
-                                      </span>
-                                      <span 
-                                        className="text-[18px] text-[#c3c8d9] relative"
-                                        style={{ 
-                                          fontFamily: "'Aeonik', sans-serif",
-                                          fontWeight: 400,
-                                          transform: 'rotate(0deg)',
-                                          display: 'inline-block',
-                                          marginRight: '-2px'
-                                        }}
-                                      >
-                                        z
-                                      </span>
-                                      <span 
-                                        className="text-[16px] text-[#c3c8d9] relative"
-                                        style={{ 
-                                          fontFamily: "'Aeonik', sans-serif",
-                                          fontWeight: 400,
-                                          transform: 'rotate(5deg)',
-                                          display: 'inline-block'
-                                        }}
-                                      >
-                                        z
-                                      </span>
-                                    </div>
-                                  </div>
-                                );
-                              } else if (duration) {
-                                return (
-                                  <>
-                                    <div className="h-0 w-[16.344px] relative">
-                                      {!iconErrors["clock1"] ? (
-                                        <div className="absolute bottom-[-1.33px] left-[-8.16%] right-0 top-[-1.33px]">
-                                          <img
-                                            src={imgVectorClock1}
-                                            alt="Clock decoration start"
-                                            className="block max-w-none w-full h-full"
-                                            onError={() => setIconErrors((prev) => ({ ...prev, clock1: true }))}
-                                          />
-                                        </div>
-                                      ) : (
-                                        <ClockIcon className="absolute -top-2 left-0 w-3 h-3 text-[#8a90a3]" />
-                                      )}
-                                    </div>
-                                    <p className="text-[10px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>
-                                      {duration}
-                                    </p>
-                                    <div className="h-0 w-[16.344px] relative">
-                                      {!iconErrors["clock2"] ? (
-                                        <div className="absolute bottom-[-1.33px] left-0 right-[-8.16%] top-[-1.33px]">
-                                          <img
-                                            src={imgVectorClock2}
-                                            alt="Clock decoration end"
-                                            className="block max-w-none w-full h-full"
-                                            onError={() => setIconErrors((prev) => ({ ...prev, clock2: true }))}
-                                          />
-                                        </div>
-                                      ) : (
-                                        <ClockIcon className="absolute -top-2 right-0 w-3 h-3 text-[#8a90a3]" />
-                                      )}
-                                    </div>
-                                  </>
-                                );
-                              } else {
-                                return <span className="text-[10px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>-</span>;
-                              }
-                            })()}
-                          </div>
-                          {/* Clock out */}
-                          <p className="absolute left-[580px] top-1/2 -translate-y-1/2 text-sm text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
-                            {(() => {
-                              if (attendanceStatus === "absent" || attendanceStatus === "paid_leave") {
-                                return "—";
-                              }
-                              return record.clockOut ? (
-                                formatInCompanyTimezone(new Date(record.clockOut), "hh:mm a", companyTimezone)
-                              ) : (
-                                <span className="text-[#8a90a3]">-</span>
-                              );
-                            })()}
-                          </p>
-                          {/* Status */}
-                          <div className="absolute left-[720px] top-1/2 -translate-y-1/2 flex items-center">
-                            {(() => {
-                              // Half Day - special case (when clocked out and has worked 4.5 hours)
-                              if (isClockedOut && isHalfDay) {
-                                return (
-                                  <div className="relative h-[28px] inline-flex items-center justify-center">
-                                    <div className="relative bg-[rgba(255,165,0,0.2)] overflow-hidden rounded-full flex items-center justify-center px-[13px] py-[7px] whitespace-nowrap h-full">
-                                      <div 
-                                        className="absolute inset-0 z-0 rounded-full"
-                                        style={{
-                                          padding: '1px',
-                                          background: 'linear-gradient(-45deg, rgba(255,165,0,0.4) 0%, rgba(255,165,0,0.15) 25%, rgba(255,165,0,0.05) 50%, rgba(255,165,0,0.15) 75%, rgba(255,165,0,0.4) 100%)',
-                                          WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                          WebkitMaskComposite: 'xor',
-                                          mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                          maskComposite: 'exclude',
-                                          pointerEvents: 'none'
-                                        }}
-                                      />
-                                      <p 
-                                        className="text-xs text-[#ffb84d] relative z-10 capitalize"
-                                        style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
-                                      >
-                                        Half Day
-                                      </p>
-                                    </div>
-                                  </div>
-                                );
-                              }
-                              // Use shared StatusBadge component for all other cases
-                              return <StatusBadge record={record} />;
-                            })()}
-                          </div>
-                        </div>
-                      );
-                    })
-                  ) : (
-                    <div className="flex items-center justify-center h-full">
-                      <p className="text-sm text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>
-                        No attendance records yet
-                      </p>
-                    </div>
-                  )}
-                  </div>
+                {/* Unified Attendance Table */}
+                <div className="relative flex-1 min-h-0 flex flex-col z-10">
+                  <ErrorBoundary>
+                    <AttendanceTable
+                      records={attendanceData?.records || []}
+                      isLoading={attendanceLoading}
+                      variant="dashboard"
+                    />
+                  </ErrorBoundary>
                   
                   {/* Pagination */}
                   {attendanceData && attendanceData.total > 0 && (

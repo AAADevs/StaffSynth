@@ -64,6 +64,27 @@ export function EmployeeDetailsDialog({
   const currentYear = now.getFullYear();
   const joiningDate = employee?.createdAt ? new Date(employee.createdAt) : null;
 
+  // STEP 4: Normalize attendance records array
+  const normalizeRecords = (data: unknown): AttendanceRecord[] => {
+    if (Array.isArray(data)) {
+      return data.filter((r): r is AttendanceRecord =>
+        r !== null &&
+        r !== undefined &&
+        typeof r === 'object' &&
+        'employeeId' in r &&
+        r.employeeId !== null &&
+        r.employeeId !== undefined &&
+        'workDate' in r &&
+        r.workDate !== null &&
+        r.workDate !== undefined
+      );
+    }
+    if (data && typeof data === 'object' && 'records' in data && Array.isArray((data as any).records)) {
+      return normalizeRecords((data as any).records);
+    }
+    return [];
+  };
+
   // Fetch attendance records based on active tab
   const { data: attendanceRecords, isLoading } = useQuery<AttendanceRecord[]>({
     queryKey: ["/api/attendance", employee?.id, activeTab, currentMonth, currentYear],
@@ -84,6 +105,9 @@ export function EmployeeDetailsDialog({
       const response = await fetch(url);
       if (!response.ok) throw new Error("Failed to fetch attendance");
       let records = await response.json();
+      
+      // STEP 4: Normalize records array
+      records = normalizeRecords(records);
       
       // Filter by year if needed
       if (activeTab === "year") {
@@ -106,9 +130,14 @@ export function EmployeeDetailsDialog({
     enabled: !!employee?.id && open,
   });
 
+  // STEP 4: Safe records array
+  const safeRecords = useMemo(() => {
+    return normalizeRecords(attendanceRecords);
+  }, [attendanceRecords]);
+
   // Calculate statistics
   const stats = useMemo<AttendanceStats>(() => {
-    if (!attendanceRecords || !employee) {
+    if (!safeRecords || safeRecords.length === 0 || !employee) {
       return {
         totalDays: 0,
         presentDays: 0,
@@ -139,7 +168,7 @@ export function EmployeeDetailsDialog({
     
     // Group records by date
     const recordsByDate = new Map<string, AttendanceRecord[]>();
-    attendanceRecords.forEach((record) => {
+    safeRecords.forEach((record) => {
       const dateKey = formatInCompanyTimezone(new Date(record.clockIn), "yyyy-MM-dd", companyTimezone);
       if (!recordsByDate.has(dateKey)) {
         recordsByDate.set(dateKey, []);
@@ -152,7 +181,7 @@ export function EmployeeDetailsDialog({
 
     // Calculate total hours
     let totalHours = 0;
-    attendanceRecords.forEach((record) => {
+    safeRecords.forEach((record) => {
       if (record.clockOut) {
         const clockIn = new Date(record.clockIn);
         const clockOut = new Date(record.clockOut);
@@ -172,9 +201,9 @@ export function EmployeeDetailsDialog({
       totalHours: Math.round(totalHours * 100) / 100,
       averageHoursPerDay: Math.round(averageHoursPerDay * 100) / 100,
       attendanceRate: Math.round(attendanceRate * 100) / 100,
-      records: attendanceRecords,
+      records: safeRecords,
     };
-  }, [attendanceRecords, employee, activeTab, currentMonth, currentYear, joiningDate, now]);
+  }, [safeRecords, employee, activeTab, currentMonth, currentYear, joiningDate, now, companyTimezone]);
 
   // Calculate total salary
   const totalSalary = useMemo(() => {
