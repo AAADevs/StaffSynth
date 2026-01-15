@@ -198,6 +198,18 @@ export default function Attendance() {
 
   const attendance = attendanceData?.records || [];
 
+  const { data: activeAttendanceData } = useQuery<{
+    records: AttendanceWithEmployee[];
+  }>({
+    queryKey: ["/api/attendance", "active-sessions"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/attendance?activeOnly=true&limit=10000&page=1");
+      if (!res.ok) throw new Error("Failed to fetch active sessions");
+      return await res.json();
+    },
+    refetchOnWindowFocus: true,
+  });
+
   // Get distinct attendance statuses for dynamic filter options
   const distinctStatuses = useMemo(() => {
     return getDistinctAttendanceStatuses(attendance);
@@ -226,11 +238,11 @@ export default function Attendance() {
 
   const activeEmployeeIds = useMemo(() => {
     return new Set(
-      (attendance || [])
+      (activeAttendanceData?.records || [])
         .filter((r) => (r as any).attendanceStatus === "active" || r.clockOut === null || r.clockOut === undefined)
         .map((r) => Number(r.employeeId))
     );
-  }, [attendance]);
+  }, [activeAttendanceData]);
 
   // Build list of employees sorted by most recent punch
   const employeeRecentMap = new Map<number, AttendanceWithEmployee>();
@@ -1430,10 +1442,10 @@ export default function Attendance() {
                             variant="employee"
                             employeeId={employee.id}
                             rows={5}
-                            columns={6}
+                            columns={7}
                             cellSize={38}
                             gap={8}
-                            days={30}
+                            range="month"
                             className="w-full"
                           />
                         )}

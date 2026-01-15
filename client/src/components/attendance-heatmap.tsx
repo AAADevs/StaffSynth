@@ -5,6 +5,8 @@ import { format } from "date-fns";
 import { apiRequest } from "@/lib/queryClient";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
+import { toCompanyTimezone } from "@/lib/timezone";
 
 export interface HeatmapDataPoint {
   employeeId: number;
@@ -28,6 +30,7 @@ export interface AttendanceHeatmapProps {
   height?: number;
   width?: number;
   days?: number;
+  range?: "days" | "month";
   className?: string;
 }
 
@@ -75,30 +78,81 @@ export function AttendanceHeatmap({
   height,
   width,
   days = 30,
+  range = "days",
   className = "",
 }: AttendanceHeatmapProps) {
   const [, setLocation] = useLocation();
   const [hoveredCell, setHoveredCell] = useState<{ date: string; employeeId?: number } | null>(null);
+  const companyTimezone = useCompanyTimezone();
 
-  // STEP 3: Calculate explicit date range (last 30 days from today)
   const dateRange = useMemo(() => {
-    const today = new Date();
-    today.setHours(23, 59, 59, 999);
-    const startDate = new Date();
+    const today = toCompanyTimezone(new Date(), companyTimezone);
+
+    if (range === "month") {
+      const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
+      const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+      return {
+        startDate: format(monthStart, "yyyy-MM-dd"),
+        endDate: format(monthEnd, "yyyy-MM-dd"),
+      };
+    }
+
+    const startDate = new Date(today);
     startDate.setDate(startDate.getDate() - (days || 30));
-    startDate.setHours(0, 0, 0, 0);
     return {
-      startDate: startDate.toISOString().split('T')[0], // YYYY-MM-DD
-      endDate: today.toISOString().split('T')[0], // YYYY-MM-DD
+      startDate: format(startDate, "yyyy-MM-dd"),
+      endDate: format(today, "yyyy-MM-dd"),
     };
-  }, [days]);
+  }, [companyTimezone, days, range]);
+
+  const calendarDates = useMemo(() => {
+    const dates: Date[] = [];
+    const today = toCompanyTimezone(new Date(), companyTimezone);
+
+    if (range === "month") {
+      const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
+      const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+      const daysInMonth = monthEnd.getDate();
+
+      for (let day = 1; day <= daysInMonth; day += 1) {
+        dates.push(new Date(today.getFullYear(), today.getMonth(), day));
+      }
+      return dates;
+    }
+
+    const timelineRows = rows ?? 5;
+    const timelineColumns = columns ?? 6;
+    const totalDays = timelineRows * timelineColumns;
+
+    for (let i = totalDays - 1; i >= 0; i -= 1) {
+      const targetDate = new Date(today);
+      targetDate.setDate(targetDate.getDate() - i);
+      dates.push(targetDate);
+    }
+
+    return dates;
+  }, [companyTimezone, range, rows, columns]);
+
+  const layoutColumns = useMemo(() => {
+    if (variant === "dashboard") return columns ?? 8;
+    return range === "month" ? (columns ?? 7) : (columns ?? 6);
+  }, [columns, range, variant]);
+
+  const layoutRows = useMemo(() => {
+    if (variant === "dashboard") return rows ?? 5;
+    if (range === "month") {
+      const minRows = Math.ceil(calendarDates.length / layoutColumns);
+      return rows ? Math.max(rows, minRows) : minRows;
+    }
+    return rows ?? 5;
+  }, [calendarDates.length, layoutColumns, range, rows, variant]);
 
   const { data: heatmapData, isLoading } = useQuery<HeatmapDataPoint[]>({
-    queryKey: ["/api/attendance/heatmap", variant, employeeId, days, dateRange.startDate, dateRange.endDate],
+    queryKey: ["/api/attendance/heatmap", variant, employeeId, range, days, dateRange.startDate, dateRange.endDate],
     queryFn: async () => {
       const params = new URLSearchParams();
       if (employeeId) params.append("employeeId", employeeId.toString());
-      if (days) params.append("days", days.toString());
+      if (range === "days" && days) params.append("days", days.toString());
       // STEP 3: Add explicit date range parameters
       params.append("startDate", dateRange.startDate);
       params.append("endDate", dateRange.endDate);
@@ -168,9 +222,8 @@ export function AttendanceHeatmap({
   const renderEmployeeTimeline = (data: HeatmapDataPoint[]) => {
     if (!data || data.length === 0) return null;
 
-    const timelineRows = rows || 5;
-    const timelineColumns = columns || 6;
-    const totalDays = timelineRows * timelineColumns;
+    const timelineColumns = layoutColumns;
+    const timelineRows = layoutRows;
 
     // Create a map of date strings to data points
     const dataMap = new Map<string, HeatmapDataPoint>();
@@ -178,20 +231,13 @@ export function AttendanceHeatmap({
       dataMap.set(point.date, point);
     });
 
-    // Generate the last 30 days (from today backwards)
-    const today = new Date();
-    today.setHours(23, 59, 59, 999);
-    const daysArray: { date: string; dataPoint?: HeatmapDataPoint }[] = [];
-    
-    for (let i = totalDays - 1; i >= 0; i--) {
-      const targetDate = new Date(today);
-      targetDate.setDate(targetDate.getDate() - i);
-      const dateStr = format(targetDate, "yyyy-MM-dd");
-      daysArray.push({
+    const daysArray: { date: string; dataPoint?: HeatmapDataPoint }[] = calendarDates.map((date) => {
+      const dateStr = format(date, "yyyy-MM-dd");
+      return {
         date: dateStr,
         dataPoint: dataMap.get(dateStr),
-      });
-    }
+      };
+    });
 
     const totalWidth = timelineColumns * cellSize + (timelineColumns - 1) * gap;
     
@@ -276,8 +322,8 @@ export function AttendanceHeatmap({
   const renderDashboardGrid = (data: HeatmapDataPoint[]) => {
     if (!data || data.length === 0) return null;
 
-    const gridRows = rows || 5;
-    const gridColumns = columns || 8;
+    const gridRows = layoutRows;
+    const gridColumns = layoutColumns;
     const totalCells = gridRows * gridColumns;
 
     const dataMap = new Map<string, HeatmapDataPoint>();
@@ -387,12 +433,12 @@ export function AttendanceHeatmap({
       <div
         className="flex-1 relative flex items-center justify-center"
         style={{
-          minHeight: variant === "employee" ? "auto" : `${(rows || 5) * (cellSize + gap) - gap}px`,
+          minHeight: variant === "employee" ? "auto" : `${layoutRows * (cellSize + gap) - gap}px`,
         }}
       >
         {isLoading ? (
-          <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${columns || 8}, ${cellSize}px)` }}>
-            {Array.from({ length: (rows || 5) * (columns || 8) }).map((_, i) => (
+          <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${layoutColumns}, ${cellSize}px)` }}>
+            {Array.from({ length: layoutRows * layoutColumns }).map((_, i) => (
               <Skeleton key={i} className="rounded-lg" style={{ width: `${cellSize}px`, height: `${cellSize}px` }} />
             ))}
           </div>

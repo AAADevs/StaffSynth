@@ -173,13 +173,25 @@ export default function Dashboard() {
     refetchOnWindowFocus: true,
   });
 
+  const { data: activeAttendanceData } = useQuery<{
+    records: AttendanceWithEmployee[];
+  }>({
+    queryKey: ["/api/attendance", "active-sessions"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/attendance?activeOnly=true&limit=10000&page=1");
+      if (!res.ok) throw new Error("Failed to fetch active sessions");
+      return await res.json();
+    },
+    refetchOnWindowFocus: true,
+  });
+
   const activeEmployeeIds = useMemo(() => {
     return new Set(
-      (attendanceData?.records || [])
+      (activeAttendanceData?.records || [])
         .filter((r) => (r as any).attendanceStatus === "active" || r.clockOut === null || r.clockOut === undefined)
         .map((r) => Number(r.employeeId))
     );
-  }, [attendanceData]);
+  }, [activeAttendanceData]);
 
   // Fetch biometric devices to check connection status
   type BiometricDevice = {
@@ -691,10 +703,10 @@ export default function Dashboard() {
                                   variant="employee"
                                   employeeId={employee.id}
                                   rows={5}
-                                  columns={6}
+                                  columns={7}
                                   cellSize={38}
                                   gap={8}
-                                  days={30}
+                                  range="month"
                                   className="w-full"
                                 />
                               )}
@@ -704,10 +716,10 @@ export default function Dashboard() {
                                   variant="employee"
                                   employeeId={selectedEmployeeId}
                                   rows={5}
-                                  columns={6}
+                                  columns={7}
                                   cellSize={38}
                                   gap={8}
-                                  days={30}
+                                  range="month"
                                   className="w-full"
                                 />
                               )}

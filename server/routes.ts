@@ -1780,12 +1780,14 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const AttendanceSessionModel = mongoose.model("AttendanceSession");
       const AttendanceDayNewModel = mongoose.model("AttendanceDayNew");
 
-      // Active sessions: ONLY when an OPEN session exists for *today*.
+      // Active sessions: any OPEN session (shift may cross midnight).
       const sessionsQuery: any = {
         companyId,
         status: "OPEN",
-        workDate: todayWorkDateStr,
       };
+      if (activeOnly !== "true") {
+        sessionsQuery.workDate = todayWorkDateStr;
+      }
       if (employeeId) {
         sessionsQuery.employeeId = parseInt(String(employeeId), 10);
       }
@@ -1801,9 +1803,11 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         daysQuery.workDate = { $gte: startWorkDateStr, $lte: endWorkDateStr };
       }
 
-      const days = (activeOnly === "true")
-        ? []
-        : ((await AttendanceDayNewModel.find(daysQuery).sort({ workDate: -1, clockInUTC: -1 }).lean()) as any[]);
+      const daysQueryForAttendance = (activeOnly === "true")
+        ? { ...daysQuery, clockOutUTC: null }
+        : daysQuery;
+
+      const days = ((await AttendanceDayNewModel.find(daysQueryForAttendance).sort({ workDate: -1, clockInUTC: -1 }).lean()) as any[]);
 
       const employees = await storage.getEmployees(companyId);
       const employeeMap = new Map(employees.map((emp: any) => [emp.id, emp]));
@@ -2014,6 +2018,8 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const employeeId = req.query.employeeId ? parseInt(req.query.employeeId as string, 10) : undefined;
       const days = parseInt(req.query.days as string, 10) || 30;
       const variant = req.query.variant || "dashboard";
+      const startDateParam = req.query.startDate ? String(req.query.startDate) : undefined;
+      const endDateParam = req.query.endDate ? String(req.query.endDate) : undefined;
 
       // Get company timezone for date range
       const companySettings = await storage.getCompanySettings(companyId);
@@ -2021,9 +2027,19 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const { startOfDay, endOfDay } = await import('date-fns');
       const { fromZonedTime } = await import('date-fns-tz');
       
-      const now = new Date();
-      const endDate = fromZonedTime(endOfDay(now), timezone);
-      const startDate = fromZonedTime(startOfDay(new Date(now.getTime() - days * 24 * 60 * 60 * 1000)), timezone);
+      let startDate: Date;
+      let endDate: Date;
+
+      if (startDateParam && endDateParam) {
+        const startLocal = new Date(`${startDateParam}T00:00:00`);
+        const endLocal = new Date(`${endDateParam}T23:59:59.999`);
+        startDate = fromZonedTime(startOfDay(startLocal), timezone);
+        endDate = fromZonedTime(endOfDay(endLocal), timezone);
+      } else {
+        const now = new Date();
+        endDate = fromZonedTime(endOfDay(now), timezone);
+        startDate = fromZonedTime(startOfDay(new Date(now.getTime() - days * 24 * 60 * 60 * 1000)), timezone);
+      }
 
       // CRITICAL: Use attendanceDays as source of truth for heatmap
       const attendanceDays = await storage.getAttendanceDays(companyId, employeeId, startDate, endDate);
