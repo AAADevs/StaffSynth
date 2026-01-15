@@ -128,7 +128,12 @@ export function ManualDeviceUser() {
 
   const syncUsersFromDeviceMutation = useMutation({
     mutationFn: async () => {
-      return await apiRequest("POST", "/api/device/sync-users-from-logs");
+      const res = await apiRequest("POST", "/api/device/sync-users-from-logs");
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.error || "Failed to sync users from device logs");
+      }
+      return await res.json();
     },
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ["/api/device/employee-sync-status"] });

@@ -186,7 +186,6 @@ interface AttendanceRecord {
   employeeId: number;
   clockIn: Date;
   clockOut?: Date | null;
-  biometricStatus?: string | null;
   deviceId?: string | null;
   notes?: string | null;
   companyId: string; // Multi-tenant: company association
@@ -257,8 +256,23 @@ type DeviceUnmappedLog = any;
 type InsertDeviceUnmappedLog = any;
 type PayrollOverrideRequest = any;
 type InsertPayrollOverrideRequest = any;
-type AttendanceDay = any;
-type InsertAttendanceDay = any;
+
+interface AttendanceDay {
+  id: number;
+  companyId: string;
+  employeeId: number;
+  workDate: Date; // Date-only, start of day
+  clockIn: Date | null;
+  clockOut: Date | null;
+  workMinutes: number;
+  status: 'present' | 'absent' | 'halfday' | 'leave';
+  source: 'biometric' | 'manual';
+  deviceId?: string | null;
+  isLocked: boolean;
+  updatedAt: Date;
+}
+
+type InsertAttendanceDay = Omit<AttendanceDay, 'id' | 'updatedAt'>;
 
 // MongoDB Schemas
 const UserSchema = new mongoose.Schema({
@@ -529,8 +543,6 @@ const AuditMetadataSchema = new mongoose.Schema({
     reason: { type: String }
   }],
   // Override tracking (for biometric record overrides)
-  originalRecordId: { type: Number, default: null }, // Reference to original biometric record
-  overrideReason: { type: String, default: null }, // Required reason for override
   overrides: [{
     timestamp: { type: String, required: true }, // ISO timestamp
     changedBy: { type: String, required: true }, // User ID
@@ -568,27 +580,11 @@ const AttendanceRecordSchema = new mongoose.Schema({
     default: "biometric",
     required: true
   }, // Explicit source tracking
-  biometricStatus: { type: String }, // Deprecated for source tracking, kept for backward compatibility
-  attendanceStatus: { 
-    type: String, 
-    enum: ["present", "absent", "half_day", "paid_leave"],
-    default: "present"
-    // NOTE: "absent" should NEVER be persisted. Absence is derived at query-time.
-    // AttendanceRecord collection must ONLY contain clock-in/clock-out data (biometric or manual source).
-    // "Absent", "Half Day", "Present" must be DERIVED, never stored.
-  },
-  stateMachineState: { 
-    type: String, 
-    enum: ["NO_RECORD", "PRESENT", "ABSENT", "INCOMPLETE", "AUTO_CLOSED", "ADJUSTED", "LEAVE", "HOLIDAY_DAYOFF"],
-    default: "NO_RECORD"
-  },
   isAdjusted: { type: Boolean, default: false }, // Explicit flag for adjusted records
   overriddenByBiometric: { type: Boolean, default: false }, // Flag: manual record overridden by biometric attendance
   autoClosedReason: { type: String, default: null }, // Reason for auto-closing (e.g., "MANUAL_OVERRIDE_CUTOFF", "SHIFT_END_GRACE_PERIOD")
   
   // Override tracking (for manual corrections of biometric records)
-  originalRecordId: { type: Number, default: null }, // Reference to original biometric record if this is an override
-  overrideReason: { type: String, default: null }, // Required reason for overriding biometric record
   isOverride: { type: Boolean, default: false }, // Flag indicating this is an override record
   
   // Device Tracking (IMMUTABLE for biometric records)
@@ -633,9 +629,7 @@ AttendanceRecordSchema.index({ companyId: 1, shiftStartDatetime: 1, shiftEndDate
 // Duplicate prevention (SPARSE - only for biometric records)
 AttendanceRecordSchema.index({ deviceLogHash: 1, companyId: 1 }, { unique: true, sparse: true });
 
-// State machine queries
-AttendanceRecordSchema.index({ companyId: 1, stateMachineState: 1 }); // Active sessions, incomplete records
-AttendanceRecordSchema.index({ companyId: 1, attendanceStatus: 1, workDate: 1 }); // Status-based reports
+// Status-based reports removed - status is now only in AttendanceDay
 
 // Source tracking
 AttendanceRecordSchema.index({ companyId: 1, source: 1, createdAt: 1 }); // Manual vs biometric analysis
@@ -1375,12 +1369,115 @@ PayrollRecordSchema.pre(['updateOne', 'findOneAndUpdate', 'updateMany'], functio
   next();
 });
 
+// ========== NUCLEAR RESET: NEW ATTENDANCE SCHEMAS ==========
+
+// COLLECTION 1: biometric_logs (RAW, IMMUTABLE)
+const BiometricLogSchema = new mongoose.Schema({
+  companyId: { type: String, required: true },
+  deviceId: { type: String, required: true, index: true },
+  biometricId: { type: String, required: true },
+  punchTimeUTC: { type: Date, required: true }, // RAW UTC
+  // Denormalized for fast day-scoped queries + repairs (derived from punchTimeUTC in company timezone)
+  workDate: { type: String, required: true }, // YYYY-MM-DD (company timezone)
+  punchType: { type: String, enum: ["IN", "OUT"], required: true },
+  createdAt: { type: Date, default: Date.now, immutable: true }
+}, {
+  // IMPORTANT: pin exact collection names (do NOT rely on mongoose pluralization)
+  collection: "biometric_logs",
+  strict: true,
+  minimize: false
+});
+
+BiometricLogSchema.index({ companyId: 1, deviceId: 1, punchTimeUTC: 1 });
+BiometricLogSchema.index({ companyId: 1, biometricId: 1, punchTimeUTC: 1 });
+
+// COLLECTION 2: attendance_sessions (ACTIVE ONLY)
+const AttendanceSessionSchema = new mongoose.Schema({
+  // Optional numeric ID for UI compatibility (backfilled by repair script)
+  id: { type: Number, required: false },
+  companyId: { type: String, required: true },
+  employeeId: { type: Number, required: true },
+  biometricId: { type: String, required: false }, // Nullable for manual/system sessions
+  clockInUTC: { type: Date, required: true },
+  deviceId: { type: String, required: false, default: null, index: true },
+  workDate: { type: String, required: true },
+  status: { type: String, enum: ["OPEN"], default: "OPEN", required: true },
+  source: { type: String, enum: ["BIOMETRIC", "MANUAL", "SYSTEM"], default: "BIOMETRIC", required: true },
+  createdAt: { type: Date, default: Date.now }
+}, {
+  collection: "attendance_sessions",
+  strict: true,
+  minimize: false
+});
+
+// ONE active session per employee max
+AttendanceSessionSchema.index({ companyId: 1, employeeId: 1 }, { unique: true });
+AttendanceSessionSchema.index({ companyId: 1, status: 1 });
+AttendanceSessionSchema.index({ companyId: 1, clockInUTC: 1 });
+AttendanceSessionSchema.index({ id: 1 }, { unique: true, sparse: true });
+
+// COLLECTION 3: attendance_days (FINAL RECORD)
+const AttendanceDayNewSchema = new mongoose.Schema({
+  // Optional numeric ID for UI compatibility (backfilled by repair script)
+  id: { type: Number, required: false },
+  companyId: { type: String, required: true },
+  employeeId: { type: Number, required: true },
+  workDate: { type: String, required: true }, // YYYY-MM-DD
+  
+  // Time tracking (nullable for ABSENT / PAID_LEAVE)
+  clockInUTC: { type: Date, required: false, default: null },
+  clockOutUTC: { type: Date, required: false, default: null },
+  workMinutes: { type: Number, required: true, default: 0 },
+  
+  // Source of truth for final day record
+  source: { type: String, enum: ["BIOMETRIC", "MANUAL", "SYSTEM"], default: "BIOMETRIC", required: true },
+  
+  // Optional device tracking (not present for manual/system absents)
+  deviceId: { type: String, required: false, default: null },
+  
+  status: {
+    type: String,
+    enum: ["PRESENT", "HALF_DAY", "URGENCY", "PAID_LEAVE", "ABSENT"],
+    default: "PRESENT",
+    required: true
+  },
+  
+  // Manual override metadata (admin edits)
+  isOverridden: { type: Boolean, default: false, required: true },
+  overriddenBy: { type: String, default: null },
+  overriddenAt: { type: Date, default: null },
+  overrideReason: { type: String, default: null },
+  overrideMetadata: { type: mongoose.Schema.Types.Mixed, default: null },
+  
+  createdAt: { type: Date, default: Date.now, immutable: true },
+  updatedAt: { type: Date, default: Date.now }
+}, {
+  collection: "attendance_days",
+  strict: true,
+  minimize: false
+});
+
+AttendanceDayNewSchema.index({ companyId: 1, employeeId: 1, workDate: 1 }, { unique: true });
+AttendanceDayNewSchema.index({ companyId: 1, workDate: 1 });
+AttendanceDayNewSchema.index({ companyId: 1, employeeId: 1 });
+AttendanceDayNewSchema.index({ id: 1 }, { unique: true, sparse: true });
+AttendanceDayNewSchema.index({ companyId: 1, status: 1 });
+
+AttendanceDayNewSchema.pre("save", function(next) {
+  // @ts-ignore - mongoose document typing
+  this.updatedAt = new Date();
+  next();
+});
+
 // Create models
 const UserModel = mongoose.model('User', UserSchema);
 const EmployeeModel = mongoose.model('Employee', EmployeeSchema);
 const DepartmentModel = mongoose.model('Department', DepartmentSchema);
 const ShiftModel = mongoose.model('Shift', ShiftSchema);
 const AttendanceRecordModel = mongoose.model('AttendanceRecord', AttendanceRecordSchema);
+const BiometricLogModel = mongoose.model('BiometricLog', BiometricLogSchema);
+const AttendanceSessionModel = mongoose.model('AttendanceSession', AttendanceSessionSchema);
+const AttendanceDayNewModel = mongoose.model('AttendanceDayNew', AttendanceDayNewSchema);
 // Legacy subscription model - renamed to avoid conflict
 const LegacySubscriptionModel = mongoose.model('LegacySubscription', LegacySubscriptionSchema);
 const CompanySettingsModel = mongoose.model('CompanySettings', CompanySettingsSchema);
@@ -1896,39 +1993,43 @@ DeviceSyncLogSchema.index({ companyId: 1, status: 1, startedAt: -1 }); // Failed
 DeviceSyncLogSchema.index({ startedAt: -1 }); // Chronological sync logs
 DeviceSyncLogSchema.index({ companyId: 1, syncType: 1, startedAt: -1 }); // Type-specific sync history
 
-// AttendanceDay Schema - Cached summary per (companyId, employeeId, workDate)
-// CRITICAL: Only ONE logical attendance day may exist per (companyId, employeeId, workDate)
+// AttendanceDay Schema - Single clean data model per (companyId, employeeId, workDate)
+// CRITICAL: Only ONE AttendanceDay may exist per (companyId, employeeId, workDate)
 const AttendanceDaySchema = new mongoose.Schema({
-  // Primary Identifiers (IMMUTABLE)
+  // Primary Identifiers
   id: { type: Number, required: true, unique: true },
   companyId: { type: String, required: true },
   employeeId: { type: Number, required: true },
-  workDate: { type: Date, required: true }, // Policy-resolved work date (not calendar date)
+  workDate: { type: Date, required: true }, // Date-only, start of day
   
-  // Derived status (present / absent / half_day / leave / holiday)
+  // Time tracking
+  clockIn: { type: Date, default: null },
+  clockOut: { type: Date, default: null },
+  workMinutes: { type: Number, default: 0 },
+  
+  // Status
   status: { 
     type: String, 
     required: true,
-    enum: ["present", "absent", "half_day", "paid_leave", "holiday"],
+    enum: ["present", "absent", "halfday", "leave"],
     default: "absent"
   },
   
-  // Time tracking (from attendance records)
-  firstClockIn: { type: Date, default: null }, // Earliest clock-in for this day
-  lastClockOut: { type: Date, default: null }, // Latest clock-out for this day
-  totalWorkedMinutes: { type: Number, default: 0 }, // Total minutes worked across all sessions
-  
-  // Source priority (biometric > manual > system)
-  sourcePriority: { 
+  // Source
+  source: { 
     type: String, 
     required: true,
-    enum: ["biometric", "manual", "system"],
-    default: "system"
+    enum: ["biometric", "manual"],
+    default: "manual"
   },
   
-  // Metadata
-  recordCount: { type: Number, default: 0 }, // Number of attendance records for this day
-  computedAt: { type: Date, default: Date.now }, // When this summary was last computed
+  // Optional device tracking
+  deviceId: { type: String, default: null },
+  
+  // Locking
+  isLocked: { type: Boolean, default: false },
+  
+  // Timestamps
   updatedAt: { type: Date, default: Date.now }
 }, {
   strict: true,
@@ -1996,7 +2097,6 @@ const BiometricAccessOverrideSchema = new mongoose.Schema({
   userId: { type: String, required: true }, // User ID who requested override
   userRole: { type: String, required: true }, // Role at time of override
   requestIp: { type: String, required: true }, // Request source IP
-  overrideReason: { type: String, default: null }, // Reason provided (required for admin, optional for super_admin)
   
   // Action Details
   action: { 
@@ -2100,13 +2200,8 @@ function toPlainObject<T>(doc: any): T {
     if (!('shiftEndDatetime' in plain)) plain.shiftEndDatetime = null;
     if (!('workDate' in plain)) plain.workDate = null;
     if (!('source' in plain)) {
-      // Map from biometricStatus to source for backward compatibility
-      const biometricStatus = plain.biometricStatus;
-      if (biometricStatus === 'manual') {
-        plain.source = 'manual';
-      } else if (biometricStatus === 'success') {
-        plain.source = 'biometric';
-      } else {
+      // Source should already be set, default to 'system' if not
+      if (!plain.source) {
         plain.source = 'system';
       }
     }
@@ -2154,6 +2249,8 @@ export interface IStorage {
   findAttendanceByDeviceLogHash(deviceLogHash: string, companyId: string): Promise<AttendanceRecord | undefined>;
   // TENANT-SAFE: Find attendance record by workDate (for uniqueness checks)
   findAttendanceByWorkDate(employeeId: number, companyId: string, workDate: Date): Promise<AttendanceRecord | undefined>;
+  // Get attendance record by employeeId and workDate string (YYYY-MM-DD)
+  getAttendanceRecordByEmployeeAndDate(companyId: string, employeeId: number, workDate: string): Promise<AttendanceRecord | undefined>;
   // TENANT-SAFE: companyId is required for tenant isolation
   clockOut(recordId: number, companyId: string): Promise<AttendanceRecord>;
   cleanupOrphanedRecords(companyId?: string): Promise<number>;
@@ -2267,6 +2364,8 @@ export interface IStorage {
     requestId?: string | null;
   }): Promise<any>;
   getAdminDeviceAuditLogs(deviceId?: number, companyId?: string, limit?: number): Promise<any[]>;
+  getAdminDeviceAuditLogsByRequestId(requestId: string): Promise<any[]>;
+  getBiometricAccessOverridesByRequestId(requestId: string): Promise<any[]>;
   findEmployeeByBiometricId(biometricId: string): Promise<Employee | undefined>;
   findEmployeeByEmployeeId(employeeId: string): Promise<Employee | undefined>;
   
@@ -2596,29 +2695,8 @@ export class DatabaseStorage implements IStorage {
         const unmappedLogs = await this.getDeviceUnmappedLogs(undefined, companyId, 1000);
         const matchingLogs = unmappedLogs.filter((log: any) => log.biometricId === newBiometricId);
         
-        if (matchingLogs.length > 0) {
-          console.log(`[AUTO-RECONCILIATION] Found ${matchingLogs.length} unmapped logs for biometricId ${newBiometricId}, reprocessing...`);
-          
-          // Reprocess logs in background (don't block employee update)
-          setImmediate(async () => {
-            try {
-              const { BiometricIngestionService } = await import('./services/biometric-device-service');
-              const ingestionService = new BiometricIngestionService();
-              
-              // Get device IDs from unmapped logs
-              const deviceIds = new Set(matchingLogs.map((log: any) => log.deviceId));
-              
-              for (const deviceId of deviceIds) {
-                // Trigger sync for each device (will reprocess logs and match them now)
-                await ingestionService.syncAttendanceLogs(deviceId, { source: "manual", requestSourceIp: null });
-              }
-              
-              console.log(`[AUTO-RECONCILIATION] Reprocessed ${matchingLogs.length} unmapped logs for employee ${id}`);
-            } catch (error: any) {
-              console.error(`[AUTO-RECONCILIATION] Failed to reprocess unmapped logs: ${error.message}`);
-            }
-          });
-        }
+        // Note: Auto-reconciliation removed - storage.ts must not call biometric logic directly
+        // Biometric sync should be triggered via API routes only
       } catch (error: any) {
         console.warn(`[AUTO-RECONCILIATION] Failed to check unmapped logs: ${error.message}`);
       }
@@ -2753,7 +2831,7 @@ export class DatabaseStorage implements IStorage {
    * Get attendance records with pagination
    * CRITICAL: Returns ONLY real attendance records from database.
    * Does NOT generate synthetic absent entries per date or per page.
-   * Does NOT return records with attendanceStatus='absent' (if any exist, they are legacy data and should be filtered out).
+   * Returns only real attendance records (clock-in/clock-out data).
    * Absence should be calculated separately for stats only.
    * APIs NEVER return absent records. Absence is computed separately, not stored or returned as records.
    * TENANT-SAFE: Filters by companyId if provided
@@ -2786,9 +2864,7 @@ export class DatabaseStorage implements IStorage {
     const totalPages = Math.ceil(total / limitNum);
     
     // Get paginated records - ONLY real database records, no synthetic entries
-    // Explicitly select attendanceStatus to ensure it's included
     const records = await AttendanceRecordModel.find(filter)
-      .select('+attendanceStatus') // Explicitly include attendanceStatus
       .sort({ workDate: -1, clockIn: -1 })
       .skip(skip)
       .limit(limitNum);
@@ -2800,7 +2876,6 @@ export class DatabaseStorage implements IStorage {
 
     const mappedRecords = records.map(record => {
       const plain = toPlainObject<AttendanceRecord>(record);
-      const attendanceStatus = (plain as any).attendanceStatus;
       return {
         ...plain,
         employee: employeeMap.get(record.employeeId) || null
@@ -2854,7 +2929,7 @@ export class DatabaseStorage implements IStorage {
    * Get all attendance records
    * CRITICAL: Returns ONLY real attendance records from database.
    * Does NOT generate synthetic absent entries.
-   * Does NOT return records with attendanceStatus='absent' (if any exist, they are legacy data and should be filtered out).
+   * Returns only real attendance records (clock-in/clock-out data).
    * Absence is derived at query-time. Never persist absent rows.
    * APIs NEVER return absent records. Absence is computed separately, not stored or returned as records.
    * TENANT-SAFE: Filters by companyId if provided
@@ -2869,9 +2944,7 @@ export class DatabaseStorage implements IStorage {
     
     const filter = companyId ? { companyId } : {};
     // Get ONLY real database records - no synthetic entries
-    // Explicitly select attendanceStatus to ensure it's included
     const records = await AttendanceRecordModel.find(filter)
-      .select('+attendanceStatus')
       .sort({ clockIn: -1 });
     
     const employeeFilter = companyId ? { companyId } : {};
@@ -2926,7 +2999,7 @@ export class DatabaseStorage implements IStorage {
    * Get recent attendance records
    * CRITICAL: Returns ONLY real attendance records from database.
    * Does NOT generate synthetic absent entries.
-   * Does NOT return records with attendanceStatus='absent' (if any exist, they are legacy data and should be filtered out).
+   * Returns only real attendance records (clock-in/clock-out data).
    * Absence is derived at query-time. Never persist absent rows.
    * APIs NEVER return absent records. Absence is computed separately, not stored or returned as records.
    * TENANT-SAFE: Filters by companyId if provided
@@ -2964,8 +3037,7 @@ export class DatabaseStorage implements IStorage {
 
   /**
    * Create an attendance record
-   * NOTE: Absence is derived at query-time. Never persist absent rows.
-   * This method will reject attempts to create records with attendanceStatus='absent'.
+   * NOTE: Status is now tracked in AttendanceDay, not in AttendanceRecord
    */
   async createAttendanceRecord(
     record: InsertAttendanceRecord,
@@ -2981,42 +3053,41 @@ export class DatabaseStorage implements IStorage {
     
     const id = await this.getNextId(AttendanceRecordModel);
     
-    // CRITICAL: Allow 'absent' status only if auto-detected (via auto-absent-detection service)
-    // Manual attempts to set 'absent' are rejected
-    const recordAny = record as any;
-    if (recordAny.attendanceStatus === 'absent') {
-      // Check if this is an auto-detected absent (has notes indicating auto-absent)
-      const isAutoAbsent = recordAny.notes && recordAny.notes.includes('Auto-absent:');
-      if (!isAutoAbsent) {
-        throw new Error('Cannot create attendance record with attendanceStatus="absent". Only auto-detected absence (≥4 hours late) is allowed.');
-      }
-    }
-    
     // CRITICAL: Prevent automatic clock-ins without valid biometric activity or explicit manual/system rule
     // Records must have EITHER:
-    // 1. Valid biometric event (deviceLogHash + deviceId + biometricStatus: 'success')
-    // 2. Explicit manual entry (biometricStatus: 'manual')
+    // 1. Valid biometric event (deviceLogHash + deviceId + source: 'biometric')
+    // 2. Explicit manual entry (source: 'manual')
     // 3. System-generated record (source: 'system' - for inactivity detection, auto-close, etc.)
-    const hasBiometricEvent = recordAny.biometricStatus === 'success' && recordAny.deviceId && recordAny.deviceLogHash;
-    const isManualEntry = recordAny.biometricStatus === 'manual';
+    const recordAny = record as any;
+    const hasBiometricEvent = recordAny.source === 'biometric' && recordAny.deviceId && recordAny.deviceLogHash;
+    const isManualEntry = recordAny.source === 'manual';
     const isSystemGenerated = recordAny.source === 'system';
     
     if (!hasBiometricEvent && !isManualEntry && !isSystemGenerated) {
       const errorMsg = `[STORAGE CREATE] BLOCKED: Attempted to create attendance record without valid biometric event, manual entry, or system rule. ` +
-        `biometricStatus: ${recordAny.biometricStatus}, deviceId: ${recordAny.deviceId}, deviceLogHash: ${recordAny.deviceLogHash}, source: ${recordAny.source}`;
+        `source: ${recordAny.source}, deviceId: ${recordAny.deviceId}, deviceLogHash: ${recordAny.deviceLogHash}`;
       console.error(errorMsg);
       throw new Error('Attendance records can only be created with valid biometric events, explicit manual entries, or system-generated rules. No automatic clock-ins allowed.');
     }
     
     // Validation should be done at the service/route level before calling this method
     // This is a final safety check - if validation wasn't done, we'll do basic validation here
-    if (!options?.skipValidation && !options?.validationResult) {
+    const shouldSkipValidation = options?.skipValidation === true;
+    const hasValidationResult = !!options?.validationResult;
+    
+    // DEBUG: Log skipValidation flag
+    console.log("[ATTENDANCE CREATE] skipValidation:", shouldSkipValidation);
+    
+    // Only validate if skipValidation is false AND no validation result was provided
+    const shouldValidate = !shouldSkipValidation && !hasValidationResult;
+    
+    if (shouldValidate) {
       // Import validation service dynamically to avoid circular dependencies
       const { attendanceValidationService } = await import('./services/attendance-validation-service');
       
       // Determine if this is a biometric or manual record
-      const isBiometric = recordAny.biometricStatus === 'success' && recordAny.deviceId && recordAny.deviceLogHash;
-      const isManual = recordAny.biometricStatus === 'manual';
+      const isBiometric = recordAny.source === 'biometric' && recordAny.deviceId && recordAny.deviceLogHash;
+      const isManual = recordAny.source === 'manual';
       
       if (isBiometric) {
         const validation = await attendanceValidationService.validateBiometricRecord(recordAny, {
@@ -3025,6 +3096,19 @@ export class DatabaseStorage implements IStorage {
         });
         
         if (!validation.valid) {
+          // Enhanced error with context
+          const errorDetails = {
+            errors: validation.errors,
+            warnings: validation.warnings,
+            data: {
+              source: recordAny.source,
+              deviceId: recordAny.deviceId,
+              hasDeviceLogHash: !!recordAny.deviceLogHash,
+              employeeId: recordAny.employeeId,
+              hasClockIn: !!recordAny.clockIn
+            }
+          };
+          console.error(`[STORAGE CREATE] Validation failed:`, errorDetails);
           throw new Error(`Validation failed: ${validation.errors.join('; ')}`);
         }
         
@@ -3033,54 +3117,31 @@ export class DatabaseStorage implements IStorage {
           Object.assign(recordAny, validation.validatedData);
         }
       } else if (isManual) {
-        // For manual records, we need user context - if not provided, we can't fully validate
-        // But we can do basic validation
-        if (!recordAny.attendanceStatus) {
-          throw new Error('Manual records must have explicit attendanceStatus');
-        }
+        // Manual records validation is done at route level
+        // No additional validation needed here
       } else if (isSystemGenerated) {
-        // System-generated records (auto-close, etc.) should have explicit attendanceStatus
-        // REMOVED: No longer defaulting to 'absent' - absence is derived, never persisted
-        if (!recordAny.attendanceStatus) {
-          // Default to 'present' for system-generated records (they should have clock-in/clock-out data)
-          recordAny.attendanceStatus = 'present';
-        }
-        // NOTE: System-generated records should NEVER have attendanceStatus='absent'
-        // Absence is derived at query-time. Never persist absent rows.
+        // System-generated records validation is done at service level
+        // No additional validation needed here
       } else {
         // Unknown type - require explicit validation
-        console.warn(`[STORAGE CREATE] Record with unknown biometricStatus: ${record.biometricStatus}. Validation should be done at route level.`);
+        console.warn(`[STORAGE CREATE] Record with unknown source: ${recordAny.source}. Validation should be done at route level.`);
       }
-    } else if (options?.validationResult && !options.validationResult.valid) {
+    } else if (hasValidationResult && !options.validationResult.valid) {
       // Validation was done but failed
       throw new Error(`Validation failed: ${options.validationResult.errors.join('; ')}`);
     }
     
-    // Ensure attendanceStatus is explicitly set (don't rely on schema default)
-    // But only if validation allows defaults
     const recordData: any = { ...record, id };
-    if (!('attendanceStatus' in recordData) || recordData.attendanceStatus === undefined || recordData.attendanceStatus === null) {
-      // Only default for biometric records that haven't been validated
-      if (recordData.biometricStatus === 'success' && options?.validationResult?.validatedData?.attendanceStatus) {
-        recordData.attendanceStatus = options.validationResult.validatedData.attendanceStatus;
-      } else if (recordData.biometricStatus === 'success') {
-        // For biometric clock-in only, default to 'present' (will be updated on clock-out)
-        recordData.attendanceStatus = "present";
-      } else {
-        // For manual records, attendanceStatus must be explicit
-        throw new Error('attendanceStatus is required for manual records');
-      }
-    }
     
     // Generate unique deviceLogHash for manual records to prevent duplicate key errors
     // This is a safety measure - routes.ts should also set this, but this ensures it's always set
-    const isManualRecord = recordData.biometricStatus === "manual" || !recordData.biometricStatus;
+    const isManualRecord = recordData.source === "manual";
     const needsHash = !recordData.deviceLogHash || recordData.deviceLogHash === null || recordData.deviceLogHash === undefined;
     
     if (isManualRecord && needsHash && recordData.employeeId && recordData.clockIn && recordData.companyId) {
       const dateKey = new Date(recordData.clockIn).toISOString().split('T')[0]; // YYYY-MM-DD
-      // Include employeeId, date, status, companyId, and timestamp to ensure uniqueness
-      const hashInput = `manual-${recordData.employeeId}-${recordData.companyId}-${dateKey}-${recordData.attendanceStatus || 'present'}-${Date.now()}-${Math.random()}`;
+      // Include employeeId, date, companyId, and timestamp to ensure uniqueness
+      const hashInput = `manual-${recordData.employeeId}-${recordData.companyId}-${dateKey}-${Date.now()}-${Math.random()}`;
       recordData.deviceLogHash = crypto.createHash('sha256').update(hashInput).digest('hex');
     }
     
@@ -3152,13 +3213,7 @@ export class DatabaseStorage implements IStorage {
     const saved = await newRecord.save();
     
     const result = toPlainObject<AttendanceRecord>(saved);
-    const savedStatus = (result as any).attendanceStatus;
-    console.log(`[STORAGE CREATE] Created record ${id}: attendanceStatus=${savedStatus || 'NOT SET'}`);
-    
-    // Verify the status was actually saved
-    if (!savedStatus || (savedStatus === "present" && recordData.attendanceStatus !== "present")) {
-      console.error(`[STORAGE CREATE] WARNING: attendanceStatus mismatch! Expected: ${recordData.attendanceStatus}, Got: ${savedStatus}`);
-    }
+    console.log(`[STORAGE CREATE] Created record ${id}: source=${recordData.source || 'NOT SET'}`);
     
     // CRITICAL: Do NOT auto-generate AttendanceDay in real-time
     // AttendanceDay records are created ONLY during daily finalization (11:59 PM company timezone)
@@ -3358,7 +3413,6 @@ export class DatabaseStorage implements IStorage {
     
     // Get all active attendance records
     const records = await AttendanceRecordModel.find(filter)
-      .select('+attendanceStatus')
       .sort({ clockIn: -1 });
     
     // Get employees for this company
@@ -3503,6 +3557,24 @@ export class DatabaseStorage implements IStorage {
    * TENANT-SAFE: Ensures one attendance record per (companyId, employeeId, workDate)
    * Uses unique index { companyId: 1, employeeId: 1, workDate: 1 } for fast lookup
    */
+  async getAttendanceRecordByEmployeeAndDate(companyId: string, employeeId: number, workDate: string): Promise<AttendanceRecord | undefined> {
+    if (!companyId || !workDate) {
+      return undefined;
+    }
+    
+    // Convert YYYY-MM-DD string to Date (start of day in UTC)
+    const [year, month, day] = workDate.split('-').map(Number);
+    const normalizedWorkDate = new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0));
+    
+    const record = await AttendanceRecordModel.findOne({
+      companyId,
+      employeeId,
+      workDate: normalizedWorkDate
+    });
+    
+    return record ? toPlainObject<AttendanceRecord>(record) : undefined;
+  }
+
   async findAttendanceByWorkDate(employeeId: number, companyId: string, workDate: Date): Promise<AttendanceRecord | undefined> {
     // CRITICAL: Always filter by companyId for tenant safety
     if (!companyId) {
@@ -3555,15 +3627,14 @@ export class DatabaseStorage implements IStorage {
    * TENANT-SAFE: companyId is required to ensure tenant isolation
    * PAYROLL-SAFE: For payroll-impacting updates, use transactions (caller's responsibility)
    */
-  async updateAttendanceRecord(id: number, updates: Partial<AttendanceRecord>, options?: { allowManualOverride?: boolean; overrideReason?: string; companyId?: string }): Promise<AttendanceRecord> {
+  async updateAttendanceRecord(id: number, updates: Partial<AttendanceRecord>, options?: { allowManualOverride?: boolean; companyId?: string }): Promise<AttendanceRecord> {
     // TENANT-SAFE: Always filter by companyId if provided
-    // Legacy: companyId is optional for backward compatibility, but should be provided
     const filter: any = { id };
     if (options?.companyId) {
       filter.companyId = options.companyId;
     }
     
-    // Get existing record to preserve fields that shouldn't be overwritten
+    // Get existing record
     const existing = await AttendanceRecordModel.findOne(filter);
     if (!existing) {
       throw new Error(`Attendance record with id ${id} not found${options?.companyId ? ` or does not belong to company ${options.companyId}` : ''}`);
@@ -3574,241 +3645,36 @@ export class DatabaseStorage implements IStorage {
       throw new Error(`Attendance record ${id} does not belong to company ${options.companyId}`);
     }
     
-    // CRITICAL: Check if record is locked for payroll
-    // When payrollLocked=true, no biometric or manual updates are allowed
+    // Check if record is locked for payroll
     if ((existing as any).payrollLocked === true) {
-      const errorMsg = `Attendance record ${id} is locked for payroll processing. Cannot update locked records.`;
-      console.error(`[STORAGE UPDATE] BLOCKED: ${errorMsg}`);
-      throw new Error(errorMsg);
+      throw new Error(`Attendance record ${id} is locked for payroll processing. Cannot update locked records.`);
     }
     
-    // ========== IMMUTABLE FIELDS VALIDATION ==========
-    // Enforce immutability rules from production schema design
-    const immutableValidation = validateImmutableFields('attendanceRecords', existing.toObject(), updates);
-    if (!immutableValidation.valid) {
-      throw new Error(`Immutable field violation: ${immutableValidation.errors.join('; ')}`);
-    }
-    
-    // CRITICAL: Biometric records are IMMUTABLE - cannot be edited or deleted
-    // EXCEPTION: Biometric sync (SYSTEM/BIOMETRIC source) can close open attendance sessions
-    // This is normal biometric lifecycle behavior, not a manual edit
-    // Domain rule: Attendance sessions are MUTABLE until closed (clockOut is set)
-    const { isManualEntry, getRecordSource, AttendanceSource } = await import('./constants/attendance-constants');
-    const existingSource = getRecordSource(existing as any);
-    const isExistingBiometric = existingSource === AttendanceSource.BIOMETRIC;
-    const isExistingManual = isManualEntry(existing as any);
-    
-    // Determine update source from updates payload
-    const updatesAny = updates as any;
-    const updateSource = updatesAny.source ? getRecordSource({ source: updatesAny.source } as any) :
-                        (updates.biometricStatus === 'manual' ? AttendanceSource.MANUAL :
-                         updates.biometricStatus === 'success' ? AttendanceSource.BIOMETRIC :
-                         AttendanceSource.SYSTEM);
-    
-    // Check if this is a biometric sync closing an open session
-    // Domain rule: Biometric sync (SYSTEM/BIOMETRIC source) can close open attendance sessions
-    // This is normal lifecycle behavior - closing a session is NOT editing an immutable record
-    const isBiometricSyncClose = isExistingBiometric && 
-                                 (updateSource === AttendanceSource.BIOMETRIC || updateSource === AttendanceSource.SYSTEM) &&
-                                 !existing.clockOut && // Session is currently open (mutable state)
-                                 updates.clockOut; // We're setting clockOut (closing the session)
-    
-    // BLOCK: Biometric records cannot be edited by USER/manual source
-    // ALLOW: Biometric sync can close open sessions (normal lifecycle)
-    // Note: Immutable field validation already prevents modification of immutable fields (deviceLogHash, clockIn, etc.)
-    if (isExistingBiometric && !isBiometricSyncClose) {
-      const errorMsg = `[STORAGE UPDATE] BLOCKED: Attempted to edit biometric record (ID: ${id}) from ${updateSource} source. ` +
-        `Biometric records are immutable and cannot be edited or deleted by manual edits. ` +
-        `To make corrections, create an override record using createOverrideRecord() with overrideReason.`;
-      console.error(errorMsg);
-      throw new Error('Cannot edit biometric attendance record. Biometric records are immutable. Create an override record instead.');
-    }
-    
-    // If existing record is manual and update is not from manual source, block it
-    if (isExistingManual && !options?.allowManualOverride) {
-      // Reuse updateSource already determined above
-      if (updateSource !== AttendanceSource.MANUAL) {
-        const errorMsg = `[STORAGE UPDATE] BLOCKED: Attempted to overwrite manual entry (ID: ${id}) with ${updateSource} update. ` +
-          `Manual entries cannot be modified by biometric sync or system processes. ` +
-          `Use allowManualOverride option if this is an intentional manual edit.`;
-        console.error(errorMsg);
-        throw new Error('Cannot overwrite manual attendance entry. Manual entries have the highest priority and must be edited explicitly.');
-      }
-    }
-    
-    // Ensure clockOut is a Date object if provided
+    // Simplified update - no immutable enforcement, no priority rules, no session-based logic
     const updateData: any = { ...updates, updatedAt: new Date() };
     if (updates.clockOut) {
       updateData.clockOut = updates.clockOut instanceof Date ? updates.clockOut : new Date(updates.clockOut);
     }
     
-    // Preserve biometricStatus if not explicitly provided (manual entries should stay manual)
-    if (!('biometricStatus' in updates)) {
-      updateData.biometricStatus = existing.biometricStatus;
-    }
-    
-    // Ensure source field is set correctly
-    if (!('source' in updates) && !updateData.source) {
-      if (updateData.biometricStatus === 'manual' || existing.biometricStatus === 'manual') {
-        updateData.source = AttendanceSource.MANUAL;
-      } else if (updateData.biometricStatus === 'success' || existing.biometricStatus === 'success') {
-        updateData.source = AttendanceSource.BIOMETRIC;
-      } else {
-        updateData.source = AttendanceSource.SYSTEM;
-      }
-    }
-    
-    // ========== ATTENDANCE INTEGRITY VALIDATION ==========
-    // Safety net: Ensure no overlapping sessions and single attendance per workDate
-    // Only validate if clockIn, clockOut, or workDate are being updated
-    const hasTimeUpdate = 'clockIn' in updates || 'clockOut' in updates || 'workDate' in updates;
-    
-    if (hasTimeUpdate) {
-      // Merge updates with existing record to get final state
-      const mergedData: Partial<AttendanceRecord> = {
-        ...existing.toObject(),
-        ...updates,
-      };
-      
-      // Get companyId and employeeId from existing record
-      const companyIdForValidation = (existing as any).companyId || options?.companyId;
-      const employeeIdForValidation = (existing as any).employeeId;
-      
-      if (!companyIdForValidation || !employeeIdForValidation) {
-        throw new Error('companyId and employeeId are required for integrity validation');
-      }
-      
-      // RUNTIME INVARIANT: Check for overlapping open sessions
-      // If clockOut is being set to null or removed, check for existing open sessions
-      const finalClockOut = mergedData.clockOut;
-      if (!finalClockOut || finalClockOut === null) {
-        const { checkNoOverlappingOpenSessions } = await import('./services/system-invariants');
-        const overlapCheck = await checkNoOverlappingOpenSessions(
-          employeeIdForValidation,
-          companyIdForValidation,
-          id // Exclude current record
-        );
-        
-        if (!overlapCheck.valid) {
-          const errorMsg = `[INVARIANT VIOLATION] Cannot update attendance record: ${overlapCheck.errors.join('; ')}`;
-          console.error(errorMsg);
-          throw new Error(errorMsg);
-        }
-      }
-      
-      const integrityCheck = await this.validateAttendanceIntegrity(
-        mergedData,
-        companyIdForValidation,
-        employeeIdForValidation,
-        id // Exclude current record from checks
-      );
-      
-      if (!integrityCheck.valid) {
-        const errorMsg = `[INTEGRITY] Attendance integrity violation(s) detected: ${integrityCheck.violations.join('; ')}`;
-        console.error(errorMsg);
-        
-        // Log violation to audit metadata
-        await this.logIntegrityViolation(id, integrityCheck.violations, mergedData);
-        
-        throw new Error(`Attendance integrity violation: ${integrityCheck.violations.join('; ')}`);
-      }
-    }
-    
-    // Ensure deviceLogHash is set for manual records to prevent duplicate key errors
-    const isManualRecord = updateData.biometricStatus === "manual" || existing.biometricStatus === "manual" || !updateData.biometricStatus || !existing.biometricStatus;
-    const needsHash = !updateData.deviceLogHash || updateData.deviceLogHash === null || updateData.deviceLogHash === undefined;
-    const existingHash = (existing as any).deviceLogHash;
-    
-    if (isManualRecord && needsHash && (!existingHash || existingHash === null) && existing.employeeId && existing.clockIn && (existing as any).companyId) {
-      const dateKey = new Date(existing.clockIn).toISOString().split('T')[0]; // YYYY-MM-DD
-      const hashInput = `manual-${existing.employeeId}-${(existing as any).companyId}-${dateKey}-${updateData.attendanceStatus || existing.attendanceStatus || 'present'}-${Date.now()}-${Math.random()}`;
-      updateData.deviceLogHash = crypto.createHash('sha256').update(hashInput).digest('hex');
-    }
-    
-    // Explicitly set attendanceStatus - ALWAYS include it in the update
-    // Mongoose defaults only apply on insert, not on update, so we must explicitly set it
-    if ('attendanceStatus' in updates && updates.attendanceStatus !== undefined && updates.attendanceStatus !== null) {
-      updateData.attendanceStatus = updates.attendanceStatus;
-      console.log(`[STORAGE UPDATE] Setting attendanceStatus=${updateData.attendanceStatus} for record ${id}`);
-    } else {
-      // Preserve existing attendanceStatus if not provided in updates
-      const existingStatus = (existing as any).attendanceStatus;
-      updateData.attendanceStatus = existingStatus !== undefined && existingStatus !== null ? existingStatus : "present";
-      console.log(`[STORAGE UPDATE] Preserving existing attendanceStatus=${updateData.attendanceStatus} for record ${id}`);
-    }
-    
-    // Preserve companyId if not explicitly provided
-    if (!('companyId' in updates) && existing.companyId) {
-      updateData.companyId = existing.companyId;
-    }
-    
-    console.log(`[STORAGE UPDATE] Full updateData for record ${id}:`, JSON.stringify(updateData, null, 2));
-    
+    // Update the record
     const updated = await AttendanceRecordModel.findOneAndUpdate(
-      { id },
-      updateData,
-      { new: true, runValidators: false } // runValidators: false to avoid schema default interference
+      filter,
+      { $set: updateData },
+      { new: true, runValidators: true }
     );
-    if (!updated) throw new Error(`Attendance record with id ${id} not found`);
     
-    const result = toPlainObject<AttendanceRecord>(updated);
-    const savedStatus = (result as any).attendanceStatus;
-    console.log(`[STORAGE UPDATE] Updated record ${id}: clockOut=${result.clockOut?.toISOString() || 'null'}, biometricStatus=${result.biometricStatus}, attendanceStatus=${savedStatus || 'NOT SET'}`);
-    
-    // Verify the status was actually saved
-    if (!savedStatus || savedStatus === "present" && updateData.attendanceStatus !== "present") {
-      console.error(`[STORAGE UPDATE] WARNING: attendanceStatus mismatch! Expected: ${updateData.attendanceStatus}, Got: ${savedStatus}`);
+    if (!updated) {
+      throw new Error(`Failed to update attendance record ${id}`);
     }
     
-    // Log integrity check passed (for audit trail)
-    if (hasTimeUpdate) {
-      try {
-        await AttendanceRecordModel.updateOne(
-          { id },
-          {
-            $set: {
-              'auditMetadata.lastIntegrityCheck': new Date().toISOString(),
-              'auditMetadata.integrityCheckPassed': true,
-            },
-          }
-        );
-      } catch (error) {
-        // Non-critical: log but don't fail
-        console.warn(`[INTEGRITY] Failed to log integrity check for record ${id}:`, error        );
-      }
-    }
-    
-    // CRITICAL: Do NOT auto-generate AttendanceDay in real-time
-    // AttendanceDay records are created ONLY during daily finalization (11:59 PM company timezone)
-    // or via admin-triggered manual action
-    // This ensures controlled finalization and prevents real-time absent generation
-    
-    return result;
+    return toPlainObject<AttendanceRecord>(updated);
   }
 
   async deleteAttendanceRecord(id: number, companyId?: string): Promise<void> {
-    // Get existing record to check if it's biometric
+    // Simplified delete - no immutable enforcement
     const filter: any = { id };
     if (companyId) {
       filter.companyId = companyId;
-    }
-    
-    const existing = await AttendanceRecordModel.findOne(filter);
-    if (!existing) {
-      throw new Error(`Attendance record with id ${id} not found${companyId ? ` or does not belong to company ${companyId}` : ''}`);
-    }
-    
-    // CRITICAL: Biometric records are IMMUTABLE - cannot be deleted
-    const { getRecordSource, AttendanceSource } = await import('./constants/attendance-constants');
-    const existingSource = getRecordSource(existing as any);
-    const isExistingBiometric = existingSource === AttendanceSource.BIOMETRIC;
-    
-    if (isExistingBiometric) {
-      const errorMsg = `[STORAGE DELETE] BLOCKED: Attempted to delete biometric record (ID: ${id}). ` +
-        `Biometric records are immutable and cannot be edited or deleted. ` +
-        `To make corrections, create an override record using createOverrideRecord() with overrideReason.`;
-      console.error(errorMsg);
-      throw new Error('Cannot delete biometric attendance record. Biometric records are immutable. Create an override record instead.');
     }
     
     const result = await AttendanceRecordModel.deleteOne(filter);
@@ -3905,20 +3771,12 @@ export class DatabaseStorage implements IStorage {
     }
     
     try {
-      // Get today's workDate in company timezone (if companyId provided)
-      // Otherwise use UTC
-      let todayWorkDate: Date;
-      if (companyId) {
-        todayWorkDate = await this.getTodayWorkDate(companyId);
-      } else {
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        todayWorkDate = today;
-      }
+      // Today Date: YYYY-MM-DD string from device time (NO timezone conversion)
+      const now = new Date();
+      const todayWorkDate = now.toISOString().slice(0, 10);
       
-      // Calculate tomorrow's workDate for range queries
-      const tomorrowWorkDate = new Date(todayWorkDate);
-      tomorrowWorkDate.setDate(tomorrowWorkDate.getDate() + 1);
+      // Calculate tomorrow's workDate for range queries (convert inline)
+      const tomorrowWorkDate = new Date(new Date(todayWorkDate).getTime() + 24 * 60 * 60 * 1000);
 
       // Get comparison period from settings (legacy: no companyId filter for stats)
       const settings = await this.getCompanySettings(companyId);
@@ -3965,19 +3823,37 @@ export class DatabaseStorage implements IStorage {
 
       const totalEmployees = await EmployeeModel.countDocuments(employeeFilter);
       
-      // CRITICAL: Use centralized attendance state service
-      // This ensures consistency across all endpoints (stats, attendance logs, reports, heatmaps)
+      // DIRECT DB QUERIES - NO SERVICE LAYER
       let presentToday = 0;
       let absentToday = 0;
       let activeSessions = 0;
       
       if (companyId) {
-        // Use centralized attendance state service
-        const { computeAttendanceState } = await import('./services/attendance-state-service');
-        const attendanceState = await computeAttendanceState({ companyId });
-        presentToday = attendanceState.presentToday;
-        absentToday = attendanceState.absentToday;
-        activeSessions = attendanceState.activeSessions;
+        // Present Today: count attendanceRecords where workDate == today
+        const presentQuery: any = {
+          companyId,
+          workDate: new Date(todayWorkDate),
+          clockIn: { $ne: null, $exists: true }
+        };
+        if (attendanceEmployeeFilter.employeeId) {
+          presentQuery.employeeId = attendanceEmployeeFilter.employeeId;
+        }
+        presentToday = await AttendanceRecordModel.countDocuments(presentQuery);
+        
+        // Active Sessions: count attendanceRecords where workDate == today AND clockOut == null
+        const activeQuery: any = {
+          companyId,
+          workDate: new Date(todayWorkDate),
+          clockIn: { $ne: null, $exists: true },
+          $or: [{ clockOut: null }, { clockOut: { $exists: false } }]
+        };
+        if (attendanceEmployeeFilter.employeeId) {
+          activeQuery.employeeId = attendanceEmployeeFilter.employeeId;
+        }
+        activeSessions = await AttendanceRecordModel.countDocuments(activeQuery);
+        
+        // Absent Today: totalEmployees - presentToday
+        absentToday = Math.max(0, totalEmployees - presentToday);
       } else {
         // Fallback for legacy: calculate from database (should not happen in production)
         const presentTodayRecords = await AttendanceRecordModel.find({
@@ -3986,8 +3862,7 @@ export class DatabaseStorage implements IStorage {
             { clockOut: null },
             { clockOut: { $exists: false } }
           ],
-          biometricStatus: "success",
-          attendanceStatus: { $nin: ["absent", "paid_leave"] }
+          source: "biometric"
         }).select('employeeId');
         
         const presentTodayEmployeeIds = new Set(presentTodayRecords.map(r => r.employeeId));
@@ -4008,8 +3883,7 @@ export class DatabaseStorage implements IStorage {
             { clockOut: null },
             { clockOut: { $exists: false } }
           ],
-          attendanceStatus: { $ne: 'absent' },
-          workDate: todayWorkDate,
+          workDate: new Date(todayWorkDate),
           $and: [
             // payrollLocked != true
             {
@@ -4093,7 +3967,6 @@ export class DatabaseStorage implements IStorage {
         const comparisonPresentRecords = await AttendanceRecordModel.distinct('employeeId', {
           ...attendanceEmployeeFilter,
           workDate: { $gte: comparisonStart, $lt: comparisonEnd },
-          attendanceStatus: { $nin: ["absent", "paid_leave"] }
         });
         comparisonPresent = comparisonPresentRecords.length;
         
@@ -4286,9 +4159,8 @@ export class DatabaseStorage implements IStorage {
 
     // Group records by employee and shift window
     for (const record of records) {
-      const attendanceStatus = (record as any).attendanceStatus || "present";
-      // Only count hours for present records (not absent)
-      if (record.clockOut && attendanceStatus !== "absent") {
+      // Only count hours for records with clock-out (completed sessions)
+      if (record.clockOut) {
         const clockIn = new Date(record.clockIn);
         const clockOut = new Date(record.clockOut);
         
@@ -4339,7 +4211,7 @@ export class DatabaseStorage implements IStorage {
           windowMap.set(windowKey, {
             earliestClockIn: clockIn,
             latestClockOut: clockOut,
-            status: attendanceStatus
+            status: "present" // Status is now in AttendanceDay, default to present here
           });
         } else {
           const windowData = windowMap.get(windowKey)!;
@@ -4348,9 +4220,6 @@ export class DatabaseStorage implements IStorage {
           }
           if (clockOut > windowData.latestClockOut) {
             windowData.latestClockOut = clockOut;
-          }
-          if (attendanceStatus === "half_day") {
-            windowData.status = "half_day";
           }
         }
       }
@@ -4371,22 +4240,18 @@ export class DatabaseStorage implements IStorage {
     // Calculate average hours per employee
     const avgHoursPerEmployee = totalEmployees > 0 ? totalHours / totalEmployees : 0;
 
-    // Calculate attendance rate (employees who have records and are NOT marked as absent)
-    // Only count employees with present records (not absent)
+    // Calculate attendance rate (employees who have records)
+    // Status is now in AttendanceDay, so we count all employees with records
     const employeesWithPresentRecords = new Set(
-      records
-        .filter(r => ((r as any).attendanceStatus || "present") !== "absent")
-        .map(r => r.employeeId)
+      records.map(r => r.employeeId)
     );
     const attendanceRate = totalEmployees > 0 
       ? Math.round((employeesWithPresentRecords.size / totalEmployees) * 100) 
       : 0;
 
     // Calculate late arrivals (assuming 9 AM as standard start time)
-    // Only count present records, not absent
+    // Status is now in AttendanceDay, so we count all records
     const lateArrivals = records.filter(record => {
-      const attendanceStatus = (record as any).attendanceStatus || "present";
-      if (attendanceStatus === "absent") return false;
       const clockIn = new Date(record.clockIn);
       return clockIn.getHours() > 9 || (clockIn.getHours() === 9 && clockIn.getMinutes() > 0);
     }).length;
@@ -4436,16 +4301,12 @@ export class DatabaseStorage implements IStorage {
       }
       
       const dateKey = workDate.toISOString().split('T')[0];
-      const attendanceStatus = (record as any).attendanceStatus || "present"; // Default to present if not set
       
-      // Track employees with records (present, half_day, paid_leave)
-      // Note: We don't track "absent" records here - absent is calculated as employees WITHOUT records
-      if (attendanceStatus !== "absent") {
-        // Present (includes "present", "half_day", "paid_leave")
-        const presentSet = dailyPresentEmployees.get(dateKey);
-        if (presentSet) {
-          presentSet.add(record.employeeId);
-        }
+      // Track employees with records
+      // Status is now in AttendanceDay, so we count all employees with records
+      const presentSet = dailyPresentEmployees.get(dateKey);
+      if (presentSet) {
+        presentSet.add(record.employeeId);
       }
     });
 
@@ -4472,9 +4333,8 @@ export class DatabaseStorage implements IStorage {
     const monthlyHours = new Map<string, number>();
 
     records.forEach(record => {
-      const attendanceStatus = (record as any).attendanceStatus || "present";
-      // Only count hours for present records (not absent)
-      if (record.clockOut && attendanceStatus !== "absent") {
+      // Status is now in AttendanceDay, so we process all records with clock-out
+      if (record.clockOut) {
         const date = new Date(record.clockIn);
         const month = date.getMonth() + 1;
         const monthKey = `${date.getFullYear()}-${month < 10 ? '0' : ''}${month}`;
@@ -4648,18 +4508,9 @@ export class DatabaseStorage implements IStorage {
       let latestClockOut: Date | null = null;
       let dayAttendanceStatus = "present";
       
-      // Check attendance status for each record
+      // Process records for the day
+      // Status is now in AttendanceDay, so we process all records
       for (const record of dayRecords) {
-        const attendanceStatus = record.attendanceStatus || "present";
-        
-        // Skip paid leave and absent days
-        if (attendanceStatus === "paid_leave" || attendanceStatus === "absent") {
-          daysWithAbsentRecords.add(dateKey);
-          absentDays++;
-          continue; // No hours counted for paid leave or absent
-        }
-        
-        // Present (includes manual entries and biometric records)
         hasPresentRecord = true;
         daysWithRecords.add(dateKey);
         
@@ -4674,11 +4525,6 @@ export class DatabaseStorage implements IStorage {
           if (!latestClockOut || recordClockOut > latestClockOut) {
             latestClockOut = recordClockOut;
           }
-        }
-        
-        // Use the status from any record (prefer half_day if any record is half_day)
-        if (attendanceStatus === "half_day") {
-          dayAttendanceStatus = "half_day";
         }
       }
       
@@ -4757,17 +4603,10 @@ export class DatabaseStorage implements IStorage {
       let hasPresentRecord = false;
       
       for (const record of dayRecords) {
-        const attendanceStatus = record.attendanceStatus || "present";
-        if (attendanceStatus === "paid_leave" || attendanceStatus === "absent") {
-          continue;
-        }
+        // Status is now in AttendanceDay, so we process all records
         hasPresentRecord = true;
         
-        if (attendanceStatus === "half_day") {
-          const clockOut = new Date(record.clockOut);
-          const actualHours = (clockOut.getTime() - new Date(record.clockIn).getTime()) / (1000 * 60 * 60);
-          dayTotalHours += Math.min(actualHours, 4.5);
-        } else {
+        if (record.clockOut) {
           const clockOut = new Date(record.clockOut);
           const actualHours = (clockOut.getTime() - new Date(record.clockIn).getTime()) / (1000 * 60 * 60);
           dayTotalHours += actualHours;
@@ -6381,13 +6220,18 @@ export class DatabaseStorage implements IStorage {
     return logs.map(log => toPlainObject<any>(log));
   }
 
+  async getAdminDeviceAuditLogsByRequestId(requestId: string): Promise<any[]> {
+    const logs = await AdminDeviceAuditLogModel.find({ requestId })
+      .sort({ accessedAt: -1 });
+    return logs.map(log => toPlainObject<any>(log));
+  }
+
   async createBiometricAccessOverride(log: {
     deviceId: number;
     companyId: string;
     userId: string;
     userRole: string;
     requestIp: string;
-    overrideReason?: string | null;
     action: string;
     userAgent?: string | null;
     requestId?: string | null;
@@ -6415,6 +6259,12 @@ export class DatabaseStorage implements IStorage {
     const logs = await BiometricAccessOverrideModel.find(query)
       .sort({ timestamp: -1 })
       .limit(limit);
+    return logs.map(log => toPlainObject<any>(log));
+  }
+
+  async getBiometricAccessOverridesByRequestId(requestId: string): Promise<any[]> {
+    const logs = await BiometricAccessOverrideModel.find({ requestId })
+      .sort({ timestamp: -1 });
     return logs.map(log => toPlainObject<any>(log));
   }
 
@@ -6490,17 +6340,30 @@ export class DatabaseStorage implements IStorage {
   async getAttendanceDays(companyId: string, employeeId?: number, startDate?: Date, endDate?: Date): Promise<AttendanceDay[]> {
     const query: any = { companyId };
     if (employeeId) query.employeeId = employeeId;
+    
+    // Date filtering - NO timezone conversion, use dates directly
     if (startDate || endDate) {
       query.workDate = {};
+      
       if (startDate) {
-        const normalizedStart = new Date(startDate);
-        normalizedStart.setHours(0, 0, 0, 0);
-        query.workDate.$gte = normalizedStart;
+        // Normalize to start of day in UTC (no timezone conversion)
+        const start = new Date(Date.UTC(
+          startDate.getUTCFullYear(),
+          startDate.getUTCMonth(),
+          startDate.getUTCDate(),
+          0, 0, 0, 0
+        ));
+        query.workDate.$gte = start;
       }
       if (endDate) {
-        const normalizedEnd = new Date(endDate);
-        normalizedEnd.setHours(23, 59, 59, 999);
-        query.workDate.$lte = normalizedEnd;
+        // Normalize to end of day in UTC (no timezone conversion)
+        const end = new Date(Date.UTC(
+          endDate.getUTCFullYear(),
+          endDate.getUTCMonth(),
+          endDate.getUTCDate(),
+          23, 59, 59, 999
+        ));
+        query.workDate.$lte = end;
       }
     }
     
@@ -6509,175 +6372,25 @@ export class DatabaseStorage implements IStorage {
   }
   
   /**
-   * Create an override record for manual correction of a biometric record
-   * Override records reference the original biometric record and include audit trail
+   * @deprecated Override records are removed. Use upsertAttendanceDay instead.
    */
   async createOverrideRecord(
-    originalRecordId: number,
-    overrideData: Partial<AttendanceRecord>,
-    overrideReason: string,
-    changedBy: { id: string; role?: string },
-    companyId: string
+    _recordId: number,
+    _overrideData: Partial<AttendanceRecord>,
+    _reason: string,
+    _changedBy: { id: string; role?: string },
+    _companyId: string
   ): Promise<AttendanceRecord> {
-    // Validate overrideReason is provided
-    if (!overrideReason || overrideReason.trim() === '') {
-      throw new Error('overrideReason is required when creating an override record. This is required for audit and legal compliance.');
-    }
-    
-    // Get original record
-    const original = await AttendanceRecordModel.findOne({ id: originalRecordId, companyId });
-    if (!original) {
-      throw new Error(`Original attendance record ${originalRecordId} not found or does not belong to company ${companyId}`);
-    }
-    
-    // PART 2: Allow overrides for both biometric and manual records (super admin corrections)
-    const { getRecordSource, AttendanceSource } = await import('./constants/attendance-constants');
-    const originalSource = getRecordSource(original as any);
-    // Allow overrides for biometric and manual records (super admin can correct both)
-    if (originalSource !== AttendanceSource.BIOMETRIC && originalSource !== AttendanceSource.MANUAL) {
-      throw new Error(`Cannot create override for system-generated record. Original record ${originalRecordId} has source: ${originalSource}`);
-    }
-    
-    // Check if override already exists for this original record
-    const existingOverride = await AttendanceRecordModel.findOne({
-      originalRecordId,
-      companyId,
-      isOverride: true
-    });
-    
-    if (existingOverride) {
-      // Update existing override instead of creating duplicate
-      console.log(`[OVERRIDE] Updating existing override record ${existingOverride.id} for original ${originalRecordId}`);
-      
-      const updateData: any = {
-        ...overrideData,
-        overrideReason,
-        updatedAt: new Date(),
-      };
-      
-      // Enhance auditMetadata with override information
-      const existingAudit = (existingOverride as any).auditMetadata || {};
-      const auditData = {
-        ...existingAudit,
-        overrides: [
-          ...(existingAudit.overrides || []),
-          {
-            timestamp: new Date().toISOString(),
-            changedBy: changedBy.id,
-            changedByRole: changedBy.role || 'user',
-            reason: overrideReason,
-            previousValues: {
-              clockIn: (existingOverride as any).clockIn,
-              clockOut: (existingOverride as any).clockOut,
-              attendanceStatus: (existingOverride as any).attendanceStatus,
-            },
-            newValues: {
-              clockIn: overrideData.clockIn,
-              clockOut: overrideData.clockOut,
-              attendanceStatus: (overrideData as any).attendanceStatus,
-            },
-          }
-        ],
-        lastOverrideAt: new Date().toISOString(),
-        lastOverrideBy: changedBy.id,
-        lastOverrideReason: overrideReason,
-      };
-      
-      updateData.auditMetadata = auditData;
-      
-      const updated = await AttendanceRecordModel.findOneAndUpdate(
-        { id: existingOverride.id, companyId },
-        { $set: updateData },
-        { new: true, runValidators: false }
-      );
-      
-      if (!updated) {
-        throw new Error(`Failed to update override record ${existingOverride.id}`);
-      }
-      
-      return toPlainObject<AttendanceRecord>(updated);
-    }
-    
-    // Create new override record
-    const id = await this.getNextId(AttendanceRecordModel);
-    
-    // Use original record's workDate, employeeId, companyId
-    const overrideRecord: any = {
-      id,
-      employeeId: (original as any).employeeId,
-      companyId,
-      workDate: (original as any).workDate || (overrideData as any).workDate,
-      clockIn: overrideData.clockIn || (original as any).clockIn,
-      clockOut: overrideData.clockOut !== undefined ? overrideData.clockOut : (original as any).clockOut,
-      attendanceStatus: (overrideData as any).attendanceStatus || (original as any).attendanceStatus || 'present',
-      source: 'manual', // Override records are always manual
-      biometricStatus: 'manual',
-      originalRecordId, // Reference to original biometric record
-      overrideReason, // Required reason
-      isOverride: true, // Flag indicating this is an override
-      
-      // Copy shift window data from original
-      shiftStartDatetime: (overrideData as any).shiftStartDatetime || (original as any).shiftStartDatetime,
-      shiftEndDatetime: (overrideData as any).shiftEndDatetime || (original as any).shiftEndDatetime,
-      
-      // Audit metadata
-      auditMetadata: {
-        createdAt: new Date().toISOString(),
-        createdBy: changedBy.id,
-        createdByRole: changedBy.role || 'user',
-        originalRecordId,
-        overrideReason,
-        overrides: [
-          {
-            timestamp: new Date().toISOString(),
-            changedBy: changedBy.id,
-            changedByRole: changedBy.role || 'user',
-            reason: overrideReason,
-            originalValues: {
-              clockIn: (original as any).clockIn,
-              clockOut: (original as any).clockOut,
-              attendanceStatus: (original as any).attendanceStatus,
-            },
-            overrideValues: {
-              clockIn: overrideData.clockIn || (original as any).clockIn,
-              clockOut: overrideData.clockOut !== undefined ? overrideData.clockOut : (original as any).clockOut,
-              attendanceStatus: (overrideData as any).attendanceStatus || (original as any).attendanceStatus || 'present',
-            },
-          }
-        ],
-        lastOverrideAt: new Date().toISOString(),
-        lastOverrideBy: changedBy.id,
-        lastOverrideReason: overrideReason,
-      },
-      
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    };
-    
-    // Generate unique deviceLogHash for override record
-    const crypto = await import('crypto');
-    const hashInput = `override-${originalRecordId}-${id}-${companyId}-${Date.now()}-${Math.random()}`;
-    overrideRecord.deviceLogHash = crypto.createHash('sha256').update(hashInput).digest('hex');
-    
-    const newRecord = new AttendanceRecordModel(overrideRecord);
-    const saved = await newRecord.save();
-    
-    console.log(`[OVERRIDE] Created override record ${id} for original biometric record ${originalRecordId} by ${changedBy.id}`);
-    
-    return toPlainObject<AttendanceRecord>(saved);
+    // This method is deprecated and immediately throws
+    throw new Error('Override records are no longer supported. Use upsertAttendanceDay instead.');
   }
   
   /**
-   * Get override record for a given original record ID
+   * @deprecated Override records are removed. Use upsertAttendanceDay instead.
    */
-  async getOverrideRecord(originalRecordId: number, companyId: string): Promise<AttendanceRecord | undefined> {
-    const override = await AttendanceRecordModel.findOne({
-      originalRecordId,
-      companyId,
-      isOverride: true
-    }).lean();
-    
-    return override ? toPlainObject<AttendanceRecord>(override) : undefined;
+  async getOverrideRecord(_recordId: number, _companyId: string): Promise<AttendanceRecord | undefined> {
+    // Override records are no longer supported
+    return undefined;
   }
 
   /**
@@ -6777,53 +6490,48 @@ export class DatabaseStorage implements IStorage {
     return effectiveRecords.length > 0 ? effectiveRecords[0] : null;
   }
   
-  async upsertAttendanceDay(day: any): Promise<AttendanceDay> {
-    // Guard clauses with descriptive errors
-    const { guardRequired, guardCompanyId, guardEmployeeId } = await import('./services/system-invariants') as any;
-    guardRequired(day, 'day', 'upsertAttendanceDay');
-    const companyId: string | undefined = day.companyId;
-    guardCompanyId(companyId, 'upsertAttendanceDay');
-    const employeeId: number | undefined = day.employeeId;
-    guardEmployeeId(employeeId, 'upsertAttendanceDay');
-    guardRequired(day.workDate, 'workDate', 'upsertAttendanceDay');
+  async upsertAttendanceDay(day: InsertAttendanceDay): Promise<AttendanceDay> {
+    // Validate required fields
+    if (!day.companyId || !day.employeeId || !day.workDate) {
+      throw new Error('companyId, employeeId, and workDate are required');
+    }
     
-    // Normalize workDate to start of day
+    // Normalize workDate to start of day (date-only)
     const normalizedWorkDate = new Date(day.workDate);
     normalizedWorkDate.setHours(0, 0, 0, 0);
     
-    // RUNTIME INVARIANT: Check one AttendanceDay per employee per date
-    const { checkOneAttendanceDayPerDate } = await import('./services/system-invariants');
-    const uniquenessCheck = await checkOneAttendanceDayPerDate(
-      day.companyId,
-      day.employeeId,
-      normalizedWorkDate
-    );
-    
-    if (!uniquenessCheck.valid) {
-      const errorMsg = `[INVARIANT VIOLATION] Cannot upsert AttendanceDay: ${uniquenessCheck.errors.join('; ')}`;
-      console.error(errorMsg);
-      throw new Error(errorMsg);
-    }
-    
-    const dayData: any = {
-      ...day,
-      workDate: normalizedWorkDate,
-      updatedAt: new Date(),
-    };
-    
-    // Check if day already exists
+    // Upsert: find existing or create new
     const existing = await AttendanceDayModel.findOne({
       companyId: day.companyId,
       employeeId: day.employeeId,
       workDate: normalizedWorkDate
     });
     
+    // CRITICAL: Never overwrite manual edits with biometric data
+    // If existing day is manual (source='manual'), preserve it completely
+    if (existing && existing.source === 'manual') {
+      // Return existing manual edit without modification
+      return toPlainObject<AttendanceDay>(existing);
+    }
+    
+    // Prepare data with defaults
+    const dayData: any = {
+      companyId: day.companyId,
+      employeeId: day.employeeId,
+      workDate: normalizedWorkDate,
+      clockIn: day.clockIn ?? null,
+      clockOut: day.clockOut ?? null,
+      workMinutes: day.workMinutes ?? 0,
+      status: day.status ?? 'absent',
+      source: day.source ?? 'manual',
+      deviceId: day.deviceId ?? null,
+      isLocked: day.isLocked ?? (existing?.isLocked ?? false), // Preserve lock status
+      updatedAt: new Date(),
+    };
+    
     if (existing) {
-      // Update existing
+      // Update existing - preserve manual edits (already checked above)
       Object.assign(existing, dayData);
-      if (!dayData.computedAt) {
-        existing.computedAt = new Date();
-      }
       const saved = await existing.save();
       return toPlainObject<AttendanceDay>(saved);
     } else {
@@ -6832,7 +6540,6 @@ export class DatabaseStorage implements IStorage {
       const newDay = new AttendanceDayModel({
         ...dayData,
         id,
-        computedAt: new Date(),
       });
       const saved = await newDay.save();
       return toPlainObject<AttendanceDay>(saved);
@@ -7052,22 +6759,16 @@ export class DatabaseStorage implements IStorage {
     // Update attendance record status from absent to paid_leave
     const attendanceRecord = await AttendanceRecordModel.findOne({ id: request.attendanceRecordId, companyId });
     if (attendanceRecord) {
-      attendanceRecord.attendanceStatus = 'paid_leave';
       attendanceRecord.updatedAt = new Date();
       // Add override metadata to audit
       if (!attendanceRecord.auditMetadata) {
         // Fix TypeScript error: Provide all required fields for auditMetadata
-        // Note: createdAt/updatedAt are not in AuditMetadataSchema, overrideValues is in overrides array
         attendanceRecord.auditMetadata = {
-          originalRecordId: request.attendanceRecordId,
-          overrideReason: approvalReason || "SYSTEM_OVERRIDE",
           createdBy: "SYSTEM",
           createdByRole: "system",
           lastModifiedBy: approvedBy || "SYSTEM",
           lastModifiedByRole: "super_admin",
           modificationReason: `Override approved: ${approvalReason || "SYSTEM_OVERRIDE"}`,
-          originalValues: { attendanceStatus: 'absent' },
-          lastOverrideReason: approvalReason || "SYSTEM_OVERRIDE",
         } as any;
       }
       const auditAny = attendanceRecord.auditMetadata as any;
@@ -7079,8 +6780,6 @@ export class DatabaseStorage implements IStorage {
         changedBy: approvedBy,
         changedByRole: 'super_admin',
         reason: `Override approved: ${approvalReason}`,
-        originalValues: { attendanceStatus: 'absent' },
-        overrideValues: { attendanceStatus: 'paid_leave' },
       });
       auditAny.lastOverrideAt = new Date().toISOString();
       auditAny.lastOverrideBy = approvedBy;

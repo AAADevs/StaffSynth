@@ -86,8 +86,15 @@ export default function Reports() {
     queryKey: ["/api/employees"],
   });
 
+  type StatsResponse = {
+    totalEmployees: number;
+    presentToday: number;
+    absentToday: number;
+    activeSessions: number;
+  };
+
   // Fetch overall stats (same as dashboard)
-  const { data: stats, isLoading: statsLoading } = useQuery({
+  const { data: stats, isLoading: statsLoading } = useQuery<StatsResponse>({
     queryKey: ["/api/stats"],
     // No refetchInterval - updates come via Change Streams SSE
     refetchOnWindowFocus: true, // Keep for safety
@@ -205,7 +212,6 @@ export default function Reports() {
                       Cancel
                     </Button>
                     <PurpleLiquidButton
-                      size="sm"
                       onClick={() => {
                         if (tempDateRange.from && tempDateRange.to) {
                           setCustomDateRange({

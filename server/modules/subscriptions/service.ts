@@ -17,11 +17,10 @@ export class SubscriptionService {
   async create(data: CreateSubscriptionInput): Promise<Subscription> {
     const subscription: InsertSubscription = {
       ...data,
-      id: crypto.randomUUID(),
       status: data.status || 'active',
     };
 
-    const newSubscription = new SubscriptionModel(subscription);
+    const newSubscription = new SubscriptionModel({ ...subscription, id: crypto.randomUUID() });
     const saved = await newSubscription.save();
     return toPlainObject<Subscription>(saved);
   }

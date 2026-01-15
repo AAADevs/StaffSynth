@@ -333,9 +333,9 @@ export function SystemSettings() {
             if (currentUser && isSuperAdmin) {
               return [{
                 id: currentUser.id,
-                email: currentUser.email || "",
-                firstName: currentUser.firstName || "",
-                lastName: currentUser.lastName || "",
+                email: (currentUser as any)?.email || "",
+                firstName: (currentUser as any)?.firstName || "",
+                lastName: (currentUser as any)?.lastName || "",
                 role: currentUser.role || "",
                 companyName: "Unknown Company"
               }];
@@ -354,9 +354,9 @@ export function SystemSettings() {
         if (currentUser && isSuperAdmin && error.message?.includes("404")) {
           return [{
             id: currentUser.id,
-            email: currentUser.email || "",
-            firstName: currentUser.firstName || "",
-            lastName: currentUser.lastName || "",
+            email: (currentUser as any)?.email || "",
+            firstName: (currentUser as any)?.firstName || "",
+            lastName: (currentUser as any)?.lastName || "",
             role: currentUser.role || "",
             companyName: "Unknown Company"
           }];
@@ -942,10 +942,10 @@ export function SystemSettings() {
                       <div className="p-4 border border-[rgba(38,52,83,0.5)] rounded-lg bg-[rgba(8,13,31,0.6)] space-y-3">
                         <div>
                           <div className="font-medium text-lg text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                            {currentUser.firstName} {currentUser.lastName}
+                            {(currentUser as any)?.firstName || ""} {(currentUser as any)?.lastName || ""}
                           </div>
                           <div className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                            {currentUser.email}
+                            {(currentUser as any)?.email || ""}
                           </div>
                           <div className="text-sm text-[#c3c8d9] mt-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                             Company: <span className="font-medium text-[#f9faff]">Your Company</span>

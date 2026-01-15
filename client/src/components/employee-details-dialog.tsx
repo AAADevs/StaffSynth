@@ -538,22 +538,22 @@ export function EmployeeDetailsDialog({
                                 </Badge>
                                 <Badge
                                   variant={
-                                    record.biometricStatus === "success"
+                                    (record as any).biometricStatus === "success"
                                       ? "default"
-                                      : record.biometricStatus === "failed"
+                                      : (record as any).biometricStatus === "failed"
                                       ? "destructive"
                                       : "secondary"
                                   }
                                   className={`text-xs ${
-                                    record.biometricStatus === "success"
+                                    (record as any).biometricStatus === "success"
                                       ? "bg-[rgba(34,197,94,0.2)] text-[#22c55e] border-[rgba(34,197,94,0.3)]"
-                                      : record.biometricStatus === "failed"
+                                      : (record as any).biometricStatus === "failed"
                                       ? "bg-[rgba(239,68,68,0.2)] text-[#ef4444] border-[rgba(239,68,68,0.3)]"
                                       : "bg-[rgba(178,76,255,0.2)] text-[#d08cff] border-[rgba(178,76,255,0.3)]"
                                   }`}
                                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                                 >
-                                  {record.biometricStatus}
+                                  {(record as any).biometricStatus}
                                 </Badge>
                               </div>
                             </Link>

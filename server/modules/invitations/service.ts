@@ -45,7 +45,6 @@ export class InvitationService {
     expiresAt.setDate(expiresAt.getDate() + data.expiresInDays);
 
     const invitation: InsertInvitation = {
-      id: crypto.randomUUID(),
       companyId: data.companyId,
       email: data.email,
       token: generateInvitationToken(),
@@ -54,7 +53,7 @@ export class InvitationService {
       expiresAt,
     };
 
-    const newInvitation = new InvitationModel(invitation);
+    const newInvitation = new InvitationModel({ ...invitation, id: crypto.randomUUID() });
     const saved = await newInvitation.save();
     return toPlainObject<Invitation>(saved);
   }

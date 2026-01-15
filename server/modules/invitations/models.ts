@@ -20,6 +20,7 @@ export interface Invitation {
 export interface InsertInvitation {
   companyId: string;
   email: string;
+  token: string;
   roleId?: number;
   invitedBy: string;
   expiresAt: Date;

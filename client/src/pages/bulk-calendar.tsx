@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Save, RefreshCw, Check, X, Briefcase, Sun, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -45,6 +45,34 @@ function getDateKey(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+function getWorkDateKey(record: AttendanceRecord, companyTimezone: string): string | null {
+  const rawWorkDate = (record as any).workDate;
+  if (rawWorkDate) {
+    if (typeof rawWorkDate === "string") {
+      const match = rawWorkDate.slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(match)) {
+        return match;
+      }
+    }
+    if (rawWorkDate instanceof Date) {
+      const year = rawWorkDate.getUTCFullYear();
+      const month = String(rawWorkDate.getUTCMonth() + 1).padStart(2, '0');
+      const day = String(rawWorkDate.getUTCDate()).padStart(2, '0');
+      return `${year}-${month}-${day}`;
+    }
+  }
+
+  if (record.clockIn) {
+    const clockInUTC = new Date(record.clockIn);
+    const clockInLocal = companyTimezone !== "UTC"
+      ? toCompanyTimezone(clockInUTC, companyTimezone)
+      : clockInUTC;
+    return getDateKey(clockInLocal);
+  }
+
+  return null;
+}
+
 // Helper function to convert 24-hour time to 12-hour AM/PM format
 function formatTime12Hour(time24: string): string {
   if (!time24) return "";
@@ -59,14 +87,20 @@ export default function BulkCalendar() {
   const { toast } = useToast();
   const { user } = useAuth();
   const companyTimezone = useCompanyTimezone();
-  const today = new Date();
+  const today = toCompanyTimezone(new Date(), companyTimezone);
   
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
   const [currentMonth, setCurrentMonth] = useState(today.getMonth());
   const [currentYear, setCurrentYear] = useState(today.getFullYear());
+  useEffect(() => {
+    const zonedToday = toCompanyTimezone(new Date(), companyTimezone);
+    setCurrentMonth(zonedToday.getMonth());
+    setCurrentYear(zonedToday.getFullYear());
+  }, [companyTimezone]);
   const [attendanceData, setAttendanceData] = useState<Map<string, DayAttendance>>(new Map());
   const [showSyncConfirm, setShowSyncConfirm] = useState(false);
   const [showSaveConfirm, setShowSaveConfirm] = useState(false);
+  const [showRepairConfirm, setShowRepairConfirm] = useState(false);
   const [selectedBulkStatus, setSelectedBulkStatus] = useState<AttendanceStatus | null>(null);
   const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
   const [overrideRecord, setOverrideRecord] = useState<AttendanceWithEmployee | null>(null);
@@ -132,20 +166,15 @@ export default function BulkCalendar() {
   }, [currentMonth, currentYear]);
 
   // Load existing attendance data when employee/month changes
-  useMemo(() => {
+  useEffect(() => {
     if (!existingAttendance || !Array.isArray(existingAttendance) || !selectedEmployeeId) return;
     
     // First, group records by date to handle duplicates
     const recordsByDate = new Map<string, AttendanceRecord[]>();
     
     existingAttendance.forEach((record) => {
-      // Convert UTC date back to company timezone to get the correct local date
-      const clockInUTC = new Date(record.clockIn);
-      const clockInLocal = companyTimezone !== "UTC" 
-        ? toCompanyTimezone(clockInUTC, companyTimezone)
-        : clockInUTC;
-      
-      const dateKey = getDateKey(clockInLocal);
+      const dateKey = getWorkDateKey(record, companyTimezone);
+      if (!dateKey) return;
       
       if (!recordsByDate.has(dateKey)) {
         recordsByDate.set(dateKey, []);
@@ -171,15 +200,15 @@ export default function BulkCalendar() {
       
       const record = sortedRecords[0]; // Keep only the first (best) record
       
-      // Convert UTC date back to company timezone
-      const clockInUTC = new Date(record.clockIn);
-      const clockInLocal = companyTimezone !== "UTC" 
-        ? toCompanyTimezone(clockInUTC, companyTimezone)
-        : clockInUTC;
+      const dateKeyParts = dateKey.split("-");
+      const dateForCalendar = dateKeyParts.length === 3
+        ? new Date(Number(dateKeyParts[0]), Number(dateKeyParts[1]) - 1, Number(dateKeyParts[2]))
+        : new Date(record.clockIn);
       
       // Map attendanceStatus from record - check multiple possible field names
       const status: AttendanceStatus = (record as any).attendanceStatus || 
                                        (record as any).attendance_status || 
+                                       (record as any).status ||
                                        "present";
       
       // CRITICAL: "absent" should not exist in records (absence is derived at query-time)
@@ -187,14 +216,20 @@ export default function BulkCalendar() {
       let timeIn = "";
       let timeOut = "";
       
-      if (status === "paid_leave") {
+      if (status === "paid_leave" || status === "absent") {
         // For paid_leave, times are not meaningful, but we need to show something
         // Use empty strings to match the UI behavior
         timeIn = "";
         timeOut = "";
       } else {
         // For present/half_day, show actual times in company timezone
-        timeIn = clockInLocal.toTimeString().substring(0, 5);
+        if (record.clockIn) {
+          const clockInUTC = new Date(record.clockIn);
+          const clockInLocal = companyTimezone !== "UTC"
+            ? toCompanyTimezone(clockInUTC, companyTimezone)
+            : clockInUTC;
+          timeIn = clockInLocal.toTimeString().substring(0, 5);
+        }
         if (record.clockOut) {
           const clockOutUTC = new Date(record.clockOut);
           const clockOutLocal = companyTimezone !== "UTC"
@@ -207,7 +242,7 @@ export default function BulkCalendar() {
       }
       
       newData.set(dateKey, {
-        date: clockInLocal,
+        date: dateForCalendar,
         status,
         timeIn,
         timeOut,
@@ -548,6 +583,31 @@ export default function BulkCalendar() {
     },
   });
 
+  const repairMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/attendance/repair", { daysBack: 30, dryRun: false });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({ error: "Failed to repair attendance" }));
+        throw new Error(error.error || "Failed to repair attendance");
+      }
+      return await res.json();
+    },
+    onSuccess: () => {
+      toast({
+        title: "Repair Completed",
+        description: "Recomputed last 30 days for your company.",
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Repair Failed",
+        description: error.message || "Could not repair attendance",
+        variant: "destructive",
+      });
+    },
+  });
+
   const monthName = new Date(currentYear, currentMonth).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
   const weekDays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const selectedEmployee = employees?.find(e => e.id === selectedEmployeeId);
@@ -569,7 +629,7 @@ export default function BulkCalendar() {
           <div className="space-y-6 w-full relative bg-transparent">
             {/* Action Buttons */}
             {selectedEmployeeId && (
-              <div className="flex gap-3 items-start">
+              <div className="flex gap-3 items-start flex-wrap">
                 <Button
                   variant="outline"
                   onClick={() => setShowSyncConfirm(true)}
@@ -579,6 +639,16 @@ export default function BulkCalendar() {
                 >
                   <RefreshCw className={`w-4 h-4 mr-2 ${autoSyncMutation.isPending ? "animate-spin" : ""}`} />
                   Auto Sync
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => setShowRepairConfirm(true)}
+                  disabled={repairMutation.isPending}
+                  className="bg-[rgba(14,22,42,0.6)] border-[rgba(38,52,83,0.5)] !text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
+                  data-testid="button-repair-attendance"
+                >
+                  <RefreshCw className={`w-4 h-4 mr-2 ${repairMutation.isPending ? "animate-spin" : ""}`} />
+                  Recompute Last 30 Days
                 </Button>
                 <Button
                   variant="outline"
@@ -1196,6 +1266,15 @@ export default function BulkCalendar() {
         title="Save Bulk Attendance"
         description={`Are you sure you want to save ${Array.from(attendanceData.values()).filter(d => d.status).length} attendance records for ${employees?.find(e => e.id === selectedEmployeeId)?.firstName} ${employees?.find(e => e.id === selectedEmployeeId)?.lastName}? This will create or update multiple attendance records.`}
         confirmText="Save Records"
+      />
+
+      <ConfirmDialog
+        open={showRepairConfirm}
+        onOpenChange={setShowRepairConfirm}
+        onConfirm={() => repairMutation.mutate()}
+        title="Recompute Attendance (Last 30 Days)"
+        description="This will recompute attendance days from biometric logs for the last 30 days. Manual overrides are preserved."
+        confirmText="Recompute Now"
       />
 
       {/* Attendance Override Modal */}

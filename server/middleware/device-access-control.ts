@@ -1,6 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
 import { storage } from '../storage';
-import { BiometricDeviceService } from '../services/biometric-device-service';
 import { validateBiometricAccess } from '../services/biometric-access-guard';
 
 /**
@@ -56,7 +55,30 @@ export function requireDeviceAccess(action: string) {
         return;
       }
 
-      const clientIP = BiometricDeviceService.extractClientIP(req);
+      // Extract client IP from request, handling Cloudflare and proxy headers
+      let clientIP: string | null = null;
+      const cfIP = req.headers['cf-connecting-ip'];
+      if (cfIP && typeof cfIP === 'string') {
+        clientIP = cfIP;
+      } else {
+        const xForwardedFor = req.headers['x-forwarded-for'];
+        if (xForwardedFor) {
+          const ips = typeof xForwardedFor === 'string' ? xForwardedFor.split(',') : xForwardedFor;
+          const firstIP = typeof ips[0] === 'string' ? ips[0].trim() : null;
+          if (firstIP) {
+            clientIP = firstIP;
+          }
+        }
+        if (!clientIP && req.ip) {
+          clientIP = req.ip;
+        }
+        if (!clientIP) {
+          const remoteAddress = req.connection?.remoteAddress || req.socket?.remoteAddress;
+          if (remoteAddress) {
+            clientIP = remoteAddress;
+          }
+        }
+      }
       const deviceIP = (device as any).ipAddress;
       const normalizeIP = (ip: string): string => {
         const ipOnly = ip.split(':')[0];

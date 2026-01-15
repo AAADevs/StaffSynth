@@ -19,11 +19,15 @@ export class InvitationController {
 
       // Send invitation email
       try {
-        const invitationUrl = `${process.env.APP_URL || process.env.BASE_URL || 'http://localhost:3000'}/invite/${invitation.token}`;
+        const inviterName = req.user
+          ? `${req.user.firstName || ''} ${req.user.lastName || ''}`.trim()
+          : undefined;
         await emailService.sendInvitationEmail(
           invitation.email,
-          invitationUrl,
-          invitation.expiresAt
+          "there",
+          "",
+          invitation.token,
+          inviterName && inviterName.length > 0 ? inviterName : undefined
         );
       } catch (emailError) {
         console.error("Failed to send invitation email:", emailError);

@@ -65,15 +65,10 @@ export const attendanceRecords = pgTable("attendance_records", {
   shiftStartDatetime: timestamp("shift_start_datetime"), // Calculated shift start based on policy
   shiftEndDatetime: timestamp("shift_end_datetime"), // Calculated shift end based on policy
   workDate: date("work_date"), // Policy-resolved work date (not calendar date)
-  biometricStatus: text("biometric_status").notNull().default("success"), // success, failed, manual (deprecated for source tracking)
   source: text("source").default("biometric"), // biometric, system, manual - explicit source tracking
-  attendanceStatus: text("attendance_status").default("present"), // present, absent, half_day, paid_leave
-  stateMachineState: text("state_machine_state").default("NO_RECORD"), // NO_RECORD, PRESENT, ABSENT, INCOMPLETE, AUTO_CLOSED, ADJUSTED, LEAVE, HOLIDAY_DAYOFF
   isAdjusted: boolean("is_adjusted").default(false), // Explicit flag for adjusted records
   overriddenByBiometric: boolean("overridden_by_biometric").default(false), // Flag: manual record overridden by biometric attendance
   autoClosedReason: text("auto_closed_reason"), // Reason for auto-closing (e.g., "MANUAL_OVERRIDE_CUTOFF", "SHIFT_END_GRACE_PERIOD")
-  originalRecordId: integer("original_record_id"), // Reference to original biometric record if this is an override
-  overrideReason: text("override_reason"), // Required reason for overriding biometric record
   isOverride: boolean("is_override").default(false), // Flag indicating this is an override record
   deviceId: varchar("device_id", { length: 50 }),
   deviceLogHash: varchar("device_log_hash", { length: 255 }), // Unique hash for device log to prevent duplicates
@@ -83,29 +78,32 @@ export const attendanceRecords = pgTable("attendance_records", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
-// AttendanceDay table - Cached summary per (companyId, employeeId, workDate)
-// CRITICAL: Only ONE logical attendance day may exist per (companyId, employeeId, workDate)
-// This is a derived, cached summary computed from attendance records (events)
+// AttendanceDay table - Single clean data model per (companyId, employeeId, workDate)
+// CRITICAL: Only ONE AttendanceDay may exist per (companyId, employeeId, workDate)
 export const attendanceDays = pgTable("attendance_days", {
   id: serial("id").primaryKey(),
   companyId: varchar("company_id", { length: 255 }).notNull(),
   employeeId: integer("employee_id").references(() => employees.id).notNull(),
-  workDate: date("work_date").notNull(), // Policy-resolved work date (not calendar date)
+  workDate: date("work_date").notNull(), // Date-only, start of day
   
-  // Derived status (present / absent / half_day / leave / holiday)
-  status: text("status").notNull(), // present, absent, half_day, paid_leave, holiday
+  // Time tracking
+  clockIn: timestamp("clock_in"), // Nullable
+  clockOut: timestamp("clock_out"), // Nullable
+  workMinutes: integer("work_minutes").default(0),
   
-  // Time tracking (from attendance records)
-  firstClockIn: timestamp("first_clock_in"), // Earliest clock-in for this day
-  lastClockOut: timestamp("last_clock_out"), // Latest clock-out for this day
-  totalWorkedMinutes: integer("total_worked_minutes").default(0), // Total minutes worked across all sessions
+  // Status
+  status: text("status").notNull().default("absent"), // present, absent, halfday, leave
   
-  // Source priority (biometric > manual > system)
-  sourcePriority: text("source_priority").notNull().default("system"), // biometric, manual, system
+  // Source
+  source: text("source").notNull().default("manual"), // biometric, manual
   
-  // Metadata
-  recordCount: integer("record_count").default(0), // Number of attendance records for this day
-  computedAt: timestamp("computed_at").defaultNow().notNull(), // When this summary was last computed
+  // Optional device tracking
+  deviceId: varchar("device_id", { length: 50 }),
+  
+  // Locking
+  isLocked: boolean("is_locked").default(false),
+  
+  // Timestamps
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 }, (table) => [
   // CRITICAL: Unique index ensures one AttendanceDay per (companyId, employeeId, workDate)
@@ -704,9 +702,7 @@ export const insertAttendanceRecordSchema = createInsertSchema(attendanceRecords
 }).extend({
   clockIn: z.union([z.date(), z.string().transform((val) => new Date(val))]),
   clockOut: z.union([z.date(), z.string().transform((val) => new Date(val)), z.null()]).optional(),
-  attendanceStatus: z.enum(["present", "absent", "half_day", "paid_leave"]).optional(),
   deviceLogHash: z.string().optional(),
-  biometricStatus: z.union([z.string(), z.null()]).optional(),
   workDate: z.union([z.date(), z.string()]).optional(),
   companyId: z.string().optional(), // Multi-tenant: company association (optional for backward compatibility)
 });

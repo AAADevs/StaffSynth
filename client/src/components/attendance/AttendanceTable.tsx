@@ -191,13 +191,13 @@ export function AttendanceTable({
 
   // STEP 2: Fixed table layout with percentage widths
   // Dashboard: Avatar (32px) + Employee (26%) + Date (14%) + Clock In (12%) + Work Hours (14%) + Clock Out (12%) + Status (12%)
-  // Attendance: Avatar (32px) + Employee (26%) + Date (14%) + Clock In (12%) + Work Hours (14%) + Clock Out (12%) + Status (12%) + Actions (10%)
+  // Attendance: Avatar (32px) + Employee (20%) + Clock In (12%) + Work Hours (12%) + Clock Out (12%) + Date (12%) + Status (10%) + Edit (6%) + Delete (6%) + Device (10%)
   const gridTemplateColumns = useMemo(() => {
     if (variant === "dashboard") {
       return "32px 26% 14% 12% 14% 12% 12%";
     } else {
-      // Attendance: Avatar, Employee, Date, Clock In, Work Hours, Clock Out, Status, Actions (Edit + Delete + Device)
-      return "32px 26% 14% 12% 14% 12% 12% 10%";
+      // Attendance: Avatar, Employee, Clock In, Work Hours, Clock Out, Date, Status, Edit, Delete, Device
+      return "32px 20% 12% 12% 12% 12% 10% 6% 6% 10%";
     }
   }, [variant]);
 
@@ -206,7 +206,7 @@ export function AttendanceTable({
   return (
     <div className="relative w-full h-full flex flex-col" style={{ fontFamily: "'Aeonik', sans-serif" }}>
       {/* Table Header */}
-      <div className="relative bg-[#080d1f] h-16 z-10 flex-shrink-0">
+      <div className="relative bg-[#080d1f] h-16 z-10 flex-shrink-0 overflow-x-hidden">
         <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)]" />
         <div 
           className="relative h-full grid gap-0 px-4 items-center"
@@ -218,11 +218,6 @@ export function AttendanceTable({
           {/* Employee Name */}
           <div className="text-[#c3c8d9] text-[14px] leading-[24px]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
             Employee
-          </div>
-          
-          {/* Date */}
-          <div className="text-[#c3c8d9] text-[14px] leading-[24px]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
-            Date
           </div>
           
           {/* Clock In */}
@@ -238,6 +233,11 @@ export function AttendanceTable({
           {/* Clock Out */}
           <div className="text-[#c3c8d9] text-[14px] leading-[24px]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
             Clock out
+          </div>
+          
+          {/* Date */}
+          <div className="text-[#c3c8d9] text-[14px] leading-[24px]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+            Date
           </div>
           
           {/* Status - for both dashboard and attendance */}
@@ -270,7 +270,7 @@ export function AttendanceTable({
 
       {/* Table Body */}
       <div className="relative flex-1 min-h-0 flex flex-col z-10">
-        <div className="flex-1 overflow-y-auto min-h-0 pb-4" style={{ scrollbarWidth: 'thin' }}>
+        <div className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 pb-4" style={{ scrollbarWidth: 'thin' }}>
           {isLoading ? (
             <div className="space-y-0">
               {[...Array(8)].map((_, i) => (
@@ -313,17 +313,16 @@ export function AttendanceTable({
               const hoursWorked = !isActive && !isAbsentOrLeave && record.clockOut
                 ? calculateHours(record.clockIn, record.clockOut)
                 : 0;
-              const isHalfDay = hoursWorked >= 4.4 && hoursWorked <= 4.6;
+              const isHalfDay = normalizedStatus === "half_day" || (hoursWorked >= 4.5 && hoursWorked < 6);
+              const isUrgency = normalizedStatus === "urgency";
               const isClockedOut = record.clockOut !== null && record.clockOut !== undefined;
 
               // Action button visibility (only for attendance variant)
               // STEP 6: Edit button visible only for admin/super-admin
               const isOverride = (record as any).isOverride === true;
-              const isBiometric = record.source === 'biometric';
-              const isManual = record.source === 'manual' || !isBiometric;
-              // Allow edit for: (override OR manual) AND (admin OR super-admin) AND not biometric
-              const canEdit = isAttendanceVariant && (isOverride || isManual) && isAdmin && !isBiometric && onEdit;
-              const canDelete = isAttendanceVariant && (isOverride || isManual) && isAdmin && !isBiometric && onDelete;
+              // Allow edit/delete for admins (override modal handles biometric cases)
+              const canEdit = isAttendanceVariant && isAdmin && !!onEdit;
+              const canDelete = isAttendanceVariant && isAdmin && !!onDelete;
 
               return (
                 <div
@@ -377,22 +376,6 @@ export function AttendanceTable({
                         {record.employee?.firstName} {record.employee?.lastName}
                       </p>
                     </Link>
-                  </div>
-
-                  {/* Date Column - left aligned */}
-                  <div className="flex items-center justify-start">
-                    <p 
-                      className="text-[12px] leading-[24px] text-[#f9faff] whitespace-nowrap"
-                      style={{ fontFamily: "'Aeonik', sans-serif" }}
-                    >
-                      {(() => {
-                        const workDate = (record as any).workDate;
-                        if (workDate) {
-                          return safeFormatDate(workDate, companyTimezone);
-                        }
-                        return safeFormatDate(record.clockIn, companyTimezone);
-                      })()}
-                    </p>
                   </div>
 
                   {/* Clock in Column - left aligned */}
@@ -475,100 +458,85 @@ export function AttendanceTable({
                       })()}
                     </p>
                   </div>
+                  
+                  {/* Date Column - left aligned */}
+                  <div className="flex items-center justify-start">
+                    <p 
+                      className="text-[12px] leading-[24px] text-[#f9faff] whitespace-nowrap"
+                      style={{ fontFamily: "'Aeonik', sans-serif" }}
+                    >
+                      {(() => {
+                        const workDate = (record as any).workDate;
+                        if (workDate) {
+                          return safeFormatDate(workDate, companyTimezone);
+                        }
+                        return safeFormatDate(record.clockIn, companyTimezone);
+                      })()}
+                    </p>
+                  </div>
 
                   {/* Status Column - for both dashboard and attendance, no wrapping */}
                   <div className="flex items-center justify-start gap-2">
-                    {(() => {
-                      // Half Day - special case
-                      if (isClockedOut && isHalfDay) {
-                        return (
-                          <div className="relative h-[28px] inline-flex items-center justify-center whitespace-nowrap">
-                            <div className="relative bg-[rgba(255,165,0,0.2)] overflow-hidden rounded-full flex items-center justify-center px-[13px] py-[7px] whitespace-nowrap h-full">
-                              <div 
-                                className="absolute inset-0 z-0 rounded-full"
-                                style={{
-                                  padding: '1px',
-                                  background: 'linear-gradient(-45deg, rgba(255,165,0,0.4) 0%, rgba(255,165,0,0.15) 25%, rgba(255,165,0,0.05) 50%, rgba(255,165,0,0.15) 75%, rgba(255,165,0,0.4) 100%)',
-                                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                  WebkitMaskComposite: 'xor',
-                                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                  maskComposite: 'exclude',
-                                  pointerEvents: 'none'
-                                }}
-                              />
-                              <p 
-                                className="text-xs text-[#ffb84d] relative z-10 capitalize"
-                                style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
-                              >
-                                Half Day
-                              </p>
-                            </div>
-                          </div>
-                        );
-                      }
-                      return <StatusBadge record={record} />;
-                    })()}
+                    <StatusBadge record={record} />
                   </div>
 
-                  {/* Edit Column - only for attendance, fixed 48px */}
+                  {/* Edit Column - only for attendance */}
                   {isAttendanceVariant && (
                     <div className="flex items-center justify-center">
-                      {canEdit ? (
-                        <button
-                          onClick={() => onEdit?.(record)}
-                          className="relative h-8 w-8 flex items-center justify-center rounded-full overflow-hidden hover:opacity-80 transition-opacity bg-transparent"
-                          data-testid={`button-edit-${record.id}`}
-                          title={isOverride ? "Edit Override" : "Edit"}
-                        >
-                          <div 
-                            className="absolute inset-0 z-0 rounded-full"
-                            style={{
-                              padding: '1px',
-                              background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                              WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                              WebkitMaskComposite: 'xor',
-                              mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                              maskComposite: 'exclude',
-                              pointerEvents: 'none'
-                            }}
-                          />
-                          <div className="absolute inset-[1px] bg-[rgba(16,23,43,0.8)] z-0 rounded-full" />
-                          <Pencil className="h-4 w-4 text-[#c3c8d9] relative z-10" />
-                        </button>
-                      ) : (
-                        <div />
-                      )}
+                      <button
+                        onClick={() => canEdit && onEdit?.(record)}
+                        disabled={!canEdit}
+                        className={`relative h-8 w-8 flex items-center justify-center rounded-full overflow-hidden bg-transparent transition-opacity ${
+                          canEdit ? "hover:opacity-80 cursor-pointer" : "opacity-40 cursor-not-allowed"
+                        }`}
+                        data-testid={`button-edit-${record.id}`}
+                        title={isOverride ? "Edit Override" : "Edit"}
+                      >
+                        <div 
+                          className="absolute inset-0 z-0 rounded-full"
+                          style={{
+                            padding: '1px',
+                            background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                            WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                            WebkitMaskComposite: 'xor',
+                            mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                            maskComposite: 'exclude',
+                            pointerEvents: 'none'
+                          }}
+                        />
+                        <div className="absolute inset-[1px] bg-[rgba(16,23,43,0.8)] z-0 rounded-full" />
+                        <Pencil className="h-4 w-4 text-[#c3c8d9] relative z-10" />
+                      </button>
                     </div>
                   )}
 
-                  {/* Delete Column - only for attendance, fixed 48px */}
+                  {/* Delete Column - only for attendance */}
                   {isAttendanceVariant && (
                     <div className="flex items-center justify-center">
-                      {canDelete ? (
-                        <button
-                          onClick={() => onDelete?.(record.id)}
-                          className="relative h-8 w-8 flex items-center justify-center rounded-full overflow-hidden hover:opacity-80 transition-opacity bg-transparent"
-                          data-testid={`button-delete-${record.id}`}
-                          title={isOverride ? "Revoke Override" : "Delete"}
-                        >
-                          <div 
-                            className="absolute inset-0 z-0 rounded-full"
-                            style={{
-                              padding: '1px',
-                              background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                              WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                              WebkitMaskComposite: 'xor',
-                              mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                              maskComposite: 'exclude',
-                              pointerEvents: 'none'
-                            }}
-                          />
-                          <div className="absolute inset-[1px] bg-[rgba(16,23,43,0.8)] z-0 rounded-full" />
-                          <Trash2 className="h-4 w-4 text-[#ef4444] relative z-10" />
-                        </button>
-                      ) : (
-                        <div />
-                      )}
+                      <button
+                        onClick={() => canDelete && onDelete?.(record.id)}
+                        disabled={!canDelete}
+                        className={`relative h-8 w-8 flex items-center justify-center rounded-full overflow-hidden bg-transparent transition-opacity ${
+                          canDelete ? "hover:opacity-80 cursor-pointer" : "opacity-40 cursor-not-allowed"
+                        }`}
+                        data-testid={`button-delete-${record.id}`}
+                        title={isOverride ? "Revoke Override" : "Delete"}
+                      >
+                        <div 
+                          className="absolute inset-0 z-0 rounded-full"
+                          style={{
+                            padding: '1px',
+                            background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                            WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                            WebkitMaskComposite: 'xor',
+                            mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                            maskComposite: 'exclude',
+                            pointerEvents: 'none'
+                          }}
+                        />
+                        <div className="absolute inset-[1px] bg-[rgba(16,23,43,0.8)] z-0 rounded-full" />
+                        <Trash2 className="h-4 w-4 text-[#ef4444] relative z-10" />
+                      </button>
                     </div>
                   )}
 

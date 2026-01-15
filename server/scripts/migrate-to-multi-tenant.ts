@@ -6,6 +6,16 @@ import { subscriptionPlanService } from "../modules/subscription-plans/service";
 import { storage } from "../storage";
 import * as crypto from "crypto";
 
+function generateSlug(name: string): string {
+  return name
+    .toLowerCase()
+    .trim()
+    .replace(/[^\w\s-]/g, '')
+    .replace(/[\s_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    + '-' + crypto.randomBytes(4).toString('hex');
+}
+
 async function migrateToMultiTenant() {
   console.log("Starting multi-tenant migration...");
 
@@ -76,6 +86,7 @@ async function migrateToMultiTenant() {
         // Create company
         const company = await companyService.create({
           name: companyName,
+          slug: generateSlug(companyName),
           ownerId: user.id,
         });
 

@@ -182,7 +182,7 @@ export function AttendanceOverrideModal({
 
   // Check if record is biometric or system-generated
   const isBiometric = record.source === 'biometric' || 
-                     (record.biometricStatus === 'success' && record.deviceId && record.deviceLogHash);
+                     ((record as any).biometricStatus === 'success' && record.deviceId && (record as any).deviceLogHash);
   const isSystemGenerated = record.source === 'system';
   
   // Only show modal for biometric or system-generated records
@@ -514,7 +514,7 @@ export function AttendanceOverrideModal({
                 <button
                   type="button"
                   onClick={handleSubmit}
-                  disabled={isSubmitting || overrideReason.trim().length < 10 || !clockIn}
+                  disabled={isSubmitting || !clockIn}
                   className="relative h-[46px] w-[163px] bg-[rgba(14,22,42,0.8)] border-0 rounded-[14px] text-xs text-[#f9faff] hover:opacity-80 transition-opacity overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] disabled:opacity-50 disabled:cursor-not-allowed"
                   style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
                 >

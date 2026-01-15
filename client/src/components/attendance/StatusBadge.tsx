@@ -80,6 +80,60 @@ export function StatusBadge({ record, className = "" }: StatusBadgeProps) {
       </div>
     );
   }
+
+  if (normalizedStatus === "urgency") {
+    return (
+      <div className={`relative h-[28px] inline-flex items-center justify-center whitespace-nowrap ${className}`}>
+        <div className="relative bg-[rgba(251,146,60,0.2)] overflow-hidden rounded-full flex items-center justify-center px-[13px] py-[7px] whitespace-nowrap h-full">
+          <div 
+            className="absolute inset-0 z-0 rounded-full"
+            style={{
+              padding: '1px',
+              background: 'linear-gradient(-45deg, rgba(251,146,60,0.4) 0%, rgba(251,146,60,0.15) 25%, rgba(251,146,60,0.05) 50%, rgba(251,146,60,0.15) 75%, rgba(251,146,60,0.4) 100%)',
+              WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+              WebkitMaskComposite: 'xor',
+              mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+              maskComposite: 'exclude',
+              pointerEvents: 'none'
+            }}
+          />
+          <p 
+            className="text-xs text-[#fb923c] relative z-10 capitalize"
+            style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+          >
+            Urgency
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (normalizedStatus === "half_day") {
+    return (
+      <div className={`relative h-[28px] inline-flex items-center justify-center whitespace-nowrap ${className}`}>
+        <div className="relative bg-[rgba(255,165,0,0.2)] overflow-hidden rounded-full flex items-center justify-center px-[13px] py-[7px] whitespace-nowrap h-full">
+          <div 
+            className="absolute inset-0 z-0 rounded-full"
+            style={{
+              padding: '1px',
+              background: 'linear-gradient(-45deg, rgba(255,165,0,0.4) 0%, rgba(255,165,0,0.15) 25%, rgba(255,165,0,0.05) 50%, rgba(255,165,0,0.15) 75%, rgba(255,165,0,0.4) 100%)',
+              WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+              WebkitMaskComposite: 'xor',
+              mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+              maskComposite: 'exclude',
+              pointerEvents: 'none'
+            }}
+          />
+          <p 
+            className="text-xs text-[#ffb84d] relative z-10 capitalize"
+            style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+          >
+            Half Day
+          </p>
+        </div>
+      </div>
+    );
+  }
   
   // Priority 3: Clocked Out
   if (hasClockOut) {

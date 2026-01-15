@@ -51,7 +51,7 @@ class AttendanceDayService {
     records: AttendanceRecord[]
   ): Promise<'present' | 'absent' | 'half_day' | 'paid_leave' | 'holiday'> {
     // Check if employee is on leave
-    const isOnLeave = await storage.isEmployeeOnLeave(employeeId, workDate);
+    const isOnLeave = await storage.isEmployeeOnLeave(employeeId, companyId, workDate);
     if (isOnLeave) {
       return 'paid_leave';
     }
@@ -174,25 +174,40 @@ class AttendanceDayService {
     // - If attendance record exists → Present / Half Day
     // - If approved leave exists → Leave
     // - Else → Absent
-    const status = await this.computeStatus(companyId, employeeId, normalizedDate, validRecords);
+    const status = await this.computeStatus(
+      companyId,
+      employeeId,
+      normalizedDate,
+      validRecords as unknown as AttendanceRecord[]
+    );
     
     // Get source priority (biometric > manual > system)
-    const sourcePriority = this.getSourcePriority(validRecords);
+    const sourcePriority = this.getSourcePriority(validRecords as unknown as AttendanceRecord[]);
     
     // Upsert AttendanceDay (ensures exactly ONE per employee per date via unique index)
+    const upsertStatus = status === 'half_day' ? 'halfday' : status;
     const attendanceDay = await storage.upsertAttendanceDay({
       companyId,
       employeeId,
       workDate: normalizedDate,
-      status,
+      status: upsertStatus as any,
       firstClockIn: earliestClockIn,
       lastClockOut: latestClockOut,
       totalWorkedMinutes,
       sourcePriority,
       recordCount: validRecords.length,
-    });
+    } as any);
     
-    return attendanceDay;
+    return {
+      ...attendanceDay,
+      status,
+      workDate: normalizedDate,
+      firstClockIn: earliestClockIn,
+      lastClockOut: latestClockOut,
+      totalWorkedMinutes,
+      sourcePriority,
+      recordCount: validRecords.length,
+    } as AttendanceDaySummary;
   }
   
   /**

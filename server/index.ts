@@ -6,9 +6,6 @@ import { connectDB } from "./db"; // Import MongoDB connection
 import net from "net";
 import { exec } from "child_process";
 import { storage } from "./storage";
-import * as BiometricDeviceServiceModule from "./services/biometric-device-service";
-const BiometricDeviceService = BiometricDeviceServiceModule.BiometricDeviceService;
-const biometricDeviceService = new BiometricDeviceService();
 
 const app = express();
 
@@ -73,6 +70,7 @@ async function isPortInUse(port: number): Promise<boolean> {
 // Import background job service
 import { backgroundJobService } from './services/background-job-service';
 import { DEV_FLAGS, logDevFlags } from './config/dev-flags';
+import { cleanupOrphanOpenSessions, syncAttendanceLogs } from './services/biometric-device-service';
 
 // Automatic attendance sync scheduler
 /**
@@ -144,14 +142,14 @@ async function startDeviceStatusChangeListener() {
           
           // Trigger sync in background (don't await - non-blocking)
           // Use numeric id for syncAttendanceLogs (not MongoDB _id)
-          biometricDeviceService.syncAttendanceLogs(device.id, { source: "device_online", requestSourceIp: null })
+          syncAttendanceLogs(device.id, { source: "device_online", requestSourceIp: null })
             .then(async (result: unknown) => {
               const { devLog, devWarn } = await import('./utils/dev-log');
-              const syncResult = result as { success: boolean; recordsCreated: number; recordsUpdated: number; errors: string[] };
+              const syncResult = result as { success: boolean; created?: number; updated?: number; errors?: string[] };
               if (syncResult.success) {
-                devLog(`[DeviceStatusListener] Backfill sync completed for device ${device.deviceName}: ${syncResult.recordsCreated} created, ${syncResult.recordsUpdated} updated`);
+                devLog(`[DeviceStatusListener] Backfill sync completed for device ${device.deviceName}: ${syncResult.created || 0} created, ${syncResult.updated || 0} updated`);
               } else {
-                devWarn(`[DeviceStatusListener] Backfill sync failed for device ${device.deviceName}: ${syncResult.errors.join('; ')}`);
+                devWarn(`[DeviceStatusListener] Backfill sync failed for device ${device.deviceName}: ${(syncResult.errors || []).join('; ')}`);
               }
             })
             .catch(async (error: unknown) => {
@@ -204,19 +202,19 @@ async function startAttendanceSyncScheduler() {
         const ipAddress = deviceData.ipAddress as string | undefined;
         log(`Syncing attendance for device: ${deviceData.deviceName} (${ipAddress || 'N/A'})`);
       }
-      const result = await biometricDeviceService.syncAttendanceLogs(deviceData.id, { source: "scheduler", requestSourceIp: null });
+      const result = await syncAttendanceLogs(deviceData.id, { source: "scheduler", requestSourceIp: null });
       
       // Reset failure count on success
       if (result.success) {
         deviceFailureCounts.delete(deviceData.id);
         if (!isDev || isVerbose) {
-          if (result.recordsCreated > 0) {
-            log(`✓ Synced ${result.recordsCreated} new attendance records from ${deviceData.deviceName}`);
+          if ((result as any).created > 0) {
+            log(`✓ Synced ${(result as any).created} new attendance records from ${deviceData.deviceName}`);
           }
-          if (result.recordsFailed > 0) {
-            log(`⚠ ${result.recordsFailed} records failed to sync from ${deviceData.deviceName}`, "warn");
-            if (result.errors && result.errors.length > 0) {
-              log(`Errors: ${result.errors.slice(0, 3).join('; ')}`, "warn");
+          if ((result as any).recordsFailed > 0) {
+            log(`⚠ ${(result as any).recordsFailed} records failed to sync from ${deviceData.deviceName}`, "warn");
+            if ((result as any).errors && (result as any).errors.length > 0) {
+              log(`Errors: ${(result as any).errors.slice(0, 3).join('; ')}`, "warn");
             }
           }
         }
@@ -226,9 +224,9 @@ async function startAttendanceSyncScheduler() {
         deviceFailureCounts.set(deviceData.id, currentFailures + 1);
         
         // Always log errors
-        log(`⚠ Sync completed with ${result.recordsFailed} errors for ${deviceData.deviceName}`, "warn");
-        if (result.errors && result.errors.length > 0) {
-          log(`Errors: ${result.errors.slice(0, 5).join('; ')}`, "warn");
+        log(`⚠ Sync completed with ${(result as any).recordsFailed || 0} errors for ${deviceData.deviceName}`, "warn");
+        if ((result as any).errors && (result as any).errors.length > 0) {
+          log(`Errors: ${(result as any).errors.slice(0, 5).join('; ')}`, "warn");
         }
       }
     } catch (error: unknown) {
@@ -445,120 +443,6 @@ async function startDailyAttendanceJob(): Promise<void> {
   }, 60 * 1000); // Check every minute
   
   log("✓ Daily attendance finalization job scheduled (checks every minute for 11:59 PM in company timezones)");
-}
-
-/**
- * Defensive cleanup: Auto-close orphan open sessions from previous days
- * Called on server startup to clean up any open attendance records that should have been closed
- */
-async function cleanupOrphanOpenSessions(): Promise<void> {
-  log("[STARTUP CLEANUP] Checking for orphan open sessions from previous days...");
-  
-  try {
-    const { storage } = await import("./storage");
-    const mongoose = await import("mongoose");
-    const AttendanceRecordModel = mongoose.model('AttendanceRecord');
-    
-    // Get all companies
-    const allEmployees = await storage.getEmployees();
-    const companyIds = new Set<string>();
-    allEmployees.forEach(emp => {
-      if (emp.companyId) {
-        companyIds.add(emp.companyId);
-      }
-    });
-    
-    if (companyIds.size === 0) {
-      log("[STARTUP CLEANUP] No companies found. Skipping orphan session cleanup.");
-      return;
-    }
-    
-    let totalClosed = 0;
-    
-    // Process each company
-    for (const companyId of companyIds) {
-      try {
-        // Get today's workDate in company timezone
-        const companySettings = await storage.getCompanySettings(companyId);
-        const timezone = companySettings?.timezone || 'UTC';
-        const { toZonedTime } = await import('date-fns-tz');
-        const now = new Date();
-        const zonedNow = toZonedTime(now, timezone);
-        const todayWorkDate = new Date(Date.UTC(
-          zonedNow.getFullYear(),
-          zonedNow.getMonth(),
-          zonedNow.getDate(),
-          0, 0, 0, 0
-        ));
-        
-        // Find open sessions (clockOut = null) with workDate < today
-        const orphanSessions = await AttendanceRecordModel.find({
-          companyId,
-          clockIn: { $ne: null, $exists: true },
-          $or: [
-            { clockOut: null },
-            { clockOut: { $exists: false } }
-          ],
-          workDate: { $lt: todayWorkDate },
-          $and: [
-            {
-              $or: [
-                { payrollLocked: { $ne: true } },
-                { payrollLocked: { $exists: false } }
-              ]
-            }
-          ] // Don't close payroll-locked records
-        });
-        
-        if (orphanSessions.length > 0) {
-          log(`[STARTUP CLEANUP] Found ${orphanSessions.length} orphan open session(s) for company ${companyId} from previous days. Auto-closing...`, "warn");
-          
-          // Auto-close each orphan session
-          for (const session of orphanSessions) {
-            try {
-              // Set clockOut to the end of the workDate (23:59:59 in company timezone)
-              const workDate = (session as any).workDate;
-              if (workDate) {
-                const workDateEnd = new Date(workDate);
-                workDateEnd.setHours(23, 59, 59, 999);
-                
-                await AttendanceRecordModel.updateOne(
-                  { id: session.id, companyId },
-                  {
-                    $set: {
-                      clockOut: workDateEnd,
-                      autoClosedReason: "ORPHAN_SESSION_CLEANUP",
-                      updatedAt: new Date()
-                    }
-                  }
-                );
-                
-                totalClosed++;
-                log(`[STARTUP CLEANUP] Auto-closed orphan session ${session.id} for employee ${(session as any).employeeId} (workDate: ${new Date(workDate).toISOString().split('T')[0]})`, "warn");
-              }
-            } catch (sessionError: unknown) {
-              const errorObj = sessionError as Error;
-              log(`[STARTUP CLEANUP] Error closing orphan session ${session.id}: ${errorObj.message}`, "error");
-            }
-          }
-        }
-      } catch (companyError: unknown) {
-        const errorObj = companyError as Error;
-        log(`[STARTUP CLEANUP] Error processing company ${companyId}: ${errorObj.message}`, "error");
-        // Continue with other companies
-      }
-    }
-    
-    if (totalClosed > 0) {
-      log(`[STARTUP CLEANUP] ✓ Auto-closed ${totalClosed} orphan open session(s) from previous days`, "warn");
-    } else {
-      log("[STARTUP CLEANUP] ✓ No orphan open sessions found");
-    }
-  } catch (error: unknown) {
-    const errorObj = error as Error;
-    log(`[STARTUP CLEANUP] Error during orphan session cleanup: ${errorObj.message}`, "error");
-    throw error;
-  }
 }
 
 // Helper function to kill process on port

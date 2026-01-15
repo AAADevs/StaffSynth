@@ -20,10 +20,9 @@ export class CompanyService {
     const company: InsertCompany = {
       ...data,
       slug,
-      id: crypto.randomUUID(),
     };
 
-    const newCompany = new CompanyModel(company);
+    const newCompany = new CompanyModel({ ...company, id: crypto.randomUUID() });
     const saved = await newCompany.save();
     return toPlainObject<Company>(saved);
   }

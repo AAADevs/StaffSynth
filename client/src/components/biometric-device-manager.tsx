@@ -405,7 +405,17 @@ export function BiometricDeviceManager() {
       // Check if no new logs detected (success but no records created/updated)
       const hasNewRecords = (result.recordsCreated || 0) > 0 || (result.recordsUpdated || 0) > 0;
       
-      if (result.success && !hasNewRecords && (result.recordsProcessed || 0) === 0) {
+      if (result.success && result.queued) {
+        toast({
+          title: "Sync started",
+          description: result.message || "Sync is running in the background. Please refresh attendance shortly.",
+          variant: "default",
+        });
+        setTimeout(() => {
+          queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
+          queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] });
+        }, 15000);
+      } else if (result.success && !hasNewRecords && (result.recordsProcessed || 0) === 0) {
         // No new logs detected - show neutral info message
         toast({
           title: "No new logs detected",

@@ -309,6 +309,8 @@ export async function computeDailyAttendance(
 
         realRecordsForDate.push({
           ...record,
+          workDate: (record as any).workDate || recordDate,
+          source: (record as any).source || "biometric",
           attendanceStatus: status,
           isVirtualAbsent: false,
         } as ComputedAttendanceRecord);
@@ -327,7 +329,7 @@ export async function computeDailyAttendance(
   // Compute virtual absent records for this date
   const virtualAbsents = await computeAbsentRecords({
     companyId,
-    employees: activeEmployees,
+    employees: activeEmployees as any,
     startDate: normalizedDate,
     endDate: new Date(tomorrowDate.getTime() - 1), // End of target date
   });
@@ -391,7 +393,7 @@ export async function computeAbsentToday(companyId: string): Promise<number> {
   // Compute absents for today using the same logic
   const absentRecords = await computeAbsentRecords({
     companyId,
-    employees: activeEmployees,
+    employees: activeEmployees as any,
     startDate: todayWorkDate,
     endDate: new Date(tomorrowWorkDate.getTime() - 1), // End of today
     excludeEmployeeIds: employeesWithRecordsToday,

@@ -33,10 +33,15 @@ async function initializePlans() {
       throw new Error(`MongoDB connection not ready. State: ${mongoose.connection.readyState}`);
     }
     
-    // Ping the database to ensure it's fully ready
-    await mongoose.connection.db.admin().ping();
+    const db = mongoose.connection.db;
+    if (!db) {
+      throw new Error("MongoDB connection database handle not available");
+    }
     
-    console.log(`✓ Connected to MongoDB: ${mongoose.connection.db?.databaseName || 'unknown'}`);
+    // Ping the database to ensure it's fully ready
+    await db.admin().ping();
+    
+    console.log(`✓ Connected to MongoDB: ${db.databaseName || 'unknown'}`);
     
     // Small delay to ensure everything is ready
     await new Promise(resolve => setTimeout(resolve, 500));

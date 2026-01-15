@@ -162,20 +162,24 @@ export default function Dashboard() {
     enabled: selectedEmployeeId !== undefined,
   });
 
-  // Fetch active attendance sessions (employees currently clocked in)
-  const { data: activeSessionsData, isLoading: activeSessionsLoading } = useQuery<{
-    records: AttendanceWithEmployee[];
-  }>({
-    queryKey: ["/api/attendance", "active"],
+  // Fetch recent punches for Employee Overview
+  const { data: recentPunches = [], isLoading: recentPunchesLoading } = useQuery<AttendanceWithEmployee[]>({
+    queryKey: ["/api/attendance/recent", 50],
     queryFn: async () => {
-      // Fetch attendance records where clockOut is null (active sessions)
-      const res = await fetch("/api/attendance?limit=100&activeOnly=true");
-      if (!res.ok) throw new Error("Failed to fetch active sessions");
+      const res = await apiRequest("GET", "/api/attendance/recent?limit=50");
+      if (!res.ok) throw new Error("Failed to fetch recent attendance");
       return await res.json();
     },
-    // No refetchInterval - updates come via Change Streams SSE
-    refetchOnWindowFocus: true, // Keep for safety
+    refetchOnWindowFocus: true,
   });
+
+  const activeEmployeeIds = useMemo(() => {
+    return new Set(
+      (attendanceData?.records || [])
+        .filter((r) => (r as any).attendanceStatus === "active" || r.clockOut === null || r.clockOut === undefined)
+        .map((r) => Number(r.employeeId))
+    );
+  }, [attendanceData]);
 
   // Fetch biometric devices to check connection status
   type BiometricDevice = {
@@ -234,35 +238,26 @@ export default function Dashboard() {
     };
   };
 
-  // Get employees with active sessions
-  // CRITICAL: Frontend should only render values returned by APIs
-  // The backend API already filters active sessions by workDate === today (company timezone)
-  // No frontend-side filtering or computation needed
-  const activeSessions = (activeSessionsData?.records || []).filter(
-    (record: AttendanceWithEmployee) => {
-      // Backend already filters by workDate === today, so we only need to check clockOut
-      return record.clockOut === null || record.clockOut === undefined;
-    }
-  );
-  
-  // Group by employeeId and get only the most recent active session per employee
-  const employeeSessionsMap = new Map<number, AttendanceWithEmployee>();
-  activeSessions.forEach(record => {
-    const existing = employeeSessionsMap.get(record.employeeId);
-    if (!existing || new Date(record.clockIn) > new Date(existing.clockIn)) {
-      employeeSessionsMap.set(record.employeeId, record);
+  const employeeRecentMap = new Map<number, AttendanceWithEmployee>();
+  recentPunches.forEach((record) => {
+    const existing = employeeRecentMap.get(record.employeeId);
+    const recordTime = new Date(record.clockOut || record.clockIn || (record as any).workDate || 0).getTime();
+    const existingTime = existing
+      ? new Date(existing.clockOut || existing.clockIn || (existing as any).workDate || 0).getTime()
+      : 0;
+    if (!existing || recordTime > existingTime) {
+      employeeRecentMap.set(record.employeeId, record);
     }
   });
-  
-  // Convert to array of employees with their most recent active session
-  // Sort by clock-in time (most recent first) and show all active employees
-  const employeesWithActiveSessions = Array.from(employeeSessionsMap.values())
-    .sort((a, b) => new Date(b.clockIn).getTime() - new Date(a.clockIn).getTime())
-    .map(record => {
-      const employee = employees?.find(emp => emp.id === record.employeeId);
-      return employee ? { ...employee, activeSession: record } : null;
+
+  const employeesWithRecentPunches = (employees || [])
+    .map((employee) => {
+      const recentPunch = employeeRecentMap.get(employee.id) || null;
+      const punchTime = recentPunch?.clockOut || recentPunch?.clockIn || (recentPunch as any)?.workDate || null;
+      const punchTimeValue = punchTime ? new Date(punchTime).getTime() : 0;
+      return { ...employee, recentPunch, punchTimeValue };
     })
-    .filter((emp): emp is Employee & { activeSession: AttendanceWithEmployee } => emp !== null);
+    .sort((a, b) => b.punchTimeValue - a.punchTimeValue);
 
   // STEP 1: Force employee selection - default to first employee from employees list
   useEffect(() => {
@@ -273,19 +268,19 @@ export default function Dashboard() {
     }
   }, [employees, selectedEmployeeId]);
 
-  // Auto-expand first employee's heatmap on initial load only (for active sessions)
+  // Auto-expand first employee's heatmap on initial load only (most recent punch)
   useEffect(() => {
-    if (employeesWithActiveSessions.length > 0 && !hasInitializedRef.current) {
-      const firstActiveEmployeeId = employeesWithActiveSessions[0].id;
-      setExpandedEmployeeId(firstActiveEmployeeId);
+    if (employeesWithRecentPunches.length > 0 && !hasInitializedRef.current) {
+      const firstEmployeeId = employeesWithRecentPunches[0].id;
+      setExpandedEmployeeId(firstEmployeeId);
       // STEP 1: Also set selectedEmployeeId if not already set
       if (selectedEmployeeId === undefined) {
-        setSelectedEmployeeId(firstActiveEmployeeId);
+        setSelectedEmployeeId(firstEmployeeId);
       }
       hasInitializedRef.current = true;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [employeesWithActiveSessions.length, selectedEmployeeId]);
+  }, [employeesWithRecentPunches.length, selectedEmployeeId]);
 
   const statsCards = [
     {
@@ -593,19 +588,20 @@ export default function Dashboard() {
                     </div>
                   </div>
                   {/* Employee List - Expandable, scrollable */}
-                  {employeesLoading || activeSessionsLoading ? (
+                  {employeesLoading || recentPunchesLoading ? (
                     <div className="space-y-3 flex-1 overflow-y-auto pr-2 employee-overview-scrollbar">
                       {[...Array(3)].map((_, i) => (
                         <Skeleton key={i} className="h-16 w-full rounded-lg" style={{ fontFamily: "'Aeonik'" }} />
                       ))}
                     </div>
-                  ) : employeesWithActiveSessions.length > 0 ? (
+                  ) : employeesWithRecentPunches.length > 0 ? (
                     <div className="flex-1 overflow-y-auto space-y-3 pr-2 employee-overview-scrollbar min-h-0">
-                      {employeesWithActiveSessions.map((employee) => {
-                        const clockInTime = employee.activeSession.clockIn;
-                        const clockInDate = new Date(clockInTime);
-                        const duration = calculateDuration(clockInTime, null);
+                      {employeesWithRecentPunches.map((employee) => {
+                        const punchRecord = employee.recentPunch;
+                        const punchTime = punchRecord?.clockOut || punchRecord?.clockIn || null;
+                        const punchDate = punchTime ? new Date(punchTime) : null;
                         const isExpanded = expandedEmployeeId === employee.id;
+                        const isActive = activeEmployeeIds.has(employee.id);
                         
                         return (
                           <div key={employee.id} className="space-y-3">
@@ -649,7 +645,7 @@ export default function Dashboard() {
                                     {employee.firstName} {employee.lastName}
                                   </p>
                                   <p className="text-sm text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>
-                                    Clocked in {format(clockInDate, "hh:mm a")}
+                                    {punchDate ? `Last punch ${format(punchDate, "hh:mm a")}` : "No recent punches"}
                                   </p>
                                 </div>
                               </div>
@@ -667,9 +663,16 @@ export default function Dashboard() {
                                     pointerEvents: 'none'
                                   }}
                                 />
-                                <div className="relative bg-[rgba(92,255,113,0.2)] px-4 py-1.5 rounded-full z-10">
-                                  <p className="text-xs text-[#c4ffd0]" style={{ fontFamily: "'Aeonik'" }}>
-                                    Active
+                                <div
+                                  className={`relative px-4 py-1.5 rounded-full z-10 ${
+                                    isActive ? "bg-[rgba(92,255,113,0.2)]" : "bg-[rgba(255,191,36,0.2)]"
+                                  }`}
+                                >
+                                  <p
+                                    className={`text-xs ${isActive ? "text-[#c4ffd0]" : "text-[#fbbf24]"}`}
+                                    style={{ fontFamily: "'Aeonik'" }}
+                                  >
+                                    {isActive ? "Active" : "Inactive"}
                                   </p>
                                 </div>
                               </div>

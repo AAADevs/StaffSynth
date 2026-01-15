@@ -19,12 +19,17 @@ async function testConnection() {
       socketTimeoutMS: 45000,
     });
     
+    const db = mongoose.connection.db;
+    if (!db) {
+      throw new Error("MongoDB connection database handle not available");
+    }
+    
     console.log("✓ Connected successfully!");
-    console.log("Database:", mongoose.connection.db?.databaseName);
+    console.log("Database:", db.databaseName);
     console.log("Ready state:", mongoose.connection.readyState);
     
     // Try a simple query
-    const collections = await mongoose.connection.db.listCollections().toArray();
+    const collections = await db.listCollections().toArray();
     console.log("Collections:", collections.map(c => c.name));
     
     await mongoose.connection.close();

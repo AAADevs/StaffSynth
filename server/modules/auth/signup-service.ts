@@ -5,6 +5,16 @@ import { subscriptionPlanService } from "../subscription-plans/service";
 import { storage } from "../../storage";
 import * as crypto from "crypto";
 
+function generateSlug(name: string): string {
+  return name
+    .toLowerCase()
+    .trim()
+    .replace(/[^\w\s-]/g, '')
+    .replace(/[\s_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    + '-' + crypto.randomBytes(4).toString('hex');
+}
+
 export interface SignupData {
   email: string;
   password: string;
@@ -54,6 +64,7 @@ export class SignupService {
     // 4. Create company with the user's ID as ownerId
     const company = await companyService.create({
       name: data.companyName,
+      slug: generateSlug(data.companyName),
       ownerId: user.id, // Set ownerId here
     });
 

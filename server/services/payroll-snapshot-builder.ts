@@ -16,7 +16,7 @@
 
 import { storage } from '../storage';
 import { shiftPolicyService } from './shift-policy';
-import type { AttendanceDay, Employee, Shift } from '@shared/schema';
+import type { Employee, Shift } from '@shared/schema';
 
 export interface PayrollSnapshot {
   employeeId: number;
@@ -57,14 +57,26 @@ class PayrollSnapshotBuilder {
     );
     
     // Get employee and shift for policy rules
-    const employee = await storage.getEmployee(employeeId, companyId);
-    const shift = employee?.shiftId ? await storage.getShift(employee.shiftId) : null;
+    const employee = (await storage.getEmployee(employeeId, companyId)) ?? null;
+    const shiftRaw = employee?.shiftId ? await storage.getShift(employee.shiftId) : null;
+    const shift = shiftRaw
+      ? {
+          ...shiftRaw,
+          description: shiftRaw.description ?? null,
+        }
+      : null;
     
     // Check if employee is exempt
-    const isExempt = shiftPolicyService.isExemptEmployee(employee);
+    const isExempt = shiftPolicyService.isExemptEmployee(employee as any);
     
     // Calculate regular shift hours per day
-    const regularShiftHours = shift ? this.calculateShiftHours(shift) : 8; // Default 8 hours
+    const regularShiftHours = shift
+      ? this.calculateShiftHours({
+          ...shift,
+          clockInLateMargin: (shift as any).clockInLateMargin ?? null,
+          clockOutEarlyMargin: (shift as any).clockOutEarlyMargin ?? null,
+        } as any)
+      : 8; // Default 8 hours
     
     // Initialize counters
     let totalWorkHours = 0;
@@ -75,35 +87,39 @@ class PayrollSnapshotBuilder {
     let holidayDays = 0;
     
     // Process each attendance day
-    for (const day of attendanceDays) {
+    for (const day of attendanceDays as any[]) {
+      const status = String((day as any).status || "").toLowerCase();
       // Count days by status
-      if (day.status === 'absent') {
+      if (status === 'absent') {
         absentDays++;
         // Auto-absent logic: workHours = 0 for absent days
         // No hours counted
         continue;
-      } else if (day.status === 'paid_leave') {
+      } else if (status === 'paid_leave' || status === 'leave') {
         leaveDays++;
         // Leave days: no work hours, but counted as leave
         continue;
-      } else if (day.status === 'holiday') {
+      } else if (status === 'holiday') {
         holidayDays++;
         // Holiday days: no work hours
         continue;
-      } else if (day.status === 'present' || day.status === 'half_day') {
+      } else if (status === 'present' || status === 'half_day' || status === 'halfday') {
         presentDays++;
       }
       
       // Calculate hours from totalWorkedMinutes
-      const workedHours = day.totalWorkedMinutes / 60;
+      const totalMinutes = (day as any).totalWorkedMinutes ?? (day as any).workMinutes ?? 0;
+      const workedHours = totalMinutes / 60;
       
       // Apply overnight normalization
       // If firstClockIn and lastClockOut exist, check for overnight shift
       let normalizedHours = workedHours;
-      if (day.firstClockIn && day.lastClockOut) {
+      const firstClockIn = (day as any).firstClockIn ?? (day as any).clockIn;
+      const lastClockOut = (day as any).lastClockOut ?? (day as any).clockOut;
+      if (firstClockIn && lastClockOut) {
         const overnightDetection = await shiftPolicyService.detectOvernightShift(
-          new Date(day.firstClockIn),
-          new Date(day.lastClockOut),
+          new Date(firstClockIn),
+          new Date(lastClockOut),
           companyId
         );
         

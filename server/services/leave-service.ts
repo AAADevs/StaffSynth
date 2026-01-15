@@ -23,7 +23,7 @@ class LeaveService {
    * Check if an employee is on leave for a specific date
    */
   async isEmployeeOnLeave(employeeId: number, date: Date, companyId: string): Promise<boolean> {
-    return await storage.isEmployeeOnLeave(employeeId, date, companyId);
+    return await storage.isEmployeeOnLeave(employeeId, companyId, date);
   }
 
   /**
@@ -35,8 +35,8 @@ class LeaveService {
     endDate: Date,
     companyId: string
   ): Promise<Leave[]> {
-    const leaves = await storage.getLeavesForDateRange(companyId, startDate, endDate, employeeId);
-    return leaves.map(leave => ({
+    const leaves = await (storage as any).getLeavesForDateRange(companyId, startDate, endDate, employeeId);
+    return leaves.map((leave: any) => ({
       ...leave,
       startDate: new Date(leave.startDate),
       endDate: new Date(leave.endDate),
@@ -67,7 +67,7 @@ class LeaveService {
     status?: "approved" | "pending" | "rejected";
     notes?: string;
   }): Promise<Leave> {
-    const created = await storage.createLeave(leave);
+    const created = await (storage as any).createLeave(leave);
     return {
       ...created,
       startDate: new Date(created.startDate),
@@ -81,8 +81,8 @@ class LeaveService {
    * Get all leaves for a company (optionally filtered by employee)
    */
   async getLeaves(companyId: string, employeeId?: number, startDate?: Date, endDate?: Date): Promise<Leave[]> {
-    const leaves = await storage.getLeaves(companyId, employeeId, startDate, endDate);
-    return leaves.map(leave => ({
+    const leaves = await (storage as any).getLeaves(companyId, employeeId, startDate, endDate);
+    return leaves.map((leave: any) => ({
       ...leave,
       startDate: new Date(leave.startDate),
       endDate: new Date(leave.endDate),

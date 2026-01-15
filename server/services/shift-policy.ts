@@ -87,7 +87,7 @@ class ShiftPolicyService {
     }
     
     // Overnight shift: crosses midnight OR clockOut < clockIn (in raw timestamps)
-    const isOvernight = crossesMidnight || (clockOut && clockOut.getTime() < clockIn.getTime());
+    const isOvernight = crossesMidnight || (clockOut ? clockOut.getTime() < clockIn.getTime() : false);
     
     return {
       isOvernight,
@@ -205,8 +205,8 @@ class ShiftPolicyService {
     }
     
     // Check if overnight shifts are allowed
-    const employee = await storage.getEmployee(employeeId, companyId);
-    const rules = await this.getShiftPolicyRules(employee, shift, companyId, clockIn);
+    const employee = (await storage.getEmployee(employeeId, companyId)) ?? null;
+    const rules = await this.getShiftPolicyRules(employee as any, shift, companyId, clockIn);
     
     if (!rules.overnightAllowed) {
       // Overnight shifts not allowed for this shift

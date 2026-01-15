@@ -51,7 +51,11 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     const baseClasses = buttonVariants({ variant, size })
     
     // For default and secondary variants, use glassmorphism/liquid glass effect
-    if ((variant === "default" || variant === "secondary" || (!variant && variant !== "outline" && variant !== "ghost" && variant !== "destructive")) && size !== "icon") {
+    const isDefaultVariant =
+      variant === "default" ||
+      variant === "secondary" ||
+      variant === undefined;
+    if (isDefaultVariant && size !== "icon") {
       return (
         <Comp
           className={cn(

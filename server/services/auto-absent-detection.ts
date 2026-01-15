@@ -94,7 +94,7 @@ class AutoAbsentDetectionService {
     companyId: string
   ): Promise<AutoAbsentDetectionResult> {
     // Only check records that are not already marked as absent or paid_leave
-    if (record.attendanceStatus === 'absent' || record.attendanceStatus === 'paid_leave') {
+    if ((record as any).attendanceStatus === 'absent' || (record as any).attendanceStatus === 'paid_leave') {
       return {
         shouldMarkAbsent: false,
         reason: 'Record already has final status',

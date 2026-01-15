@@ -14,6 +14,7 @@
     "db:clean": "tsx server/scripts/clean-database.ts",
     "db:clean-safe": "tsx server/scripts/clean-database-safe.ts",
     "db:recreate": "tsx server/scripts/recreate-collections.ts",
+    "attendance:repair": "tsx server/scripts/attendance/repair-attendance.ts",
     "clean-db": "node scripts/cleanDatabase.js",
     "deploy:production": "bash deploy-production.sh",
     "verify:deployment": "bash verify-deployment.sh",

@@ -1,6 +1,5 @@
 import { Request } from 'express';
 import { storage } from '../storage';
-import { BiometricDeviceService } from './biometric-device-service';
 
 export interface BiometricAccessResult {
   allowed: boolean;
@@ -67,7 +66,7 @@ export async function validateBiometricAccess(
           action: action || "SYSTEM_SYNC",
           userAgent: null,
           requestId: null,
-        });
+        } as any);
       } catch (auditError) {
         // Log audit error but don't block system operations
         console.error("[BiometricAccessGuard] Failed to log SYSTEM action audit:", auditError);
@@ -91,7 +90,30 @@ export async function validateBiometricAccess(
     }
 
     // Extract client IP early for logging
-    const clientIP = BiometricDeviceService.extractClientIP(req);
+    // Extract client IP from request, handling Cloudflare and proxy headers
+    let clientIP: string | null = null;
+    const cfIP = req.headers['cf-connecting-ip'];
+    if (cfIP && typeof cfIP === 'string') {
+      clientIP = cfIP;
+    } else {
+      const xForwardedFor = req.headers['x-forwarded-for'];
+      if (xForwardedFor) {
+        const ips = typeof xForwardedFor === 'string' ? xForwardedFor.split(',') : xForwardedFor;
+        const firstIP = typeof ips[0] === 'string' ? ips[0].trim() : null;
+        if (firstIP) {
+          clientIP = firstIP;
+        }
+      }
+      if (!clientIP && req.ip) {
+        clientIP = req.ip;
+      }
+      if (!clientIP) {
+        const remoteAddress = req.connection?.remoteAddress || req.socket?.remoteAddress;
+        if (remoteAddress) {
+          clientIP = remoteAddress;
+        }
+      }
+    }
     const deviceIP = device.ipAddress;
 
     // Log environment and IP resolution at the TOP for debugging
@@ -187,7 +209,7 @@ export async function validateBiometricAccess(
         action,
         userAgent: typeof userAgent === 'string' ? userAgent : null,
         requestId: typeof requestId === 'string' ? requestId : null,
-      });
+      } as any);
 
       return {
         allowed: true,
@@ -241,7 +263,7 @@ export async function validateBiometricAccess(
         action,
         userAgent: typeof userAgent === 'string' ? userAgent : null,
         requestId: typeof requestId === 'string' ? requestId : null,
-      });
+      } as any);
 
       return {
         allowed: true,
@@ -292,7 +314,7 @@ export async function validateBiometricAccess(
         action,
         userAgent: typeof userAgent === 'string' ? userAgent : null,
         requestId: typeof requestId === 'string' ? requestId : null,
-      });
+      } as any);
 
       return {
         allowed: true,
@@ -367,7 +389,7 @@ export async function validateBiometricAccess(
         action,
         userAgent: typeof userAgent === 'string' ? userAgent : null,
         requestId: typeof requestId === 'string' ? requestId : null,
-      });
+      } as any);
 
       return {
         allowed: true,
@@ -400,7 +422,7 @@ export async function validateBiometricAccess(
         action,
         userAgent: typeof userAgent === 'string' ? userAgent : null,
         requestId: typeof requestId === 'string' ? requestId : null,
-      });
+      } as any);
 
       return {
         allowed: true,
@@ -479,7 +501,7 @@ export async function validateBiometricAccess(
       action,
       userAgent: typeof userAgent === 'string' ? userAgent : null,
       requestId: typeof requestId === 'string' ? requestId : null,
-    });
+    } as any);
 
     return {
       allowed: true,
@@ -513,7 +535,7 @@ export async function validateBiometricAccess(
       action,
       userAgent: typeof userAgent === 'string' ? userAgent : null,
       requestId: typeof requestId === 'string' ? requestId : null,
-    });
+    } as any);
 
     return {
       allowed: true,

@@ -83,6 +83,8 @@ export default function Attendance() {
   } | null>(null);
   const [overrideRecord, setOverrideRecord] = useState<AttendanceWithEmployee | null>(null);
   const [expandedEmployeeId, setExpandedEmployeeId] = useState<number | null>(null);
+  const [customDateStart, setCustomDateStart] = useState<Date | null>(null);
+  const [customDateEnd, setCustomDateEnd] = useState<Date | null>(null);
   const hasInitializedRef = useRef(false);
   
 
@@ -211,53 +213,59 @@ export default function Attendance() {
     },
   });
 
-  // Fetch active sessions for Employee Overview
-  const { data: activeSessionsData } = useQuery<{
-    records: AttendanceWithEmployee[];
-  }>({
-    queryKey: ["/api/attendance/active"],
+  // Fetch recent punches for Employee Overview
+  const { data: recentPunches = [] } = useQuery<AttendanceWithEmployee[]>({
+    queryKey: ["/api/attendance/recent", 50],
     queryFn: async () => {
-      const res = await apiRequest("GET", "/api/attendance?limit=1000");
-      if (!res.ok) throw new Error("Failed to fetch active sessions");
-      const data = await res.json();
-      return { records: data.records || [] };
+      const res = await apiRequest("GET", "/api/attendance/recent?limit=50");
+      if (!res.ok) throw new Error("Failed to fetch recent attendance");
+      return await res.json();
     },
-    // No refetchInterval - updates come via Change Streams SSE
-    refetchOnWindowFocus: true, // Keep for safety
+    refetchOnWindowFocus: true,
   });
 
-  // Get employees with active sessions
-  // CRITICAL: Frontend should only render values returned by APIs
-  // The backend API already filters active sessions by workDate === today (company timezone)
-  // No frontend-side filtering or computation needed
-  const activeSessions = activeSessionsData?.records || [];
+  const activeEmployeeIds = useMemo(() => {
+    return new Set(
+      (attendance || [])
+        .filter((r) => (r as any).attendanceStatus === "active" || r.clockOut === null || r.clockOut === undefined)
+        .map((r) => Number(r.employeeId))
+    );
+  }, [attendance]);
 
-  // Group by employeeId and get only the most recent active session per employee
-  const employeeSessionsMap = new Map<number, AttendanceWithEmployee>();
-  activeSessions.forEach(record => {
-    const existing = employeeSessionsMap.get(record.employeeId);
-    if (!existing || new Date(record.clockIn) > new Date(existing.clockIn)) {
-      employeeSessionsMap.set(record.employeeId, record);
+  // Build list of employees sorted by most recent punch
+  const employeeRecentMap = new Map<number, AttendanceWithEmployee>();
+  recentPunches.forEach((record) => {
+    const existing = employeeRecentMap.get(record.employeeId);
+    const recordTime = new Date(record.clockOut || record.clockIn || (record as any).workDate || 0).getTime();
+    const existingTime = existing
+      ? new Date(existing.clockOut || existing.clockIn || (existing as any).workDate || 0).getTime()
+      : 0;
+    if (!existing || recordTime > existingTime) {
+      employeeRecentMap.set(record.employeeId, record);
     }
   });
 
-  // Convert to array of employees with their most recent active session
-  const employeesWithActiveSessions = Array.from(employeeSessionsMap.values())
-    .sort((a, b) => new Date(b.clockIn).getTime() - new Date(a.clockIn).getTime())
-    .map(record => {
-      const employee = employees?.find(emp => emp.id === record.employeeId);
-      return employee ? { ...employee, activeSession: record } : null;
+  const employeesWithRecentPunches = (employees || [])
+    .map((employee) => {
+      const recentPunch = employeeRecentMap.get(employee.id) || null;
+      const punchTime = recentPunch?.clockOut || recentPunch?.clockIn || (recentPunch as any)?.workDate || null;
+      const punchTimeValue = punchTime ? new Date(punchTime).getTime() : 0;
+      return {
+        ...employee,
+        recentPunch,
+        punchTimeValue,
+      };
     })
-    .filter((emp): emp is Employee & { activeSession: AttendanceWithEmployee } => emp !== null);
+    .sort((a, b) => b.punchTimeValue - a.punchTimeValue);
 
   // Auto-expand first employee's heatmap on initial load only
   useEffect(() => {
-    if (employeesWithActiveSessions.length > 0 && !hasInitializedRef.current) {
-      setExpandedEmployeeId(employeesWithActiveSessions[0].id);
+    if (employeesWithRecentPunches.length > 0 && !hasInitializedRef.current) {
+      setExpandedEmployeeId(employeesWithRecentPunches[0].id);
       hasInitializedRef.current = true;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [employeesWithActiveSessions.length]);
+  }, [employeesWithRecentPunches.length]);
 
   // Check user role for admin access
   // Reuse currentUser from line 114 (from useAuth hook)
@@ -544,13 +552,13 @@ export default function Attendance() {
         
         // Status
         let status = "Manual";
-        if (record.biometricStatus === "success" && !record.clockOut) {
+        if ((record as any).biometricStatus === "success" && !record.clockOut) {
           status = "Clocked In";
         } else if (record.clockOut) {
           status = "Clocked Out";
-        } else if (record.biometricStatus === "failed") {
+        } else if ((record as any).biometricStatus === "failed") {
           status = "Absent";
-        } else if (record.biometricStatus === "success") {
+        } else if ((record as any).biometricStatus === "success") {
           status = "Clocked In";
         }
         
@@ -780,7 +788,7 @@ export default function Attendance() {
   const handleEditClick = (record: AttendanceWithEmployee) => {
     // Check if record is biometric or system-generated
     const isBiometric = record.source === 'biometric' || 
-                       (record.biometricStatus === 'success' && record.deviceId && record.deviceLogHash);
+                       ((record as any).biometricStatus === 'success' && record.deviceId && (record as any).deviceLogHash);
     const isSystemGenerated = record.source === 'system';
     
     if (isBiometric || isSystemGenerated) {
@@ -836,13 +844,14 @@ export default function Attendance() {
     };
     
     const isBiometric = editingRecord.source === 'biometric' || 
-                       (editingRecord.biometricStatus === 'success' && editingRecord.deviceId && editingRecord.deviceLogHash);
+                       ((editingRecord as any).biometricStatus === 'success' && editingRecord.deviceId && (editingRecord as any).deviceLogHash);
+    const isBiometricRecord = !!isBiometric;
     const isOverride = (editingRecord as any).isOverride === true;
     
     editMutation.mutate({
       id: editingRecord.id,
       data: updateData,
-      isBiometric,
+      isBiometric: isBiometricRecord,
       isOverride,
     });
   };
@@ -879,14 +888,17 @@ export default function Attendance() {
       {/* Main Container with Two Columns */}
       <div className="flex gap-6 items-start w-full justify-between">
         {/* Left: Attendance Log Container */}
-        <div className="flex-1 relative bg-[rgba(8,13,31,0.6)] rounded-[16px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-hidden" style={{ height: '700px', minWidth: 0 }}>
+        <div
+          className="flex-1 relative rounded-[20px] border border-[rgba(38,52,83,0.6)] bg-[rgba(8,13,31,0.7)] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-hidden min-w-0"
+          style={{ height: '700px', minWidth: 0 }}
+        >
         {/* Background blur effect */}
         <div className="absolute bg-[rgba(178,76,255,0.1)] blur-[100px] filter left-0 rounded-full w-[256px] h-[256px] top-[116px] pointer-events-none" />
         
         {/* Content Container */}
-        <div className="relative flex flex-col gap-[24px] px-[24px] pt-[24px] pb-0 h-full overflow-hidden w-full">
+        <div className="relative flex flex-col gap-[16px] px-[20px] pt-[18px] pb-[16px] h-full overflow-hidden w-full">
           {/* Header Section */}
-          <div className="flex items-center justify-between gap-4 flex-wrap">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
             <h2 
               className="text-[16px] leading-[24px] text-[#f9faff]"
               style={{ fontFamily: "'Aeonik', sans-serif" }}
@@ -895,7 +907,7 @@ export default function Attendance() {
             </h2>
             
             {/* Filter Buttons */}
-            <div className="flex items-center gap-[10px]">
+            <div className="flex items-center gap-[8px]">
               {/* Attendance Calendar Button */}
               <PurpleLiquidButton
                 icon={Calendar}
@@ -1011,14 +1023,14 @@ export default function Attendance() {
                           <Label className="text-[12px] text-[#c3c8d9]">Start Date</Label>
                           <DatePicker
                             selected={customDateStart}
-                            onChange={(date: Date) => setCustomDateStart(date)}
+                            onChange={(date: Date | null) => setCustomDateStart(date)}
                             dateFormat="yyyy/MM/dd"
                             className="w-full h-10 rounded-md border border-[rgba(38,52,83,0.5)] bg-[rgba(14,22,42,0.6)] text-[#f9faff] px-3"
                           />
                           <Label className="text-[12px] text-[#c3c8d9]">End Date</Label>
                           <DatePicker
                             selected={customDateEnd}
-                            onChange={(date: Date) => setCustomDateEnd(date)}
+                            onChange={(date: Date | null) => setCustomDateEnd(date)}
                             dateFormat="yyyy/MM/dd"
                             className="w-full h-10 rounded-md border border-[rgba(38,52,83,0.5)] bg-[rgba(14,22,42,0.6)] text-[#f9faff] px-3"
                           />
@@ -1118,7 +1130,7 @@ export default function Attendance() {
           </div>
           
           {/* Table Container */}
-          <div className="relative rounded-[14px] overflow-hidden flex-1 min-h-0 flex flex-col w-full">
+          <div className="relative rounded-[16px] border border-[rgba(38,52,83,0.6)] bg-[rgba(14,22,42,0.6)] overflow-hidden flex-1 min-h-0 flex flex-col w-full">
             {/* Unified Attendance Table */}
             <ErrorBoundary>
               <AttendanceTable
@@ -1322,13 +1334,14 @@ export default function Attendance() {
               </div>
             </div>
             {/* Employee List */}
-            {employeesWithActiveSessions.length > 0 ? (
+            {employeesWithRecentPunches.length > 0 ? (
               <div className="flex-1 overflow-y-auto space-y-3 pr-2 employee-overview-scrollbar min-h-0">
-                {employeesWithActiveSessions.map((employee) => {
-                  const clockInTime = employee.activeSession.clockIn;
-                  const clockInDate = new Date(clockInTime);
-                  const duration = calculateDuration(clockInTime, null);
+                {employeesWithRecentPunches.map((employee) => {
+                  const punchRecord = employee.recentPunch;
+                  const punchTime = punchRecord?.clockOut || punchRecord?.clockIn || null;
+                  const punchDate = punchTime ? new Date(punchTime) : null;
                   const isExpanded = expandedEmployeeId === employee.id;
+                  const isActive = activeEmployeeIds.has(employee.id);
                   
                   return (
                     <div key={employee.id} className="space-y-3">
@@ -1371,7 +1384,7 @@ export default function Attendance() {
                               {employee.firstName} {employee.lastName}
                             </p>
                             <p className="text-sm text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>
-                              Clocked in {format(clockInDate, "hh:mm a")}
+                              {punchDate ? `Last punch ${format(punchDate, "hh:mm a")}` : "No recent punches"}
                             </p>
                           </div>
                         </div>
@@ -1389,9 +1402,16 @@ export default function Attendance() {
                               pointerEvents: 'none'
                             }}
                           />
-                          <div className="relative bg-[rgba(92,255,113,0.2)] px-4 py-1.5 rounded-full z-10">
-                            <p className="text-xs text-[#c4ffd0]" style={{ fontFamily: "'Aeonik'" }}>
-                              Active
+                          <div
+                            className={`relative px-4 py-1.5 rounded-full z-10 ${
+                              isActive ? "bg-[rgba(92,255,113,0.2)]" : "bg-[rgba(255,191,36,0.2)]"
+                            }`}
+                          >
+                            <p
+                              className={`text-xs ${isActive ? "text-[#c4ffd0]" : "text-[#fbbf24]"}`}
+                              style={{ fontFamily: "'Aeonik'" }}
+                            >
+                              {isActive ? "Active" : "Inactive"}
                             </p>
                           </div>
                         </div>

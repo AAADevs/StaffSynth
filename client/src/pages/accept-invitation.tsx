@@ -16,7 +16,7 @@ export default function AcceptInvitation() {
   const [, params] = useRoute("/accept-invitation");
   const { toast } = useToast();
   
-  const token = new URLSearchParams(window.location.search).get("token") || params?.token;
+  const token = new URLSearchParams(window.location.search).get("token") || (params as any)?.token;
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [errors, setErrors] = useState<{ password?: string; confirmPassword?: string }>({});

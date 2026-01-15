@@ -203,7 +203,7 @@ export default function Landing() {
                   </p>
                   
                   {/* Purple line graph - positioned to match Figma design */}
-                  <div className="absolute left-0 top-[2.36px] right-0 h-[320px] overflow-hidden flex items-center justify-center">
+                  <div className="absolute left-0 top-[2.36px] right-0 h-[320px] overflow-visible flex items-center justify-center">
                     {!graphImageErrors.purple ? (
                       <img 
                         src={imgGroup1000004464} 
@@ -232,12 +232,25 @@ export default function Landing() {
                           d="M 0,280 Q 100,200 200,180 T 400,160 T 500,140 L 500,320 L 0,320 Z" 
                           fill="url(#purpleGradient)"
                         />
+                        {/* Purple dot at line end */}
+                        <circle cx="500" cy="140" r="2.5" fill="#b24cff" />
                       </svg>
+                    )}
+                    {/* Purple dot overlay - positioned at end of purple line (y=140 in 320px container) */}
+                    {!graphImageErrors.purpleDot && (
+                      <div className="absolute right-0 top-[140px] h-[5px] w-[5px] z-30 flex items-center justify-center pointer-events-none" style={{ transform: 'translate(50%, -50%)' }}>
+                        <img 
+                          src={imgEllipse805} 
+                          alt="" 
+                          className="block h-full w-full"
+                          onError={() => setGraphImageErrors(prev => ({ ...prev, purpleDot: true }))}
+                        />
+                      </div>
                     )}
                   </div>
                   
                   {/* Blue line graph - positioned to match Figma design */}
-                  <div className="absolute left-0 top-[70.27px] right-0 h-[252.088px] overflow-hidden flex items-center justify-center">
+                  <div className="absolute left-0 top-[70.27px] right-0 h-[252.088px] overflow-visible flex items-center justify-center">
                     {!graphImageErrors.blue ? (
                       <img 
                         src={imgGroup1000004461}
@@ -266,13 +279,26 @@ export default function Landing() {
                           d="M 0,220 Q 120,160 240,140 T 480,120 T 500,100 L 500,252 L 0,252 Z" 
                           fill="url(#blueGradient)"
                         />
+                        {/* Blue dot at line end */}
+                        <circle cx="500" cy="100" r="2.5" fill="#2f8cff" />
                       </svg>
+                    )}
+                    {/* Blue dot overlay - positioned at end of blue line (y=100 in 252px container) */}
+                    {!graphImageErrors.blueDot && (
+                      <div className="absolute right-0 top-[100px] h-[5px] w-[5px] z-30 flex items-center justify-center pointer-events-none" style={{ transform: 'translate(50%, -50%)' }}>
+                        <img 
+                          src={imgEllipse801} 
+                          alt="" 
+                          className="block h-full w-full"
+                          onError={() => setGraphImageErrors(prev => ({ ...prev, blueDot: true }))}
+                        />
+                      </div>
                     )}
                   </div>
                   
                   {/* Purple circle marker - positioned at x=244.42, y=137.23 */}
                   <div className="absolute left-[244.42px] top-[137.23px] h-[13px] w-[13px] z-10 flex items-center justify-center">
-                    <div className="rotate-180 scale-y-[-1] h-[13px] w-[13px]">
+                    <div className="h-[13px] w-[13px]">
                       {!graphImageErrors.purpleCircle ? (
                         <img 
                           src={imgEllipse804} 
@@ -286,33 +312,6 @@ export default function Landing() {
                     </div>
                   </div>
                   
-                  {/* Blue dot - positioned at end of blue line (right edge) */}
-                  <div className="absolute right-0 top-0 h-[5px] w-[5px] z-20">
-                    {!graphImageErrors.blueDot ? (
-                      <img 
-                        src={imgEllipse801} 
-                        alt="" 
-                        className="block h-full w-full"
-                        onError={() => setGraphImageErrors(prev => ({ ...prev, blueDot: true }))}
-                      />
-                    ) : (
-                      <div className="h-[5px] w-[5px] rounded-full bg-[#2f8cff] shadow-sm" />
-                    )}
-                  </div>
-
-                  {/* Purple dot - positioned at end of purple line (right edge) */}
-                  <div className="absolute right-0 top-[165.5px] h-[5px] w-[5px] z-20">
-                    {!graphImageErrors.purpleDot ? (
-                      <img 
-                        src={imgEllipse805} 
-                        alt="" 
-                        className="block h-full w-full"
-                        onError={() => setGraphImageErrors(prev => ({ ...prev, purpleDot: true }))}
-                      />
-                    ) : (
-                      <div className="h-[5px] w-[5px] rounded-full bg-[#b24cff] shadow-sm" />
-                    )}
-                  </div>
                 </div>
               </div>
               </AnimatedBorder>

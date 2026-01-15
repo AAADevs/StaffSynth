@@ -40,8 +40,10 @@ const formSchema = insertEmployeeSchema.extend({
   monthlyTaxDeduction: z.coerce.number().min(0).optional(),
   isExemptEmployee: z.boolean().default(false),
   currency: z.string().default("PKR"),
-  photoUrl: z.string().optional().default(""),
+  photoUrl: z.string().default(""),
 });
+
+type FormValues = z.infer<typeof formSchema>;
 
 type EmployeeFormProps = {
   employee?: Employee;
@@ -52,7 +54,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
   const { toast } = useToast();
   const isEditing = !!employee;
   const [showConfirm, setShowConfirm] = useState(false);
-  const [pendingData, setPendingData] = useState<z.infer<typeof formSchema> | null>(null);
+  const [pendingData, setPendingData] = useState<FormValues | null>(null);
 
   const { data: departments = [] } = useQuery<Department[]>({
     queryKey: ["/api/departments"],
@@ -96,7 +98,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
     return currencyMap[currencyCode] || currencyCode;
   };
 
-  const form = useForm<z.infer<typeof formSchema>>({
+  const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
     defaultValues: {
       employeeId: employee?.employeeId || "",
@@ -115,7 +117,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
       transportationAllowance: typeof employee?.transportationAllowance === "number" ? employee.transportationAllowance : 0,
       hourlyRate: typeof employee?.hourlyRate === "number" ? employee.hourlyRate : undefined,
       overtimeHourlyRate: typeof employee?.overtimeHourlyRate === "number" ? employee.overtimeHourlyRate : undefined,
-      salaryType: employee?.salaryType ? (employee.salaryType.toUpperCase() === "MONTHLY" || employee.salaryType.toUpperCase() === "HOURLY" ? employee.salaryType.toUpperCase() : "MONTHLY") : "MONTHLY",
+      salaryType: employee?.salaryType && employee.salaryType.toUpperCase() === "HOURLY" ? "HOURLY" : "MONTHLY",
       overtimeRate: typeof employee?.overtimeRate === "number" ? employee.overtimeRate : 1.5,
       monthlyTaxDeduction: typeof employee?.monthlyTaxDeduction === "number" ? employee.monthlyTaxDeduction : undefined,
       isExemptEmployee: employee?.isExemptEmployee ?? (employee?.position?.toLowerCase().includes("manager") ? true : false),
@@ -129,7 +131,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
   const currencySymbol = getCurrencySymbol(currentCurrency);
 
   const salaryType = form.watch("salaryType");
-  const isHourly = salaryType === "HOURLY" || salaryType === "hourly";
+  const isHourly = salaryType === "HOURLY";
   const position = form.watch("position");
   
   // Auto-set isExemptEmployee to true if position contains "manager" (case insensitive)
@@ -163,7 +165,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
         transportationAllowance: typeof employee.transportationAllowance === "number" ? employee.transportationAllowance : 0,
         hourlyRate: typeof employee.hourlyRate === "number" ? employee.hourlyRate : undefined,
         overtimeHourlyRate: typeof employee.overtimeHourlyRate === "number" ? employee.overtimeHourlyRate : undefined,
-        salaryType: employee.salaryType ? (employee.salaryType.toUpperCase() === "MONTHLY" || employee.salaryType.toUpperCase() === "HOURLY" ? employee.salaryType.toUpperCase() : "MONTHLY") : "MONTHLY",
+        salaryType: employee.salaryType && employee.salaryType.toUpperCase() === "HOURLY" ? "HOURLY" : "MONTHLY",
         overtimeRate: typeof employee.overtimeRate === "number" ? employee.overtimeRate : 1.5,
         monthlyTaxDeduction: typeof employee.monthlyTaxDeduction === "number" ? employee.monthlyTaxDeduction : undefined,
         isExemptEmployee: employee.isExemptEmployee ?? (employee.position?.toLowerCase().includes("manager") ? true : false),
@@ -177,7 +179,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [employee?.id, companySettings?.defaultCurrency]); // Only reset when employee ID or default currency changes
 
-  async function mutationFn(data: z.infer<typeof formSchema>) {
+  async function mutationFn(data: FormValues) {
       if (isEditing) {
         const res = await apiRequest("PATCH", `/api/employees/${employee.id}`, data);
       if (!res.ok) {
@@ -216,7 +218,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
     },
   });
 
-  const onSubmit = (data: z.infer<typeof formSchema>) => {
+  const onSubmit = (data: FormValues) => {
     // Clean up data for backend - ensure proper numeric values
     const cleanedData = {
       ...data,

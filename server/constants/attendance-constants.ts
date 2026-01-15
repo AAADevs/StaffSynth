@@ -13,6 +13,7 @@
 export const AttendanceStatus = {
   PRESENT: 'present',
   HALF_DAY: 'half_day',
+  URGENCY: 'urgency',
   ABSENT: 'absent',
   PAID_LEAVE: 'paid_leave',
 } as const;

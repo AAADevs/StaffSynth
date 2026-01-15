@@ -75,7 +75,7 @@ class ShiftWindowService {
     }
     
     // Generate window key: employeeId-shiftStartISO
-    const windowKey = this.getShiftWindowKey(clockIn, shift, companyId, employeeId, windowStart);
+    const windowKey = await this.getShiftWindowKey(clockIn, shift, companyId, employeeId, windowStart);
     
     // Calculate work date: Use shift start date (handles midnight crossing)
     // The work date is the date of the shift start, not the clock-in date

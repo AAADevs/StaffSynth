@@ -123,7 +123,6 @@ export function UserRoleAssignment({ userId }: UserRoleAssignmentProps) {
           </p>
         </div>
         <PurpleLiquidButton
-          size="sm"
           onClick={handleSave}
           disabled={saveMutation.isPending}
         >

@@ -21,7 +21,7 @@ export interface ValidationResult {
   valid: boolean;
   errors: string[];
   warnings: string[];
-  validatedData?: Partial<InsertAttendanceRecord>;
+  validatedData?: AttendanceRecordLike;
 }
 
 export interface ValidationOptions {
@@ -29,7 +29,15 @@ export interface ValidationOptions {
   checkShift?: boolean;
   checkBusinessHours?: boolean;
   allowDefaults?: boolean;
+  userRole?: string;
 }
+
+type AttendanceRecordLike = Partial<InsertAttendanceRecord> & {
+  attendanceStatus?: string;
+  biometricStatus?: string;
+  source?: string | null;
+  notes?: string;
+};
 
 /**
  * Centralized validation service for attendance records
@@ -38,21 +46,19 @@ export interface ValidationOptions {
 export class AttendanceValidationService {
   /**
    * Validates a biometric attendance record
-   * Requires: biometricStatus: 'success', deviceId, deviceLogHash
+   * Requires: deviceId, deviceLogHash
+   * NOTE: biometricStatus is NOT validated - ZKTeco devices do not guarantee it
    */
   async validateBiometricRecord(
-    data: Partial<InsertAttendanceRecord>,
+    data: AttendanceRecordLike,
     options: ValidationOptions = {}
   ): Promise<ValidationResult> {
     const errors: string[] = [];
     const warnings: string[] = [];
-    const validatedData: Partial<InsertAttendanceRecord> = { ...data };
+    const validatedData: AttendanceRecordLike = { ...data };
 
     // Required fields for biometric records
-    if (!data.biometricStatus || data.biometricStatus !== 'success') {
-      errors.push('Biometric records must have biometricStatus: "success"');
-    }
-
+    // biometric devices do not guarantee biometricStatus - do not validate it at ingestion time
     if (!data.deviceId) {
       errors.push('Biometric records must have deviceId');
     }
@@ -123,13 +129,13 @@ export class AttendanceValidationService {
    * Requires: biometricStatus: 'manual', explicit attendanceStatus, user authorization
    */
   async validateManualRecord(
-    data: Partial<InsertAttendanceRecord>,
+    data: AttendanceRecordLike,
     user: { id: string; role?: string; companyId?: string },
     options: ValidationOptions = {}
   ): Promise<ValidationResult> {
     const errors: string[] = [];
     const warnings: string[] = [];
-    const validatedData: Partial<InsertAttendanceRecord> = { ...data };
+    const validatedData: AttendanceRecordLike = { ...data };
 
     // Required fields for manual records
     if (!data.biometricStatus || data.biometricStatus !== 'manual') {
@@ -143,12 +149,12 @@ export class AttendanceValidationService {
     // Validate attendance status values using centralized constants
     const attendanceConstants = await import('../constants/attendance-constants');
     const validStatuses = [attendanceConstants.AttendanceStatus.PRESENT, attendanceConstants.AttendanceStatus.HALF_DAY, attendanceConstants.AttendanceStatus.ABSENT, attendanceConstants.AttendanceStatus.PAID_LEAVE];
-    if (data.attendanceStatus && !validStatuses.includes(data.attendanceStatus)) {
+    if (data.attendanceStatus && !validStatuses.includes(data.attendanceStatus as any)) {
       errors.push(`Invalid attendanceStatus: ${data.attendanceStatus}. Must be one of: ${validStatuses.join(', ')}`);
     }
     
     // CRITICAL: Ensure paid_leave and absent are only set explicitly (never auto-assigned)
-    if (data.attendanceStatus && attendanceConstants.isManualOnlyStatus(data.attendanceStatus) && data.biometricStatus !== 'manual') {
+    if (data.attendanceStatus && attendanceConstants.isManualOnlyStatus(data.attendanceStatus as any) && data.biometricStatus !== 'manual') {
       errors.push(`${data.attendanceStatus} status can only be set via manual entry. It cannot be auto-assigned.`);
     }
 
@@ -259,7 +265,7 @@ export class AttendanceValidationService {
    * - paid_leave: manual only
    */
   async validateAttendanceStatus(
-    data: Partial<InsertAttendanceRecord>,
+    data: AttendanceRecordLike,
     options: ValidationOptions = {}
   ): Promise<ValidationResult> {
     const errors: string[] = [];
@@ -319,7 +325,7 @@ export class AttendanceValidationService {
       });
     }
 
-    const validatedData: Partial<InsertAttendanceRecord> = { ...data };
+    const validatedData: AttendanceRecordLike = { ...data };
     let reclassified = false;
 
     // Validate status based on hours worked and thresholds
@@ -350,9 +356,10 @@ export class AttendanceValidationService {
       } else {
         // Check if this is a manual-only status
         const attendanceConstants = await import('../constants/attendance-constants');
-        if (attendanceConstants.isManualOnlyStatus(data.attendanceStatus)) {
+        if (attendanceConstants.isManualOnlyStatus(data.attendanceStatus as any)) {
           // These statuses are manual-only and don't require hours validation
-          if (data.biometricStatus === 'success') {
+          // Note: We don't check biometricStatus here - biometric devices don't guarantee it
+          if (data.source === 'biometric') {
             errors.push(`${data.attendanceStatus} status cannot be set for biometric records`);
           }
         }
@@ -397,7 +404,7 @@ export class AttendanceValidationService {
    * Validates business rules (shift, hours, etc.)
    */
   async validateBusinessRules(
-    data: Partial<InsertAttendanceRecord>,
+    data: AttendanceRecordLike,
     options: ValidationOptions = {}
   ): Promise<ValidationResult> {
     const errors: string[] = [];
@@ -538,7 +545,7 @@ export class AttendanceValidationService {
    * Reclassify attendance status based on hours worked and company thresholds
    */
   async reclassifyByHours(
-    data: Partial<InsertAttendanceRecord>,
+    data: AttendanceRecordLike,
     companyId: string
   ): Promise<ValidationResult> {
     if (!data.clockIn || !data.clockOut) {
@@ -555,7 +562,7 @@ export class AttendanceValidationService {
     const minHoursForHalfDay = companySettings?.minHoursForHalfDay || 4.0;
     const minHoursForPresent = companySettings?.minHoursForPresent || 6.0;
 
-    const validatedData: Partial<InsertAttendanceRecord> = { ...data };
+    const validatedData: AttendanceRecordLike = { ...data };
     const warnings: string[] = [];
 
     // Determine appropriate status
