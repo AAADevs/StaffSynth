@@ -703,7 +703,7 @@ export default function Dashboard() {
                                   variant="employee"
                                   employeeId={employee.id}
                                   rows={5}
-                                  columns={7}
+                                  columns={6}
                                   cellSize={38}
                                   gap={8}
                                   range="month"
@@ -716,7 +716,7 @@ export default function Dashboard() {
                                   variant="employee"
                                   employeeId={selectedEmployeeId}
                                   rows={5}
-                                  columns={7}
+                                  columns={6}
                                   cellSize={38}
                                   gap={8}
                                   range="month"

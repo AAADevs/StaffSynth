@@ -239,7 +239,15 @@ async function processLogsSequentially(
 
   for (const log of logs) {
     try {
-      if (log.punchType === "IN") {
+      const openSession = await AttendanceSessionModel.findOne({
+        companyId,
+        employeeId: log.employeeId,
+        status: "OPEN",
+      }).sort({ clockInUTC: -1 });
+
+      const effectivePunchType = (log.punchType === "IN" && openSession) ? "OUT" : log.punchType;
+
+      if (effectivePunchType === "IN") {
         const existingSession = await AttendanceSessionModel.findOne({
           companyId,
           employeeId: log.employeeId,
@@ -263,25 +271,30 @@ async function processLogsSequentially(
           sessionsOpened++;
           console.log(`[ATTENDANCE STATUS] Employee ${log.employeeId} status=ACTIVE workDate=${log.workDate} clockInUTC=${log.punchTimeUTC.toISOString()}`);
         }
-      } else if (log.punchType === "OUT") {
-        const activeSession = await AttendanceSessionModel.findOne({
+      } else if (effectivePunchType === "OUT") {
+        const activeSession = openSession || (await AttendanceSessionModel.findOne({
           companyId,
           employeeId: log.employeeId,
           status: "OPEN",
-        }).sort({ clockInUTC: -1 });
+        }).sort({ clockInUTC: -1 }));
 
         if (activeSession) {
+          if (activeSession.clockInUTC && log.punchTimeUTC <= activeSession.clockInUTC) {
+            console.warn(`[BIOMETRIC] Ignoring OUT punch before clockIn employee=${log.employeeId} clockIn=${activeSession.clockInUTC.toISOString()} punch=${log.punchTimeUTC.toISOString()}`);
+            continue;
+          }
           // Honor manual overrides: never overwrite an overridden/day-manual final record with biometric data
+          const workDateForDay = activeSession.workDate || log.workDate;
           const existingDay = await AttendanceDayNewModel.findOne({
             companyId,
             employeeId: log.employeeId,
-            workDate: log.workDate,
+            workDate: workDateForDay,
           }).lean() as any;
           
           if (existingDay && (existingDay.isOverridden === true || existingDay.source === "MANUAL")) {
             await AttendanceSessionModel.deleteOne({ _id: activeSession._id });
             sessionsClosed++;
-            console.log(`[SESSION CLOSED] Employee ${log.employeeId} workDate=${log.workDate} status=ACTIVE→(manual_override_kept)`);
+            console.log(`[SESSION CLOSED] Employee ${log.employeeId} workDate=${workDateForDay} status=ACTIVE→(manual_override_kept)`);
             continue;
           }
           
@@ -294,7 +307,6 @@ async function processLogsSequentially(
           }
           const status = determineDayStatus(workMinutes);
 
-          const workDateForDay = activeSession.workDate || log.workDate;
           let dayDoc = await AttendanceDayNewModel.findOne({ companyId, employeeId: log.employeeId, workDate: workDateForDay }) as any;
           if (!dayDoc) {
             dayDoc = await AttendanceDayNewModel.create({

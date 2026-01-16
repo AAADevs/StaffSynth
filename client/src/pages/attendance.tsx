@@ -800,6 +800,7 @@ export default function Attendance() {
   const handleEditClick = (record: AttendanceWithEmployee) => {
     // Check if record is biometric or system-generated
     const isBiometric = record.source === 'biometric' || 
+                       !!record.deviceId ||
                        ((record as any).biometricStatus === 'success' && record.deviceId && (record as any).deviceLogHash);
     const isSystemGenerated = record.source === 'system';
     
@@ -856,6 +857,7 @@ export default function Attendance() {
     };
     
     const isBiometric = editingRecord.source === 'biometric' || 
+                       !!editingRecord.deviceId ||
                        ((editingRecord as any).biometricStatus === 'success' && editingRecord.deviceId && (editingRecord as any).deviceLogHash);
     const isBiometricRecord = !!isBiometric;
     const isOverride = (editingRecord as any).isOverride === true;
@@ -1442,7 +1444,7 @@ export default function Attendance() {
                             variant="employee"
                             employeeId={employee.id}
                             rows={5}
-                            columns={7}
+                            columns={6}
                             cellSize={38}
                             gap={8}
                             range="month"

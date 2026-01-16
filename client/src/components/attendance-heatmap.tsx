@@ -431,7 +431,7 @@ export function AttendanceHeatmap({
       }}
     >
       <div
-        className="flex-1 relative flex items-center justify-center"
+        className="flex-1 relative flex items-center justify-center px-[4px]"
         style={{
           minHeight: variant === "employee" ? "auto" : `${layoutRows * (cellSize + gap) - gap}px`,
         }}

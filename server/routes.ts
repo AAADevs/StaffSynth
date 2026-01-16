@@ -2209,25 +2209,92 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
 
       // If clockOut is missing, treat as an OPEN session (manual clock-in)
       if (!clockOutUTC) {
-        // Upsert "one OPEN session per employee"
-        const existing = await AttendanceSessionModel.findOne({ companyId, employeeId }).lean() as any;
+        // If an OPEN session exists, treat this punch as clock-out and close it
+        const existing = await AttendanceSessionModel.findOne({ companyId, employeeId, status: "OPEN" })
+          .sort({ clockInUTC: -1 })
+          .lean() as any;
         if (existing) {
-          // If it's already today's session, return it; otherwise replace it (repair will also handle)
-          await AttendanceSessionModel.updateOne(
-            { _id: existing._id },
-            { $set: { clockInUTC, workDate: workDateStr, status: "OPEN", source: "MANUAL", deviceId: null, biometricId: null } }
-          );
-          const updated = (await AttendanceSessionModel.findById(existing._id).lean()) as any;
+          if (existing.clockInUTC && clockInUTC <= new Date(existing.clockInUTC)) {
+            return res.status(400).json({ error: "Clock-out time must be after existing clock-in" });
+          }
+
+          const sessionClockInUTC = new Date(existing.clockInUTC);
+          const sessionWorkDateStr = existing.workDate || workDateStr;
+
+          // Do not overwrite an existing BIOMETRIC day unless it was already overridden
+          const existingDay = await AttendanceDayNewModel.findOne({ companyId, employeeId, workDate: sessionWorkDateStr }).lean() as any;
+          if (existingDay && existingDay.source === "BIOMETRIC" && existingDay.isOverridden !== true) {
+            return res.status(400).json({ error: "This day was created by biometric sync. Use the edit/override flow to modify it." });
+          }
+
+          const diffMinutes = Math.max(0, Math.floor((clockInUTC.getTime() - sessionClockInUTC.getTime()) / (1000 * 60)));
+          const desired = (attendanceStatus || "").toLowerCase();
+          const statusUpper =
+            desired === "absent" ? "ABSENT" :
+            desired === "paid_leave" ? "PAID_LEAVE" :
+            desired === "half_day" ? "HALF_DAY" :
+            desired === "urgency" ? "URGENCY" :
+            desired === "present" ? "PRESENT" :
+            (diffMinutes >= 8 * 60 ? "PRESENT" :
+             diffMinutes >= 4.5 * 60 && diffMinutes < 6 * 60 ? "HALF_DAY" :
+             diffMinutes >= 6 * 60 ? "PRESENT" : "URGENCY");
+
+          let nextDayId = await getNextNumericId(AttendanceDayNewModel);
+          let savedDay: any = null;
+          for (let i = 0; i < 5; i++) {
+            try {
+              savedDay = (await AttendanceDayNewModel.findOneAndUpdate(
+                { companyId, employeeId, workDate: sessionWorkDateStr },
+                {
+                  $set: {
+                    ...(existingDay?.id ? {} : { id: nextDayId }),
+                    companyId,
+                    employeeId,
+                    workDate: sessionWorkDateStr,
+                    clockInUTC: statusUpper === "ABSENT" || statusUpper === "PAID_LEAVE" ? null : sessionClockInUTC,
+                    clockOutUTC: statusUpper === "ABSENT" || statusUpper === "PAID_LEAVE" ? null : clockInUTC,
+                    workMinutes: statusUpper === "ABSENT" || statusUpper === "PAID_LEAVE" ? 0 : diffMinutes,
+                    source: "MANUAL",
+                    deviceId: null,
+                    status: statusUpper,
+                    isOverridden: existingDay ? true : false,
+                    overriddenBy: existingDay ? (req.user?.claims?.sub || req.user?.id || "system") : null,
+                    overriddenAt: existingDay ? new Date() : null,
+                  }
+                },
+                { upsert: true, new: true }
+              ).lean()) as any;
+              break;
+            } catch (e: any) {
+              if (e?.code === 11000) {
+                nextDayId = await getNextNumericId(AttendanceDayNewModel);
+                continue;
+              }
+              throw e;
+            }
+          }
+
+          await AttendanceSessionModel.deleteMany({ companyId, employeeId, status: "OPEN" }).catch(() => {});
+
           return res.json({
-            id: typeof updated?.id === "number" ? updated.id : undefined,
+            id: typeof savedDay?.id === "number" ? savedDay.id : undefined,
             employeeId,
             companyId,
-            workDate: new Date(`${workDateStr}T00:00:00.000Z`),
-            clockIn: clockInUTC,
-            clockOut: null,
-            attendanceStatus: "active",
+            workDate: new Date(`${sessionWorkDateStr}T00:00:00.000Z`),
+            clockIn: savedDay?.clockInUTC ?? null,
+            clockOut: savedDay?.clockOutUTC ?? null,
+            attendanceStatus:
+              statusUpper === "PRESENT" ? "present" :
+              statusUpper === "HALF_DAY" ? "half_day" :
+              statusUpper === "URGENCY" ? "urgency" :
+              statusUpper === "PAID_LEAVE" ? "paid_leave" :
+              "absent",
             source: "manual",
             deviceId: null,
+            isOverridden: savedDay?.isOverridden === true,
+            overriddenBy: savedDay?.overriddenBy ?? null,
+            overriddenAt: savedDay?.overriddenAt ?? null,
+            overrideReason: savedDay?.overrideReason ?? null,
             employee,
           });
         }
@@ -2326,8 +2393,8 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         }
       }
 
-      // Close any lingering OPEN session for that employee/workDate
-      await AttendanceSessionModel.deleteOne({ companyId, employeeId, status: "OPEN", workDate: workDateStr }).catch(() => {});
+      // Close any lingering OPEN session for that employee (shift may cross midnight)
+      await AttendanceSessionModel.deleteMany({ companyId, employeeId, status: "OPEN" }).catch(() => {});
 
       const apiRecord = {
         id: typeof savedDay?.id === "number" ? savedDay.id : undefined,
@@ -2513,12 +2580,11 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             { new: true }
           ).lean()) as any;
 
-          // Ensure no OPEN session remains for this employee/workDate after manual finalization/edit
-          await AttendanceSessionModel.deleteOne({
+          // Ensure no OPEN session remains for this employee after manual finalization/edit
+          await AttendanceSessionModel.deleteMany({
             companyId,
             employeeId: day.employeeId,
             status: "OPEN",
-            workDate: day.workDate,
           }).catch(() => {});
 
           const employee = await storage.getEmployee(day.employeeId, companyId).catch(() => null);
@@ -2547,6 +2613,151 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             overriddenBy: saved?.overriddenBy ?? null,
             overriddenAt: saved?.overriddenAt ?? null,
             overrideReason: saved?.overrideReason ?? null,
+            employee,
+          });
+        }
+
+        const session = await AttendanceSessionModel.findOne({ companyId, id }).lean() as any;
+        if (session) {
+          const companySettings = await storage.getCompanySettings(companyId);
+          const timezone = companySettings?.timezone || "UTC";
+          const { toZonedTime } = await import("date-fns-tz");
+          const getNextNumericId = async (model: any): Promise<number> => {
+            const max = await model.findOne({ id: { $exists: true, $ne: null } }).sort({ id: -1 }).lean();
+            return (max && typeof max.id === "number") ? (max.id + 1) : 1;
+          };
+
+          const overrideReason: string =
+            (req.body?.overrideReason ?? req.body?.reason ?? "").toString().trim();
+          if (!overrideReason || overrideReason.length < 5) {
+            return res.status(400).json({
+              error: "overrideReason (or reason) is required (min 5 chars) for audit compliance",
+            });
+          }
+
+          const clockInRaw = req.body?.clockIn;
+          const clockOutRaw = req.body?.clockOut;
+          const attendanceStatusRaw = req.body?.attendanceStatus;
+
+          const clockInUTC = clockInRaw ? new Date(clockInRaw) : (session.clockInUTC ? new Date(session.clockInUTC) : null);
+          const clockOutUTC = (clockOutRaw === null)
+            ? null
+            : (clockOutRaw ? new Date(clockOutRaw) : null);
+
+          if (clockInUTC && isNaN(clockInUTC.getTime())) {
+            return res.status(400).json({ error: "Invalid clockIn timestamp" });
+          }
+          if (clockOutUTC && isNaN(clockOutUTC.getTime())) {
+            return res.status(400).json({ error: "Invalid clockOut timestamp" });
+          }
+
+          const workDateFromClockIn = (() => {
+            if (!clockInUTC) return session.workDate;
+            const zoned = toZonedTime(clockInUTC, timezone);
+            return `${zoned.getFullYear()}-${String(zoned.getMonth() + 1).padStart(2, "0")}-${String(zoned.getDate()).padStart(2, "0")}`;
+          })();
+
+          // If still open, just update session clockIn/workDate and return
+          if (!clockOutUTC) {
+            await AttendanceSessionModel.updateOne(
+              { _id: session._id },
+              {
+                $set: {
+                  clockInUTC: clockInUTC ?? session.clockInUTC,
+                  workDate: workDateFromClockIn || session.workDate,
+                  status: "OPEN",
+                }
+              }
+            );
+            const updated = (await AttendanceSessionModel.findById(session._id).lean()) as any;
+            const employee = await storage.getEmployee(session.employeeId, companyId).catch(() => null);
+
+            return res.json({
+              id: typeof updated?.id === "number" ? updated.id : undefined,
+              employeeId: updated?.employeeId ?? session.employeeId,
+              companyId,
+              workDate: new Date(`${(updated?.workDate ?? session.workDate)}T00:00:00.000Z`),
+              clockIn: updated?.clockInUTC ?? null,
+              clockOut: null,
+              attendanceStatus: "active",
+              source: "manual",
+              deviceId: updated?.deviceId ?? null,
+              employee,
+            });
+          }
+
+          const desired = attendanceStatusRaw ? String(attendanceStatusRaw).toLowerCase() : undefined;
+          const diffMinutes = clockInUTC ? Math.max(0, Math.floor((clockOutUTC.getTime() - clockInUTC.getTime()) / (1000 * 60))) : 0;
+          const statusUpper =
+            desired === "absent" ? "ABSENT" :
+            desired === "paid_leave" ? "PAID_LEAVE" :
+            desired === "half_day" ? "HALF_DAY" :
+            desired === "urgency" ? "URGENCY" :
+            desired === "present" ? "PRESENT" :
+            (diffMinutes >= 8 * 60 ? "PRESENT" :
+             diffMinutes >= 4.5 * 60 && diffMinutes < 6 * 60 ? "HALF_DAY" :
+             diffMinutes >= 6 * 60 ? "PRESENT" : "URGENCY");
+
+          const workDateStr = workDateFromClockIn || session.workDate;
+          const existingDay = await AttendanceDayNewModel.findOne({ companyId, employeeId: session.employeeId, workDate: workDateStr }).lean() as any;
+
+          let nextDayId = await getNextNumericId(AttendanceDayNewModel);
+          let savedDay: any = null;
+          for (let i = 0; i < 5; i++) {
+            try {
+              savedDay = (await AttendanceDayNewModel.findOneAndUpdate(
+                { companyId, employeeId: session.employeeId, workDate: workDateStr },
+                {
+                  $set: {
+                    ...(existingDay?.id ? {} : { id: nextDayId }),
+                    companyId,
+                    employeeId: session.employeeId,
+                    workDate: workDateStr,
+                    clockInUTC: statusUpper === "ABSENT" || statusUpper === "PAID_LEAVE" ? null : clockInUTC,
+                    clockOutUTC: statusUpper === "ABSENT" || statusUpper === "PAID_LEAVE" ? null : clockOutUTC,
+                    workMinutes: statusUpper === "ABSENT" || statusUpper === "PAID_LEAVE" ? 0 : diffMinutes,
+                    source: "MANUAL",
+                    deviceId: null,
+                    status: statusUpper,
+                    isOverridden: existingDay ? true : false,
+                    overriddenBy: existingDay ? (req.user?.claims?.sub || req.user?.id || "system") : null,
+                    overriddenAt: existingDay ? new Date() : null,
+                  }
+                },
+                { upsert: true, new: true }
+              ).lean()) as any;
+              break;
+            } catch (e: any) {
+              if (e?.code === 11000) {
+                nextDayId = await getNextNumericId(AttendanceDayNewModel);
+                continue;
+              }
+              throw e;
+            }
+          }
+
+          await AttendanceSessionModel.deleteMany({ companyId, employeeId: session.employeeId, status: "OPEN" }).catch(() => {});
+          const employee = await storage.getEmployee(session.employeeId, companyId).catch(() => null);
+
+          return res.json({
+            id: typeof savedDay?.id === "number" ? savedDay.id : undefined,
+            employeeId: session.employeeId,
+            companyId,
+            workDate: new Date(`${workDateStr}T00:00:00.000Z`),
+            clockIn: savedDay?.clockInUTC ?? null,
+            clockOut: savedDay?.clockOutUTC ?? null,
+            attendanceStatus:
+              statusUpper === "PRESENT" ? "present" :
+              statusUpper === "HALF_DAY" ? "half_day" :
+              statusUpper === "URGENCY" ? "urgency" :
+              statusUpper === "PAID_LEAVE" ? "paid_leave" :
+              "absent",
+            source: "manual",
+            deviceId: null,
+            isOverridden: savedDay?.isOverridden === true,
+            overriddenBy: savedDay?.overriddenBy ?? null,
+            overriddenAt: savedDay?.overriddenAt ?? null,
+            overrideReason: savedDay?.overrideReason ?? null,
             employee,
           });
         }
@@ -4169,13 +4380,6 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         .filter((d: any) => String(d.status || "").toUpperCase() === "ABSENT")
         .map((d: any) => String(d.employeeId));
 
-      const presentTodaySet = new Set<string>([
-        ...presentDaysToday,
-        ...activeDaysToday,
-        ...openSessionsToday,
-      ]);
-
-      const presentToday = presentTodaySet.size;
       const openSessionsAllRaw = await AttendanceSessionModel.distinct("employeeId", {
         companyId,
         status: "OPEN",
@@ -4193,20 +4397,20 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         ...activeDaysAll,
         ...openSessionsAll,
       ]);
+
+      const presentTodaySet = new Set<string>([
+        ...presentDaysToday,
+        ...activeDaysToday,
+        ...activeSessionsSet,
+        ...openSessionsToday,
+      ]);
+
+      const presentToday = presentTodaySet.size;
       const activeSessions = activeSessionsSet.size;
 
       const paidLeaveSet = new Set<string>(paidLeaveToday);
       const absentSet = new Set<string>(absentDaysToday);
-      const accounted = new Set<string>([
-        ...presentTodaySet,
-        ...paidLeaveSet,
-        ...absentSet,
-      ]);
-      const missingEmployees = employees
-        .filter((e: any) => e.status === "active")
-        .map((e: any) => String(e.id))
-        .filter((id: string) => !accounted.has(id));
-      const absentToday = absentSet.size + missingEmployees.length;
+      const absentToday = absentSet.size;
 
       // Comparison (yesterday): attendance_days only (sessions should be zero after repair)
       const presentDaysYesterday = await AttendanceDayNewModel.distinct("employeeId", {

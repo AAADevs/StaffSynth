@@ -182,6 +182,7 @@ export function AttendanceOverrideModal({
 
   // Check if record is biometric or system-generated
   const isBiometric = record.source === 'biometric' || 
+                     !!record.deviceId ||
                      ((record as any).biometricStatus === 'success' && record.deviceId && (record as any).deviceLogHash);
   const isSystemGenerated = record.source === 'system';
   
