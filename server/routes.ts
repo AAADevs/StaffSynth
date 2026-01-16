@@ -4389,7 +4389,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const activeDaysAllRaw = await AttendanceDayNewModel.distinct("employeeId", {
         companyId,
         clockOutUTC: { $eq: null },
-        status: { $in: ["PRESENT", "HALF_DAY", "URGENCY"] },
+        status: { $nin: ["ABSENT", "PAID_LEAVE"] },
       });
       const activeDaysAll = (activeDaysAllRaw as Array<string | number>).map((id) => String(id));
 
