@@ -12,6 +12,7 @@ import { Bell } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import { useEffect } from "react";
 import { startChangeStreamEventSource, stopChangeStreamEventSource } from "@/lib/change-streams-events";
+import { startAttendanceEventSource, stopAttendanceEventSource } from "@/lib/attendance-events";
 
 import Landing from "@/pages/landing";
 import Dashboard from "@/pages/dashboard";
@@ -328,12 +329,70 @@ function AppContent() {
   useEffect(() => {
     if (isAuthenticated && !isInvitationRoute) {
       startChangeStreamEventSource(queryClient);
+      startAttendanceEventSource(queryClient);
       
       // Cleanup on unmount
       return () => {
         stopChangeStreamEventSource();
+        stopAttendanceEventSource();
       };
     }
+  }, [isAuthenticated, isInvitationRoute]);
+
+  useEffect(() => {
+    if (!isAuthenticated || isInvitationRoute) {
+      return;
+    }
+
+    let isSyncing = false;
+    const intervalMs = 60000;
+
+    const syncAttendance = async () => {
+      if (isSyncing) return;
+      if (document.visibilityState === "hidden") return;
+
+      isSyncing = true;
+      try {
+        const devicesRes = await apiRequest("GET", "/api/biometric-devices");
+        const devices = (await devicesRes.json()) as Array<{
+          id: number;
+          isActive?: boolean;
+          syncAttendanceLogs?: boolean;
+        }>;
+
+        const syncTargets = devices.filter(
+          (device) => device.isActive && device.syncAttendanceLogs !== false
+        );
+
+        for (const device of syncTargets) {
+          try {
+            await apiRequest("POST", `/api/biometric-devices/${device.id}/sync-attendance`, {});
+          } catch (error) {
+            console.warn("[AutoSync] Failed to sync device", device.id, error);
+          }
+        }
+      } catch (error) {
+        console.warn("[AutoSync] Failed to fetch devices", error);
+      } finally {
+        isSyncing = false;
+      }
+    };
+
+    syncAttendance();
+    const intervalId = setInterval(syncAttendance, intervalMs);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        syncAttendance();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
   }, [isAuthenticated, isInvitationRoute]);
 
   // Always show accept-invitation as standalone page (no layout)

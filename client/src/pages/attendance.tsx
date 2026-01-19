@@ -85,6 +85,10 @@ export default function Attendance() {
   const [expandedEmployeeId, setExpandedEmployeeId] = useState<number | null>(null);
   const [customDateStart, setCustomDateStart] = useState<Date | null>(null);
   const [customDateEnd, setCustomDateEnd] = useState<Date | null>(null);
+  const [isExportDialogOpen, setIsExportDialogOpen] = useState(false);
+  const [exportStartDate, setExportStartDate] = useState<Date | null>(null);
+  const [exportEndDate, setExportEndDate] = useState<Date | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
   const hasInitializedRef = useRef(false);
   
 
@@ -116,6 +120,19 @@ export default function Attendance() {
   // FIX 2: Default to last 30 days instead of today only
   const { user: currentUser } = useAuth();
   const isSuperAdmin = currentUser?.role?.toLowerCase() === 'super_admin';
+
+  const { data: companySettings } = useQuery<{ logoUrl?: string; companyName?: string } | null>({
+    queryKey: ["/api/settings/company"],
+    retry: false,
+  });
+
+  const companyLogoUrl = companySettings?.logoUrl
+    ? (companySettings.logoUrl.startsWith("http") 
+        ? companySettings.logoUrl 
+        : companySettings.logoUrl.startsWith("/") 
+          ? companySettings.logoUrl 
+          : `/uploads/${companySettings.logoUrl}`)
+    : null;
 
   // Calculate initial date range immediately (matching Dashboard)
   const initialDateRange = useMemo(() => {
@@ -435,8 +452,44 @@ export default function Attendance() {
     };
   }, [filteredAttendance]);
   
+  const loadImageAsDataUrl = async (url: string): Promise<string | null> => {
+    try {
+      const response = await fetch(url);
+      if (!response.ok) return null;
+      const blob = await response.blob();
+      return await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(typeof reader.result === "string" ? reader.result : null);
+        reader.readAsDataURL(blob);
+      });
+    } catch (error) {
+      console.warn("Failed to load logo for PDF:", error);
+      return null;
+    }
+  };
+
+  const getExportRangeDefaults = () => {
+    if (dateRange.startDate && dateRange.endDate) {
+      return {
+        start: new Date(dateRange.startDate),
+        end: new Date(dateRange.endDate),
+      };
+    }
+    const today = toCompanyTimezone(new Date(), companyTimezone);
+    const startDate = new Date(today);
+    startDate.setDate(startDate.getDate() - 30);
+    return { start: startDate, end: today };
+  };
+
+  const openExportDialog = () => {
+    const defaults = getExportRangeDefaults();
+    setExportStartDate(defaults.start);
+    setExportEndDate(defaults.end);
+    setIsExportDialogOpen(true);
+  };
+
   // Export to PDF function
-  const handleExportPDF = () => {
+  const handleExportPDF = async (range?: { startDate: Date; endDate: Date }) => {
     if (filteredAttendance.length === 0) {
       toast({
         title: "No Data to Export",
@@ -447,19 +500,87 @@ export default function Attendance() {
     }
 
     try {
-      const doc = new jsPDF();
+      setIsExporting(true);
+      const themeColor: [number, number, number] = [47, 140, 255];
+      const mutedText: [number, number, number] = [120, 120, 120];
+      const lightRow: [number, number, number] = [245, 248, 255];
+
+      const exportRange = range ?? (() => {
+        const defaults = getExportRangeDefaults();
+        return { startDate: defaults.start, endDate: defaults.end };
+      })();
+
+      const rangeStart = new Date(exportRange.startDate);
+      rangeStart.setHours(0, 0, 0, 0);
+      const rangeEnd = new Date(exportRange.endDate);
+      rangeEnd.setHours(23, 59, 59, 999);
+
+      const exportRecords = filteredAttendance.filter((record) => {
+        const baseDate = record.clockIn || (record as any).workDate || record.clockOut;
+        if (!baseDate) return false;
+        const date = baseDate instanceof Date ? baseDate : new Date(baseDate);
+        if (isNaN(date.getTime())) return false;
+        const zoned = toCompanyTimezone(date, companyTimezone);
+        return zoned >= rangeStart && zoned <= rangeEnd;
+      });
+
+      if (exportRecords.length === 0) {
+        toast({
+          title: "No Data in Range",
+          description: "No attendance records found for the selected date range.",
+          variant: "destructive",
+        });
+        return;
+      }
+
+      const doc = new jsPDF({ unit: "pt", format: "a4" });
       const pageWidth = doc.internal.pageSize.getWidth();
       const pageHeight = doc.internal.pageSize.getHeight();
+      const headerHeight = 56;
+      const logoDataUrl = companyLogoUrl ? await loadImageAsDataUrl(companyLogoUrl) : null;
+      const reportTitle = companySettings?.companyName
+        ? `${companySettings.companyName} Attendance Log`
+        : "Attendance Log Report";
+      const formatDateLabel = (date: Date) => formatInCompanyTimezone(date, "MMM dd, yyyy", companyTimezone);
+      const rangeLabel = `${formatDateLabel(rangeStart)} - ${formatDateLabel(rangeEnd)}`;
       
-      // Header
-      doc.setFontSize(20);
-      doc.setTextColor(47, 140, 255);
-      doc.text("Attendance Log Report", pageWidth / 2, 20, { align: "center" });
-      
+      const getImageFormat = (dataUrl: string) => (dataUrl.includes("image/jpeg") ? "JPEG" : "PNG");
+
+      const drawHeader = (pageNumber: number) => {
+        doc.setFillColor(8, 13, 31);
+        doc.rect(0, 0, pageWidth, headerHeight, "F");
+        doc.setFontSize(16);
+        doc.setTextColor(...themeColor);
+
+        if (logoDataUrl) {
+          const logoSize = 24;
+          doc.addImage(logoDataUrl, getImageFormat(logoDataUrl), 24, 16, logoSize, logoSize);
+          doc.text(reportTitle, 24 + logoSize + 10, 32);
+        } else {
+          doc.text(reportTitle, 24, 32);
+        }
+
+        doc.setFontSize(9);
+        doc.setTextColor(...mutedText);
+        doc.text(`Date Range: ${rangeLabel}`, pageWidth - 24, 26, { align: "right" });
+        doc.text(`Page ${pageNumber}`, pageWidth - 24, 40, { align: "right" });
+      };
+
+      const drawFooter = () => {
+        doc.setFontSize(8);
+        doc.setTextColor(150, 150, 150);
+        doc.text(
+          `Generated on ${format(new Date(), "MMM dd, yyyy 'at' hh:mm a")}`,
+          pageWidth / 2,
+          pageHeight - 16,
+          { align: "center" }
+        );
+      };
+
       // Filter information
-      doc.setFontSize(10);
-      doc.setTextColor(100, 100, 100);
-      let filterInfo = [];
+      doc.setFontSize(9);
+      doc.setTextColor(...mutedText);
+      const filterInfo: string[] = [];
       if (filterPeriod !== "all") {
         const periodLabels: Record<string, string> = {
           today: "Today",
@@ -478,39 +599,14 @@ export default function Attendance() {
         filterInfo.push(`Status: ${statusLabels[filterStatus] || filterStatus}`);
       }
       if (filterEmployeeId) {
-        const employee = filteredAttendance[0]?.employee;
+        const employee = exportRecords[0]?.employee;
         if (employee) {
           filterInfo.push(`Employee: ${employee.firstName} ${employee.lastName}`);
         }
       }
-      if (filterInfo.length > 0) {
-        doc.text(filterInfo.join(" | "), pageWidth / 2, 28, { align: "center" });
-      }
-      
-      // Date range info
-      doc.setFontSize(9);
-      doc.setTextColor(120, 120, 120);
-      let dateRange = format(new Date(), "MMM dd, yyyy");
-      if (filteredAttendance.length > 0) {
-        try {
-          const firstRecord = filteredAttendance[0];
-          const lastRecord = filteredAttendance[filteredAttendance.length - 1];
-          if (firstRecord?.clockIn && lastRecord?.clockIn) {
-            const firstDate = new Date(firstRecord.clockIn);
-            const lastDate = new Date(lastRecord.clockIn);
-            if (!isNaN(firstDate.getTime()) && !isNaN(lastDate.getTime())) {
-              dateRange = `${format(lastDate, "MMM dd, yyyy")} - ${format(firstDate, "MMM dd, yyyy")}`;
-            }
-          }
-        } catch (error) {
-          console.error("Error formatting date range:", error);
-        }
-      }
-      doc.text(`Date Range: ${dateRange}`, pageWidth / 2, 34, { align: "center" });
-      doc.text(`Total Records: ${filteredAttendance.length}`, pageWidth / 2, 40, { align: "center" });
       
       // Prepare table data
-      const tableData = filteredAttendance.map((record) => {
+      const tableData = exportRecords.map((record) => {
         const employeeName = record.employee
           ? `${record.employee.firstName} ${record.employee.lastName}`
           : `Employee #${record.employeeId}`;
@@ -590,50 +686,50 @@ export default function Attendance() {
       autoTable(doc, {
         head: [["Employee", "Clock In", "Clock Out", "Duration", "Status", "Device"]],
         body: tableData,
-        startY: 45,
+        startY: headerHeight + 18,
         styles: {
-          fontSize: 8,
-          cellPadding: 2,
-          textColor: [0, 0, 0],
+          fontSize: 8.5,
+          cellPadding: 4,
+          textColor: [12, 18, 36],
+          valign: "middle",
         },
         headStyles: {
-          fillColor: [47, 140, 255],
+          fillColor: themeColor,
           textColor: [255, 255, 255],
           fontStyle: "bold",
-          fontSize: 9,
+          fontSize: 9.5,
         },
         alternateRowStyles: {
-          fillColor: [245, 245, 245],
+          fillColor: lightRow,
         },
         columnStyles: {
-          0: { cellWidth: 50 },
-          1: { cellWidth: 35 },
-          2: { cellWidth: 35 },
-          3: { cellWidth: 30 },
-          4: { cellWidth: 30 },
-          5: { cellWidth: 30 },
+          0: { cellWidth: 120 },
+          1: { cellWidth: 80, halign: "center" },
+          2: { cellWidth: 80, halign: "center" },
+          3: { cellWidth: 70, halign: "center" },
+          4: { cellWidth: 70, halign: "center" },
+          5: { cellWidth: 90, halign: "center" },
         },
-        margin: { left: 10, right: 10 },
+        margin: { left: 24, right: 24, top: headerHeight + 18, bottom: 32 },
+        didDrawPage: (data) => {
+          drawHeader(data.pageNumber);
+          drawFooter();
+          if (filterInfo.length > 0 && data.pageNumber === 1) {
+            doc.setFontSize(9);
+            doc.setTextColor(...mutedText);
+            doc.text(filterInfo.join(" | "), pageWidth / 2, headerHeight + 10, { align: "center" });
+            doc.text(`Total Records: ${exportRecords.length}`, pageWidth / 2, headerHeight + 22, { align: "center" });
+          }
+        },
       });
       
-      // Footer
-      const finalY = (doc as any).lastAutoTable.finalY || pageHeight - 20;
-      doc.setFontSize(8);
-      doc.setTextColor(150, 150, 150);
-      doc.text(
-        `Generated on ${format(new Date(), "MMM dd, yyyy 'at' hh:mm a")}`,
-        pageWidth / 2,
-        finalY + 10,
-        { align: "center" }
-      );
-      
       // Generate filename
-      const filename = `attendance-log-${format(new Date(), "yyyy-MM-dd")}.pdf`;
+      const filename = `attendance-log-${format(rangeStart, "yyyy-MM-dd")}-to-${format(rangeEnd, "yyyy-MM-dd")}.pdf`;
       doc.save(filename);
       
       toast({
         title: "Export Successful",
-        description: `PDF exported with ${filteredAttendance.length} records.`,
+        description: `PDF exported with ${exportRecords.length} records.`,
       });
     } catch (error: any) {
       console.error("Error exporting PDF:", error);
@@ -642,6 +738,8 @@ export default function Attendance() {
         description: error.message || "Failed to export attendance log to PDF.",
         variant: "destructive",
       });
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -1138,10 +1236,97 @@ export default function Attendance() {
                 height={40}
                 borderRadius={14}
                 data-testid="button-export"
-                onClick={handleExportPDF}
+                onClick={openExportDialog}
               />
             </div>
           </div>
+
+          <Dialog open={isExportDialogOpen} onOpenChange={setIsExportDialogOpen}>
+            <DialogContent className="max-w-[520px] p-0 bg-transparent border-0 shadow-none [&>button]:hidden overflow-visible">
+              <div className="relative bg-gradient-to-b from-[rgba(5,8,20,0)] to-[#050814] to-[59.679%] w-[520px] min-h-[360px] rounded-[14px] overflow-visible flex flex-col">
+                <div className="absolute bg-[rgba(8,13,31,0.6)] h-full w-full rounded-[14px]" />
+                <div className="relative w-full min-h-[360px] flex flex-col">
+                  <div className="relative px-[32px] pt-[16px]">
+                    <DialogHeader className="p-0">
+                      <DialogTitle 
+                        className="text-[22px] leading-[30px] text-[#f9faff]"
+                        style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+                      >
+                        Export Attendance PDF
+                      </DialogTitle>
+                      <DialogDescription 
+                        className="text-[13px] leading-[22px] text-[#c3c8d9] mt-2"
+                        style={{ fontFamily: "'Aeonik', sans-serif" }}
+                      >
+                        Choose a date range for the export.
+                      </DialogDescription>
+                    </DialogHeader>
+                    <DialogClose className="absolute right-[20px] top-[20px] w-6 h-6 flex items-center justify-center text-[#c3c8d9] hover:text-[#f9faff] transition-colors z-10">
+                      <X className="w-6 h-6" />
+                    </DialogClose>
+                  </div>
+
+                  <div className="px-[32px] pt-[24px] flex flex-col gap-4">
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="flex flex-col gap-2">
+                        <Label className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          Start date
+                        </Label>
+                        <DatePicker
+                          selected={exportStartDate}
+                          onChange={(date) => setExportStartDate(date)}
+                          dateFormat="yyyy-MM-dd"
+                          className="w-full h-[42px] rounded-[10px] bg-[rgba(14,22,42,0.8)] text-[#f9faff] px-3 text-[12px]"
+                        />
+                      </div>
+                      <div className="flex flex-col gap-2">
+                        <Label className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          End date
+                        </Label>
+                        <DatePicker
+                          selected={exportEndDate}
+                          onChange={(date) => setExportEndDate(date)}
+                          dateFormat="yyyy-MM-dd"
+                          className="w-full h-[42px] rounded-[10px] bg-[rgba(14,22,42,0.8)] text-[#f9faff] px-3 text-[12px]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <DialogFooter className="mt-auto px-[32px] pb-[24px]">
+                    <div className="flex items-center justify-end gap-3 w-full">
+                      <Button
+                        variant="ghost"
+                        className="text-[#c3c8d9] hover:text-[#f9faff]"
+                        onClick={() => setIsExportDialogOpen(false)}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        className="h-[40px] px-4 rounded-[10px] bg-[#2f8cff] text-white hover:bg-[#256fd1]"
+                        disabled={!exportStartDate || !exportEndDate || isExporting}
+                        onClick={async () => {
+                          if (!exportStartDate || !exportEndDate) return;
+                          if (exportStartDate > exportEndDate) {
+                            toast({
+                              title: "Invalid Range",
+                              description: "Start date must be before end date.",
+                              variant: "destructive",
+                            });
+                            return;
+                          }
+                          await handleExportPDF({ startDate: exportStartDate, endDate: exportEndDate });
+                          setIsExportDialogOpen(false);
+                        }}
+                      >
+                        {isExporting ? "Exporting..." : "Export PDF"}
+                      </Button>
+                    </div>
+                  </DialogFooter>
+                </div>
+              </div>
+            </DialogContent>
+          </Dialog>
           
           {/* Table Container */}
           <div className="relative rounded-[16px] border border-[rgba(38,52,83,0.6)] bg-[rgba(14,22,42,0.6)] overflow-hidden flex-1 min-h-0 flex flex-col w-full">
