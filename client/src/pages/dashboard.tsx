@@ -612,6 +612,11 @@ export default function Dashboard() {
                         const punchRecord = employee.recentPunch;
                         const punchTime = punchRecord?.clockOut || punchRecord?.clockIn || null;
                         const punchDate = punchTime ? new Date(punchTime) : null;
+                        const lastClockOutDate = punchRecord?.clockOut ? new Date(punchRecord.clockOut) : null;
+                        const todayLabel = `Today, ${format(toCompanyTimezone(new Date(), companyTimezone), "MMM dd, yyyy")}`;
+                        const inactiveLabel = lastClockOutDate
+                          ? `Last active ${format(lastClockOutDate, "MMM dd, yyyy")}`
+                          : "No recent activity";
                         const isExpanded = expandedEmployeeId === employee.id;
                         const isActive = activeEmployeeIds.has(employee.id);
                         
@@ -657,7 +662,7 @@ export default function Dashboard() {
                                     {employee.firstName} {employee.lastName}
                                   </p>
                                   <p className="text-sm text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>
-                                    {punchDate ? `Last punch ${format(punchDate, "hh:mm a")}` : "No recent punches"}
+                                    {isActive ? todayLabel : inactiveLabel}
                                   </p>
                                 </div>
                               </div>

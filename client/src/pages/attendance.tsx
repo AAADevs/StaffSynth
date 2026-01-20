@@ -119,7 +119,9 @@ export default function Attendance() {
 
   // FIX 2: Default to last 30 days instead of today only
   const { user: currentUser } = useAuth();
-  const isSuperAdmin = currentUser?.role?.toLowerCase() === 'super_admin';
+  const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
+  const isSuperAdmin = normalizedRole === 'super_admin';
+  const isAdminOrSuperAdmin = normalizedRole === "admin" || normalizedRole === "super_admin";
 
   const { data: companySettings } = useQuery<{ logoUrl?: string; companyName?: string } | null>({
     queryKey: ["/api/settings/company"],
@@ -297,10 +299,7 @@ export default function Attendance() {
   }, [employeesWithRecentPunches.length]);
 
   // Check user role for admin access
-  // Reuse currentUser from line 114 (from useAuth hook)
-  const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
-  // Reuse isSuperAdmin from line 115 (derived from currentUser from useAuth)
-  const isAdmin = normalizedRole === "admin" || normalizedRole === "company admin";
+  const isAdmin = normalizedRole === "admin" || normalizedRole === "company_admin";
   const canEditDelete = isSuperAdmin || isAdmin;
 
   // Fetch active biometric device
@@ -750,7 +749,7 @@ export default function Attendance() {
 
   // Edit attendance mutation
   const editMutation = useMutation({
-    mutationFn: async ({ id, data, isBiometric, isOverride }: { id: number; data: { clockIn?: string; clockOut?: string | null; overrideReason?: string }; isBiometric?: boolean; isOverride?: boolean }) => {
+    mutationFn: async ({ id, data, isBiometric, isOverride, recordType }: { id: number; data: { clockIn?: string | null; clockOut?: string | null; attendanceStatus?: string; overrideReason?: string; workDate?: string }; isBiometric?: boolean; isOverride?: boolean; recordType?: string }) => {
       // Use override endpoints for biometric records or override records
       if (isBiometric && !isOverride) {
         // Create override for biometric record
@@ -779,7 +778,8 @@ export default function Attendance() {
         return res.json();
       } else {
         // Update non-biometric record
-        const res = await apiRequest("PUT", `/api/attendance/${id}`, data);
+        const recordTypeParam = recordType ? `?recordType=${encodeURIComponent(recordType)}` : "";
+        const res = await apiRequest("PUT", `/api/attendance/${id}${recordTypeParam}`, data);
         if (!res.ok) {
           const error = await res.json();
           throw new Error(error.error || "Failed to update attendance record");
@@ -938,21 +938,55 @@ export default function Attendance() {
       return;
     }
     
-    // Parse local datetime strings and convert to UTC for storage
-    const clockInCompanyTz = parseLocalDateTime(editFormData.clockIn);
-    const clockOutCompanyTz = editFormData.clockOut ? parseLocalDateTime(editFormData.clockOut) : null;
-    
-    // Convert to UTC
-    const clockInUTC = fromCompanyTimezone(clockInCompanyTz, companyTimezone);
-    const clockOutUTC = clockOutCompanyTz ? fromCompanyTimezone(clockOutCompanyTz, companyTimezone) : null;
-    
-    // STEP 7: Include attendanceStatus and reason in payload
-    const updateData: any = {
-      clockIn: clockInUTC.toISOString(),
-      clockOut: clockOutUTC ? clockOutUTC.toISOString() : null,
-      attendanceStatus: editFormData.attendanceStatus || 'present',
-      overrideReason: editFormData.reason.trim(), // Required for override creation
-    };
+    if (editFormData.attendanceStatus === "absent" && !isAdminOrSuperAdmin) {
+      toast({
+        title: "Access Denied",
+        description: "Only Admin or Super Admin can mark attendance as absent.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    let updateData: any;
+    const workDateValue = (() => {
+      const raw = (editingRecord as any).workDate;
+      if (!raw) return undefined;
+      if (raw instanceof Date) {
+        return format(raw, "yyyy-MM-dd");
+      }
+      if (typeof raw === "string") {
+        return raw.slice(0, 10);
+      }
+      return undefined;
+    })();
+
+    if (editFormData.attendanceStatus === "absent") {
+      updateData = {
+        clockIn: null,
+        clockOut: null,
+        attendanceStatus: "absent",
+        overrideReason: editFormData.reason.trim(),
+        employeeId: editingRecord.employeeId,
+        workDate: workDateValue,
+      };
+    } else {
+      // Parse local datetime strings and convert to UTC for storage
+      const clockInCompanyTz = parseLocalDateTime(editFormData.clockIn);
+      const clockOutCompanyTz = editFormData.clockOut ? parseLocalDateTime(editFormData.clockOut) : null;
+      
+      // Convert to UTC
+      const clockInUTC = fromCompanyTimezone(clockInCompanyTz, companyTimezone);
+      const clockOutUTC = clockOutCompanyTz ? fromCompanyTimezone(clockOutCompanyTz, companyTimezone) : null;
+      
+      updateData = {
+        clockIn: clockInUTC.toISOString(),
+        clockOut: clockOutUTC ? clockOutUTC.toISOString() : null,
+        attendanceStatus: editFormData.attendanceStatus || 'present',
+        overrideReason: editFormData.reason.trim(),
+        employeeId: editingRecord.employeeId,
+        workDate: workDateValue,
+      };
+    }
     
     const isBiometric = editingRecord.source === 'biometric' || 
                        !!editingRecord.deviceId ||
@@ -960,11 +994,13 @@ export default function Attendance() {
     const isBiometricRecord = !!isBiometric;
     const isOverride = (editingRecord as any).isOverride === true;
     
+    const recordType = (editingRecord as any).recordType;
     editMutation.mutate({
       id: editingRecord.id,
       data: updateData,
       isBiometric: isBiometricRecord,
       isOverride,
+      recordType,
     });
   };
 
@@ -1539,6 +1575,11 @@ export default function Attendance() {
                   const punchRecord = employee.recentPunch;
                   const punchTime = punchRecord?.clockOut || punchRecord?.clockIn || null;
                   const punchDate = punchTime ? new Date(punchTime) : null;
+                  const lastClockOutDate = punchRecord?.clockOut ? new Date(punchRecord.clockOut) : null;
+                  const todayLabel = `Today, ${format(toCompanyTimezone(new Date(), companyTimezone), "MMM dd, yyyy")}`;
+                  const inactiveLabel = lastClockOutDate
+                    ? `Last active ${format(lastClockOutDate, "MMM dd, yyyy")}`
+                    : "No recent activity";
                   const isExpanded = expandedEmployeeId === employee.id;
                   const isActive = activeEmployeeIds.has(employee.id);
                   
@@ -1583,7 +1624,7 @@ export default function Attendance() {
                               {employee.firstName} {employee.lastName}
                             </p>
                             <p className="text-sm text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>
-                              {punchDate ? `Last punch ${format(punchDate, "hh:mm a")}` : "No recent punches"}
+                              {isActive ? todayLabel : inactiveLabel}
                             </p>
                           </div>
                         </div>
@@ -1865,7 +1906,9 @@ export default function Attendance() {
                       </SelectTrigger>
                       <SelectContent className="bg-[rgba(14,22,42,0.95)] border-[rgba(38,52,83,0.5)]">
                         <SelectItem value="present" className="text-[#f9faff]">Present</SelectItem>
-                        <SelectItem value="absent" className="text-[#f9faff]">Absent</SelectItem>
+                        {isAdminOrSuperAdmin && (
+                          <SelectItem value="absent" className="text-[#f9faff]">Absent</SelectItem>
+                        )}
                         <SelectItem value="paid_leave" className="text-[#f9faff]">Paid Leave</SelectItem>
                         <SelectItem value="half_day" className="text-[#f9faff]">Half Day</SelectItem>
                       </SelectContent>

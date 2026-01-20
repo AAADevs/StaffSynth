@@ -60,14 +60,13 @@ export function AttendanceOverrideModal({
   // Initialize form data when record changes
   useEffect(() => {
     if (record && open) {
-      // Convert UTC dates to company timezone for display
-      const clockInUTC = new Date(record.clockIn);
+      const clockInUTC = record.clockIn ? new Date(record.clockIn) : null;
       const clockOutUTC = record.clockOut ? new Date(record.clockOut) : null;
       
-      const clockInCompanyTz = toCompanyTimezone(clockInUTC, companyTimezone);
+      const clockInCompanyTz = clockInUTC ? toCompanyTimezone(clockInUTC, companyTimezone) : null;
       const clockOutCompanyTz = clockOutUTC ? toCompanyTimezone(clockOutUTC, companyTimezone) : null;
       
-      setClockIn(formatLocalDateTime(clockInCompanyTz));
+      setClockIn(clockInCompanyTz ? formatLocalDateTime(clockInCompanyTz) : "");
       setClockOut(clockOutCompanyTz ? formatLocalDateTime(clockOutCompanyTz) : "");
       setOverrideReason("");
       setErrors({});
@@ -191,10 +190,12 @@ export function AttendanceOverrideModal({
     return null;
   }
 
-  const originalClockIn = new Date(record.clockIn);
+  const originalClockIn = record.clockIn ? new Date(record.clockIn) : null;
   const originalClockOut = record.clockOut ? new Date(record.clockOut) : null;
-  const originalClockInFormatted = formatInCompanyTimezone(originalClockIn, "MMM dd, yyyy hh:mm a", companyTimezone);
-  const originalClockOutFormatted = originalClockOut 
+  const originalClockInFormatted = originalClockIn
+    ? formatInCompanyTimezone(originalClockIn, "MMM dd, yyyy hh:mm a", companyTimezone)
+    : "Not set";
+  const originalClockOutFormatted = originalClockOut
     ? formatInCompanyTimezone(originalClockOut, "MMM dd, yyyy hh:mm a", companyTimezone)
     : "Not set";
 

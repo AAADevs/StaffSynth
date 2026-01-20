@@ -104,6 +104,7 @@ export default function BulkCalendar() {
   const [selectedBulkStatus, setSelectedBulkStatus] = useState<AttendanceStatus | null>(null);
   const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
   const [overrideRecord, setOverrideRecord] = useState<AttendanceWithEmployee | null>(null);
+  const [bulkReason, setBulkReason] = useState<string>("");
 
   // Fetch current user to check if super admin
   const { data: currentUser } = useQuery<any>({
@@ -115,7 +116,9 @@ export default function BulkCalendar() {
     },
   });
 
-  const isSuperAdmin = currentUser?.role === "super_admin";
+  const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
+  const isSuperAdmin = normalizedRole === "super_admin";
+  const isAdminOrSuperAdmin = normalizedRole === "admin" || normalizedRole === "company_admin" || normalizedRole === "super_admin";
 
   const { data: employees, isLoading: employeesLoading } = useQuery<EmployeeWithDepartment[]>({
     queryKey: ["/api/employees"],
@@ -297,6 +300,15 @@ export default function BulkCalendar() {
     const currentIndex = statusCycle.indexOf(currentStatus);
     const nextIndex = (currentIndex + 1) % statusCycle.length;
     const nextStatus = statusCycle[nextIndex];
+
+    if (nextStatus === "absent" && !isAdminOrSuperAdmin) {
+      toast({
+        title: "Access Restricted",
+        description: "Only Admin or Super Admin can mark attendance as absent.",
+        variant: "destructive",
+      });
+      return;
+    }
     
     const newMap = new Map(attendanceData);
     
@@ -409,6 +421,11 @@ export default function BulkCalendar() {
       if (recordsToSave.length === 0) {
         throw new Error("No attendance records to save. Please mark days with any status.");
       }
+
+      const requiresReason = recordsToSave.some((data) => data.recordId || data.status === "absent");
+      if (requiresReason && bulkReason.trim().length < 5) {
+        throw new Error("Reason is required (min 5 chars) for audit compliance.");
+      }
       
       // Save each record individually using the single record endpoint
       const results = {
@@ -423,11 +440,9 @@ export default function BulkCalendar() {
       
       for (const data of recordsToSave) {
         try {
-          // CRITICAL: "absent" cannot be created (absence is derived at query-time)
-          // Only allow present, half_day, or paid_leave
-          if (data.status === "absent") {
+          if (data.status === "absent" && !isAdminOrSuperAdmin) {
             results.failed++;
-            results.errors.push(`Cannot create record with status "absent" for ${getDateKey(data.date)}. Absence is derived at query-time.`);
+            results.errors.push(`Only Admin or Super Admin can mark absent for ${getDateKey(data.date)}.`);
             continue;
           }
           
@@ -435,7 +450,10 @@ export default function BulkCalendar() {
           let timeIn: string;
           let timeOut: string | null = null;
           
-          if (data.status === "paid_leave") {
+          if (data.status === "absent") {
+            timeIn = "00:00";
+            timeOut = null;
+          } else if (data.status === "paid_leave") {
             timeIn = "00:00";
             timeOut = null;
           } else if (data.status === "half_day") {
@@ -477,14 +495,18 @@ export default function BulkCalendar() {
           // Only allow paid_leave to be explicitly set (manual-only status)
           const recordData: any = {
             employeeId: selectedEmployeeId,
-            clockIn: clockInUTC.toISOString(),
-            clockOut: clockOutUTC ? clockOutUTC.toISOString() : null,
+            clockIn: data.status === "absent" ? null : clockInUTC.toISOString(),
+            clockOut: data.status === "absent" ? null : (clockOutUTC ? clockOutUTC.toISOString() : null),
             biometricStatus: "manual",
+            overrideReason: bulkReason.trim(),
           };
           
           // Only set attendanceStatus if it's paid_leave (manual-only status)
           if (data.status === "paid_leave") {
             recordData.attendanceStatus = "paid_leave";
+          } else if (data.status === "absent") {
+            recordData.attendanceStatus = "absent";
+            recordData.workDate = getDateKey(data.date);
           }
           // For other statuses (present, half_day), status will be derived from duration
           // For absent, it cannot be created (absence is derived at query-time)
@@ -504,12 +526,8 @@ export default function BulkCalendar() {
                 const isSystemGenerated = existingRecord.source === 'system';
                 
                 if (isBiometric || isSystemGenerated) {
-                  // For biometric or system-generated records, we need to use override modal
-                  // Store the record and trigger the modal - skip this record for now
-                  // User will handle it via the modal
-                  setOverrideRecord(existingRecord as AttendanceWithEmployee);
                   results.failed++;
-                  results.errors.push(`Record ${data.recordId} requires override. Please use the override modal that will appear.`);
+                  results.errors.push(`Record ${data.recordId} requires override. Use the attendance log edit to create an override.`);
                   continue;
                 }
               }
@@ -662,6 +680,20 @@ export default function BulkCalendar() {
                 </Button>
               </div>
             )}
+            {selectedEmployeeId && (
+              <div className="relative rounded-[16px] border border-[rgba(38,52,83,0.5)] bg-[rgba(14,22,42,0.6)] px-6 py-4">
+                <p className="text-sm text-[#f9faff] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  Reason for changes (required for updates/absent)
+                </p>
+                <textarea
+                  value={bulkReason}
+                  onChange={(e) => setBulkReason(e.target.value)}
+                  placeholder="Enter reason (min 5 characters)"
+                  className="w-full min-h-[70px] px-3 py-2 bg-[rgba(8,13,31,0.8)] border border-[rgba(38,52,83,0.5)] rounded-[10px] text-[#f9faff] text-[13px] placeholder:text-[#8a90a3] focus:outline-none focus:ring-2 focus:ring-[rgba(178,76,255,0.5)] resize-none"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
+                />
+              </div>
+            )}
             {/* Employee Selector */}
             <div className="relative h-[130px] overflow-clip rounded-2xl shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]">
               <div className="absolute bg-[rgba(8,13,31,0.6)] h-full left-0 top-0 w-full" />
@@ -760,6 +792,14 @@ export default function BulkCalendar() {
                     {/* Absent Button */}
                     <button
                       onClick={() => {
+                        if (!isAdminOrSuperAdmin) {
+                          toast({
+                            title: "Access Restricted",
+                            description: "Only Admin or Super Admin can mark attendance as absent.",
+                            variant: "destructive",
+                          });
+                          return;
+                        }
                         setSelectedBulkStatus("absent");
                         const newMap = new Map(attendanceData);
                         calendarDays.forEach((day) => {
@@ -776,7 +816,8 @@ export default function BulkCalendar() {
                         });
                         setAttendanceData(newMap);
                       }}
-                      className="relative h-[112px] overflow-clip rounded-[14px] flex-1"
+                      className={`relative h-[112px] overflow-clip rounded-[14px] flex-1 ${!isAdminOrSuperAdmin ? "opacity-60 cursor-not-allowed" : ""}`}
+                      disabled={!isAdminOrSuperAdmin}
                     >
                       <div className="absolute bg-[rgba(14,22,42,0.6)] h-full left-0 rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] top-0 w-full" />
                       {selectedBulkStatus === "absent" && (
