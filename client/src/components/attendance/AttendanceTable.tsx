@@ -194,10 +194,11 @@ export function AttendanceTable({
   // Attendance: Avatar (32px) + Employee (20%) + Clock In (12%) + Work Hours (12%) + Clock Out (12%) + Date (12%) + Status (10%) + Edit (6%) + Delete (6%) + Device (10%)
   const gridTemplateColumns = useMemo(() => {
     if (variant === "dashboard") {
-      return "32px 26% 14% 12% 14% 12% 12%";
+      // Dashboard: Avatar, Employee, Clock In, Work Hours, Clock Out, Status
+      return "32px 30% 16% 14% 16% 12%";
     } else {
-      // Attendance: Avatar, Employee, Clock In, Work Hours, Clock Out, Date, Status, Edit, Delete, Device
-      return "32px 20% 12% 12% 12% 12% 10% 6% 6% 10%";
+      // Attendance: Avatar, Employee, Clock In, Work Hours, Clock Out, Status, Edit, Delete, Device
+      return "32px 22% 14% 12% 14% 12% 6% 6% 14%";
     }
   }, [variant]);
 
@@ -235,10 +236,6 @@ export function AttendanceTable({
             Clock out
           </div>
           
-          {/* Date */}
-          <div className="text-[#c3c8d9] text-[14px] leading-[24px]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
-            Date
-          </div>
           
           {/* Status - for both dashboard and attendance */}
           <div className="text-[#c3c8d9] text-[14px] leading-[24px]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
@@ -380,18 +377,27 @@ export function AttendanceTable({
 
                   {/* Clock in Column - left aligned */}
                   <div className="flex items-center justify-start">
-                    <p 
-                      className="text-[12px] leading-[24px] text-[#f9faff]"
-                      style={{ fontFamily: "'Aeonik', sans-serif" }}
-                    >
-                      {(() => {
-                        // STEP 3: Absent/Paid Leave show '—'
-                        if (isAbsentOrLeave) {
-                          return "—";
-                        }
-                        return safeFormatTime(record.clockIn, companyTimezone);
-                      })()}
-                    </p>
+                    <div className="flex flex-col">
+                      <p 
+                        className="text-[12px] leading-[16px] text-[#f9faff]"
+                        style={{ fontFamily: "'Aeonik', sans-serif" }}
+                      >
+                        {(() => {
+                          if (isAbsentOrLeave) {
+                            return "—";
+                          }
+                          return safeFormatTime(record.clockIn, companyTimezone);
+                        })()}
+                      </p>
+                      {!isAbsentOrLeave && record.clockIn && (
+                        <p
+                          className="text-[11px] leading-[14px] text-[#8a90a3]"
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
+                        >
+                          {safeFormatDate(record.clockIn, companyTimezone)}
+                        </p>
+                      )}
+                    </div>
                   </div>
 
                   {/* Work Hours Column - left aligned */}
@@ -445,34 +451,27 @@ export function AttendanceTable({
 
                   {/* Clock out Column - left aligned */}
                   <div className="flex items-center justify-start">
-                    <p 
-                      className="text-[12px] leading-[24px] text-[#f9faff]"
-                      style={{ fontFamily: "'Aeonik', sans-serif" }}
-                    >
-                      {(() => {
-                        // STEP 3: Active or Absent/Leave show '—'
-                        if (isActive || isAbsentOrLeave) {
-                          return "—";
-                        }
-                        return safeFormatTime(record.clockOut, companyTimezone);
-                      })()}
-                    </p>
-                  </div>
-                  
-                  {/* Date Column - left aligned */}
-                  <div className="flex items-center justify-start">
-                    <p 
-                      className="text-[12px] leading-[24px] text-[#f9faff] whitespace-nowrap"
-                      style={{ fontFamily: "'Aeonik', sans-serif" }}
-                    >
-                      {(() => {
-                        const workDate = (record as any).workDate;
-                        if (workDate) {
-                          return safeFormatDate(workDate, companyTimezone);
-                        }
-                        return safeFormatDate(record.clockIn, companyTimezone);
-                      })()}
-                    </p>
+                    <div className="flex flex-col">
+                      <p 
+                        className="text-[12px] leading-[16px] text-[#f9faff]"
+                        style={{ fontFamily: "'Aeonik', sans-serif" }}
+                      >
+                        {(() => {
+                          if (isActive || isAbsentOrLeave) {
+                            return "—";
+                          }
+                          return safeFormatTime(record.clockOut, companyTimezone);
+                        })()}
+                      </p>
+                      {!isAbsentOrLeave && record.clockOut && (
+                        <p
+                          className="text-[11px] leading-[14px] text-[#8a90a3]"
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
+                        >
+                          {safeFormatDate(record.clockOut, companyTimezone)}
+                        </p>
+                      )}
+                    </div>
                   </div>
 
                   {/* Status Column - for both dashboard and attendance, no wrapping */}

@@ -3262,7 +3262,41 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(400).json({ error: "User must be associated with a company" });
       }
       
-      // Get existing record to verify it belongs to the company
+      const recordType = String(req.query?.recordType || "");
+      if (recordType === "session") {
+        const mongoose = await import("mongoose");
+        const AttendanceSessionModel = mongoose.model("AttendanceSession");
+        const deleted = await AttendanceSessionModel.findOneAndDelete({ companyId, id }).lean();
+        if (!deleted) {
+          return res.status(404).json({ error: "Attendance session not found" });
+        }
+        const { attendanceEventsService } = await import("./services/attendance-events-service");
+        attendanceEventsService.emitDeleted(id, companyId);
+        return res.json({ success: true, message: "Attendance session deleted successfully" });
+      }
+
+      if (recordType === "day") {
+        const mongoose = await import("mongoose");
+        const AttendanceDayNewModel = mongoose.model("AttendanceDayNew");
+        const employeeId = req.body?.employeeId ? parseInt(String(req.body.employeeId), 10) : undefined;
+        const workDate = req.body?.workDate ? String(req.body.workDate) : undefined;
+        const query: any = { companyId };
+        if (employeeId && workDate) {
+          query.employeeId = employeeId;
+          query.workDate = workDate;
+        } else {
+          query.id = id;
+        }
+        const deleted = await AttendanceDayNewModel.findOneAndDelete(query).lean();
+        if (!deleted) {
+          return res.status(404).json({ error: "Attendance day not found" });
+        }
+        const { attendanceEventsService } = await import("./services/attendance-events-service");
+        attendanceEventsService.emitDeleted(id, companyId);
+        return res.json({ success: true, message: "Attendance day deleted successfully" });
+      }
+      
+      // Get existing legacy record to verify it belongs to the company
       const allRecords = await storage.getAllAttendanceRecords(companyId);
       const existing = allRecords.find((r: any) => r.id === id);
       if (!existing) {
@@ -4506,32 +4540,17 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         .filter((d: any) => String(d.status || "").toUpperCase() === "ABSENT")
         .map((d: any) => String(d.employeeId));
 
-      const openSessionsAllRaw = await AttendanceSessionModel.distinct("employeeId", {
-        companyId,
-        status: "OPEN",
-      });
-      const openSessionsAll = (openSessionsAllRaw as Array<string | number>).map((id) => String(id));
-
-      const activeDaysAllRaw = await AttendanceDayNewModel.distinct("employeeId", {
-        companyId,
-        clockOutUTC: { $eq: null },
-        status: { $nin: ["ABSENT", "PAID_LEAVE"] },
-      });
-      const activeDaysAll = (activeDaysAllRaw as Array<string | number>).map((id) => String(id));
-
-      const activeSessionsSet = new Set<string>([
-        ...activeDaysAll,
-        ...openSessionsAll,
-      ]);
-
       const presentTodaySet = new Set<string>([
         ...presentDaysToday,
         ...activeDaysToday,
-        ...activeSessionsSet,
         ...openSessionsToday,
       ]);
 
       const presentToday = presentTodaySet.size;
+      const activeSessionsSet = new Set<string>([
+        ...activeDaysToday,
+        ...openSessionsToday,
+      ]);
       const activeSessions = activeSessionsSet.size;
 
       const paidLeaveSet = new Set<string>(paidLeaveToday);

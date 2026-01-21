@@ -74,7 +74,8 @@ export default function Attendance() {
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(12);
   const [editingRecord, setEditingRecord] = useState<AttendanceWithEmployee | null>(null);
-  const [deletingRecordId, setDeletingRecordId] = useState<number | null>(null);
+  const [deletingRecord, setDeletingRecord] = useState<AttendanceWithEmployee | null>(null);
+  const [deleteReason, setDeleteReason] = useState<string>("");
   const [editFormData, setEditFormData] = useState<{
     clockIn: string;
     clockOut: string;
@@ -256,12 +257,25 @@ export default function Attendance() {
   });
 
   const activeEmployeeIds = useMemo(() => {
+    const today = format(toCompanyTimezone(new Date(), companyTimezone), "yyyy-MM-dd");
     return new Set(
       (activeAttendanceData?.records || [])
         .filter((r) => (r as any).attendanceStatus === "active" || r.clockOut === null || r.clockOut === undefined)
+        .filter((r) => {
+          const workDate = (r as any).workDate;
+          if (workDate) {
+            const dateStr = typeof workDate === "string" ? workDate.slice(0, 10) : format(workDate, "yyyy-MM-dd");
+            return dateStr === today;
+          }
+          if (r.clockIn) {
+            const clockInDate = format(toCompanyTimezone(new Date(r.clockIn), companyTimezone), "yyyy-MM-dd");
+            return clockInDate === today;
+          }
+          return false;
+        })
         .map((r) => Number(r.employeeId))
     );
-  }, [activeAttendanceData]);
+  }, [activeAttendanceData, companyTimezone]);
 
   // Build list of employees sorted by most recent punch
   const employeeRecentMap = new Map<number, AttendanceWithEmployee>();
@@ -808,7 +822,7 @@ export default function Attendance() {
 
   // Delete attendance mutation (for override revocation)
   const deleteMutation = useMutation({
-    mutationFn: async ({ id, isOverride }: { id: number; isOverride?: boolean }) => {
+    mutationFn: async ({ id, isOverride, recordType, employeeId, workDate, overrideReason }: { id: number; isOverride?: boolean; recordType?: string; employeeId?: number; workDate?: string; overrideReason?: string }) => {
       // Use override endpoint if it's an override record
       if (isOverride) {
         const res = await apiRequest("DELETE", `/api/attendance/override/${id}`);
@@ -819,7 +833,12 @@ export default function Attendance() {
         return await res.json();
       } else {
         // Delete non-override record
-        const res = await apiRequest("DELETE", `/api/attendance/${id}`);
+        const recordTypeParam = recordType ? `?recordType=${encodeURIComponent(recordType)}` : "";
+        const res = await apiRequest("DELETE", `/api/attendance/${id}${recordTypeParam}`, {
+          employeeId,
+          workDate,
+          overrideReason,
+        });
         if (!res.ok) {
           const error = await res.json();
           throw new Error(error.error || "Failed to delete attendance record");
@@ -830,7 +849,8 @@ export default function Attendance() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
-      setDeletingRecordId(null);
+      setDeletingRecord(null);
+      setDeleteReason("");
       toast({
         title: "Success",
         description: "Override revoked successfully",
@@ -896,17 +916,18 @@ export default function Attendance() {
   };
 
   const handleEditClick = (record: AttendanceWithEmployee) => {
-    // Check if record is biometric or system-generated
+    const recordType = (record as any).recordType;
+    // Check if record is biometric or system-generated (legacy-only)
     const isBiometric = record.source === 'biometric' || 
                        !!record.deviceId ||
                        ((record as any).biometricStatus === 'success' && record.deviceId && (record as any).deviceLogHash);
     const isSystemGenerated = record.source === 'system';
     
-    if (isBiometric || isSystemGenerated) {
-      // For biometric or system-generated records, show override modal
+    if (!recordType && (isBiometric || isSystemGenerated)) {
+      // Legacy records use override modal
       setOverrideRecord(record);
     } else {
-      // For non-biometric records, open edit dialog directly
+      // Day/session records are edited directly
       setEditingRecord(record);
       // Convert UTC dates to company timezone for display
       const clockInUTC = new Date(record.clockIn);
@@ -991,7 +1012,7 @@ export default function Attendance() {
     const isBiometric = editingRecord.source === 'biometric' || 
                        !!editingRecord.deviceId ||
                        ((editingRecord as any).biometricStatus === 'success' && editingRecord.deviceId && (editingRecord as any).deviceLogHash);
-    const isBiometricRecord = !!isBiometric;
+    const isBiometricRecord = !((editingRecord as any).recordType) && !!isBiometric;
     const isOverride = (editingRecord as any).isOverride === true;
     
     const recordType = (editingRecord as any).recordType;
@@ -1005,11 +1026,38 @@ export default function Attendance() {
   };
 
   const handleDeleteConfirm = () => {
-    if (deletingRecordId) {
-      // Find the record to check if it's an override
-      const record = attendance.find(r => r.id === deletingRecordId);
-      const isOverride = record ? ((record as any).isOverride === true || (record as any).hasOverride === true) : false;
-      deleteMutation.mutate({ id: deletingRecordId, isOverride });
+    if (deletingRecord) {
+      const record = deletingRecord;
+      const isOverride = (record as any).isOverride === true || (record as any).hasOverride === true;
+      const recordType = (record as any)?.recordType;
+      const workDateValue = (() => {
+        const raw = (record as any)?.workDate;
+        if (!raw) return undefined;
+        if (raw instanceof Date) return format(raw, "yyyy-MM-dd");
+        if (typeof raw === "string") return raw.slice(0, 10);
+        return undefined;
+      })();
+      const isBiometric = record.source === 'biometric' || 
+                         !!record.deviceId ||
+                         ((record as any).biometricStatus === 'success' && record.deviceId && (record as any).deviceLogHash);
+      const isManual = record.source === "manual";
+      const requiresReason = !recordType && (isBiometric || isManual);
+      if (requiresReason && deleteReason.trim().length < 5) {
+        toast({
+          title: "Reason Required",
+          description: "Please provide a reason (min 5 characters) for deleting this record.",
+          variant: "destructive",
+        });
+        return;
+      }
+      deleteMutation.mutate({
+        id: record.id,
+        isOverride,
+        recordType,
+        employeeId: record?.employeeId,
+        workDate: workDateValue,
+        overrideReason: deleteReason.trim() || undefined,
+      });
     }
   };
 
@@ -1373,7 +1421,11 @@ export default function Attendance() {
                 isLoading={isLoading}
                 variant="attendance"
                 onEdit={handleEditClick}
-                onDelete={(recordId) => setDeletingRecordId(recordId)}
+                onDelete={(recordId) => {
+                  const record = attendance.find((r) => r.id === recordId) || null;
+                  setDeletingRecord(record);
+                  setDeleteReason("");
+                }}
                 deviceMap={deviceMap}
               />
             </ErrorBoundary>
@@ -2005,11 +2057,16 @@ export default function Attendance() {
 
       {/* Delete Confirmation Dialog */}
       <DeleteConfirmDialog
-        open={!!deletingRecordId}
-        onOpenChange={(open) => !open && setDeletingRecordId(null)}
+        open={!!deletingRecord}
+        onOpenChange={(open) => !open && setDeletingRecord(null)}
         onConfirm={handleDeleteConfirm}
         title="Delete Attendance Record"
         description="Are you sure you want to delete this attendance record? This action cannot be undone."
+        reasonLabel="Reason for deletion"
+        reasonValue={deleteReason}
+        onReasonChange={setDeleteReason}
+        reasonRequired={!((deletingRecord as any)?.recordType) && ((deletingRecord?.source === "biometric") || !!deletingRecord?.deviceId || (deletingRecord as any)?.biometricStatus === "success" || deletingRecord?.source === "manual")}
+        confirmDisabled={!((deletingRecord as any)?.recordType) && ((deletingRecord?.source === "biometric") || !!deletingRecord?.deviceId || (deletingRecord as any)?.biometricStatus === "success" || deletingRecord?.source === "manual") && deleteReason.trim().length < 5}
       />
 
       {/* Attendance Override Modal */}

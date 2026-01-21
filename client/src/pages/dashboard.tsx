@@ -186,12 +186,25 @@ export default function Dashboard() {
   });
 
   const activeEmployeeIds = useMemo(() => {
+    const today = format(toCompanyTimezone(new Date(), companyTimezone), "yyyy-MM-dd");
     return new Set(
       (activeAttendanceData?.records || [])
         .filter((r) => (r as any).attendanceStatus === "active" || r.clockOut === null || r.clockOut === undefined)
+        .filter((r) => {
+          const workDate = (r as any).workDate;
+          if (workDate) {
+            const dateStr = typeof workDate === "string" ? workDate.slice(0, 10) : format(workDate, "yyyy-MM-dd");
+            return dateStr === today;
+          }
+          if (r.clockIn) {
+            const clockInDate = format(toCompanyTimezone(new Date(r.clockIn), companyTimezone), "yyyy-MM-dd");
+            return clockInDate === today;
+          }
+          return false;
+        })
         .map((r) => Number(r.employeeId))
     );
-  }, [activeAttendanceData]);
+  }, [activeAttendanceData, companyTimezone]);
 
   // Fetch biometric devices to check connection status
   type BiometricDevice = {

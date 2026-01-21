@@ -8,6 +8,11 @@ interface DeleteConfirmDialogProps {
   title: string;
   description: string;
   itemName?: string;
+  reasonLabel?: string;
+  reasonValue?: string;
+  onReasonChange?: (value: string) => void;
+  reasonRequired?: boolean;
+  confirmDisabled?: boolean;
 }
 
 export function DeleteConfirmDialog({
@@ -17,6 +22,11 @@ export function DeleteConfirmDialog({
   title,
   description,
   itemName,
+  reasonLabel,
+  reasonValue,
+  onReasonChange,
+  reasonRequired = false,
+  confirmDisabled = false,
 }: DeleteConfirmDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -55,6 +65,22 @@ export function DeleteConfirmDialog({
             >
               {description}
             </p>
+
+            {onReasonChange && (
+              <div className="w-[403px] mb-[16px] px-4">
+                <label className="block text-[12px] leading-[20px] text-[#f9faff] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  {reasonLabel || "Reason"}
+                  {reasonRequired && <span className="text-[#ff3e7a]"> *</span>}
+                </label>
+                <textarea
+                  value={reasonValue || ""}
+                  onChange={(e) => onReasonChange(e.target.value)}
+                  placeholder="Enter reason (min 5 characters)"
+                  className="w-full min-h-[70px] px-3 py-2 bg-[rgba(14,22,42,0.8)] border border-[rgba(38,52,83,0.5)] rounded-[8px] text-[#f9faff] text-[13px] placeholder:text-[#8a90a3] focus:outline-none focus:ring-2 focus:ring-[rgba(255,62,122,0.4)] resize-none"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
+                />
+              </div>
+            )}
             
             {/* Divider */}
             <div className="w-[460px] mb-[21px]">
@@ -90,6 +116,7 @@ export function DeleteConfirmDialog({
                   onConfirm();
                   onOpenChange(false);
                 }}
+                disabled={confirmDisabled}
                 className="relative h-[46px] w-[163px] bg-[rgba(14,22,42,0.8)] border-0 rounded-[14px] text-xs text-[#ff3e7a] hover:opacity-80 transition-opacity overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
               >
