@@ -1765,7 +1765,7 @@ export default function Attendance() {
             <div className="relative w-full min-h-[600px] flex flex-col">
               {/* Header */}
               <div className="relative px-[32px] pt-[16px]">
-                <DialogHeader className="p-0">
+                  <DialogHeader className="p-0">
                   <DialogTitle 
                     className="text-[24px] leading-[32px] text-[#f9faff]"
                     style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
@@ -1778,6 +1778,14 @@ export default function Attendance() {
                   >
                     Update the clock-in and clock-out times for this attendance record.
                   </DialogDescription>
+                    {editingRecord?.employee && (
+                      <p
+                        className="text-[12px] leading-[18px] text-[#8a90a3] mt-1"
+                        style={{ fontFamily: "'Aeonik', sans-serif" }}
+                      >
+                        {editingRecord.employee.firstName} {editingRecord.employee.lastName}
+                      </p>
+                    )}
                 </DialogHeader>
                 <div className="flex flex-col gap-1">
                 
@@ -1807,6 +1815,12 @@ export default function Attendance() {
                     </h3>
                   </div>
 
+                  {(() => {
+                    const isNoTimeStatus = editFormData.attendanceStatus === "absent" || editFormData.attendanceStatus === "paid_leave";
+                    const clockInDateValue = editFormData.clockIn ? parseLocalDateTime(editFormData.clockIn) : null;
+                    const clockOutDateValue = editFormData.clockOut ? parseLocalDateTime(editFormData.clockOut) : null;
+                    return (
+                      <>
                   {/* Clock In Field */}
                   <div className="mb-[15px]">
                     <Label 
@@ -1820,7 +1834,7 @@ export default function Attendance() {
                       {/* Date Input */}
                       <div className="relative">
                         <DatePicker
-                          selected={editFormData.clockIn ? parseLocalDateTime(editFormData.clockIn) : null}
+                          selected={clockInDateValue}
                           onChange={(date) => {
                             if (date) {
                               const updated = updateDateOnly(editFormData.clockIn, date, 9, 0);
@@ -1844,7 +1858,7 @@ export default function Attendance() {
                       {/* Time Input */}
                       <div className="relative">
                         <DatePicker
-                          selected={editFormData.clockIn ? parseLocalDateTime(editFormData.clockIn) : null}
+                          selected={!isNoTimeStatus ? clockInDateValue : null}
                           onChange={(date) => {
                             if (date) {
                               const updated = updateTimeOnly(editFormData.clockIn, date.getHours(), date.getMinutes());
@@ -1866,6 +1880,7 @@ export default function Attendance() {
                           wrapperClassName="w-full"
                           popperPlacement="bottom-start"
                           data-testid="edit-input-clock-in-time"
+                          disabled={isNoTimeStatus}
                         />
                         <Clock 
                           className="absolute right-[15px] top-1/2 -translate-y-1/2 w-6 h-6 text-white pointer-events-none z-10" 
@@ -1887,7 +1902,7 @@ export default function Attendance() {
                       {/* Date Input */}
                       <div className="relative">
                         <DatePicker
-                          selected={editFormData.clockOut ? parseLocalDateTime(editFormData.clockOut) : null}
+                          selected={!isNoTimeStatus ? clockOutDateValue : null}
                           onChange={(date) => {
                             if (date) {
                               const updated = updateDateOnly(editFormData.clockOut, date, 17, 0);
@@ -1903,6 +1918,7 @@ export default function Attendance() {
                           allowSameDay
                           strictParsing={false}
                           data-testid="edit-input-clock-out-date"
+                          disabled={isNoTimeStatus}
                         />
                         <Calendar 
                           className="absolute right-[15px] top-1/2 -translate-y-1/2 w-6 h-6 text-white pointer-events-none z-10" 
@@ -1911,7 +1927,7 @@ export default function Attendance() {
                       {/* Time Input */}
                       <div className="relative">
                         <DatePicker
-                          selected={editFormData.clockOut ? parseLocalDateTime(editFormData.clockOut) : null}
+                          selected={!isNoTimeStatus ? clockOutDateValue : null}
                           onChange={(date) => {
                             if (date) {
                               const updated = updateTimeOnly(editFormData.clockOut, date.getHours(), date.getMinutes());
@@ -1930,6 +1946,7 @@ export default function Attendance() {
                           wrapperClassName="w-full"
                           popperPlacement="top-start"
                           data-testid="edit-input-clock-out-time"
+                          disabled={isNoTimeStatus}
                         />
                         <Clock 
                           className="absolute right-[15px] top-1/2 -translate-y-1/2 w-6 h-6 text-white pointer-events-none z-10" 
@@ -1950,7 +1967,21 @@ export default function Attendance() {
                     <Select
                       value={editFormData.attendanceStatus || 'present'}
                       onValueChange={(value) => {
-                        setEditFormData({ ...editFormData, attendanceStatus: value });
+                        if (value === "absent" || value === "paid_leave") {
+                          const existingDate = editFormData.clockIn
+                            ? parseLocalDateTime(editFormData.clockIn)
+                            : toCompanyTimezone(new Date(), companyTimezone);
+                          existingDate.setHours(0, 0, 0, 0);
+                          const dateOnly = formatLocalDateTime(existingDate);
+                          setEditFormData({
+                            ...editFormData,
+                            attendanceStatus: value,
+                            clockIn: dateOnly,
+                            clockOut: "",
+                          });
+                        } else {
+                          setEditFormData({ ...editFormData, attendanceStatus: value });
+                        }
                       }}
                     >
                       <SelectTrigger className="w-full bg-[rgba(14,22,42,0.8)] border-[rgba(38,52,83,0.5)] text-[#f9faff]">
@@ -1966,6 +1997,9 @@ export default function Attendance() {
                       </SelectContent>
                     </Select>
                   </div>
+                  </>
+                    );
+                  })()}
 
                   {/* Reason Field (Mandatory) */}
                   <div className="mb-[15px]">
