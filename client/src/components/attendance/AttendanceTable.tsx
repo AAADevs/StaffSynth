@@ -313,6 +313,7 @@ export function AttendanceTable({
               const isHalfDay = normalizedStatus === "half_day" || (hoursWorked >= 4.5 && hoursWorked < 6);
               const isUrgency = normalizedStatus === "urgency";
               const isClockedOut = record.clockOut !== null && record.clockOut !== undefined;
+              const fallbackWorkDate = (record as any).workDate || record.clockIn || record.clockOut || null;
 
               // Action button visibility (only for attendance variant)
               // STEP 6: Edit button visible only for admin/super-admin
@@ -397,6 +398,14 @@ export function AttendanceTable({
                           {safeFormatDate(record.clockIn, companyTimezone)}
                         </p>
                       )}
+                      {isAbsentOrLeave && (
+                        <p
+                          className="text-[11px] leading-[14px] text-[#8a90a3]"
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
+                        >
+                          {safeFormatDate(fallbackWorkDate, companyTimezone)}
+                        </p>
+                      )}
                     </div>
                   </div>
 
@@ -469,6 +478,14 @@ export function AttendanceTable({
                           style={{ fontFamily: "'Aeonik', sans-serif" }}
                         >
                           {safeFormatDate(record.clockOut, companyTimezone)}
+                        </p>
+                      )}
+                      {isAbsentOrLeave && (
+                        <p
+                          className="text-[11px] leading-[14px] text-[#8a90a3]"
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
+                        >
+                          {safeFormatDate(fallbackWorkDate, companyTimezone)}
                         </p>
                       )}
                     </div>

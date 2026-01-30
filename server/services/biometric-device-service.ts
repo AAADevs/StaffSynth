@@ -100,6 +100,7 @@ function getTodayWorkDate(timezone: string): string {
 
 const FULL_SHIFT_MINUTES = 8 * 60;
 const HALF_SHIFT_MINUTES = 4.5 * 60;
+const SHORT_PUNCH_MINUTES = 15;
 
 function determineDayStatus(workMinutes: number, paidLeave = false) {
   if (paidLeave) return 'PAID_LEAVE';
@@ -197,7 +198,7 @@ async function fetchLogsFromDevice(device: any): Promise<any[]> {
 async function saveBiometricLogs(
   companyId: string,
   deviceId: string,
-  logs: Array<{ biometricId: string; punchTimeUTC: Date; punchType: "IN" | "OUT"; workDate: string }>
+  logs: Array<{ biometricId: string; punchTimeUTC: Date; punchType: "IN" | "OUT"; workDate: string; punchTypeSource?: "device" | "inferred" }>
 ): Promise<number> {
   let saved = 0;
   for (const log of logs) {
@@ -228,7 +229,7 @@ async function saveBiometricLogs(
 async function processLogsSequentially(
   companyId: string,
   deviceId: string,
-  logs: Array<{ biometricId: string; punchTimeUTC: Date; punchType: "IN" | "OUT"; employeeId: number; workDate: string }>
+  logs: Array<{ biometricId: string; punchTimeUTC: Date; punchType: "IN" | "OUT"; employeeId: number; workDate: string; punchTypeSource?: "device" | "inferred" }>
 ): Promise<{ sessionsOpened: number; sessionsClosed: number; daysCreated: number }> {
   let sessionsOpened = 0;
   let sessionsClosed = 0;
@@ -317,6 +318,13 @@ async function processLogsSequentially(
           const workMinutes = Math.max(0, Math.floor((clockOutUTC.getTime() - clockInUTC.getTime()) / (1000 * 60)));
           if (workMinutes < 1) {
             console.warn(`[BIOMETRIC] Ignoring duplicate punch (minutes<1) employee=${log.employeeId} clockIn=${clockInUTC.toISOString()} clockOut=${clockOutUTC.toISOString()}`);
+            continue;
+          }
+          const isInferredOut = log.punchTypeSource !== "device" && effectivePunchType === "OUT";
+          if (isInferredOut && workMinutes < SHORT_PUNCH_MINUTES) {
+            console.warn(
+              `[BIOMETRIC] Ignoring inferred OUT for short punch (<${SHORT_PUNCH_MINUTES}m) employee=${log.employeeId} workMinutes=${workMinutes}`
+            );
             continue;
           }
           const status = determineDayStatus(workMinutes);
@@ -519,18 +527,20 @@ export async function syncAttendanceLogs(
     }
 
     // Step 3: Normalize and filter logs
-    const normalizedLogs: Array<{
-      biometricId: string;
-      punchTimeUTC: Date;
-      employeeId: number;
-      workDate: string;
-    }> = [];
-    
     // Get previous logs for punch type inference (last known per employee)
     const previousLogs = await BiometricLogModel.find({ companyId, deviceId: normalizedDeviceId })
       .sort({ punchTimeUTC: -1 })
       .limit(1000)
       .lean();
+
+    type NormalizedLog = {
+      biometricId: string;
+      punchTimeUTC: Date;
+      employeeId: number;
+      workDate: string;
+      explicitPunchType: "IN" | "OUT" | null;
+    };
+    const normalizedLogs: NormalizedLog[] = [];
 
     for (const raw of rawLogs) {
       // Extract biometric ID
@@ -570,11 +580,17 @@ export async function syncAttendanceLogs(
       const punchTimeUTC = normalizeToUTC(deviceTimestamp, companyTimezone);
       const workDate = deriveWorkDate(punchTimeUTC, companyTimezone);
 
+      const explicitPunchType = raw.type === "IN" || raw.punchType === "IN"
+        ? "IN"
+        : raw.type === "OUT" || raw.punchType === "OUT"
+          ? "OUT"
+          : null;
       normalizedLogs.push({
         biometricId,
         punchTimeUTC,
         employeeId,
-        workDate
+        workDate,
+        explicitPunchType
       });
     }
 
@@ -599,17 +615,26 @@ export async function syncAttendanceLogs(
     normalizedLogs.sort((a, b) => a.punchTimeUTC.getTime() - b.punchTimeUTC.getTime());
     const typedLogs = normalizedLogs.map((log) => {
       let punchType: "IN" | "OUT";
-      if (openSessionEmployees.has(log.employeeId)) {
+      let punchTypeSource: "device" | "inferred";
+
+      if (log.explicitPunchType) {
+        punchType = log.explicitPunchType;
+        punchTypeSource = "device";
+      } else if (openSessionEmployees.has(log.employeeId)) {
         punchType = "OUT";
+        punchTypeSource = "inferred";
         openSessionEmployees.delete(log.employeeId);
       } else if (previousPunchByEmployee.get(log.employeeId) === "IN") {
         punchType = "OUT";
+        punchTypeSource = "inferred";
       } else {
         punchType = "IN";
+        punchTypeSource = "inferred";
         openSessionEmployees.add(log.employeeId);
       }
+
       previousPunchByEmployee.set(log.employeeId, punchType);
-      return { ...log, punchType };
+      return { ...log, punchType, punchTypeSource };
     });
 
     // Step 5: Save raw biometric logs
