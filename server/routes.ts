@@ -2307,6 +2307,9 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           .sort({ clockInUTC: -1 })
           .lean() as any;
         if (existing) {
+          if (!clockInUTC) {
+            return res.status(400).json({ error: "clockIn is required to close an open session" });
+          }
           if (existing.clockInUTC && clockInUTC <= new Date(existing.clockInUTC)) {
             return res.status(400).json({ error: "Clock-out time must be after existing clock-in" });
           }
@@ -2392,6 +2395,22 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           });
         }
 
+        const existingSession = await AttendanceSessionModel.findOne({ companyId, employeeId, status: "OPEN" }).lean() as any;
+        if (existingSession) {
+          return res.json({
+            id: typeof existingSession?.id === "number" ? existingSession.id : undefined,
+            employeeId,
+            companyId,
+            workDate: new Date(`${(existingSession.workDate || workDateStr)}T00:00:00.000Z`),
+            clockIn: existingSession?.clockInUTC ?? null,
+            clockOut: null,
+            attendanceStatus: "active",
+            source: "manual",
+            deviceId: existingSession?.deviceId ?? null,
+            employee,
+          });
+        }
+
         let nextId = await getNextNumericId(AttendanceSessionModel);
         let created: any = null;
         for (let i = 0; i < 5; i++) {
@@ -2410,6 +2429,11 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             break;
           } catch (e: any) {
             if (e?.code === 11000) {
+              const existingAfterConflict = await AttendanceSessionModel.findOne({ companyId, employeeId, status: "OPEN" }).lean() as any;
+              if (existingAfterConflict) {
+                created = existingAfterConflict;
+                break;
+              }
               nextId = await getNextNumericId(AttendanceSessionModel);
               continue;
             }

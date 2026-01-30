@@ -628,12 +628,12 @@ input[type="time"]::-webkit-calendar-picker-indicator:hover {
 /* Heatmap slide-down animation */
 @keyframes slideDown {
   from {
-    maxHeight: 0;
+    max-height: 0;
     opacity: 0;
     transform: translateY(-10px);
   }
   to {
-    maxHeight: 600px;
+    max-height: 600px;
     opacity: 1;
     transform: translateY(0);
   }

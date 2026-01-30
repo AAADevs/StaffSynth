@@ -256,20 +256,34 @@ async function processLogsSequentially(
         });
 
         if (!existingSession) {
-          const createdSession = await AttendanceSessionModel.create({
-            id: undefined,
-            companyId,
-            employeeId: log.employeeId,
-            biometricId: log.biometricId,
-            clockInUTC: log.punchTimeUTC,
-            deviceId,
-            workDate: log.workDate,
-            status: "OPEN",
-            source: "BIOMETRIC",
-          });
-          await ensureSessionNumericId(createdSession);
-          sessionsOpened++;
-          console.log(`[ATTENDANCE STATUS] Employee ${log.employeeId} status=ACTIVE workDate=${log.workDate} clockInUTC=${log.punchTimeUTC.toISOString()}`);
+          try {
+            const createdSession = await AttendanceSessionModel.create({
+              id: undefined,
+              companyId,
+              employeeId: log.employeeId,
+              biometricId: log.biometricId,
+              clockInUTC: log.punchTimeUTC,
+              deviceId,
+              workDate: log.workDate,
+              status: "OPEN",
+              source: "BIOMETRIC",
+            });
+            await ensureSessionNumericId(createdSession);
+            sessionsOpened++;
+            console.log(`[ATTENDANCE STATUS] Employee ${log.employeeId} status=ACTIVE workDate=${log.workDate} clockInUTC=${log.punchTimeUTC.toISOString()}`);
+          } catch (error: any) {
+            if (error?.code === 11000) {
+              const existingAfterConflict = await AttendanceSessionModel.findOne({
+                companyId,
+                employeeId: log.employeeId,
+                status: "OPEN",
+              }).lean();
+              if (existingAfterConflict) {
+                continue;
+              }
+            }
+            throw error;
+          }
         }
       } else if (effectivePunchType === "OUT") {
         const activeSession = openSession || (await AttendanceSessionModel.findOne({

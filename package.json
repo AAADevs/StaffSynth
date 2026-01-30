@@ -16,6 +16,7 @@
     "db:recreate": "tsx server/scripts/recreate-collections.ts",
     "attendance:repair": "tsx server/scripts/attendance/repair-attendance.ts",
     "clean-db": "node scripts/cleanDatabase.js",
+    "qa:smoke": "tsx scripts/qa-smoke.ts",
     "deploy:production": "bash deploy-production.sh",
     "verify:deployment": "bash verify-deployment.sh",
     "fix:523": "bash fix-cloudflare-523.sh",
