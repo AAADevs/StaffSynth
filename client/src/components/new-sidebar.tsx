@@ -1,6 +1,6 @@
 import { Link, useLocation } from "wouter";
 import { useState, useEffect } from "react";
-import { LogOut, ChevronLeft, ChevronRight, LayoutDashboard, Users, Building2, Calendar, DollarSign, FileText, Plug, UserCog, Settings, Timer } from "lucide-react";
+import { LogOut, ChevronLeft, ChevronRight, LayoutDashboard, Users, Building2, Calendar, DollarSign, FileText, Plug, UserCog, Settings, Timer, ListChecks, Package, Share2 } from "lucide-react";
 import { APP_LOGO } from "@/lib/constants";
 
 // Figma asset URLs (exact from Figma design)
@@ -16,8 +16,8 @@ const imgIcon8 = "https://www.figma.com/api/mcp/asset/e8bef659-43ee-4a6d-a60a-b4
 const imgIcon9 = "https://www.figma.com/api/mcp/asset/ddf41df8-6f75-4ba8-996e-7c96c8a67b98";
 const imgIcon10 = "https://www.figma.com/api/mcp/asset/4fe89c6f-8aca-4855-abcc-e74d9d80a141"; // Clock icon for Shifts
 
-// Navigation menu items
-const menuItems = [
+// Navigation menu items (HR Management)
+const hrMenuItems = [
   { title: "Dashboard", url: "/", icon: imgIcon1 },
   { title: "Employees", url: "/employees", icon: imgIcon2 },
   { title: "Departments", url: "/departments", icon: imgIcon3 },
@@ -27,7 +27,33 @@ const menuItems = [
   { title: "Payroll", url: "/payroll", icon: imgIcon6 },
   { title: "Integrations", url: "/integrations", icon: imgIcon7 },
   { title: "Users", url: "/users", icon: imgIcon8 },
-  { title: "Settings", url: "/settings", icon: imgIcon9 },
+];
+
+const sidebarModes = [
+  {
+    id: "hr",
+    label: "HR Management",
+    icon: Users,
+    items: hrMenuItems,
+  },
+  {
+    id: "task",
+    label: "Task Management",
+    icon: ListChecks,
+    items: [],
+  },
+  {
+    id: "inventory",
+    label: "Inventory Management",
+    icon: Package,
+    items: [],
+  },
+  {
+    id: "sales",
+    label: "Sales Management",
+    icon: Share2,
+    items: [],
+  },
 ];
 
 export function NewSidebar() {
@@ -36,6 +62,9 @@ export function NewSidebar() {
     const saved = localStorage.getItem('sidebarCollapsed');
     return saved ? JSON.parse(saved) : false;
   });
+  const [activeMode, setActiveMode] = useState(() => {
+    return localStorage.getItem("sidebarMode") || "hr";
+  });
   const [collapseIconError, setCollapseIconError] = useState(false);
   const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
 
@@ -43,11 +72,17 @@ export function NewSidebar() {
     localStorage.setItem('sidebarCollapsed', JSON.stringify(isCollapsed));
   }, [isCollapsed]);
 
+  useEffect(() => {
+    localStorage.setItem("sidebarMode", activeMode);
+  }, [activeMode]);
+
   const toggleCollapse = () => {
     setIsCollapsed(!isCollapsed);
   };
 
   const sidebarWidth = isCollapsed ? 80 : 256;
+  const activeModeConfig = sidebarModes.find((mode) => mode.id === activeMode) || sidebarModes[0];
+  const modeItems = activeModeConfig?.items || [];
 
   return (
     <div className="relative h-screen flex-shrink-0 transition-all duration-300 overflow-hidden z-30" style={{ width: `${sidebarWidth}px` }}>
@@ -117,12 +152,78 @@ export function NewSidebar() {
           {!isCollapsed && (
             <div className="h-4 relative w-full">
               <p className="absolute font-['Aeonik',sans-serif] leading-4 left-3 not-italic text-[#8a90a3] text-xs top-0 tracking-[0.6px] uppercase">
+                MODE
+              </p>
+            </div>
+          )}
+          <div className="flex flex-col gap-1 w-full">
+            {sidebarModes.map((mode) => {
+              const ModeIcon = mode.icon;
+              const isActiveMode = activeMode === mode.id;
+              return (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => setActiveMode(mode.id)}
+                  className={`relative rounded-[10px] transition-all duration-300 ${isCollapsed ? 'h-10 w-10 mx-auto' : 'h-10 w-full'}`}
+                >
+                  {isActiveMode ? (
+                    <div
+                      className={`absolute rounded-[10px] top-0 bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] relative transition-all duration-300 ${isCollapsed ? 'h-10 w-10' : 'h-10 left-0'}`}
+                      style={{ width: isCollapsed ? '40px' : '224px' }}
+                    >
+                      <div
+                        className="absolute inset-0 rounded-[10px]"
+                        style={{
+                          padding: '1px',
+                          background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                          WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                          WebkitMaskComposite: 'xor',
+                          mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                          maskComposite: 'exclude',
+                          pointerEvents: 'none'
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <div
+                      className={`absolute bg-transparent rounded-[10px] top-0 transition-all duration-300 ${isCollapsed ? 'h-10 w-10' : 'h-10 left-0'}`}
+                      style={{ width: isCollapsed ? '40px' : '224px' }}
+                    />
+                  )}
+                  <div className={`absolute flex items-center justify-center shrink-0 ${isCollapsed ? 'inset-0' : 'left-3 top-3 w-4 h-4'}`}>
+                    <ModeIcon
+                      className="w-4 h-4"
+                      style={{
+                        color: isActiveMode ? '#b24cff' : '#c3c8d9',
+                        opacity: isActiveMode ? 1 : 0.75,
+                        filter: isActiveMode ? 'drop-shadow(0px 0px 4px rgba(178, 76, 255, 0.8))' : 'none',
+                      }}
+                    />
+                  </div>
+                  {!isCollapsed && (
+                    <div className="absolute h-5 left-10 top-2.5 w-[160px]">
+                      <p
+                        className={`absolute font-['Aeonik',sans-serif] leading-5 left-0 not-italic ${isActiveMode ? "text-[#f9faff]" : "text-[#c3c8d9]"} text-sm top-[-1px] truncate whitespace-nowrap overflow-hidden`}
+                      >
+                        {mode.label}
+                      </p>
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {!isCollapsed && (
+            <div className="h-4 relative w-full">
+              <p className="absolute font-['Aeonik',sans-serif] leading-4 left-3 not-italic text-[#8a90a3] text-xs top-0 tracking-[0.6px] uppercase">
                 NAVIGATION
               </p>
             </div>
           )}
           <div className="flex flex-col gap-1 w-full">
-            {menuItems.map((item) => {
+            {modeItems.map((item) => {
               const isActive = location === item.url;
               // Calculate text width based on item title (approximate from Figma)
               const textWidths: { [key: string]: string } = {
@@ -136,7 +237,6 @@ export function NewSidebar() {
                 "Payroll": "w-[48.188px]",
                 "Integrations": "w-[73.516px]",
                 "Users": "w-[35.5px]",
-                "Settings": "w-[50.625px]",
               };
               const textLefts: { [key: string]: string } = {
                 "Dashboard": "left-[34.5px]",
@@ -149,7 +249,6 @@ export function NewSidebar() {
                 "Payroll": "left-[24.5px]",
                 "Integrations": "left-[37px]",
                 "Users": "left-[18px]",
-                "Settings": "left-[25.5px]",
               };
               return (
                 <Link key={item.title} href={item.url}>
@@ -222,7 +321,6 @@ export function NewSidebar() {
                             "Payroll": DollarSign,
                             "Integrations": Plug,
                             "Users": UserCog,
-                            "Settings": Settings,
                           }[item.title];
                           
                           return IconComponent ? (
@@ -255,6 +353,29 @@ export function NewSidebar() {
 
         {/* Footer */}
         <div className={`absolute left-0 py-4 bottom-0 transition-all duration-300 flex flex-col gap-3`} style={{ width: `${sidebarWidth}px`, paddingLeft: isCollapsed ? '0px' : '16px', paddingRight: isCollapsed ? '0px' : '16px' }}>
+          <Link href="/settings">
+            <div className={`relative rounded-[10px] transition-all duration-300 ${isCollapsed ? 'h-10 w-10 mx-auto' : 'h-10 w-full'}`}>
+              <div className={`absolute bg-transparent rounded-[10px] top-0 transition-all duration-300 ${isCollapsed ? 'h-10 w-10' : 'h-10 left-0'}`} style={{ width: isCollapsed ? '40px' : '224px' }} />
+              <div className={`absolute flex items-center justify-center ${isCollapsed ? 'inset-0' : 'left-3 top-3 w-4 h-4'}`}>
+                <Settings
+                  className="w-4 h-4"
+                  style={{
+                    color: location === "/settings" ? '#76b4ff' : '#c3c8d9',
+                    opacity: location === "/settings" ? 1 : 0.75,
+                  }}
+                />
+              </div>
+              {!isCollapsed && (
+                <div className="absolute h-5 left-10 top-2.5 w-[50.625px]">
+                  <p
+                    className={`absolute font-['Aeonik',sans-serif] leading-5 left-[25.5px] not-italic ${location === "/settings" ? "text-[#f9faff]" : "text-[#c3c8d9]"} text-sm text-center top-[-1px] translate-x-[-50%]`}
+                  >
+                    Settings
+                  </p>
+                </div>
+              )}
+            </div>
+          </Link>
           <button
             onClick={() => {
               window.location.href = "/api/logout";
