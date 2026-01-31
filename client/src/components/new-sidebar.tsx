@@ -1,11 +1,10 @@
 import { Link, useLocation } from "wouter";
 import { useState, useEffect } from "react";
-import { LogOut, ChevronLeft, ChevronRight, LayoutDashboard, Users, Building2, Calendar, DollarSign, FileText, Plug, UserCog, Settings, Timer, ListChecks, Package, Share2 } from "lucide-react";
+import { LogOut, ChevronLeft, ChevronRight, Users, Building2, Calendar, DollarSign, FileText, Plug, UserCog, Settings, Timer, ListChecks, Package, Share2 } from "lucide-react";
 import { APP_LOGO } from "@/lib/constants";
 
 // Figma asset URLs (exact from Figma design)
 const imgIcon = "https://www.figma.com/api/mcp/asset/3024d952-62a0-44f5-8862-d52adbfa784d";
-const imgIcon1 = "https://www.figma.com/api/mcp/asset/fc692238-28f3-43c2-a5c6-b2c4df0a9dec";
 const imgIcon2 = "https://www.figma.com/api/mcp/asset/101cdbd6-73e8-498b-bdfb-7f8adab4fd5f";
 const imgIcon3 = "https://www.figma.com/api/mcp/asset/28a81487-983b-4967-84c5-43cd9902a058";
 const imgIcon4 = "https://www.figma.com/api/mcp/asset/7fcc4439-63d2-4a0e-b75d-d927c1fa6f08";
@@ -18,7 +17,6 @@ const imgIcon10 = "https://www.figma.com/api/mcp/asset/4fe89c6f-8aca-4855-abcc-e
 
 // Navigation menu items (HR Management)
 const hrMenuItems = [
-  { title: "Dashboard", url: "/", icon: imgIcon1 },
   { title: "Employees", url: "/employees", icon: imgIcon2 },
   { title: "Departments", url: "/departments", icon: imgIcon3 },
   { title: "Attendance", url: "/attendance", icon: imgIcon4 },
@@ -57,7 +55,7 @@ const sidebarModes = [
 ];
 
 export function NewSidebar() {
-  const [location] = useLocation();
+  const [location, setLocation] = useLocation();
   const [isCollapsed, setIsCollapsed] = useState(() => {
     const saved = localStorage.getItem('sidebarCollapsed');
     return saved ? JSON.parse(saved) : false;
@@ -164,7 +162,12 @@ export function NewSidebar() {
                 <button
                   key={mode.id}
                   type="button"
-                  onClick={() => setActiveMode(mode.id)}
+                  onClick={() => {
+                    setActiveMode(mode.id);
+                    if (mode.id === "hr") {
+                      setLocation("/");
+                    }
+                  }}
                   className={`relative rounded-[10px] transition-all duration-300 ${isCollapsed ? 'h-10 w-10 mx-auto' : 'h-10 w-full'}`}
                 >
                   {isActiveMode ? (
@@ -227,7 +230,6 @@ export function NewSidebar() {
               const isActive = location === item.url;
               // Calculate text width based on item title (approximate from Figma)
               const textWidths: { [key: string]: string } = {
-                "Dashboard": "w-[68.453px]",
                 "Employees": "w-[68.125px]",
                 "Departments": "w-[81.063px]",
                 "Attendance": "w-[72.031px]",
@@ -239,7 +241,6 @@ export function NewSidebar() {
                 "Users": "w-[35.5px]",
               };
               const textLefts: { [key: string]: string } = {
-                "Dashboard": "left-[34.5px]",
                 "Employees": "left-[34.5px]",
                 "Departments": "left-[41px]",
                 "Attendance": "left-[36px]",
@@ -312,7 +313,6 @@ export function NewSidebar() {
                       ) : (
                         (() => {
                           const IconComponent = {
-                            "Dashboard": LayoutDashboard,
                             "Employees": Users,
                             "Departments": Building2,
                             "Attendance": Calendar,

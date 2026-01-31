@@ -40,7 +40,7 @@ const imgIcon19 = "https://www.figma.com/api/mcp/asset/592014d2-5641-4c98-9fb0-5
 
 // Navigation menu items
 const menuItems = [
-  { title: "Dashboard", url: "/", icon: imgIcon1 },
+  { title: "HR Management Dashboard", url: "/", icon: imgIcon1 },
   { title: "Employees", url: "/employees", icon: imgIcon2 },
   { title: "Departments", url: "/departments", icon: imgIcon3 },
   { title: "Attendance", url: "/attendance", icon: imgIcon4 },
@@ -67,7 +67,7 @@ interface StatsData {
   };
 }
 
-export default function Dashboard() {
+export default function HrManagementDashboard() {
   const { user } = useAuth();
   const companyTimezone = useCompanyTimezone();
   const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
@@ -374,7 +374,7 @@ export default function Dashboard() {
           <div className="relative flex items-center justify-between h-full px-8">
             <div className="flex flex-col gap-1">
               <h1 className="text-2xl font-medium text-[#f9faff] tracking-tight" style={{ fontFamily: "'Aeonik'" }}>
-                Dashboard
+                HR Management Dashboard
               </h1>
               <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
                 Real-time overview of your attendance system

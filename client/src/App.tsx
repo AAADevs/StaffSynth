@@ -15,7 +15,7 @@ import { startChangeStreamEventSource, stopChangeStreamEventSource } from "@/lib
 import { startAttendanceEventSource, stopAttendanceEventSource } from "@/lib/attendance-events";
 
 import Landing from "@/pages/landing";
-import Dashboard from "@/pages/dashboard";
+import HrManagementDashboard from "@/pages/dashboard";
 import Employees from "@/pages/employees";
 import Departments from "@/pages/departments";
 import Attendance from "@/pages/attendance";
@@ -47,7 +47,7 @@ function Router() {
         </>
       ) : (
         <>
-          <Route path="/" component={Dashboard} />
+          <Route path="/" component={HrManagementDashboard} />
           <Route path="/employees" component={Employees} />
           <Route path="/departments" component={Departments} />
           <Route path="/attendance" component={Attendance} />
@@ -122,7 +122,7 @@ function AuthenticatedLayout() {
   const primaryDevice = devices.find(d => d.isActive) || devices[0];
   const isDeviceOnline = primaryDevice?.isOnline ?? false;
 
-  const isDashboard = location === "/";
+  const isHrDashboard = location === "/";
 
   // Route to page title and description mapping
   const pageInfo: Record<string, { title: string; description: string }> = {
@@ -177,7 +177,7 @@ function AuthenticatedLayout() {
       
       {/* Main Content Area */}
       <div className="flex-1 overflow-hidden flex flex-col min-w-0">
-        {isDashboard ? (
+        {isHrDashboard ? (
           <main className="flex-1 overflow-hidden relative min-h-0">
             <Router />
           </main>
