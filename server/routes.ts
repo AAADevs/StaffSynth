@@ -2125,7 +2125,54 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       // CRITICAL: Use attendanceDays as source of truth for heatmap
       const attendanceDaysRaw = await storage.getAttendanceDays(companyId, employeeId, startDate, endDate);
       // Only include days with actual punch data (avoid showing active/absent without punches)
-      const attendanceDays = attendanceDaysRaw.filter((day: any) => day.clockIn || day.clockOut);
+      let attendanceDays = attendanceDaysRaw.filter((day: any) => day.clockIn || day.clockOut);
+
+      // Fallback: derive heatmap data from raw attendance records when AttendanceDay is missing
+      if (!attendanceDays || attendanceDays.length === 0) {
+        const allRecords = await storage.getAllAttendanceRecords(companyId);
+        const derivedMap = new Map<string, any>();
+
+        for (const record of allRecords as any[]) {
+          if (employeeId && record.employeeId !== employeeId) continue;
+          const recordDate = new Date(record.workDate || record.clockIn || record.clockOut || 0);
+          if (isNaN(recordDate.getTime())) continue;
+          if (recordDate < startDate || recordDate > endDate) continue;
+
+          const dateKey = `${recordDate.getUTCFullYear()}-${String(recordDate.getUTCMonth() + 1).padStart(2, "0")}-${String(recordDate.getUTCDate()).padStart(2, "0")}`;
+          const key = `${record.employeeId}-${dateKey}`;
+
+          const existing = derivedMap.get(key) || {
+            employeeId: record.employeeId,
+            workDate: new Date(`${dateKey}T00:00:00.000Z`),
+            clockIn: null,
+            clockOut: null,
+            workMinutes: 0,
+            status: null,
+          };
+
+          const clockIn = record.clockIn ? new Date(record.clockIn) : null;
+          const clockOut = record.clockOut ? new Date(record.clockOut) : null;
+          if (clockIn && (!existing.clockIn || clockIn < existing.clockIn)) {
+            existing.clockIn = clockIn;
+          }
+          if (clockOut && (!existing.clockOut || clockOut > existing.clockOut)) {
+            existing.clockOut = clockOut;
+          }
+          if (clockIn && clockOut) {
+            const minutes = Math.max(0, Math.round((clockOut.getTime() - clockIn.getTime()) / (1000 * 60)));
+            existing.workMinutes += minutes;
+          }
+
+          const statusRaw = String(record.attendanceStatus || "").toLowerCase();
+          if (["absent", "paid_leave", "leave", "holiday", "half_day", "present", "halfday"].includes(statusRaw)) {
+            existing.status = statusRaw;
+          }
+
+          derivedMap.set(key, existing);
+        }
+
+        attendanceDays = Array.from(derivedMap.values()).filter((day: any) => day.clockIn || day.clockOut);
+      }
 
       const employees = await storage.getEmployees(companyId);
       const employeeMap = new Map();
@@ -2456,19 +2503,32 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
 
       // Final day record (manual)
-      const diffMinutes = (clockInUTC && clockOutUTC)
-        ? Math.max(0, Math.floor((clockOutUTC.getTime() - clockInUTC.getTime()) / (1000 * 60)))
-        : 0;
       const desired = (attendanceStatus || "").toLowerCase();
-      const statusUpper =
-        desired === "absent" ? "ABSENT" :
-        desired === "paid_leave" ? "PAID_LEAVE" :
-        desired === "half_day" ? "HALF_DAY" :
-        desired === "urgency" ? "URGENCY" :
-        desired === "present" ? "PRESENT" :
-        (diffMinutes >= 8 * 60 ? "PRESENT" :
-         diffMinutes >= 4.5 * 60 && diffMinutes < 6 * 60 ? "HALF_DAY" :
-         diffMinutes >= 6 * 60 ? "PRESENT" : "URGENCY");
+      const hasTimes = Boolean(clockInUTC && clockOutUTC);
+      let statusUpper: "ABSENT" | "PAID_LEAVE" | "HALF_DAY" | "URGENCY" | "PRESENT";
+
+      if (!hasTimes) {
+        if (desired === "paid_leave") {
+          statusUpper = "PAID_LEAVE";
+        } else if (desired === "absent" || !desired) {
+          statusUpper = "ABSENT";
+        } else {
+          return res.status(400).json({
+            error: 'clockIn and clockOut are required for status "present", "half_day", or "urgency"'
+          });
+        }
+      } else {
+        const diffMinutes = Math.max(0, Math.floor((clockOutUTC!.getTime() - clockInUTC!.getTime()) / (1000 * 60)));
+        statusUpper =
+          desired === "absent" ? "ABSENT" :
+          desired === "paid_leave" ? "PAID_LEAVE" :
+          desired === "half_day" ? "HALF_DAY" :
+          desired === "urgency" ? "URGENCY" :
+          desired === "present" ? "PRESENT" :
+          (diffMinutes >= 8 * 60 ? "PRESENT" :
+           diffMinutes >= 4.5 * 60 && diffMinutes < 6 * 60 ? "HALF_DAY" :
+           diffMinutes >= 6 * 60 ? "PRESENT" : "URGENCY");
+      }
 
       // Do not overwrite an existing BIOMETRIC day unless it was already overridden
       const existingDay = await AttendanceDayNewModel.findOne({ companyId, employeeId, workDate: workDateStr }).lean() as any;

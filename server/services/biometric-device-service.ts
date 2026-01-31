@@ -385,16 +385,33 @@ async function autoClosePastSessions(companyId: string, timezone: string): Promi
 
   for (const session of staleSessions) {
     try {
-      const lastLog = await BiometricLogModel.findOne({
-        companyId,
-        biometricId: session.biometricId,
-        workDate: session.workDate
-      })
-        .sort({ punchTimeUTC: -1 })
-        .lean() as any;
+      const lastOutLog = session.source === "BIOMETRIC" && session.biometricId
+        ? await BiometricLogModel.findOne({
+            companyId,
+            biometricId: session.biometricId,
+            workDate: session.workDate,
+            punchType: "OUT"
+          })
+            .sort({ punchTimeUTC: -1 })
+            .lean() as any
+        : null;
+
+      if (session.source === "BIOMETRIC" && !lastOutLog) {
+        // No OUT punch for this session — do not create an URGENCY day.
+        await AttendanceSessionModel.deleteOne({ _id: session._id });
+        totalClosed++;
+        console.log(`[SESSION CLOSED] Auto-closed employee ${session.employeeId} workDate=${session.workDate} (no OUT punch, skipped day creation)`);
+        continue;
+      }
 
       const fallbackEnd = fromZonedTime(new Date(`${session.workDate}T23:59:59.999`), timezone);
-      const clockOutUTC = lastLog?.punchTimeUTC ?? fallbackEnd;
+      const clockOutUTC = lastOutLog?.punchTimeUTC ?? fallbackEnd;
+      if (clockOutUTC.getTime() <= session.clockInUTC.getTime()) {
+        await AttendanceSessionModel.deleteOne({ _id: session._id });
+        totalClosed++;
+        console.log(`[SESSION CLOSED] Auto-closed employee ${session.employeeId} workDate=${session.workDate} (invalid OUT, skipped day creation)`);
+        continue;
+      }
       const workMinutes = Math.max(0, Math.floor((clockOutUTC.getTime() - session.clockInUTC.getTime()) / (1000 * 60)));
 
       const status = determineDayStatus(workMinutes);
