@@ -5899,24 +5899,6 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const entries = [];
       for (const employee of activeEmployees) {
         try {
-          // Safety check: Verify attendance data exists for the period
-          const attendanceDays = await storage.getAttendanceDays(
-            companyId,
-            employee.id,
-            new Date(period.periodStart),
-            new Date(period.periodEnd)
-          );
-
-          if (!attendanceDays || attendanceDays.length === 0) {
-            console.warn(`No attendance data found for employee ${employee.id} in period ${periodId}`);
-            entries.push({ 
-              employeeId: employee.id, 
-              success: false, 
-              error: "No attendance data available for this period. Cannot calculate payroll." 
-            });
-            continue;
-          }
-
           // Build snapshot
           const snapshot = await payrollSnapshotBuilder.buildSnapshot({
             employeeId: employee.id,

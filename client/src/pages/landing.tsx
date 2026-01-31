@@ -23,24 +23,12 @@ import { APP_LOGO } from "@/lib/constants";
 import { AnimatedBorder } from "@/components/ui/animated-border";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 
-// Graph assets from Figma
-const imgGroup1000004461 = "https://www.figma.com/api/mcp/asset/ca778b47-7796-44c2-84f0-fa2557590c43"; // Blue line graph
-const imgGroup1000004464 = "https://www.figma.com/api/mcp/asset/699289d8-c946-4df1-8ca1-34f7172e2808"; // Purple line graph
-const imgEllipse804 = "https://www.figma.com/api/mcp/asset/9141f87a-967a-4e10-b0b2-b9b22841884e"; // Purple circle marker
-const imgEllipse801 = "https://www.figma.com/api/mcp/asset/170ff426-c799-4ab8-82a0-71baf9d90505"; // Blue endpoint dot
-const imgEllipse805 = "https://www.figma.com/api/mcp/asset/78416e73-2583-42e7-801e-0f3ba1a4955d"; // Purple endpoint dot
+// Graph styling (inline SVG to match design)
 
 export default function Landing() {
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
   const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
   const [invitationToken, setInvitationToken] = useState<string | null>(null);
-  const [graphImageErrors, setGraphImageErrors] = useState({
-    purple: false,
-    blue: false,
-    purpleDot: false,
-    blueDot: false,
-    purpleCircle: false,
-  });
 
   // Add class to body for CSS targeting
   useEffect(() => {
@@ -89,8 +77,8 @@ export default function Landing() {
       <div className="absolute left-[142px] top-[3256px] h-[614px] w-[705px] rounded-full bg-[rgba(0,184,219,0.1)] blur-[132.45px]" />
 
       {/* Header */}
-      <header className="relative z-10 flex items-center justify-between px-[107px] pt-10">
-        <div className="h-[100px] w-[100px]">
+      <header className="relative z-10 flex items-center justify-between px-6 pt-6 sm:px-[107px] sm:pt-10">
+        <div className="h-[72px] w-[72px] sm:h-[100px] sm:w-[100px]">
           <img 
             src={APP_LOGO} 
               alt="StaffSynth Logo" 
@@ -106,7 +94,7 @@ export default function Landing() {
             <div className="absolute h-[54px] w-[137px] rounded-full bg-[rgba(28,94,214,0.4)] opacity-[0.857] blur-lg" />
           <button
             onClick={handleGetStarted}
-              className="relative flex h-[54px] w-[137px] items-center justify-center rounded-[10px] bg-[rgba(8,13,31,0.6)] px-[15px] py-[10px] text-[18px] font-medium leading-[20px] text-[#c3c8d9] transition-opacity hover:opacity-90"
+              className="relative flex h-[46px] w-[120px] items-center justify-center rounded-[10px] bg-[rgba(8,13,31,0.6)] px-[12px] py-[8px] text-[14px] font-medium leading-[20px] text-[#c3c8d9] transition-opacity hover:opacity-90 sm:h-[54px] sm:w-[137px] sm:px-[15px] sm:py-[10px] sm:text-[18px]"
             style={{ fontFamily: "'Aeonik', sans-serif" }}
           >
             Get Started
@@ -116,32 +104,32 @@ export default function Landing() {
       </header>
 
       {/* Hero Section */}
-      <section className="relative z-10 px-[120px] pt-[140px] pb-20">
-        <div className="flex items-start justify-between gap-8">
+      <section className="relative z-10 px-6 pt-16 pb-16 sm:px-[120px] sm:pt-[140px] sm:pb-20">
+        <div className="flex flex-col items-start justify-between gap-10 lg:flex-row lg:items-start lg:gap-8">
           {/* Left Content */}
           <div className="flex-1 space-y-6" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-            <h1 className="text-[72px] font-normal leading-[79.2px] text-white">
+            <h1 className="text-[40px] font-normal leading-[46px] text-white sm:text-[72px] sm:leading-[79.2px]">
               <span className="block">Unify Your Workforce.</span>
               <span className="block">Simplify Operations.</span>
             </h1>
-            <p className="w-[555px] text-[20px] leading-[32.5px] text-[#90a1b9] whitespace-pre-wrap">
+            <p className="w-full max-w-[555px] text-[16px] leading-[26px] text-[#90a1b9] whitespace-pre-wrap sm:text-[20px] sm:leading-[32.5px]">
               {`Stop Managing Timesheets. Start Managing Growth. Presenting our time & attendance solution to help you track time accurately, eliminate payroll errors, and manage attendance, all in one app. With Staff Synth, businesses can track employees’ time from Clock-In to Paycheck at their fingertips. `}
             </p>
           </div>
 
           {/* Right Dashboard Cards */}
-          <div className="flex flex-col gap-4">
+          <div className="flex w-full flex-col gap-4 lg:w-auto">
             {/* Top Row - Two Small Cards */}
-            <div className="flex gap-4 self-end">
+            <div className="flex w-full flex-col gap-3 sm:flex-row sm:gap-4 lg:self-end">
               {/* Real-Time Attendance Card */}
               <AnimatedBorder borderRadius="24px" duration={4} lightColor="rgba(195, 196, 197, 0.8)">
-                <div className="relative h-[119px] w-[154px] overflow-hidden rounded-[24px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[25px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]">
+                <div className="relative h-[110px] w-full overflow-hidden rounded-[24px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[20px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] sm:h-[119px] sm:w-[154px] sm:p-[25px]">
                 <div className="absolute left-[24px] top-[24px] h-6 w-6 blur-[25px]" style={{ backgroundImage: "linear-gradient(135deg, rgba(5, 223, 114, 0.6) 0%, rgba(0, 212, 146, 0.6) 100%)" }} />
                 <div className="relative mb-2 flex items-center gap-2">
                   <Clock className="h-6 w-6 text-green-400" />
                 </div>
                 <div className="h-[44px]">
-                  <p className="text-[13px] leading-[23px] tracking-[0.3px] text-white whitespace-nowrap" style={{ fontFamily: "Arial, sans-serif" }}>
+                  <p className="text-[12px] leading-[20px] tracking-[0.3px] text-white whitespace-nowrap sm:text-[13px] sm:leading-[23px]" style={{ fontFamily: "Arial, sans-serif" }}>
                     <span className="block">Real-Time</span>
                     <span className="block">Attendance</span>
                   </p>
@@ -151,12 +139,12 @@ export default function Landing() {
 
               {/* Smart Integrations Card */}
               <AnimatedBorder borderRadius="24px" duration={6} lightColor="rgba(195, 196, 197, 0.8)">
-                <div className="relative h-[119px] w-[201px] overflow-hidden rounded-[24px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[25px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]">
+                <div className="relative h-[110px] w-full overflow-hidden rounded-[24px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[20px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] sm:h-[119px] sm:w-[201px] sm:p-[25px]">
                 <div className="absolute left-[24px] top-[24px] h-6 w-6 blur-[25px]" style={{ backgroundImage: "linear-gradient(135deg, rgba(255, 62, 122, 0.48) 0%, rgba(255, 123, 212, 0.6) 100%)" }} />
                 <div className="relative mb-2 flex items-center gap-2">
                   <Fingerprint className="h-6 w-6 text-pink-400" />
                   </div>
-                <p className="text-[13px] leading-[19.5px] text-white" style={{ fontFamily: "Arial, sans-serif" }}>
+                <p className="text-[12px] leading-[18px] text-white sm:text-[13px] sm:leading-[19.5px]" style={{ fontFamily: "Arial, sans-serif" }}>
                   Smart Integrations
                 </p>
                 <div className="absolute left-[94px] top-[calc(50%+15px)] h-[136px] w-[136px] -translate-y-1/2 opacity-20">
@@ -167,7 +155,7 @@ export default function Landing() {
             </div>
 
             {/* Search Bar */}
-            <div className="flex h-[82px] w-[552px] items-center gap-4 self-end rounded-[20px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] px-[21px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]">
+            <div className="flex h-[64px] w-full items-center gap-4 rounded-[20px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] px-[16px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] sm:h-[82px] sm:w-[552px] sm:self-end sm:px-[21px]">
               <div className="relative h-5 w-5 shrink-0">
                 <Search className="h-5 w-5 text-[#62748e]" />
               </div>
@@ -185,131 +173,70 @@ export default function Landing() {
             </div>
            
             {/* Middle Row - Total Active Employees and Real-Time Activity Feed Side by Side */}
-            <div className="flex gap-4">
+            <div className="flex flex-col gap-4 lg:flex-row">
               {/* Total Active Employees Card with Graph - Hardcoded positions from Figma */}
               <AnimatedBorder borderRadius="24px" duration={5} lightColor="rgba(195, 196, 197, 0.8)">
-                <div className="relative h-[372px] w-[546px] rounded-[24px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[25px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-hidden">
+                <div className="relative h-[300px] w-full rounded-[24px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[20px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-hidden sm:h-[372px] sm:w-[546px] sm:p-[25px]">
                 {/* Inner container matching Figma Group 1000004460 - width matches available space */}
-                <div className="relative w-full h-[322px]">
+                <div className="relative w-full h-full">
                   {/* Number "1,069" - positioned at x=25, y=27.5 (relative to inner group) */}
-                  <p className="absolute left-0 top-[2.5px] text-[56px] font-bold leading-[56px] text-white" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  <p className="absolute left-0 top-0 text-[40px] font-bold leading-[44px] text-white sm:top-[2.5px] sm:text-[56px] sm:leading-[56px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                     1,069
                   </p>
                   
                   {/* Title "Total Active Employees" - positioned at x=25, y=99.5 */}
                   
-                  <p className="absolute left-0 top-[74.5px] text-[14px] font-medium tracking-[1px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  <p className="absolute left-0 top-[56px] text-[12px] font-medium tracking-[1px] text-[#c3c8d9] sm:top-[74.5px] sm:text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                     Total Active Employees
                   </p>
                   
-                  {/* Purple line graph - positioned to match Figma design */}
-                  <div className="absolute left-0 top-[2.36px] right-0 h-[320px] overflow-visible flex items-center justify-center">
-                    {!graphImageErrors.purple ? (
-                      <img 
-                        src={imgGroup1000004464} 
-                        alt="" 
-                        className="block h-full w-full max-w-full"
-                        style={{ objectFit: 'contain', objectPosition: 'center' }}
-                        onError={() => setGraphImageErrors(prev => ({ ...prev, purple: true }))}
+                  {/* Unified line chart to match design */}
+                  <div className="absolute left-0 right-0 bottom-0 top-[96px] sm:top-[110px]">
+                    <svg width="100%" height="100%" viewBox="0 0 520 230" preserveAspectRatio="none" className="block h-full w-full">
+                      <defs>
+                        <linearGradient id="landingBlueFill" x1="0%" y1="0%" x2="0%" y2="100%">
+                          <stop offset="0%" stopColor="#2f8cff" stopOpacity="0.25" />
+                          <stop offset="100%" stopColor="#2f8cff" stopOpacity="0.02" />
+                        </linearGradient>
+                        <linearGradient id="landingPurpleFill" x1="0%" y1="0%" x2="0%" y2="100%">
+                          <stop offset="0%" stopColor="#b24cff" stopOpacity="0.25" />
+                          <stop offset="100%" stopColor="#b24cff" stopOpacity="0.02" />
+                        </linearGradient>
+                      </defs>
+
+                      {/* Blue line + fill */}
+                      <path
+                        d="M 0 190 C 60 170, 120 150, 180 160 C 230 170, 270 200, 320 175 C 360 155, 400 130, 450 135 C 485 140, 505 150, 520 145"
+                        fill="none"
+                        stroke="#2f8cff"
+                        strokeWidth="2.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
                       />
-                    ) : (
-                      <svg width="100%" height="100%" viewBox="0 0 500 320" preserveAspectRatio="none" className="block h-full w-full">
-                        <defs>
-                          <linearGradient id="purpleGradient" x1="0%" y1="0%" x2="100%" y2="0%">
-                            <stop offset="0%" stopColor="#b24cff" stopOpacity="0.3" />
-                            <stop offset="100%" stopColor="#b24cff" stopOpacity="0.1" />
-                          </linearGradient>
-                        </defs>
-                        <path 
-                          d="M 0,280 Q 100,200 200,180 T 400,160 T 500,140" 
-                          fill="none" 
-                          stroke="#b24cff" 
-                          strokeWidth="2.5"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                        <path 
-                          d="M 0,280 Q 100,200 200,180 T 400,160 T 500,140 L 500,320 L 0,320 Z" 
-                          fill="url(#purpleGradient)"
-                        />
-                        {/* Purple dot at line end */}
-                        <circle cx="500" cy="140" r="2.5" fill="#b24cff" />
-                      </svg>
-                    )}
-                    {/* Purple dot overlay - positioned at end of purple line (y=140 in 320px container) */}
-                    {!graphImageErrors.purpleDot && (
-                      <div className="absolute right-0 top-[140px] h-[5px] w-[5px] z-30 flex items-center justify-center pointer-events-none" style={{ transform: 'translate(50%, -50%)' }}>
-                        <img 
-                          src={imgEllipse805} 
-                          alt="" 
-                          className="block h-full w-full"
-                          onError={() => setGraphImageErrors(prev => ({ ...prev, purpleDot: true }))}
-                        />
-                      </div>
-                    )}
-                  </div>
-                  
-                  {/* Blue line graph - positioned to match Figma design */}
-                  <div className="absolute left-0 top-[70.27px] right-0 h-[252.088px] overflow-visible flex items-center justify-center">
-                    {!graphImageErrors.blue ? (
-                      <img 
-                        src={imgGroup1000004461}
-                        alt="" 
-                        className="block h-full w-full max-w-full"
-                        style={{ objectFit: 'contain', objectPosition: 'center' }}
-                        onError={() => setGraphImageErrors(prev => ({ ...prev, blue: true }))}
+                      <path
+                        d="M 0 190 C 60 170, 120 150, 180 160 C 230 170, 270 200, 320 175 C 360 155, 400 130, 450 135 C 485 140, 505 150, 520 145 L 520 230 L 0 230 Z"
+                        fill="url(#landingBlueFill)"
                       />
-                    ) : (
-                      <svg width="100%" height="100%" viewBox="0 0 500 252" preserveAspectRatio="none" className="block h-full w-full">
-                        <defs>
-                          <linearGradient id="blueGradient" x1="0%" y1="0%" x2="100%" y2="0%">
-                            <stop offset="0%" stopColor="#2f8cff" stopOpacity="0.3" />
-                            <stop offset="100%" stopColor="#2f8cff" stopOpacity="0.1" />
-                          </linearGradient>
-                        </defs>
-                        <path 
-                          d="M 0,220 Q 120,160 240,140 T 480,120 T 500,100" 
-                          fill="none" 
-                          stroke="#2f8cff" 
-                          strokeWidth="2.5"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                        <path 
-                          d="M 0,220 Q 120,160 240,140 T 480,120 T 500,100 L 500,252 L 0,252 Z" 
-                          fill="url(#blueGradient)"
-                        />
-                        {/* Blue dot at line end */}
-                        <circle cx="500" cy="100" r="2.5" fill="#2f8cff" />
-                      </svg>
-                    )}
-                    {/* Blue dot overlay - positioned at end of blue line (y=100 in 252px container) */}
-                    {!graphImageErrors.blueDot && (
-                      <div className="absolute right-0 top-[100px] h-[5px] w-[5px] z-30 flex items-center justify-center pointer-events-none" style={{ transform: 'translate(50%, -50%)' }}>
-                        <img 
-                          src={imgEllipse801} 
-                          alt="" 
-                          className="block h-full w-full"
-                          onError={() => setGraphImageErrors(prev => ({ ...prev, blueDot: true }))}
-                        />
-                      </div>
-                    )}
-                  </div>
-                  
-                  {/* Purple circle marker - positioned at x=244.42, y=137.23 */}
-                  <div className="absolute left-[244.42px] top-[137.23px] h-[13px] w-[13px] z-10 flex items-center justify-center">
-                    <div className="h-[13px] w-[13px]">
-                      {!graphImageErrors.purpleCircle ? (
-                        <img 
-                          src={imgEllipse804} 
-                          alt="" 
-                          className="block h-[13px] w-[13px]"
-                          onError={() => setGraphImageErrors(prev => ({ ...prev, purpleCircle: true }))}
-                        />
-                      ) : (
-                        <div className="h-[13px] w-[13px] rounded-full bg-[#b24cff] border-2 border-white shadow-lg" />
-                      )}
-                    </div>
+
+                      {/* Purple line + fill */}
+                      <path
+                        d="M 0 210 C 70 170, 130 150, 200 140 C 250 135, 290 155, 330 150 C 370 145, 420 130, 470 110 C 495 100, 510 90, 520 85"
+                        fill="none"
+                        stroke="#b24cff"
+                        strokeWidth="2.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d="M 0 210 C 70 170, 130 150, 200 140 C 250 135, 290 155, 330 150 C 370 145, 420 130, 470 110 C 495 100, 510 90, 520 85 L 520 230 L 0 230 Z"
+                        fill="url(#landingPurpleFill)"
+                      />
+
+                      {/* Accent dots */}
+                      <circle cx="520" cy="85" r="4" fill="#b24cff" />
+                      <circle cx="200" cy="140" r="5" fill="#b24cff" stroke="#ffffff" strokeWidth="2" />
+                      <circle cx="520" cy="145" r="3" fill="#2f8cff" />
+                    </svg>
                   </div>
                   
                 </div>
@@ -319,7 +246,7 @@ export default function Landing() {
 
               {/* Real-Time Activity Feed Card */}
               <AnimatedBorder borderRadius="24px" duration={7} lightColor="rgba(195, 196, 197, 0.8)">
-                <div className="relative h-[372px] w-[201px] rounded-[24px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[25px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]">
+                <div className="relative h-[300px] w-full rounded-[24px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[20px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] sm:h-[372px] sm:w-[201px] sm:p-[25px]">
                 <p className="mb-4 text-[14px] text-white" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                   Real-Time Activity Feed
                 </p>
@@ -359,17 +286,17 @@ export default function Landing() {
             </div>
 
             {/* Employee Performance Heatmap */}
-            <AnimatedBorder borderRadius="28px" duration={5} lightColor="rgba(195, 196, 197, 0.8)" className="self-end">
-              <div className="relative h-[363px] w-[703px] rounded-[28px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[29px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]">
+            <AnimatedBorder borderRadius="28px" duration={5} lightColor="rgba(195, 196, 197, 0.8)" className="w-full lg:self-end">
+              <div className="relative h-auto w-full rounded-[28px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-5 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] sm:h-[363px] sm:w-[703px] sm:p-[29px]">
               <p className="mb-4 text-[13px] leading-[21px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Employee Performance Heatmap
               </p>
-              <div className="grid grid-cols-13 gap-2" style={{ gridTemplateColumns: "repeat(13, minmax(0, 1fr))" }}>
+              <div className="grid grid-cols-13 gap-1 sm:gap-2" style={{ gridTemplateColumns: "repeat(13, minmax(0, 1fr))" }}>
                 {heatmapColors.map((row, rowIndex) =>
                   row.map((color, colIndex) => (
                     <div
                       key={`${rowIndex}-${colIndex}`}
-                      className="h-[46px] rounded-[8px]"
+                      className="h-[20px] rounded-[6px] sm:h-[46px] sm:rounded-[8px]"
                       style={{
                         backgroundColor: color,
                         boxShadow: color === "#2b7fff" 
@@ -389,7 +316,7 @@ export default function Landing() {
       </section>
 
       {/* How StaffSynth Helps You Section */}
-      <section className="relative z-10 px-[120px] py-20 overflow-hidden">
+      <section className="relative z-10 px-6 py-16 overflow-hidden sm:px-[120px] sm:py-20">
         {/* Decorative background elements */}
         {/* Center Sphere - Layer 1 - Decorative element */}
         <div className="absolute left-[1100px] top-1/2 -translate-x-1/2 -translate-y-1/2 opacity-20 w-[759.827px] h-[759.827px] pointer-events-none">
@@ -412,19 +339,19 @@ export default function Landing() {
           boxShadow: "inset 1px 1px 4px 1px rgba(63, 92, 255, 0.9), inset 1px 1px 16px 3px rgba(76, 79, 255, 0.5), inset 46px 68px 100px 62px rgba(49, 74, 217, 0.25)"
         }} />
         
-        <h2 className="mb-6 text-[72px] font-normal leading-[79.2px] text-white relative z-10" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+        <h2 className="mb-6 text-[36px] font-normal leading-[44px] text-white relative z-10 sm:text-[72px] sm:leading-[79.2px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
           <span className="block">How StaffSynth Helps You</span>
           <span className="block">Run Your Workforce Smoothly</span>
         </h2>
-        <p className="mb-12 w-[961px] text-[20px] leading-[32.5px] text-[#90a1b9] whitespace-pre-wrap relative z-10" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+        <p className="mb-10 w-full max-w-[961px] text-[16px] leading-[26px] text-[#90a1b9] whitespace-pre-wrap relative z-10 sm:mb-12 sm:text-[20px] sm:leading-[32.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
           {`In a fast-moving business world, every minute counts, whether it's your employees or yours. StaffSynth handles the complexity of full-time attendance management so you can focus on what matters`}
         </p>
 
         {/* Feature Cards Row 1 */}
-        <div className="mb-5 flex gap-5 relative z-10">
+        <div className="mb-5 flex flex-col gap-5 relative z-10 lg:flex-row">
           {/* Employee Scheduling */}
           <AnimatedBorder borderRadius="28px" duration={3} lightColor="rgba(195, 196, 197, 0.8)">
-            <div className="relative h-[300px] w-[591px] rounded-[28px] border border-[rgba(255,255,255,0.05)] p-8 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
+            <div className="relative h-auto w-full rounded-[28px] border border-[rgba(255,255,255,0.05)] p-6 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] sm:h-[300px] sm:w-[591px] sm:p-8" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
             <div className="absolute left-8 top-8 h-20 w-20 rounded-full bg-[rgba(255,63,191,0.4)] blur-[25px]" />
             <div className="relative mb-6 ml-6 mt-4">
               <Calendar className="h-9 w-9 text-pink-400" />
@@ -440,7 +367,7 @@ export default function Landing() {
 
           {/* Real-Time Attendance */}
           <AnimatedBorder borderRadius="28px" duration={6} lightColor="rgba(195, 196, 197, 0.8)">
-            <div className="relative h-[300px] w-[333px] rounded-[28px] border border-[rgba(255,255,255,0.05)] p-8 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
+            <div className="relative h-auto w-full rounded-[28px] border border-[rgba(255,255,255,0.05)] p-6 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] sm:h-[300px] sm:w-[333px] sm:p-8" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
             <div className="absolute left-8 top-8 h-20 w-20 rounded-full blur-[25px]" style={{ backgroundImage: "linear-gradient(135deg, rgba(5, 223, 114, 0.3) 0%, rgba(0, 212, 146, 0.3) 100%)" }} />
             <div className="relative mb-6 ml-6 mt-4">
               <Activity className="h-9 w-9 text-green-400" />
@@ -456,7 +383,7 @@ export default function Landing() {
 
           {/* Automated Payroll */}
           <AnimatedBorder borderRadius="28px" duration={4} lightColor="rgba(195, 196, 197, 0.8)">
-            <div className="relative h-[300px] w-[333px] rounded-[28px] border border-[rgba(255,255,255,0.05)] p-8 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
+            <div className="relative h-auto w-full rounded-[28px] border border-[rgba(255,255,255,0.05)] p-6 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] sm:h-[300px] sm:w-[333px] sm:p-8" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
             <div className="absolute left-8 top-8 h-20 w-20 rounded-full bg-[rgba(118,180,255,0.3)] blur-[25px]" />
             <div className="relative mb-6 ml-6 mt-4">
               <DollarSign className="h-9 w-9 text-blue-400" />
@@ -472,10 +399,10 @@ export default function Landing() {
                 </div>
 
         {/* Feature Cards Row 2 */}
-        <div className="flex gap-5 relative z-10">
+        <div className="flex flex-col gap-5 relative z-10 lg:flex-row">
           {/* Smart Integrations */}
           <AnimatedBorder borderRadius="28px" duration={7} lightColor="rgba(195, 196, 197, 0.8)">
-            <div className="relative h-[300px] w-[419px] rounded-[28px] border border-[rgba(255,255,255,0.05)] p-8 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
+            <div className="relative h-auto w-full rounded-[28px] border border-[rgba(255,255,255,0.05)] p-6 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] sm:h-[300px] sm:w-[419px] sm:p-8" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
             <div className="absolute left-8 top-8 h-20 w-20 rounded-full bg-[rgba(255,63,191,0.4)] blur-[25px]" />
             <div className="relative mb-6 ml-6 mt-4">
               <Fingerprint className="h-9 w-9 text-pink-400" />
@@ -491,7 +418,7 @@ export default function Landing() {
 
           {/* Secure & Reliable */}
           <AnimatedBorder borderRadius="28px" duration={5} lightColor="rgba(195, 196, 197, 0.8)">
-            <div className="relative h-[300px] w-[857px] rounded-[28px] border border-[rgba(255,255,255,0.05)] p-8 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
+            <div className="relative h-auto w-full rounded-[28px] border border-[rgba(255,255,255,0.05)] p-6 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] sm:h-[300px] sm:w-[857px] sm:p-8" style={{ backgroundImage: "linear-gradient(90deg, rgba(38, 52, 83, 0.3) 0%, rgba(38, 52, 83, 0.3) 100%), linear-gradient(90deg, rgba(14, 22, 42, 0.6) 0%, rgba(14, 22, 42, 0.6) 100%)" }}>
             <div className="absolute left-8 top-8 h-20 w-20 rounded-full blur-[25px]" style={{ backgroundImage: "linear-gradient(135deg, rgba(5, 223, 114, 0.3) 0%, rgba(0, 212, 146, 0.3) 100%)" }} />
             <div className="relative mb-6 ml-6 mt-4">
               <Shield className="h-9 w-9 text-green-400" />
@@ -508,21 +435,21 @@ export default function Landing() {
       </section>
 
       {/* Why Businesses Choose StaffSynth Section */}
-      <section className="relative z-10 px-[120px] py-20">
-        <h2 className="mb-6 text-[72px] font-normal leading-[79.2px] text-white" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+      <section className="relative z-10 px-6 py-16 sm:px-[120px] sm:py-20">
+        <h2 className="mb-6 text-[36px] font-normal leading-[44px] text-white sm:text-[72px] sm:leading-[79.2px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
           Why Businesses Choose StaffSynth?
         </h2>
-        <p className="mb-14 mt-4 pb-12 w-[1000px] text-[20px] leading-[32.5px] text-[#90a1b9] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+        <p className="mb-10 mt-4 w-full max-w-[1000px] text-[16px] leading-[26px] text-[#90a1b9] whitespace-pre-wrap sm:mb-14 sm:pb-12 sm:text-[20px] sm:leading-[32.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
         Perfect for IT firms, corporate offices, media companies, healthcare, retail, manufacturing, and growing SMEs.
         </p>
 
-        <div className="grid grid-cols-2 gap-20">
+        <div className="grid grid-cols-1 gap-10 sm:grid-cols-2 sm:gap-20">
           {/* Leave Management */}
           <div className="relative flex flex-col items-center gap-5">
-            <p className="text-[30px] font-medium leading-[32.5px] text-[#ffc0d1] text-center" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <p className="text-[22px] font-medium leading-[28px] text-[#ffc0d1] text-center sm:text-[30px] sm:leading-[32.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               Leave Management
             </p>
-            <p className="text-[20px] leading-[32.5px] text-[#c3c8d9] text-center w-[555.398px] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <p className="text-[16px] leading-[26px] text-[#c3c8d9] text-center w-full max-w-[555.398px] whitespace-pre-wrap sm:text-[20px] sm:leading-[32.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               Employees can easily request PTO, FMLA, holidays, and sick time, while managers can review and approve requests.
             </p>
             <div className="absolute left-[198px] top-[3px] h-[33px] w-[270px] rounded-full bg-[rgba(255,63,191,0.3)] blur-[25px]" />
@@ -530,10 +457,10 @@ export default function Landing() {
 
           {/* Instant setup */}
           <div className="relative flex flex-col items-center gap-5">
-            <p className="text-[30px] font-medium leading-[32.5px] text-[#c4ffd0] text-center" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <p className="text-[22px] font-medium leading-[28px] text-[#c4ffd0] text-center sm:text-[30px] sm:leading-[32.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               Instant setup
             </p>
-            <p className="text-[20px] leading-[32.5px] text-[#c3c8d9] text-center w-[555.398px] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <p className="text-[16px] leading-[26px] text-[#c3c8d9] text-center w-full max-w-[555.398px] whitespace-pre-wrap sm:text-[20px] sm:leading-[32.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               Get your company & staff registered with a click and start tracking immediately.
             </p>
             <div className="absolute left-[245px] top-[3px] h-[33px] w-[180px] rounded-full blur-[25px]" style={{ backgroundImage: "linear-gradient(169.61114218453037deg, rgba(5, 223, 114, 0.3) 0%, rgba(0, 212, 146, 0.3) 100%)" }} />
@@ -541,10 +468,10 @@ export default function Landing() {
 
           {/* Real-time employee insights */}
           <div className="relative flex flex-col items-center gap-5">
-            <p className="text-[30px] font-medium leading-[32.5px] text-[#76b4ff] text-center" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <p className="text-[22px] font-medium leading-[28px] text-[#76b4ff] text-center sm:text-[30px] sm:leading-[32.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               Real-time employee insights
             </p>
-            <p className="text-[20px] leading-[32.5px] text-[#c3c8d9] text-center w-[555.398px] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <p className="text-[16px] leading-[26px] text-[#c3c8d9] text-center w-full max-w-[555.398px] whitespace-pre-wrap sm:text-[20px] sm:leading-[32.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               Leverage crucial data like number of hours worked, overtime, pay rates, leave requests, and accruals to optimize workforce management.
             </p>
             <div className="absolute left-[140px] top-[3px] h-[33px] w-[387px] rounded-full bg-[rgba(118,180,255,0.3)] blur-[25px]" />
@@ -552,10 +479,10 @@ export default function Landing() {
 
           {/* Scale easily: */}
           <div className="relative flex flex-col items-center gap-5">
-            <p className="text-[30px] font-medium leading-[32.5px] text-[#ffe7ae] text-center" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <p className="text-[22px] font-medium leading-[28px] text-[#ffe7ae] text-center sm:text-[30px] sm:leading-[32.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
             Scale easily
             </p>
-            <p className="text-[20px] leading-[32.5px] text-[#c3c8d9] text-center w-[555.398px] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <p className="text-[16px] leading-[26px] text-[#c3c8d9] text-center w-full max-w-[555.398px] whitespace-pre-wrap sm:text-[20px] sm:leading-[32.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                Our software is designed to grow with you, so you can keep adding new employees without extra hassle. 
             </p>
             <div className="absolute left-[254px] top-[3px] h-[33px] w-[180px] rounded-full bg-[rgba(255,184,76,0.1)] blur-[25px]" />
@@ -564,19 +491,19 @@ export default function Landing() {
       </section>
 
       {/* Subscription/Pricing Section */}
-      <section className="relative z-10 px-[120px] py-20">
-        <h2 className="mb-6 text-[72px] font-normal leading-[79.2px] text-white" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+      <section className="relative z-10 px-6 py-16 sm:px-[120px] sm:py-20">
+        <h2 className="mb-6 text-[36px] font-normal leading-[44px] text-white sm:text-[72px] sm:leading-[79.2px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
           <span className="block">Time Tracking System</span>
           <span className="block">That Scales With Your Business</span>
         </h2>
-        <p className="mb-14 mt-4 w-[961px] text-[20px] leading-[32.5px] text-[#90a1b9] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+        <p className="mb-10 mt-4 w-full max-w-[961px] text-[16px] leading-[26px] text-[#90a1b9] whitespace-pre-wrap sm:mb-14 sm:text-[20px] sm:leading-[32.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
           Choose a pricing plan to initiate Employee time tracking based on your budget and needs.
         </p>
 
-        <div className="flex gap-[30px] justify-start">
+        <div className="flex flex-col gap-6 sm:flex-row sm:gap-[30px] sm:justify-start">
           {/* Free Trial Card */}
           <AnimatedBorder borderRadius="16px" duration={4} lightColor="rgba(195, 196, 197, 0.8)">
-            <div className="relative flex flex-col h-[510px] w-[302px] rounded-[16px] border border-[rgba(255,255,255,0.1)] bg-transparent p-6">
+            <div className="relative flex flex-col h-auto w-full rounded-[16px] border border-[rgba(255,255,255,0.1)] bg-transparent p-6 sm:h-[510px] sm:w-[302px]">
               <div className="relative flex items-center justify-center h-12 w-12 rounded-full mb-4">
                 <div className="relative shrink-0 size-6 z-10">
                   <Sparkles className="h-6 w-6 text-blue-400" />
@@ -631,7 +558,7 @@ export default function Landing() {
 
           {/* Starter Card */}
           <AnimatedBorder borderRadius="16px" duration={4} lightColor="rgba(195, 196, 197, 0.8)">
-            <div className="relative flex flex-col h-[510px] w-[302px] rounded-[16px] border border-[rgba(255,255,255,0.1)] bg-transparent p-6">
+            <div className="relative flex flex-col h-auto w-full rounded-[16px] border border-[rgba(255,255,255,0.1)] bg-transparent p-6 sm:h-[510px] sm:w-[302px]">
               <div className="relative flex items-center justify-center h-12 w-12 rounded-full mb-4">
                 <div className="relative shrink-0 size-6 z-10">
                   <Users className="h-6 w-6 text-purple-400" />
@@ -702,7 +629,7 @@ export default function Landing() {
 
           {/* Growth Card - Most Popular */}
           <AnimatedBorder borderRadius="16px" duration={4} lightColor="rgba(195, 196, 197, 0.8)">
-            <div className="relative flex flex-col h-[510px] w-[302px] rounded-[16px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,184,76,0.1)] p-6">
+            <div className="relative flex flex-col h-auto w-full rounded-[16px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,184,76,0.1)] p-6 sm:h-[510px] sm:w-[302px]">
               <div className="absolute h-7 left-1/2 rounded-full top-[-13px] translate-x-[-50%] w-[104.266px] z-10" style={{ backgroundImage: "linear-gradient(90deg, rgba(208, 135, 0, 0.2) 0%, rgba(253, 199, 0, 0.2) 100%), linear-gradient(90deg, rgba(8, 13, 31, 0.3) 0%, rgba(8, 13, 31, 0.3) 100%)" }}>
                 <p className="absolute font-medium leading-4 left-4 not-italic text-[12px] text-white top-[6px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                   Most Popular
@@ -786,7 +713,7 @@ export default function Landing() {
 
           {/* Scale Card */}
           <AnimatedBorder borderRadius="16px" duration={4} lightColor="rgba(195, 196, 197, 0.8)">
-            <div className="relative flex flex-col h-[510px] w-[302px] rounded-[16px] border border-[rgba(255,255,255,0.1)] bg-transparent p-6">
+            <div className="relative flex flex-col h-auto w-full rounded-[16px] border border-[rgba(255,255,255,0.1)] bg-transparent p-6 sm:h-[510px] sm:w-[302px]">
               <div className="relative flex items-center justify-center h-12 w-12 rounded-full mb-4">
                 <div className="relative shrink-0 size-6 z-10">
                   <Zap className="h-6 w-6 text-yellow-400" />
@@ -858,16 +785,16 @@ export default function Landing() {
       </section>
 
       {/* Testimonials Section */}
-      <section className="relative z-10 px-[120px] py-20">
-        <h2 className="mb-6 mt-60 text-[72px] font-normal leading-[79.2px] text-white" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+      <section className="relative z-10 px-6 py-16 sm:px-[120px] sm:py-20">
+        <h2 className="mb-6 mt-20 text-[36px] font-normal leading-[44px] text-white sm:mt-60 sm:text-[72px] sm:leading-[79.2px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
           Testimonials
         </h2>
-        <p className="mb-12 w-[648px] text-[20px] leading-[32.5px] text-[#90a1b9] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+        <p className="mb-10 w-full max-w-[648px] text-[16px] leading-[26px] text-[#90a1b9] whitespace-pre-wrap sm:mb-12 sm:text-[20px] sm:leading-[32.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
         Loved by Modern Teams.
         </p>
 
-        <div className="flex justify-end -mt-80">
-          <div className="flex w-[727px] flex-col gap-6">
+        <div className="flex justify-center sm:justify-end sm:-mt-80">
+          <div className="flex w-full max-w-[727px] flex-col gap-6">
             {/* Ashley Parker Testimonial */}
             <div className="rounded-[28px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[33px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]">
               <div className="mb-6 flex items-start gap-4">
@@ -932,18 +859,18 @@ export default function Landing() {
       </section>
 
       {/* Footer */}
-      <footer className="relative z-10 border-t border-[rgba(255,255,255,0.1)] px-[24px] pb-[103.75px] pt-12">
-        <div className="mb-5 flex items-center justify-center gap-4 px-[96px]">
-          <button className="flex h-16 w-16 items-center justify-center rounded-full border border-[rgba(0,211,242,0.3)] bg-[rgba(0,184,219,0.1)] shadow-[0px_10px_15px_-3px_rgba(0,0,0,0.1),0px_4px_6px_-4px_rgba(0,0,0,0.1)]">
+      <footer className="relative z-10 border-t border-[rgba(255,255,255,0.1)] px-6 pb-16 pt-12 sm:px-[24px] sm:pb-[103.75px]">
+        <div className="mb-5 flex items-center justify-center gap-3 px-0 sm:gap-4 sm:px-[96px]">
+          <button className="flex h-12 w-12 items-center justify-center rounded-full border border-[rgba(0,211,242,0.3)] bg-[rgba(0,184,219,0.1)] shadow-[0px_10px_15px_-3px_rgba(0,0,0,0.1),0px_4px_6px_-4px_rgba(0,0,0,0.1)] sm:h-16 sm:w-16">
             <Twitter className="h-6 w-6 text-cyan-400" />
           </button>
-          <button className="flex h-16 w-16 items-center justify-center rounded-full border border-[rgba(251,100,182,0.3)] bg-[rgba(246,51,154,0.1)] shadow-[0px_10px_15px_-3px_rgba(0,0,0,0.1),0px_4px_6px_-4px_rgba(0,0,0,0.1)]">
+          <button className="flex h-12 w-12 items-center justify-center rounded-full border border-[rgba(251,100,182,0.3)] bg-[rgba(246,51,154,0.1)] shadow-[0px_10px_15px_-3px_rgba(0,0,0,0.1),0px_4px_6px_-4px_rgba(0,0,0,0.1)] sm:h-16 sm:w-16">
             <Heart className="h-6 w-6 text-pink-400" />
           </button>
-          <button className="flex h-16 w-16 items-center justify-center rounded-full border border-[rgba(194,122,255,0.3)] bg-[rgba(173,70,255,0.1)] shadow-[0px_10px_15px_-3px_rgba(0,0,0,0.1),0px_4px_6px_-4px_rgba(0,0,0,0.1)]">
+          <button className="flex h-12 w-12 items-center justify-center rounded-full border border-[rgba(194,122,255,0.3)] bg-[rgba(173,70,255,0.1)] shadow-[0px_10px_15px_-3px_rgba(0,0,0,0.1),0px_4px_6px_-4px_rgba(0,0,0,0.1)] sm:h-16 sm:w-16">
             <Instagram className="h-6 w-6 text-purple-400" />
           </button>
-          <button className="flex h-16 w-16 items-center justify-center rounded-full border border-[rgba(255,255,255,0.15)] bg-[rgba(255,255,255,0.05)] shadow-[0px_10px_15px_-3px_rgba(0,0,0,0.1),0px_4px_6px_-4px_rgba(0,0,0,0.1)]">
+          <button className="flex h-12 w-12 items-center justify-center rounded-full border border-[rgba(255,255,255,0.15)] bg-[rgba(255,255,255,0.05)] shadow-[0px_10px_15px_-3px_rgba(0,0,0,0.1),0px_4px_6px_-4px_rgba(0,0,0,0.1)] sm:h-16 sm:w-16">
             <Hash className="h-6 w-6 text-white/60" />
           </button>
         </div>

@@ -261,7 +261,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
 
   return (
     <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="relative w-full min-h-[1224px] pb-[86px]">
+      <form onSubmit={form.handleSubmit(onSubmit)} className="relative w-full min-h-[1320px] pb-[160px]">
         {/* Profile Photo Section - top: 92px */}
         <FormField
           control={form.control}
@@ -929,7 +929,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
         </div>
 
         {/* Action Buttons - fixed at bottom */}
-        <div className="absolute flex gap-2.5 items-center left-[155px] bottom-[20px]">
+        <div className="absolute left-1/2 -translate-x-1/2 bottom-[20px] flex gap-2.5 items-center">
           <button
             type="button"
             onClick={() => onSuccess?.()}

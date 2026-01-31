@@ -40,6 +40,9 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { format } from "date-fns";
+import DatePicker from "react-datepicker";
+import "react-datepicker/dist/react-datepicker.css";
+import "@/datepicker-custom.css";
 import { PayrollBreakdownDrawer } from "@/components/payroll-breakdown-drawer";
 
 interface PayrollPeriod {
@@ -254,17 +257,18 @@ export default function Payroll() {
   };
 
   const getStatusBadge = (status: string) => {
-    const variants: Record<string, "default" | "secondary" | "destructive" | "outline"> = {
-      draft: "outline",
-      processing: "secondary",
-      approved: "default",
-      locked: "default",
+    const styleMap: Record<string, string> = {
+      draft: "border-[rgba(255,191,36,0.4)] text-[#fbbf24] bg-[rgba(255,191,36,0.12)]",
+      processing: "border-[rgba(47,140,255,0.4)] text-[#7cb4ff] bg-[rgba(47,140,255,0.12)]",
+      approved: "border-[rgba(92,255,113,0.4)] text-[#c4ffd0] bg-[rgba(92,255,113,0.12)]",
+      locked: "border-[rgba(178,76,255,0.4)] text-[#d7b7ff] bg-[rgba(178,76,255,0.12)]",
+      paid: "border-[rgba(92,255,113,0.4)] text-[#c4ffd0] bg-[rgba(92,255,113,0.12)]",
     };
-    // TASK 5: Match Dashboard design - glassmorphism badges
     return (
-      <Badge 
-        variant={variants[status] || "outline"} 
-        className="relative bg-transparent text-[#c3c8d9] border border-[rgba(38,52,83,0.3)] shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]"
+      <Badge
+        variant="outline"
+        className={`relative border text-xs font-semibold uppercase tracking-wide shadow-[inset_0_0_10px_rgba(255,255,255,0.08)] ${styleMap[status] || "border-[rgba(38,52,83,0.3)] text-[#c3c8d9] bg-[rgba(8,13,31,0.4)]"}`}
+        style={{ fontFamily: "'Aeonik'" }}
       >
         {status.toUpperCase()}
       </Badge>
@@ -287,9 +291,9 @@ export default function Payroll() {
       {/* Content */}
       <div className="flex-1 flex flex-col overflow-hidden relative z-10 p-8 space-y-6">
         {/* Header */}
-        <div className="relative border-b border-[rgba(38,52,83,0.3)] bg-[rgba(8,13,31,0.9)] backdrop-blur-sm pb-6">
+        <div className="relative border border-[rgba(38,52,83,0.3)] bg-[rgba(8,13,31,0.9)] backdrop-blur-sm rounded-2xl px-6 py-5">
           <div className="absolute inset-0 bg-gradient-to-r from-[rgba(47,140,255,0.05)] to-[rgba(178,76,255,0.05)]" />
-          <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-[#2f8cff] to-transparent opacity-60" />
+          <div className="absolute bottom-0 left-6 right-6 h-[1px] bg-gradient-to-r from-transparent via-[#2f8cff] to-transparent opacity-60" />
           <div className="relative flex items-center justify-between">
             <div>
               <h2 className="text-2xl font-medium text-[#f9faff] tracking-tight" style={{ fontFamily: "'Aeonik'" }}>
@@ -301,7 +305,7 @@ export default function Payroll() {
             </div>
             <Button
               onClick={() => setCreatePeriodOpen(true)}
-              className="relative bg-transparent text-white hover:opacity-80 border-0 shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]"
+              className="relative bg-[rgba(14,22,42,0.8)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.9)] border border-[rgba(38,52,83,0.6)] shadow-[inset_0_0_10px_rgba(255,255,255,0.08)]"
             >
               <Plus className="w-4 h-4 mr-2" />
               Create Period
@@ -316,39 +320,39 @@ export default function Payroll() {
             <CardTitle className="text-lg font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
               Payroll Periods
             </CardTitle>
-            <CardDescription className="text-[#c3c8d9]">
+            <CardDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
               Create and manage payroll calculation periods
             </CardDescription>
           </CardHeader>
         <CardContent className="p-0">
           {periodsLoading ? (
-            <div className="p-8 text-center text-gray-500">Loading periods...</div>
+            <div className="p-8 text-center text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>Loading periods...</div>
           ) : periods.length === 0 ? (
-            <div className="p-8 text-center text-gray-500">
+            <div className="p-8 text-center text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
               No payroll periods found. Create your first period to get started.
             </div>
           ) : (
             <Table>
-              <TableHeader className="bg-gray-50">
-                <TableRow className="border-b border-gray-200">
-                  <TableHead className="text-gray-700 font-semibold">Period</TableHead>
-                  <TableHead className="text-gray-700 font-semibold">Status</TableHead>
-                  <TableHead className="text-gray-700 font-semibold">Created</TableHead>
-                  <TableHead className="text-gray-700 font-semibold">Actions</TableHead>
+              <TableHeader className="bg-[rgba(8,13,31,0.4)]">
+                <TableRow className="border-b border-[rgba(38,52,83,0.3)]">
+                  <TableHead className="text-[#f9faff] font-semibold" style={{ fontFamily: "'Aeonik'" }}>Period</TableHead>
+                  <TableHead className="text-[#f9faff] font-semibold" style={{ fontFamily: "'Aeonik'" }}>Status</TableHead>
+                  <TableHead className="text-[#f9faff] font-semibold" style={{ fontFamily: "'Aeonik'" }}>Created</TableHead>
+                  <TableHead className="text-[#f9faff] font-semibold" style={{ fontFamily: "'Aeonik'" }}>Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {periods.map((period) => (
                   <TableRow
                     key={period.id}
-                    className="border-b border-gray-100 hover:bg-gray-50 cursor-pointer"
+                    className="border-b border-[rgba(38,52,83,0.2)] hover:bg-[rgba(8,13,31,0.4)] cursor-pointer"
                     onClick={() => setSelectedPeriodId(period.id === selectedPeriodId ? null : period.id)}
                   >
-                    <TableCell className="text-gray-900">
+                    <TableCell className="text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
                       {format(new Date(period.periodStart), "MMM d")} - {format(new Date(period.periodEnd), "MMM d, yyyy")}
                     </TableCell>
                     <TableCell>{getStatusBadge(period.status)}</TableCell>
-                    <TableCell className="text-gray-600">
+                    <TableCell className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
                       {format(new Date(period.createdAt), "MMM d, yyyy")}
                     </TableCell>
                     <TableCell>
@@ -362,7 +366,7 @@ export default function Payroll() {
                               calculatePayrollMutation.mutate(period.id);
                             }}
                             disabled={calculatePayrollMutation.isPending}
-                            className="border-gray-300 text-gray-700 hover:bg-gray-100"
+                            className="border-[rgba(38,52,83,0.6)] text-[#c3c8d9] hover:bg-[rgba(8,13,31,0.6)]"
                           >
                             <Calculator className="w-3 h-3 mr-1" />
                             Calculate
@@ -377,7 +381,7 @@ export default function Payroll() {
                               calculatePayrollMutation.mutate(period.id);
                             }}
                             disabled={calculatePayrollMutation.isPending}
-                            className="border-gray-300 text-gray-700 hover:bg-gray-100"
+                            className="border-[rgba(38,52,83,0.6)] text-[#c3c8d9] hover:bg-[rgba(8,13,31,0.6)]"
                           >
                             <Calculator className="w-3 h-3 mr-1" />
                             Recalculate
@@ -386,7 +390,7 @@ export default function Payroll() {
                         {period.status === "processing" && (
                           <Button
                             size="sm"
-                            className="bg-blue-600 text-white hover:bg-blue-700 border-0"
+                            className="bg-[rgba(47,140,255,0.2)] text-[#7cb4ff] hover:bg-[rgba(47,140,255,0.3)] border border-[rgba(47,140,255,0.4)]"
                             onClick={(e) => {
                               e.stopPropagation();
                               approvePayrollMutation.mutate(period.id);
@@ -400,7 +404,7 @@ export default function Payroll() {
                         {period.status === "approved" && (
                           <Button
                             size="sm"
-                            className="bg-gray-900 text-white hover:bg-gray-800 border-0"
+                            className="bg-[rgba(178,76,255,0.2)] text-[#d7b7ff] hover:bg-[rgba(178,76,255,0.3)] border border-[rgba(178,76,255,0.4)]"
                             onClick={(e) => {
                               e.stopPropagation();
                               lockPayrollMutation.mutate(period.id);
@@ -429,7 +433,7 @@ export default function Payroll() {
             <CardTitle className="text-lg font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>
               Payroll Entries
             </CardTitle>
-            <CardDescription className="text-[#c3c8d9]">
+            <CardDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
               Employee payroll calculations for selected period
             </CardDescription>
           </CardHeader>
@@ -513,42 +517,44 @@ export default function Payroll() {
 
       {/* Create Period Dialog */}
       <Dialog open={createPeriodOpen} onOpenChange={setCreatePeriodOpen}>
-        <DialogContent className="bg-white border border-gray-200 shadow-lg">
+        <DialogContent className="bg-[rgba(8,13,31,0.95)] border border-[rgba(38,52,83,0.6)] shadow-[0_20px_60px_rgba(0,0,0,0.45)]">
           <DialogHeader>
-            <DialogTitle className="text-gray-900">Create Payroll Period</DialogTitle>
-            <DialogDescription className="text-gray-600">
+            <DialogTitle className="text-[#f9faff]" style={{ fontFamily: "'Aeonik'" }}>Create Payroll Period</DialogTitle>
+            <DialogDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
               Define the start and end dates for the payroll calculation period
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="space-y-2">
-              <Label htmlFor="periodStart" className="text-gray-700">Period Start</Label>
-              <Input
-                id="periodStart"
-                type="date"
-                value={periodStart}
-                onChange={(e) => setPeriodStart(e.target.value)}
-                className="bg-white border-gray-300 text-gray-900"
+              <Label htmlFor="periodStart" className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>Period Start</Label>
+              <DatePicker
+                selected={periodStart ? new Date(periodStart) : null}
+                onChange={(date: Date | null) => setPeriodStart(date ? format(date, "yyyy-MM-dd") : "")}
+                dateFormat="MM/dd/yyyy"
+                placeholderText="mm/dd/yyyy"
+                className="w-full h-10 rounded-md border border-[rgba(38,52,83,0.6)] bg-[rgba(14,22,42,0.8)] text-[#f9faff] px-3"
+                popperClassName="react-datepicker-popper"
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="periodEnd" className="text-gray-700">Period End</Label>
-              <Input
-                id="periodEnd"
-                type="date"
-                value={periodEnd}
-                onChange={(e) => setPeriodEnd(e.target.value)}
-                className="bg-white border-gray-300 text-gray-900"
+              <Label htmlFor="periodEnd" className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>Period End</Label>
+              <DatePicker
+                selected={periodEnd ? new Date(periodEnd) : null}
+                onChange={(date: Date | null) => setPeriodEnd(date ? format(date, "yyyy-MM-dd") : "")}
+                dateFormat="MM/dd/yyyy"
+                placeholderText="mm/dd/yyyy"
+                className="w-full h-10 rounded-md border border-[rgba(38,52,83,0.6)] bg-[rgba(14,22,42,0.8)] text-[#f9faff] px-3"
+                popperClassName="react-datepicker-popper"
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="notes" className="text-gray-700">Notes (Optional)</Label>
+              <Label htmlFor="notes" className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>Notes (Optional)</Label>
               <Input
                 id="notes"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Add any notes about this period"
-                className="bg-white border-gray-300 text-gray-900"
+                className="bg-[rgba(14,22,42,0.8)] border-[rgba(38,52,83,0.6)] text-[#f9faff]"
               />
             </div>
           </div>
@@ -556,14 +562,14 @@ export default function Payroll() {
             <Button
               variant="outline"
               onClick={() => setCreatePeriodOpen(false)}
-              className="border-gray-300 text-gray-700 hover:bg-gray-100"
+              className="border-[rgba(38,52,83,0.6)] text-[#c3c8d9] hover:bg-[rgba(8,13,31,0.6)]"
             >
               Cancel
             </Button>
             <Button
               onClick={handleCreatePeriod}
               disabled={createPeriodMutation.isPending}
-              className="bg-gray-900 text-white hover:bg-gray-800 border-0"
+              className="bg-[rgba(47,140,255,0.2)] text-[#7cb4ff] hover:bg-[rgba(47,140,255,0.3)] border border-[rgba(47,140,255,0.4)]"
             >
               {createPeriodMutation.isPending ? "Creating..." : "Create Period"}
             </Button>

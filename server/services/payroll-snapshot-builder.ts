@@ -15,8 +15,10 @@
  */
 
 import { storage } from '../storage';
-import { shiftPolicyService } from './shift-policy';
-import type { Employee, Shift } from '@shared/schema';
+import type { Employee } from '@shared/schema';
+import { policyResolverService } from './policy-resolver-service';
+import { leaveService } from './leave-service';
+import { toZonedTime } from 'date-fns-tz';
 
 export interface PayrollSnapshot {
   employeeId: number;
@@ -48,35 +50,77 @@ class PayrollSnapshotBuilder {
   async buildSnapshot(options: PayrollSnapshotOptions): Promise<PayrollSnapshot> {
     const { employeeId, companyId, periodStart, periodEnd } = options;
     
-    // Read attendanceDays for the period (NO live attendance reads)
-    const attendanceDays = await storage.getAttendanceDays(
+    const companySettings = await storage.getCompanySettings(companyId);
+    const timezone = companySettings?.timezone || 'UTC';
+
+    // Read attendanceDays for the period (preferred source)
+    let attendanceDays = await storage.getAttendanceDays(
       companyId,
       employeeId,
       periodStart,
       periodEnd
     );
-    
-    // Get employee and shift for policy rules
+    const usedFallback = !attendanceDays || attendanceDays.length === 0;
+
+    // Get employee for exempt rules
     const employee = (await storage.getEmployee(employeeId, companyId)) ?? null;
-    const shiftRaw = employee?.shiftId ? await storage.getShift(employee.shiftId) : null;
-    const shift = shiftRaw
-      ? {
-          ...shiftRaw,
-          description: shiftRaw.description ?? null,
+    const isExempt = (employee as any)?.isExemptEmployee === true;
+    const regularShiftHours = 8; // Fixed default (shifts are reporting-only)
+
+    // Fallback: if no AttendanceDay records exist, derive from raw attendance records
+    if (!attendanceDays || attendanceDays.length === 0) {
+      const allRecords = await storage.getAllAttendanceRecords(companyId);
+      const startDay = new Date(periodStart);
+      startDay.setHours(0, 0, 0, 0);
+      const endDay = new Date(periodEnd);
+      endDay.setHours(0, 0, 0, 0);
+
+      const records = allRecords.filter((record: any) => {
+        if (record.employeeId !== employeeId) return false;
+        const recordDate = new Date((record as any).workDate || record.clockIn || record.clockOut || 0);
+        if (isNaN(recordDate.getTime())) return false;
+        recordDate.setHours(0, 0, 0, 0);
+        return recordDate >= startDay && recordDate <= endDay;
+      });
+
+      const derivedMap = new Map<string, any>();
+      for (const record of records) {
+        const recordDate = new Date((record as any).workDate || record.clockIn || record.clockOut);
+        recordDate.setHours(0, 0, 0, 0);
+        const key = recordDate.toISOString();
+        const existing = derivedMap.get(key) || {
+          workDate: recordDate,
+          clockIn: null,
+          clockOut: null,
+          workMinutes: 0,
+          status: null,
+        };
+
+        const clockIn = record.clockIn ? new Date(record.clockIn) : null;
+        const clockOut = record.clockOut ? new Date(record.clockOut) : null;
+        if (clockIn && (!existing.clockIn || clockIn < existing.clockIn)) {
+          existing.clockIn = clockIn;
         }
-      : null;
-    
-    // Check if employee is exempt
-    const isExempt = shiftPolicyService.isExemptEmployee(employee as any);
-    
-    // Calculate regular shift hours per day
-    const regularShiftHours = shift
-      ? this.calculateShiftHours({
-          ...shift,
-          clockInLateMargin: (shift as any).clockInLateMargin ?? null,
-          clockOutEarlyMargin: (shift as any).clockOutEarlyMargin ?? null,
-        } as any)
-      : 8; // Default 8 hours
+        if (clockOut && (!existing.clockOut || clockOut > existing.clockOut)) {
+          existing.clockOut = clockOut;
+        }
+        if (clockIn && clockOut) {
+          const minutes = Math.max(0, Math.round((clockOut.getTime() - clockIn.getTime()) / (1000 * 60)));
+          existing.workMinutes += minutes;
+        }
+
+        const statusRaw = String((record as any).attendanceStatus || "").toLowerCase();
+        if (["absent", "paid_leave", "leave", "holiday"].includes(statusRaw)) {
+          existing.status = statusRaw === "paid_leave" ? "paid_leave" : statusRaw;
+        } else if (["half_day", "present"].includes(statusRaw)) {
+          existing.status = statusRaw;
+        }
+
+        derivedMap.set(key, existing);
+      }
+
+      attendanceDays = Array.from(derivedMap.values());
+    }
     
     // Initialize counters
     let totalWorkHours = 0;
@@ -87,8 +131,16 @@ class PayrollSnapshotBuilder {
     let holidayDays = 0;
     
     // Process each attendance day
+    const attendanceDateKeys = new Set<string>();
     for (const day of attendanceDays as any[]) {
-      const status = String((day as any).status || "").toLowerCase();
+      const dayDate = new Date((day as any).workDate || (day as any).clockIn || (day as any).clockOut || 0);
+      if (!isNaN(dayDate.getTime())) {
+        const zonedDay = toZonedTime(dayDate, timezone);
+        const dateKey = `${zonedDay.getFullYear()}-${String(zonedDay.getMonth() + 1).padStart(2, '0')}-${String(zonedDay.getDate()).padStart(2, '0')}`;
+        attendanceDateKeys.add(dateKey);
+      }
+
+      let status = String((day as any).status || "").toLowerCase();
       // Count days by status
       if (status === 'absent') {
         absentDays++;
@@ -111,21 +163,16 @@ class PayrollSnapshotBuilder {
       const totalMinutes = (day as any).totalWorkedMinutes ?? (day as any).workMinutes ?? 0;
       const workedHours = totalMinutes / 60;
       
-      // Apply overnight normalization
-      // If firstClockIn and lastClockOut exist, check for overnight shift
-      let normalizedHours = workedHours;
-      const firstClockIn = (day as any).firstClockIn ?? (day as any).clockIn;
-      const lastClockOut = (day as any).lastClockOut ?? (day as any).clockOut;
-      if (firstClockIn && lastClockOut) {
-        const overnightDetection = await shiftPolicyService.detectOvernightShift(
-          new Date(firstClockIn),
-          new Date(lastClockOut),
-          companyId
-        );
-        
-        // Use detected duration for overnight shifts
-        if (overnightDetection.isOvernight) {
-          normalizedHours = overnightDetection.durationHours;
+      const normalizedHours = workedHours;
+
+      // If status is missing, derive from worked hours
+      if (!status || status === "null" || status === "undefined") {
+        if (normalizedHours >= 4.5 && normalizedHours < 5.5) {
+          status = "half_day";
+          presentDays++;
+        } else if (normalizedHours > 0) {
+          status = "present";
+          presentDays++;
         }
       }
       
@@ -147,6 +194,49 @@ class PayrollSnapshotBuilder {
           // All hours are regular (within shift limit)
           totalWorkHours += normalizedHours;
         }
+      }
+    }
+
+    // If we had to fall back to raw attendance records, compute absents for working days
+    if (usedFallback) {
+      const startCursor = new Date(periodStart);
+      startCursor.setHours(0, 0, 0, 0);
+      const endCursor = new Date(periodEnd);
+      endCursor.setHours(0, 0, 0, 0);
+
+      const cursor = new Date(startCursor);
+      while (cursor <= endCursor) {
+        const zoned = toZonedTime(cursor, timezone);
+        const dateKey = `${zoned.getFullYear()}-${String(zoned.getMonth() + 1).padStart(2, '0')}-${String(zoned.getDate()).padStart(2, '0')}`;
+
+        // Skip if any attendance record exists for that date
+        if (attendanceDateKeys.has(dateKey)) {
+          cursor.setDate(cursor.getDate() + 1);
+          continue;
+        }
+
+        const isWorkingDay = await policyResolverService.isWorkingDay(companyId, cursor);
+        if (!isWorkingDay) {
+          cursor.setDate(cursor.getDate() + 1);
+          continue;
+        }
+
+        const isHoliday = await storage.isCompanyHoliday(companyId, cursor);
+        if (isHoliday) {
+          holidayDays++;
+          cursor.setDate(cursor.getDate() + 1);
+          continue;
+        }
+
+        const isOnLeave = await leaveService.isEmployeeOnLeave(employeeId, cursor, companyId);
+        if (isOnLeave) {
+          leaveDays++;
+          cursor.setDate(cursor.getDate() + 1);
+          continue;
+        }
+
+        absentDays++;
+        cursor.setDate(cursor.getDate() + 1);
       }
     }
     
@@ -172,28 +262,6 @@ class PayrollSnapshotBuilder {
     };
   }
 
-  /**
-   * Calculate expected hours per day from shift
-   * Handles overnight shifts (e.g., 22:00 to 06:00 = 8 hours)
-   */
-  private calculateShiftHours(shift: Shift): number {
-    // Parse shift times (format: "HH:MM:SS" or "HH:MM")
-    const [startHour, startMin] = shift.startTime.split(":").map(Number);
-    const [endHour, endMin] = shift.endTime.split(":").map(Number);
-
-    const startMinutes = startHour * 60 + startMin;
-    let endMinutes = endHour * 60 + endMin;
-
-    // Handle overnight shifts: if end time is before start time, add 24 hours
-    if (endMinutes <= startMinutes) {
-      endMinutes += 24 * 60; // Add 24 hours in minutes
-    }
-
-    const diffMinutes = endMinutes - startMinutes;
-    const hours = diffMinutes / 60;
-
-    return hours;
-  }
 
   /**
    * Build snapshots for multiple employees
