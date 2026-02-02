@@ -2105,73 +2105,145 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       // Get company timezone for date range
       const companySettings = await storage.getCompanySettings(companyId);
       const timezone = companySettings?.timezone || 'UTC';
-      const { startOfDay, endOfDay } = await import('date-fns');
-      const { fromZonedTime } = await import('date-fns-tz');
-      
-      let startDate: Date;
-      let endDate: Date;
+      const { toZonedTime } = await import('date-fns-tz');
+
+      const formatWorkDate = (date: Date): string => {
+        const zoned = toZonedTime(date, timezone);
+        const year = zoned.getFullYear();
+        const month = String(zoned.getMonth() + 1).padStart(2, '0');
+        const day = String(zoned.getDate()).padStart(2, '0');
+        return `${year}-${month}-${day}`;
+      };
+
+      let startWorkDateStr: string;
+      let endWorkDateStr: string;
 
       if (startDateParam && endDateParam) {
-        const startLocal = new Date(`${startDateParam}T00:00:00`);
-        const endLocal = new Date(`${endDateParam}T23:59:59.999`);
-        startDate = fromZonedTime(startOfDay(startLocal), timezone);
-        endDate = fromZonedTime(endOfDay(endLocal), timezone);
+        startWorkDateStr = startDateParam;
+        endWorkDateStr = endDateParam;
       } else {
         const now = new Date();
-        endDate = fromZonedTime(endOfDay(now), timezone);
-        startDate = fromZonedTime(startOfDay(new Date(now.getTime() - days * 24 * 60 * 60 * 1000)), timezone);
+        endWorkDateStr = formatWorkDate(now);
+        const startDate = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+        startWorkDateStr = formatWorkDate(startDate);
       }
 
-      // CRITICAL: Use attendanceDays as source of truth for heatmap
-      const attendanceDaysRaw = await storage.getAttendanceDays(companyId, employeeId, startDate, endDate);
-      // Only include days with actual punch data (avoid showing active/absent without punches)
-      let attendanceDays = attendanceDaysRaw.filter((day: any) => day.clockIn || day.clockOut);
+      const mongoose = await import("mongoose");
+      const AttendanceDayNewModel = mongoose.model("AttendanceDayNew");
 
-      // Fallback: derive heatmap data from raw attendance records when AttendanceDay is missing
+      const stringRange = { workDate: { $gte: startWorkDateStr, $lte: endWorkDateStr } };
+      const dateRange = {
+        workDate: {
+          $gte: new Date(`${startWorkDateStr}T00:00:00.000Z`),
+          $lte: new Date(`${endWorkDateStr}T23:59:59.999Z`),
+        },
+      };
+
+      const daysQuery: any = {
+        companyId,
+        $or: [stringRange, dateRange],
+      };
+      if (employeeId) {
+        daysQuery.employeeId = employeeId;
+      }
+
+      // Source of truth: attendance_days (new schema)
+      let attendanceDays = (await AttendanceDayNewModel.find(daysQuery).lean()) as any[];
+
+      // Secondary fallback: legacy AttendanceDay collection (date-based workDate)
       if (!attendanceDays || attendanceDays.length === 0) {
-        const allRecords = await storage.getAllAttendanceRecords(companyId);
-        const derivedMap = new Map<string, any>();
+        const legacyStart = new Date(`${startWorkDateStr}T00:00:00.000Z`);
+        const legacyEnd = new Date(`${endWorkDateStr}T23:59:59.999Z`);
+        const legacyDays = await storage.getAttendanceDays(companyId, employeeId, legacyStart, legacyEnd);
+        if (legacyDays && legacyDays.length > 0) {
+          attendanceDays = legacyDays.map((day: any) => ({
+            employeeId: day.employeeId,
+            workDate: day.workDate instanceof Date
+              ? formatWorkDate(day.workDate)
+              : String(day.workDate || ""),
+            clockInUTC: day.clockIn ?? null,
+            clockOutUTC: day.clockOut ?? null,
+            workMinutes: day.workMinutes ?? 0,
+            status: day.status ?? null,
+          }));
+        }
+      }
 
-        for (const record of allRecords as any[]) {
-          if (employeeId && record.employeeId !== employeeId) continue;
-          const recordDate = new Date(record.workDate || record.clockIn || record.clockOut || 0);
-          if (isNaN(recordDate.getTime())) continue;
-          if (recordDate < startDate || recordDate > endDate) continue;
+      // Derive heatmap data from raw attendance records and merge with AttendanceDay data
+      const allRecords = await storage.getAllAttendanceRecords(companyId);
+      const derivedMap = new Map<string, any>();
 
-          const dateKey = `${recordDate.getUTCFullYear()}-${String(recordDate.getUTCMonth() + 1).padStart(2, "0")}-${String(recordDate.getUTCDate()).padStart(2, "0")}`;
-          const key = `${record.employeeId}-${dateKey}`;
+      for (const record of allRecords as any[]) {
+        if (employeeId && record.employeeId !== employeeId) continue;
+        const recordDateRaw = record.workDate || record.clockIn || record.clockOut || 0;
+        const recordDate = new Date(recordDateRaw);
+        if (isNaN(recordDate.getTime())) continue;
 
-          const existing = derivedMap.get(key) || {
-            employeeId: record.employeeId,
-            workDate: new Date(`${dateKey}T00:00:00.000Z`),
-            clockIn: null,
-            clockOut: null,
-            workMinutes: 0,
-            status: null,
-          };
+        const dateKey = formatWorkDate(recordDate);
+        if (dateKey < startWorkDateStr || dateKey > endWorkDateStr) continue;
 
-          const clockIn = record.clockIn ? new Date(record.clockIn) : null;
-          const clockOut = record.clockOut ? new Date(record.clockOut) : null;
-          if (clockIn && (!existing.clockIn || clockIn < existing.clockIn)) {
-            existing.clockIn = clockIn;
-          }
-          if (clockOut && (!existing.clockOut || clockOut > existing.clockOut)) {
-            existing.clockOut = clockOut;
-          }
-          if (clockIn && clockOut) {
-            const minutes = Math.max(0, Math.round((clockOut.getTime() - clockIn.getTime()) / (1000 * 60)));
-            existing.workMinutes += minutes;
-          }
+        const key = `${record.employeeId}-${dateKey}`;
 
-          const statusRaw = String(record.attendanceStatus || "").toLowerCase();
-          if (["absent", "paid_leave", "leave", "holiday", "half_day", "present", "halfday"].includes(statusRaw)) {
-            existing.status = statusRaw;
-          }
+        const existing = derivedMap.get(key) || {
+          employeeId: record.employeeId,
+          workDate: dateKey,
+          clockInUTC: null,
+          clockOutUTC: null,
+          workMinutes: 0,
+          status: null,
+        };
 
-          derivedMap.set(key, existing);
+        const clockIn = record.clockIn ? new Date(record.clockIn) : null;
+        const clockOut = record.clockOut ? new Date(record.clockOut) : null;
+        if (clockIn && (!existing.clockInUTC || clockIn < existing.clockInUTC)) {
+          existing.clockInUTC = clockIn;
+        }
+        if (clockOut && (!existing.clockOutUTC || clockOut > existing.clockOutUTC)) {
+          existing.clockOutUTC = clockOut;
+        }
+        if (clockIn && clockOut) {
+          const minutes = Math.max(0, Math.round((clockOut.getTime() - clockIn.getTime()) / (1000 * 60)));
+          existing.workMinutes += minutes;
         }
 
-        attendanceDays = Array.from(derivedMap.values()).filter((day: any) => day.clockIn || day.clockOut);
+        const statusRaw = String(record.attendanceStatus || "").toLowerCase();
+        if (["absent", "paid_leave", "leave", "holiday", "half_day", "present", "halfday"].includes(statusRaw)) {
+          existing.status = statusRaw;
+        }
+
+        derivedMap.set(key, existing);
+      }
+
+      if (attendanceDays && attendanceDays.length > 0) {
+        const mergedMap = new Map<string, any>();
+        for (const day of attendanceDays) {
+          const dayKey = `${day.employeeId}-${typeof day.workDate === "string" ? day.workDate : formatWorkDate(new Date(day.workDate))}`;
+          mergedMap.set(dayKey, {
+            employeeId: day.employeeId,
+            workDate: typeof day.workDate === "string" ? day.workDate : formatWorkDate(new Date(day.workDate)),
+            clockInUTC: day.clockInUTC ?? null,
+            clockOutUTC: day.clockOutUTC ?? null,
+            workMinutes: Number(day.workMinutes || 0),
+            status: day.status ?? null,
+          });
+        }
+
+        for (const [key, derived] of derivedMap.entries()) {
+          if (!mergedMap.has(key)) {
+            mergedMap.set(key, derived);
+            continue;
+          }
+          const existing = mergedMap.get(key);
+          if (!existing.clockInUTC && derived.clockInUTC) existing.clockInUTC = derived.clockInUTC;
+          if (!existing.clockOutUTC && derived.clockOutUTC) existing.clockOutUTC = derived.clockOutUTC;
+          if (!existing.workMinutes && derived.workMinutes) existing.workMinutes = derived.workMinutes;
+          if (!existing.status && derived.status) existing.status = derived.status;
+          mergedMap.set(key, existing);
+        }
+
+        attendanceDays = Array.from(mergedMap.values());
+      } else {
+        attendanceDays = Array.from(derivedMap.values());
       }
 
       const employees = await storage.getEmployees(companyId);
@@ -2187,11 +2259,9 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         if (!employee) continue;
 
         // Format date as YYYY-MM-DD from workDate
-        const workDateObj = new Date(day.workDate);
-        const year = workDateObj.getUTCFullYear();
-        const month = String(workDateObj.getUTCMonth() + 1).padStart(2, '0');
-        const dayNum = String(workDateObj.getUTCDate()).padStart(2, '0');
-        const dateKey = `${year}-${month}-${dayNum}`;
+        const dateKey = typeof day.workDate === "string"
+          ? day.workDate
+          : formatWorkDate(new Date(day.workDate));
 
         const shift = employee.shift || null;
         const expectedStartHour = shift ? parseInt(shift.startTime.split(':')[0]) : 9;
@@ -2210,9 +2280,9 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             })()
           : 8;
 
-        const clockIn = day.clockIn ? new Date(day.clockIn) : null;
-        const clockOut = day.clockOut ? new Date(day.clockOut) : null;
-        const status = day.status || "absent";
+        const clockIn = day.clockInUTC ? new Date(day.clockInUTC) : null;
+        const clockOut = day.clockOutUTC ? new Date(day.clockOutUTC) : null;
+        const status = (day.status || "absent").toString().toLowerCase();
 
         // Map status to heatmap format
         let score = 100;

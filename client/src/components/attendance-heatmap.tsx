@@ -6,7 +6,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
-import { toCompanyTimezone } from "@/lib/timezone";
+import { formatInCompanyTimezone, toCompanyTimezone } from "@/lib/timezone";
 
 export interface HeatmapDataPoint {
   employeeId: number;
@@ -92,16 +92,16 @@ export function AttendanceHeatmap({
       const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
       const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0);
       return {
-        startDate: format(monthStart, "yyyy-MM-dd"),
-        endDate: format(monthEnd, "yyyy-MM-dd"),
+        startDate: formatInCompanyTimezone(monthStart, "yyyy-MM-dd", companyTimezone),
+        endDate: formatInCompanyTimezone(monthEnd, "yyyy-MM-dd", companyTimezone),
       };
     }
 
     const startDate = new Date(today);
     startDate.setDate(startDate.getDate() - (days || 30));
     return {
-      startDate: format(startDate, "yyyy-MM-dd"),
-      endDate: format(today, "yyyy-MM-dd"),
+      startDate: formatInCompanyTimezone(startDate, "yyyy-MM-dd", companyTimezone),
+      endDate: formatInCompanyTimezone(today, "yyyy-MM-dd", companyTimezone),
     };
   }, [companyTimezone, days, range]);
 
@@ -232,7 +232,7 @@ export function AttendanceHeatmap({
     });
 
     const daysArray: { date: string; dataPoint?: HeatmapDataPoint }[] = calendarDates.map((date) => {
-      const dateStr = format(date, "yyyy-MM-dd");
+      const dateStr = formatInCompanyTimezone(date, "yyyy-MM-dd", companyTimezone);
       return {
         date: dateStr,
         dataPoint: dataMap.get(dateStr),
@@ -350,9 +350,9 @@ export function AttendanceHeatmap({
             const cellIndex = rowIndex * gridColumns + colIndex;
             const employeeId = sortedEmployees[rowIndex];
             const daysAgo = gridColumns - 1 - colIndex;
-            const targetDate = new Date();
+            const targetDate = toCompanyTimezone(new Date(), companyTimezone);
             targetDate.setDate(targetDate.getDate() - daysAgo);
-            const dateStr = format(targetDate, "yyyy-MM-dd");
+            const dateStr = formatInCompanyTimezone(targetDate, "yyyy-MM-dd", companyTimezone);
 
             const dataPoint = employeeId
               ? dataMap.get(`${employeeId}-${dateStr}`)
