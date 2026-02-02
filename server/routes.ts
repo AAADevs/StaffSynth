@@ -2129,7 +2129,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
 
       const mongoose = await import("mongoose");
-      const AttendanceDayNewModel = mongoose.model("AttendanceDayNew");
+      const db = mongoose.connection?.db;
 
       const stringRange = { workDate: { $gte: startWorkDateStr, $lte: endWorkDateStr } };
       const dateRange = {
@@ -2147,30 +2147,52 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         daysQuery.employeeId = employeeId;
       }
 
-      // Source of truth: attendance_days (new schema)
-      let attendanceDays = (await AttendanceDayNewModel.find(daysQuery).lean()) as any[];
-
-      // Secondary fallback: legacy AttendanceDay collection (date-based workDate)
-      if (!attendanceDays || attendanceDays.length === 0) {
-        const legacyStart = new Date(`${startWorkDateStr}T00:00:00.000Z`);
-        const legacyEnd = new Date(`${endWorkDateStr}T23:59:59.999Z`);
-        const legacyDays = await storage.getAttendanceDays(companyId, employeeId, legacyStart, legacyEnd);
-        if (legacyDays && legacyDays.length > 0) {
-          attendanceDays = legacyDays.map((day: any) => ({
-            employeeId: day.employeeId,
-            workDate: day.workDate instanceof Date
-              ? formatWorkDate(day.workDate)
-              : String(day.workDate || ""),
-            clockInUTC: day.clockIn ?? null,
-            clockOutUTC: day.clockOut ?? null,
-            workMinutes: day.workMinutes ?? 0,
-            status: day.status ?? null,
-          }));
-        }
+      // Source of truth: attendance_days (raw collection to handle mixed workDate types)
+      let attendanceDays: any[] = [];
+      if (db) {
+        const collection = db.collection("attendance_days");
+        const rawDays = await collection.find(daysQuery).toArray();
+        attendanceDays = rawDays.map((day: any) => ({
+          employeeId: day.employeeId,
+          workDate: day.workDate instanceof Date
+            ? formatWorkDate(day.workDate)
+            : String(day.workDate || ""),
+          clockInUTC: day.clockInUTC ?? day.clockIn ?? null,
+          clockOutUTC: day.clockOutUTC ?? day.clockOut ?? null,
+          workMinutes: day.workMinutes ?? 0,
+          status: day.status ?? null,
+        }));
+      } else {
+        const AttendanceDayNewModel = mongoose.model("AttendanceDayNew");
+        const rawDays = await AttendanceDayNewModel.find(daysQuery).lean();
+        attendanceDays = rawDays.map((day: any) => ({
+          employeeId: day.employeeId,
+          workDate: day.workDate instanceof Date
+            ? formatWorkDate(day.workDate)
+            : String(day.workDate || ""),
+          clockInUTC: day.clockInUTC ?? day.clockIn ?? null,
+          clockOutUTC: day.clockOutUTC ?? day.clockOut ?? null,
+          workMinutes: day.workMinutes ?? 0,
+          status: day.status ?? null,
+        }));
       }
 
       // Derive heatmap data from raw attendance records and merge with AttendanceDay data
-      const allRecords = await storage.getAllAttendanceRecords(companyId);
+      const AttendanceRecordModel = mongoose.model("AttendanceRecord");
+      const startUtc = new Date(`${startWorkDateStr}T00:00:00.000Z`);
+      const endUtc = new Date(`${endWorkDateStr}T23:59:59.999Z`);
+      const recordQuery: any = {
+        companyId,
+        $or: [
+          { workDate: { $gte: startUtc, $lte: endUtc } },
+          { clockIn: { $gte: startUtc, $lte: endUtc } },
+          { clockOut: { $gte: startUtc, $lte: endUtc } },
+        ],
+      };
+      if (employeeId) {
+        recordQuery.employeeId = employeeId;
+      }
+      const allRecords = (await AttendanceRecordModel.find(recordQuery).lean()) as any[];
       const derivedMap = new Map<string, any>();
 
       for (const record of allRecords as any[]) {
