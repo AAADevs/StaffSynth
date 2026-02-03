@@ -4290,14 +4290,67 @@ export class DatabaseStorage implements IStorage {
       return dateA.getTime() - dateB.getTime();
     });
 
+    // Calculate working days (exclude weekends)
+    let workingDaysInPeriod = 0;
+    let workCursor = new Date(`${startWorkDateStr}T00:00:00.000Z`);
+    const workEndCursor = new Date(`${endWorkDateStr}T00:00:00.000Z`);
+    while (workCursor <= workEndCursor) {
+      const dayOfWeek = workCursor.getUTCDay();
+      // 0 = Sunday, 6 = Saturday - exclude weekends
+      if (dayOfWeek !== 0 && dayOfWeek !== 6) {
+        workingDaysInPeriod++;
+      }
+      workCursor.setUTCDate(workCursor.getUTCDate() + 1);
+    }
+
+    // Calculate expected attendance (working days × active employees)
+    const expectedAttendanceDays = workingDaysInPeriod * totalEmployees;
+
+    // Count unique employee-days with present status
+    const presentEmployeeDays = new Set<string>();
+    const absentEmployeeDays = new Set<string>();
+    for (const day of attendanceDays) {
+      const status = normalizeStatus(day.status);
+      const dateKey = String(day.workDate || "").slice(0, 10);
+      const key = `${day.employeeId}-${dateKey}`;
+      if (presentStatuses.has(status)) {
+        presentEmployeeDays.add(key);
+      } else if (status === "ABSENT") {
+        absentEmployeeDays.add(key);
+      }
+    }
+    const actualPresentDays = presentEmployeeDays.size;
+    const recordedAbsentDays = absentEmployeeDays.size;
+
+    // True absenteeism: expected days minus present days
+    const trueAbsentDays = Math.max(0, expectedAttendanceDays - actualPresentDays);
+    const trueAbsenteeismRate = expectedAttendanceDays > 0 
+      ? Math.round((trueAbsentDays / expectedAttendanceDays) * 100)
+      : 0;
+    
+    // True attendance rate based on expected days
+    const trueAttendanceRate = expectedAttendanceDays > 0 
+      ? Math.round((actualPresentDays / expectedAttendanceDays) * 100)
+      : 0;
+
     return {
       period,
       totalHours: Math.round(totalHours * 10) / 10,
       avgHoursPerEmployee: Math.round(avgHoursPerEmployee * 10) / 10,
       attendanceRate,
+      trueAttendanceRate,
+      trueAbsenteeismRate,
       lateArrivals,
       attendanceChartData,
-      trendData
+      trendData,
+      // Additional stats for HR Management view
+      totalEmployees,
+      workingDaysInPeriod,
+      expectedAttendanceDays,
+      actualPresentDays,
+      recordedAbsentDays,
+      totalPresentCount,
+      totalAbsentCount
     };
   }
 

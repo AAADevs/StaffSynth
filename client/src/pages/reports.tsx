@@ -784,25 +784,35 @@ export default function Reports() {
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
                 <h4 className="text-sm text-[#c3c8d9] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>Headcount</h4>
-                <div className="text-2xl font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{stats?.totalEmployees ?? 0}</div>
+                <div className="text-2xl font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  {overallData?.totalEmployees ?? stats?.totalEmployees ?? 0}
+                </div>
                 <p className="text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Active employees</p>
               </div>
               <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-                <h4 className="text-sm text-[#c3c8d9] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>Attrition Rate</h4>
-                <div className="text-2xl font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>0%</div>
-                <p className="text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Monthly exits</p>
+                <h4 className="text-sm text-[#c3c8d9] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>Attendance Rate</h4>
+                <div className="text-2xl font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  {overallData?.trueAttendanceRate ?? 0}%
+                </div>
+                <p className="text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  {overallData?.actualPresentDays ?? 0} / {overallData?.expectedAttendanceDays ?? 0} days
+                </p>
               </div>
               <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
                 <h4 className="text-sm text-[#c3c8d9] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>Absenteeism Rate</h4>
                 <div className="text-2xl font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  {overallData?.attendanceRate !== undefined ? `${Math.max(0, 100 - overallData.attendanceRate)}%` : "0%"}
+                  {overallData?.trueAbsenteeismRate ?? 0}%
                 </div>
-                <p className="text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Policy risk indicator</p>
+                <p className="text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  {overallData?.workingDaysInPeriod ?? 0} working days in period
+                </p>
               </div>
               <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-                <h4 className="text-sm text-[#c3c8d9] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>Compliance Rate</h4>
-                <div className="text-2xl font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>100%</div>
-                <p className="text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Approvals & policies</p>
+                <h4 className="text-sm text-[#c3c8d9] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>Late Arrivals</h4>
+                <div className="text-2xl font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  {overallData?.lateArrivals ?? 0}
+                </div>
+                <p className="text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>After 9:00 AM</p>
               </div>
             </div>
           )}
