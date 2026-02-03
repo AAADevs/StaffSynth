@@ -4039,6 +4039,7 @@ export class DatabaseStorage implements IStorage {
     const companySettings = companyId ? await this.getCompanySettings(companyId) : null;
     const timezone = companySettings?.timezone || 'UTC';
     const { toZonedTime } = await import('date-fns-tz');
+    const zonedNow = toZonedTime(now, timezone);
 
     // Calculate date range based on period
     if (period === "custom" && customStartDate && customEndDate) {
@@ -4052,29 +4053,26 @@ export class DatabaseStorage implements IStorage {
       switch (period) {
         case "week":
           // Last 7 days
-          startDate = new Date(now);
-          startDate.setDate(now.getDate() - 7);
+          startDate = new Date(zonedNow);
+          startDate.setDate(zonedNow.getDate() - 7);
           break;
         case "month":
-          // Current calendar month (1st to last day of current month)
-          startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-          endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+          startDate = new Date(zonedNow.getFullYear(), zonedNow.getMonth(), 1);
+          endDate = new Date(zonedNow.getFullYear(), zonedNow.getMonth() + 1, 0, 23, 59, 59, 999);
           break;
-        case "quarter":
-          // Current quarter (first day of quarter to last day of quarter)
-          const quarter = Math.floor(now.getMonth() / 3);
-          startDate = new Date(now.getFullYear(), quarter * 3, 1);
-          endDate = new Date(now.getFullYear(), (quarter + 1) * 3, 0, 23, 59, 59, 999);
+        case "quarter": {
+          const quarter = Math.floor(zonedNow.getMonth() / 3);
+          startDate = new Date(zonedNow.getFullYear(), quarter * 3, 1);
+          endDate = new Date(zonedNow.getFullYear(), (quarter + 1) * 3, 0, 23, 59, 59, 999);
           break;
+        }
         case "year":
-          // Current calendar year (Jan 1 to Dec 31)
-          startDate = new Date(now.getFullYear(), 0, 1);
-          endDate = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999);
+          startDate = new Date(zonedNow.getFullYear(), 0, 1);
+          endDate = new Date(zonedNow.getFullYear(), 11, 31, 23, 59, 59, 999);
           break;
         default:
-          // Default to current calendar month
-          startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-          endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+          startDate = new Date(zonedNow.getFullYear(), zonedNow.getMonth(), 1);
+          endDate = new Date(zonedNow.getFullYear(), zonedNow.getMonth() + 1, 0, 23, 59, 59, 999);
       }
     }
 
@@ -4298,8 +4296,8 @@ export class DatabaseStorage implements IStorage {
       avgHoursPerEmployee: Math.round(avgHoursPerEmployee * 10) / 10,
       attendanceRate,
       lateArrivals,
-      attendanceChartData: attendanceChartData.slice(-14), // Last 14 days
-      trendData: trendData.slice(-6) // Last 6 months
+      attendanceChartData,
+      trendData
     };
   }
 
@@ -4308,6 +4306,10 @@ export class DatabaseStorage implements IStorage {
     const now = new Date();
     let startDate: Date;
     let endDate: Date = new Date(now);
+    const companySettings = companyId ? await this.getCompanySettings(companyId) : null;
+    const timezone = companySettings?.timezone || 'UTC';
+    const { toZonedTime } = await import('date-fns-tz');
+    const zonedNow = toZonedTime(now, timezone);
 
     // Calculate date range based on period
     if (period === "custom" && customStartDate && customEndDate) {
@@ -4320,30 +4322,26 @@ export class DatabaseStorage implements IStorage {
     } else {
       switch (period) {
         case "week":
-          // Last 7 days
-          startDate = new Date(now);
-          startDate.setDate(now.getDate() - 7);
+          startDate = new Date(zonedNow);
+          startDate.setDate(zonedNow.getDate() - 7);
           break;
         case "month":
-          // Current calendar month (1st to last day of current month)
-          startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-          endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+          startDate = new Date(zonedNow.getFullYear(), zonedNow.getMonth(), 1);
+          endDate = new Date(zonedNow.getFullYear(), zonedNow.getMonth() + 1, 0, 23, 59, 59, 999);
           break;
-        case "quarter":
-          // Current quarter (first day of quarter to last day of quarter)
-          const quarter = Math.floor(now.getMonth() / 3);
-          startDate = new Date(now.getFullYear(), quarter * 3, 1);
-          endDate = new Date(now.getFullYear(), (quarter + 1) * 3, 0, 23, 59, 59, 999);
+        case "quarter": {
+          const quarter = Math.floor(zonedNow.getMonth() / 3);
+          startDate = new Date(zonedNow.getFullYear(), quarter * 3, 1);
+          endDate = new Date(zonedNow.getFullYear(), (quarter + 1) * 3, 0, 23, 59, 59, 999);
           break;
+        }
         case "year":
-          // Current calendar year (Jan 1 to Dec 31)
-          startDate = new Date(now.getFullYear(), 0, 1);
-          endDate = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999);
+          startDate = new Date(zonedNow.getFullYear(), 0, 1);
+          endDate = new Date(zonedNow.getFullYear(), 11, 31, 23, 59, 59, 999);
           break;
         default:
-          // Default to current calendar month
-          startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-          endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+          startDate = new Date(zonedNow.getFullYear(), zonedNow.getMonth(), 1);
+          endDate = new Date(zonedNow.getFullYear(), zonedNow.getMonth() + 1, 0, 23, 59, 59, 999);
       }
     }
 
@@ -4366,10 +4364,6 @@ export class DatabaseStorage implements IStorage {
     if (!employee) {
       throw new Error("Employee not found");
     }
-
-    const companySettings = companyId ? await this.getCompanySettings(companyId) : null;
-    const timezone = companySettings?.timezone || 'UTC';
-    const { toZonedTime } = await import('date-fns-tz');
 
     const formatWorkDate = (date: Date): string => {
       const zoned = toZonedTime(date, timezone);
@@ -4584,8 +4578,8 @@ export class DatabaseStorage implements IStorage {
         totalRecords: attendanceDays.length
       },
       charts: {
-        dailyHours: dailyHours.slice(-30), // Last 30 days
-        weeklyHours: weeklyHours.slice(-12) // Last 12 weeks
+        dailyHours,
+        weeklyHours
       },
       expectedHours: expectedTotalHours,
       workingDaysInPeriod

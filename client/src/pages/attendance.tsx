@@ -201,9 +201,14 @@ export default function Attendance() {
     limit: number;
     totalPages: number;
   }>({
-    queryKey: ["/api/attendance", currentPage, pageSize, dateRange.startDate, dateRange.endDate],
+    queryKey: ["/api/attendance", currentPage, pageSize, dateRange.startDate, dateRange.endDate, filterEmployeeId],
     queryFn: async () => {
-      let url = `/api/attendance?page=${currentPage}&limit=${pageSize}`;
+      const effectivePage = filterEmployeeId ? 1 : currentPage;
+      const effectiveLimit = filterEmployeeId ? 10000 : pageSize;
+      let url = `/api/attendance?page=${effectivePage}&limit=${effectiveLimit}`;
+      if (filterEmployeeId) {
+        url += `&employeeId=${filterEmployeeId}`;
+      }
       if (dateRange.startDate && dateRange.endDate) {
         url += `&startDate=${dateRange.startDate}&endDate=${dateRange.endDate}`;
       }
@@ -1104,6 +1109,26 @@ export default function Attendance() {
             
             {/* Filter Buttons */}
             <div className="flex items-center gap-[8px]">
+              {/* Employee Filter Dropdown */}
+              <Select
+                value={filterEmployeeId ? String(filterEmployeeId) : "all"}
+                onValueChange={(value) => setFilterEmployeeId(value === "all" ? null : parseInt(value, 10))}
+              >
+                <SelectTrigger
+                  className="w-[220px] h-[40px] bg-[rgba(14,22,42,0.8)] border-[rgba(38,52,83,0.6)] text-[#f9faff] rounded-[14px]"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
+                >
+                  <SelectValue placeholder="All employees" />
+                </SelectTrigger>
+                <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
+                  <SelectItem value="all" className="text-[#f9faff]">All employees</SelectItem>
+                  {(employees || []).map((employee) => (
+                    <SelectItem key={employee.id} value={String(employee.id)} className="text-[#f9faff]">
+                      {employee.firstName} {employee.lastName}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               {/* Attendance Calendar Button */}
               <PurpleLiquidButton
                 icon={Calendar}

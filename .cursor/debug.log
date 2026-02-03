@@ -1,0 +1,20 @@
+{"location":"server/db.ts:1","message":"db module loaded","data":{"nodeEnv":"development"},"timestamp":1770069657874,"sessionId":"debug-session","runId":"pre-fix","hypothesisId":"H1"}
+{"location":"server/db.ts:6","message":"databaseUrl parsed","data":{"host":"cluster0.du8w5uq.mongodb.net","pathname":"/"},"timestamp":1770069657917,"sessionId":"debug-session","runId":"pre-fix","hypothesisId":"H2"}
+{"location":"server/index.ts:9","message":"index module loaded","data":{"nodeEnv":"development"},"timestamp":1770069658839,"sessionId":"debug-session","runId":"pre-fix","hypothesisId":"H1"}
+{"location":"server/index.ts:10","message":"fetch availability","data":{"hasFetch":true},"timestamp":1770069658841,"sessionId":"debug-session","runId":"pre-fix","hypothesisId":"H5"}
+{"location":"server/index.ts:490","message":"server start connectDB","data":{"nodeEnv":"development"},"timestamp":1770069658846,"sessionId":"debug-session","runId":"pre-fix","hypothesisId":"H3"}
+{"location":"server/db.ts:93","message":"connectDB entry","data":{"isConnected":false,"readyState":0,"hasPromise":false},"timestamp":1770069658848,"sessionId":"debug-session","runId":"pre-fix","hypothesisId":"H3"}
+{"location":"server/db.ts:118","message":"connectDB attempting connect","data":{"dbName":"test","readyState":0},"timestamp":1770069658849,"sessionId":"debug-session","runId":"pre-fix","hypothesisId":"H1"}
+{"location":"server/db.ts:2","message":"fetch availability","data":{"hasFetch":true},"timestamp":1770069657916,"sessionId":"debug-session","runId":"pre-fix","hypothesisId":"H5"}
+{"location":"server/db.ts:123","message":"connectDB success","data":{"dbName":"test","readyState":1},"timestamp":1770069661253,"sessionId":"debug-session","runId":"pre-fix","hypothesisId":"H1"}
+{"location":"server/index.ts:12","message":"unhandledRejection","data":{"reason":"queryTxt ESERVFAIL cluster0.du8w5uq.mongodb.net"},"timestamp":1770069670284,"sessionId":"debug-session","runId":"pre-fix","hypothesisId":"H1"}
+{"location":"server/db.ts:1","message":"db module loaded","data":{"nodeEnv":"development"},"timestamp":1770069807478,"sessionId":"debug-session","runId":"pre-fix","hypothesisId":"H1"}
+{"location":"server/db.ts:6","message":"databaseUrl parsed","data":{"host":"cluster0.du8w5uq.mongodb.net","pathname":"/"},"timestamp":1770069807521,"sessionId":"debug-session","runId":"pre-fix","hypothesisId":"H2"}
+{"location":"server/index.ts:9","message":"index module loaded","data":{"nodeEnv":"development"},"timestamp":1770069808471,"sessionId":"debug-session","runId":"pre-fix","hypothesisId":"H1"}
+{"location":"server/index.ts:10","message":"fetch availability","data":{"hasFetch":true},"timestamp":1770069808472,"sessionId":"debug-session","runId":"pre-fix","hypothesisId":"H5"}
+{"location":"server/index.ts:490","message":"server start connectDB","data":{"nodeEnv":"development"},"timestamp":1770069808478,"sessionId":"debug-session","runId":"pre-fix","hypothesisId":"H3"}
+{"location":"server/db.ts:93","message":"connectDB entry","data":{"isConnected":false,"readyState":0,"hasPromise":false},"timestamp":1770069808479,"sessionId":"debug-session","runId":"pre-fix","hypothesisId":"H3"}
+{"location":"server/db.ts:2","message":"fetch availability","data":{"hasFetch":true},"timestamp":1770069807520,"sessionId":"debug-session","runId":"pre-fix","hypothesisId":"H5"}
+{"location":"server/db.ts:118","message":"connectDB attempting connect","data":{"dbName":"test","readyState":0},"timestamp":1770069808480,"sessionId":"debug-session","runId":"pre-fix","hypothesisId":"H1"}
+{"location":"server/db.ts:123","message":"connectDB success","data":{"dbName":"test","readyState":1},"timestamp":1770069810865,"sessionId":"debug-session","runId":"pre-fix","hypothesisId":"H1"}
+{"location":"server/index.ts:12","message":"unhandledRejection","data":{"reason":"queryTxt ESERVFAIL cluster0.du8w5uq.mongodb.net"},"timestamp":1770069818828,"sessionId":"debug-session","runId":"pre-fix","hypothesisId":"H1"}

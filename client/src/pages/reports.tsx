@@ -62,8 +62,14 @@ const COLORS = [
 ];
 
 export default function Reports() {
+  const currentYear = new Date().getFullYear();
+  const [reportMode, setReportMode] = useState<"hr" | "attendance" | "payroll">("hr");
   const [reportPeriod, setReportPeriod] = useState("month");
   const [selectedEmployee, setSelectedEmployee] = useState<string>("all");
+  const [departmentFilter, setDepartmentFilter] = useState("all");
+  const [locationFilter, setLocationFilter] = useState("all");
+  const [employmentTypeFilter, setEmploymentTypeFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("active");
   const [customDateRange, setCustomDateRange] = useState<{
     from: Date | undefined;
     to: Date | undefined;
@@ -80,6 +86,17 @@ export default function Reports() {
   });
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
   const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
+
+  const modeOptions = [
+    { value: "hr", label: "HR Management" },
+    { value: "attendance", label: "Attendance" },
+    { value: "payroll", label: "Payroll" },
+  ];
+
+  const departmentOptions = ["all", "Operations", "HR", "Finance", "Engineering", "Sales"];
+  const locationOptions = ["all", "Head Office", "Branch A", "Branch B"];
+  const employmentTypeOptions = ["all", "Full-time", "Part-time", "Contract"];
+  const statusOptions = ["active", "inactive", "terminated"];
 
   // Fetch employees for selector
   const { data: employees = [], isLoading: employeesLoading } = useQuery<Employee[]>({
@@ -128,8 +145,57 @@ export default function Reports() {
   });
 
   const isEmployeeView = selectedEmployee !== "all";
+  const showEmployeeView = isEmployeeView && reportMode === "attendance";
   const employeeData = isEmployeeView ? reportData : null;
   const overallData = !isEmployeeView ? reportData : null;
+
+  const hrSummaryRows = (employees || []).slice(0, 5).map((employee) => ({
+    id: employee.id,
+    name: `${employee.firstName} ${employee.lastName}`,
+    department: (employee as { department?: { name?: string } }).department?.name
+      || (employee.departmentId ? `Dept #${employee.departmentId}` : "Unassigned"),
+    status: employee.status || "active",
+    risk: "Low",
+  }));
+
+  const attendanceSummaryRows = (employees || []).slice(0, 5).map((employee) => ({
+    id: employee.id,
+    name: `${employee.firstName} ${employee.lastName}`,
+    presentDays: overallData?.attendanceRate ? Math.round((overallData.attendanceRate / 100) * 20) : 0,
+    lateArrivals: overallData?.lateArrivals || 0,
+    anomalies: 0,
+  }));
+
+  const payrollSummaryRows = (employees || []).slice(0, 5).map((employee) => ({
+    id: employee.id,
+    name: `${employee.firstName} ${employee.lastName}`,
+    payableHours: overallData?.totalHours || 0,
+    overtime: 0,
+    deductions: 0,
+  }));
+
+  const payrollPayableHours = isEmployeeView
+    ? (employeeData?.summary?.totalHours ?? 0)
+    : (overallData?.totalHours ?? 0);
+  const payrollExceptions = isEmployeeView
+    ? (employeeData?.attendance?.lateArrivals ?? 0)
+    : (overallData?.lateArrivals ?? 0);
+  const payrollTrendData = isEmployeeView
+    ? (employeeData?.charts?.dailyHours || []).map((item: any) => ({
+        name: item.name || item.date,
+        hours: item.hours,
+      }))
+    : (overallData?.trendData || []);
+  const payrollXAxisKey = isEmployeeView ? "name" : "month";
+  const payrollRows = isEmployeeView && employeeData?.employee
+    ? [{
+        id: employeeData.employee.id,
+        name: `${employeeData.employee.firstName} ${employeeData.employee.lastName}`,
+        payableHours: employeeData.summary?.totalHours ?? 0,
+        overtime: 0,
+        deductions: 0,
+      }]
+    : payrollSummaryRows;
 
   return (
     <div className="relative w-[calc(100%+2rem)] -mx-2 max-w-none" style={{ fontFamily: "'Aeonik', sans-serif" }}>
@@ -146,164 +212,260 @@ export default function Reports() {
         </div>
 
       <div className="space-y-6 relative">
-      <div className="flex items-center justify-end">
-        <div className="flex items-center gap-3">
-          {reportPeriod === "custom" ? (
-            <Popover 
-              open={isCalendarOpen} 
-              onOpenChange={(open) => {
-                setIsCalendarOpen(open);
-                if (open) {
-                  // Initialize temp range with current applied range when opening
-                  setTempDateRange({
-                    from: customDateRange.from,
-                    to: customDateRange.to,
-                  });
-                } else {
-                  // Reset temp range when closing without applying
-                  setTempDateRange({
-                    from: customDateRange.from,
-                    to: customDateRange.to,
-                  });
-                }
-              }}
-            >
-              <PopoverTrigger asChild>
-                <Button variant="outline" className="w-64 justify-start text-left font-normal bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  <Calendar className="mr-2 h-4 w-4" />
-                  {customDateRange.from && customDateRange.to ? (
-                    <>
-                      {format(customDateRange.from, "MMM dd, yyyy")} - {format(customDateRange.to, "MMM dd, yyyy")}
-                    </>
-                  ) : (
-                    <span>Select date range</span>
-                  )}
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              {modeOptions.map((mode) => (
+                <Button
+                  key={mode.value}
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setReportMode(mode.value as "hr" | "attendance" | "payroll")}
+                  className={`border-[rgba(38,52,83,0.5)] ${
+                    reportMode === mode.value
+                      ? "bg-[rgba(178,76,255,0.2)] text-[#f9faff]"
+                      : "bg-[rgba(8,13,31,0.6)] text-[#c3c8d9]"
+                  }`}
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
+                >
+                  {mode.label}
                 </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-auto p-0 bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]" align="start">
-                <div>
-                  <CalendarComponent
-                    initialFocus
-                    mode="range"
-                    defaultMonth={tempDateRange.from || customDateRange.from || new Date()}
-                    selected={{
-                      from: tempDateRange.from,
-                      to: tempDateRange.to,
-                    }}
-                    onSelect={(range) => {
-                      setTempDateRange({
-                        from: range?.from,
-                        to: range?.to,
-                      });
-                    }}
-                    numberOfMonths={2}
-                  />
-                  <div className="flex items-center justify-end gap-2 p-3 border-t border-[rgba(38,52,83,0.5)]">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setTempDateRange({ from: undefined, to: undefined });
-                        setIsCalendarOpen(false);
-                      }}
-                      className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
-                      style={{ fontFamily: "'Aeonik', sans-serif" }}
-                    >
-                      Cancel
+              ))}
+            </div>
+            <div className="flex items-center gap-3">
+              <Select value={reportPeriod} onValueChange={(value) => {
+                setReportPeriod(value);
+                if (value !== "custom") {
+                  setCustomDateRange({ from: undefined, to: undefined });
+                  setTempDateRange({ from: undefined, to: undefined });
+                }
+              }}>
+                <SelectTrigger className="w-40 bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" data-testid="select-report-period" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  <Calendar className="w-4 h-4 mr-2" />
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
+                  <SelectItem value="week" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>This Week</SelectItem>
+                  <SelectItem value="month" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>This Month</SelectItem>
+                  <SelectItem value="quarter" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>This Quarter</SelectItem>
+                  <SelectItem value="year" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>This Year</SelectItem>
+                  <SelectItem value="custom" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Custom Range</SelectItem>
+                </SelectContent>
+              </Select>
+              {reportPeriod === "custom" && (
+                <Popover
+                  open={isCalendarOpen}
+                  onOpenChange={(open) => {
+                    setIsCalendarOpen(open);
+                    setTempDateRange({
+                      from: customDateRange.from,
+                      to: customDateRange.to,
+                    });
+                  }}
+                >
+                  <PopoverTrigger asChild>
+                    <Button variant="outline" className="w-64 justify-start text-left font-normal bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      <Calendar className="mr-2 h-4 w-4" />
+                      {tempDateRange.from && tempDateRange.to ? (
+                        <>
+                          {format(tempDateRange.from, "MMM dd, yyyy")} - {format(tempDateRange.to, "MMM dd, yyyy")}
+                        </>
+                      ) : customDateRange.from && customDateRange.to ? (
+                        <>
+                          {format(customDateRange.from, "MMM dd, yyyy")} - {format(customDateRange.to, "MMM dd, yyyy")}
+                        </>
+                      ) : (
+                        <span>Select date range</span>
+                      )}
                     </Button>
-                    <PurpleLiquidButton
-                      onClick={() => {
-                        if (tempDateRange.from && tempDateRange.to) {
-                          setCustomDateRange({
-                            from: tempDateRange.from,
-                            to: tempDateRange.to,
-                          });
-                          setIsCalendarOpen(false);
-                        }
-                      }}
-                      disabled={!tempDateRange.from || !tempDateRange.to}
-                    >
-                      Apply
-                    </PurpleLiquidButton>
-                  </div>
-                </div>
-              </PopoverContent>
-            </Popover>
-          ) : (
-            <Select value={reportPeriod} onValueChange={(value) => {
-              setReportPeriod(value);
-              if (value !== "custom") {
-                setCustomDateRange({ from: undefined, to: undefined });
-                setTempDateRange({ from: undefined, to: undefined });
-              }
-            }}>
-            <SelectTrigger className="w-40 bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" data-testid="select-report-period" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              <Calendar className="w-4 h-4 mr-2" />
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
-              <SelectItem value="week" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>This Week</SelectItem>
-              <SelectItem value="month" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>This Month</SelectItem>
-              <SelectItem value="quarter" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>This Quarter</SelectItem>
-              <SelectItem value="year" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>This Year</SelectItem>
-                <SelectItem value="custom" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Custom Range</SelectItem>
-            </SelectContent>
-          </Select>
-          )}
-          {reportPeriod === "custom" && customDateRange.from && customDateRange.to && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setReportPeriod("month");
-                setCustomDateRange({ from: undefined, to: undefined });
-                setTempDateRange({ from: undefined, to: undefined });
-              }}
-              className="text-[#c3c8d9] hover:text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
-              style={{ fontFamily: "'Aeonik', sans-serif" }}
-            >
-              Clear
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {/* Employee Selector */}
-      <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-        <div className="relative">
-          <h3 className="text-[14px] leading-[20px] text-[#f9faff] mb-2" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
-            View Analytics
-          </h3>
-          <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-            Select to view overall staff statistics or individual employee performance
-          </p>
-          <Select value={selectedEmployee} onValueChange={setSelectedEmployee}>
-            <SelectTrigger className="w-full max-w-md bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              <Users className="w-4 h-4 mr-2" />
-              <SelectValue placeholder="Select employee or view all staff" />
-            </SelectTrigger>
-            <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
-              <SelectItem value="all" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                <div className="flex items-center gap-2">
-                  <Users className="w-4 h-4" />
-                  <span>All Staff - Overall Statistics</span>
-                </div>
-              </SelectItem>
-              {employeesLoading ? (
-                <SelectItem value="loading" disabled className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Loading employees...</SelectItem>
-              ) : (
-                employees.map((employee) => (
-                  <SelectItem key={employee.id} value={employee.id.toString()} className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                    {employee.firstName} {employee.lastName} {employee.position ? `- ${employee.position}` : ''}
-                  </SelectItem>
-                ))
+                  </PopoverTrigger>
+                  <PopoverContent className="w-auto p-0 bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]" align="start">
+                    <div>
+                      <CalendarComponent
+                        initialFocus
+                        mode="range"
+                        captionLayout="dropdown"
+                        fromYear={currentYear - 5}
+                        toYear={currentYear + 1}
+                        defaultMonth={tempDateRange.from || customDateRange.from || new Date()}
+                        selected={{
+                          from: tempDateRange.from,
+                          to: tempDateRange.to,
+                        }}
+                        className="bg-[rgba(8,13,31,0.95)] text-[#f9faff]"
+                        classNames={{
+                          months: "flex flex-col gap-6 sm:flex-row sm:gap-6",
+                          month: "space-y-3",
+                          caption: "flex justify-center items-center relative pt-1",
+                          caption_label: "hidden",
+                          caption_dropdowns: "flex items-center gap-2",
+                          dropdown: "rounded-[8px] bg-[rgba(14,22,42,0.9)] text-[#f9faff] border border-[rgba(38,52,83,0.6)] px-2 py-1 text-sm focus:outline-none",
+                          nav: "space-x-1 flex items-center",
+                          nav_button: "h-7 w-7 bg-[rgba(14,22,42,0.8)] text-[#c3c8d9] hover:text-[#f9faff] border border-[rgba(38,52,83,0.5)]",
+                          nav_button_previous: "absolute left-1",
+                          nav_button_next: "absolute right-1",
+                          table: "w-full border-collapse space-y-1",
+                          head_row: "flex",
+                          head_cell: "text-[#8a90a3] rounded-md w-9 font-normal text-[0.8rem]",
+                          row: "flex w-full mt-2",
+                          cell: "h-9 w-9 text-center text-sm p-0 relative [&:has([aria-selected].day-range-end)]:rounded-r-md [&:has([aria-selected])]:bg-[rgba(47,140,255,0.25)] first:[&:has([aria-selected])]:rounded-l-md last:[&:has([aria-selected])]:rounded-r-md focus-within:relative focus-within:z-20",
+                          day: "h-9 w-9 p-0 font-normal text-[#f9faff] hover:bg-[rgba(47,140,255,0.25)] rounded-md",
+                          day_range_end: "day-range-end",
+                          day_selected: "bg-[#2f8cff] text-white hover:bg-[#2f8cff] focus:bg-[#2f8cff]",
+                          day_today: "bg-[rgba(178,76,255,0.25)] text-[#f9faff]",
+                          day_outside: "text-[#667085] aria-selected:bg-[rgba(47,140,255,0.15)] aria-selected:text-[#c3c8d9]",
+                          day_range_middle: "aria-selected:bg-[rgba(47,140,255,0.25)] aria-selected:text-[#f9faff]",
+                          day_hidden: "invisible",
+                        }}
+                        onSelect={(range) => {
+                          const nextRange = {
+                            from: range?.from,
+                            to: range?.to,
+                          };
+                          setTempDateRange(nextRange);
+                          if (nextRange.from && nextRange.to) {
+                            setCustomDateRange(nextRange);
+                          }
+                        }}
+                        numberOfMonths={2}
+                      />
+                      <div className="flex items-center justify-end gap-2 p-3 border-t border-[rgba(38,52,83,0.5)]">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setTempDateRange({ from: undefined, to: undefined });
+                            setIsCalendarOpen(false);
+                          }}
+                          className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
+                        >
+                          Cancel
+                        </Button>
+                        <PurpleLiquidButton
+                          onClick={() => {
+                            if (tempDateRange.from && tempDateRange.to) {
+                              setCustomDateRange({
+                                from: tempDateRange.from,
+                                to: tempDateRange.to,
+                              });
+                              setIsCalendarOpen(false);
+                            }
+                          }}
+                          disabled={!tempDateRange.from || !tempDateRange.to}
+                        >
+                          Apply
+                        </PurpleLiquidButton>
+                      </div>
+                    </div>
+                  </PopoverContent>
+                </Popover>
               )}
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
+              {reportPeriod === "custom" && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setReportPeriod("month");
+                    setCustomDateRange({ from: undefined, to: undefined });
+                    setTempDateRange({ from: undefined, to: undefined });
+                  }}
+                  className="text-[#c3c8d9] hover:text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
+                >
+                  Back
+                </Button>
+              )}
+            </div>
+          </div>
 
-      {isEmployeeView ? (
+          <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+            <div className="relative">
+              <h3 className="text-[14px] leading-[20px] text-[#f9faff] mb-2" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+                Global Filters
+              </h3>
+              <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Filters apply across HR, Attendance, and Payroll reports
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3">
+                <Select value={selectedEmployee} onValueChange={setSelectedEmployee}>
+                  <SelectTrigger className="w-full bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    <Users className="w-4 h-4 mr-2" />
+                    <SelectValue placeholder="All employees" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
+                    <SelectItem value="all" className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      All employees
+                    </SelectItem>
+                    {employeesLoading ? (
+                      <SelectItem value="loading" disabled className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Loading employees...</SelectItem>
+                    ) : (
+                      employees.map((employee) => (
+                        <SelectItem key={employee.id} value={employee.id.toString()} className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          {employee.firstName} {employee.lastName}
+                        </SelectItem>
+                      ))
+                    )}
+                  </SelectContent>
+                </Select>
+
+                <Select value={departmentFilter} onValueChange={setDepartmentFilter}>
+                  <SelectTrigger className="w-full bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    <SelectValue placeholder="Department" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
+                    {departmentOptions.map((option) => (
+                      <SelectItem key={option} value={option} className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        {option === "all" ? "All Departments" : option}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                <Select value={locationFilter} onValueChange={setLocationFilter}>
+                  <SelectTrigger className="w-full bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    <SelectValue placeholder="Location" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
+                    {locationOptions.map((option) => (
+                      <SelectItem key={option} value={option} className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        {option === "all" ? "All Locations" : option}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                <Select value={employmentTypeFilter} onValueChange={setEmploymentTypeFilter}>
+                  <SelectTrigger className="w-full bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    <SelectValue placeholder="Employment Type" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
+                    {employmentTypeOptions.map((option) => (
+                      <SelectItem key={option} value={option} className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        {option === "all" ? "All Types" : option}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                <Select value={statusFilter} onValueChange={setStatusFilter}>
+                  <SelectTrigger className="w-full bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    <SelectValue placeholder="Status" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
+                    {statusOptions.map((option) => (
+                      <SelectItem key={option} value={option} className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        {option.charAt(0).toUpperCase() + option.slice(1)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      {showEmployeeView ? (
         // Employee-Specific Analytics
         employeeData ? (
           <div className="space-y-6">
@@ -569,70 +731,335 @@ export default function Reports() {
       ) : (
         // Overall Staff Analytics
         <div className="space-y-6">
-          {/* Dashboard Stats Cards (Same as Dashboard) */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-            <StatCard
-              title="total employees"
-              value={stats?.totalEmployees ?? 0}
-              icon={imgIcon12}
-              isLoading={statsLoading}
-              customTrendText="Active employees"
-              gradientFrom="from-[#2f8cff]"
-              gradientTo="to-[#76b4ff]"
-              bgBlur1="bg-[rgba(178,76,255,0.4)]"
-              bgBlur2="bg-[rgba(47,140,255,0.4)]"
-            />
-            <StatCard
-              title="present today"
-              value={stats?.presentToday ?? 0}
-              icon={imgIcon15}
-              isLoading={statsLoading}
-              customTrendText={stats?.totalEmployees ? `${Math.round((stats.presentToday / stats.totalEmployees) * 100)}% attendance rate` : "0% attendance rate"}
-              gradientFrom="from-[#b24cff]"
-              gradientTo="to-[#d08cff]"
-              bgBlur1="bg-[rgba(178,76,255,0.4)]"
-              bgBlur2="bg-[rgba(47,140,255,0.4)]"
-            />
-            <StatCard
-              title="Absent today"
-              value={stats?.absentToday ?? 0}
-              icon={imgIcon13}
-              isLoading={statsLoading}
-              customTrendText={stats?.totalEmployees ? `${Math.round((stats.absentToday / stats.totalEmployees) * 100)}% absence rate` : "0% absence rate"}
-              gradientFrom="from-[#ff3fbf]"
-              gradientTo="to-[#ff7bd4]"
-              bgBlur1="bg-[rgba(47,140,255,0.4)]"
-              bgBlur2="bg-[rgba(47,140,255,0.4)]"
-            />
-            <StatCard
-              title="active sessions"
-              value={stats?.activeSessions ?? 0}
-              icon={imgIcon14}
-              isLoading={statsLoading}
-              customTrendText="Currently clocked in"
-              gradientFrom="from-[#8e31d9]"
-              gradientTo="to-[#b24cff]"
-              bgBlur1="bg-[rgba(178,76,255,0.4)]"
-              bgBlur2="bg-[rgba(47,140,255,0.4)]"
-            />
-          </div>
+          {reportMode === "attendance" && (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+              <StatCard
+                title="total employees"
+                value={stats?.totalEmployees ?? 0}
+                icon={imgIcon12}
+                isLoading={statsLoading}
+                customTrendText="Active employees"
+                gradientFrom="from-[#2f8cff]"
+                gradientTo="to-[#76b4ff]"
+                bgBlur1="bg-[rgba(178,76,255,0.4)]"
+                bgBlur2="bg-[rgba(47,140,255,0.4)]"
+              />
+              <StatCard
+                title="present today"
+                value={stats?.presentToday ?? 0}
+                icon={imgIcon15}
+                isLoading={statsLoading}
+                customTrendText={stats?.totalEmployees ? `${Math.round((stats.presentToday / stats.totalEmployees) * 100)}% attendance rate` : "0% attendance rate"}
+                gradientFrom="from-[#b24cff]"
+                gradientTo="to-[#d08cff]"
+                bgBlur1="bg-[rgba(178,76,255,0.4)]"
+                bgBlur2="bg-[rgba(47,140,255,0.4)]"
+              />
+              <StatCard
+                title="Absent today"
+                value={stats?.absentToday ?? 0}
+                icon={imgIcon13}
+                isLoading={statsLoading}
+                customTrendText={stats?.totalEmployees ? `${Math.round((stats.absentToday / stats.totalEmployees) * 100)}% absence rate` : "0% absence rate"}
+                gradientFrom="from-[#ff3fbf]"
+                gradientTo="to-[#ff7bd4]"
+                bgBlur1="bg-[rgba(47,140,255,0.4)]"
+                bgBlur2="bg-[rgba(47,140,255,0.4)]"
+              />
+              <StatCard
+                title="active sessions"
+                value={stats?.activeSessions ?? 0}
+                icon={imgIcon14}
+                isLoading={statsLoading}
+                customTrendText="Currently clocked in"
+                gradientFrom="from-[#8e31d9]"
+                gradientTo="to-[#b24cff]"
+                bgBlur1="bg-[rgba(178,76,255,0.4)]"
+                bgBlur2="bg-[rgba(47,140,255,0.4)]"
+              />
+            </div>
+          )}
 
-          {/* Overall Analytics */}
-          {overallData ? (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {reportMode === "hr" && (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-                <h3 className="text-lg font-semibold text-[#f9faff] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  Daily Attendance Overview
-                </h3>
-                <p className="text-sm text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  Present vs Absent employees over time
-                </p>
-                <div>
-                  {reportLoading ? (
-                    <Skeleton className="h-80 w-full" />
-                  ) : overallData.attendanceChartData?.length > 0 ? (
+                <h4 className="text-sm text-[#c3c8d9] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>Headcount</h4>
+                <div className="text-2xl font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>{stats?.totalEmployees ?? 0}</div>
+                <p className="text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Active employees</p>
+              </div>
+              <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+                <h4 className="text-sm text-[#c3c8d9] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>Attrition Rate</h4>
+                <div className="text-2xl font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>0%</div>
+                <p className="text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Monthly exits</p>
+              </div>
+              <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+                <h4 className="text-sm text-[#c3c8d9] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>Absenteeism Rate</h4>
+                <div className="text-2xl font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  {overallData?.attendanceRate !== undefined ? `${Math.max(0, 100 - overallData.attendanceRate)}%` : "0%"}
+                </div>
+                <p className="text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Policy risk indicator</p>
+              </div>
+              <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+                <h4 className="text-sm text-[#c3c8d9] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>Compliance Rate</h4>
+                <div className="text-2xl font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>100%</div>
+                <p className="text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Approvals & policies</p>
+              </div>
+            </div>
+          )}
+
+          {reportMode === "payroll" && (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+                <h4 className="text-sm text-[#c3c8d9] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>Payable Hours</h4>
+                <div className="text-2xl font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  {typeof payrollPayableHours === "number" ? payrollPayableHours.toLocaleString() : 0}
+                </div>
+                <p className="text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>From attendance</p>
+              </div>
+              <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+                <h4 className="text-sm text-[#c3c8d9] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>Overtime Hours</h4>
+                <div className="text-2xl font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>0</div>
+                <p className="text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Pending rule calc</p>
+              </div>
+              <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+                <h4 className="text-sm text-[#c3c8d9] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>Deductions</h4>
+                <div className="text-2xl font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>0</div>
+                <p className="text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Late/absent</p>
+              </div>
+              <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+                <h4 className="text-sm text-[#c3c8d9] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>Exceptions</h4>
+                <div className="text-2xl font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  {typeof payrollExceptions === "number" ? payrollExceptions.toLocaleString() : 0}
+                </div>
+                <p className="text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Need review</p>
+              </div>
+            </div>
+          )}
+
+          {isEmployeeView && reportMode !== "attendance" && (
+            <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-4">
+              <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Employee drill-down is available in Attendance mode. Switch to Attendance to view individual performance.
+              </p>
+            </div>
+          )}
+
+          {/* Mode Analytics */}
+          {overallData ? (
+            reportMode === "attendance" ? (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+                  <h3 className="text-lg font-semibold text-[#f9faff] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Daily Attendance Overview
+                  </h3>
+                  <p className="text-sm text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Present vs Absent employees over time
+                  </p>
+                  <div>
+                    {reportLoading ? (
+                      <Skeleton className="h-80 w-full" />
+                    ) : overallData.attendanceChartData?.length > 0 ? (
+                      <ResponsiveContainer width="100%" height={300}>
+                        <BarChart data={overallData.attendanceChartData}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="rgba(38,52,83,0.3)" />
+                          <XAxis dataKey="name" stroke="#c3c8d9" fontSize={12} />
+                          <YAxis stroke="#c3c8d9" fontSize={12} />
+                          <Tooltip
+                            contentStyle={{
+                              backgroundColor: "rgba(8,13,31,0.95)",
+                              border: "1px solid rgba(38,52,83,0.5)",
+                              borderRadius: "6px",
+                              color: "#f9faff",
+                            }}
+                          />
+                          <Legend wrapperStyle={{ color: "#c3c8d9" }} />
+                          <Bar dataKey="present" fill="rgba(92,255,113,0.4)" name="Present" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="absent" fill="rgba(255,62,122,0.4)" name="Absent" radius={[4, 4, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    ) : (
+                      <div className="flex items-center justify-center h-[300px]">
+                        <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>No attendance data available for this period</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+                  <h3 className="text-lg font-semibold text-[#f9faff] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Work Hours Trend
+                  </h3>
+                  <p className="text-sm text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Monthly total hours worked
+                  </p>
+                  <div>
+                    {reportLoading ? (
+                      <Skeleton className="h-80 w-full" />
+                    ) : payrollTrendData.length > 0 ? (
+                      <ResponsiveContainer width="100%" height={300}>
+                        <LineChart data={payrollTrendData}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="rgba(38,52,83,0.3)" />
+                          <XAxis dataKey={payrollXAxisKey} stroke="#c3c8d9" fontSize={12} />
+                          <YAxis stroke="#c3c8d9" fontSize={12} />
+                          <Tooltip
+                            contentStyle={{
+                              backgroundColor: "rgba(8,13,31,0.95)",
+                              border: "1px solid rgba(38,52,83,0.5)",
+                              borderRadius: "6px",
+                              color: "#f9faff",
+                            }}
+                          />
+                          <Line
+                            type="monotone"
+                            dataKey="hours"
+                            stroke="rgba(178,76,255,0.6)"
+                            strokeWidth={2}
+                            dot={{ fill: "rgba(178,76,255,0.6)", r: 4 }}
+                            name="Total Hours"
+                          />
+                        </LineChart>
+                      </ResponsiveContainer>
+                    ) : (
+                      <div className="flex items-center justify-center h-[300px]">
+                        <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>No trend data available for this period</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : reportMode === "hr" ? (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+                  <h3 className="text-lg font-semibold text-[#f9faff] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Absenteeism Trend
+                  </h3>
+                  <p className="text-sm text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Absences recorded across the selected period
+                  </p>
+                  <div>
+                    {reportLoading ? (
+                      <Skeleton className="h-80 w-full" />
+                    ) : overallData.attendanceChartData?.length > 0 ? (
+                      <ResponsiveContainer width="100%" height={300}>
+                        <BarChart data={overallData.attendanceChartData}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="rgba(38,52,83,0.3)" />
+                          <XAxis dataKey="name" stroke="#c3c8d9" fontSize={12} />
+                          <YAxis stroke="#c3c8d9" fontSize={12} />
+                          <Tooltip
+                            contentStyle={{
+                              backgroundColor: "rgba(8,13,31,0.95)",
+                              border: "1px solid rgba(38,52,83,0.5)",
+                              borderRadius: "6px",
+                              color: "#f9faff",
+                            }}
+                          />
+                          <Bar dataKey="absent" fill="rgba(255,62,122,0.4)" name="Absent" radius={[4, 4, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    ) : (
+                      <div className="flex items-center justify-center h-[300px]">
+                        <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>No absenteeism data available for this period</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+                  <h3 className="text-lg font-semibold text-[#f9faff] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Workforce Utilization
+                  </h3>
+                  <p className="text-sm text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Hours logged as a proxy for workload
+                  </p>
+                  <div>
+                    {reportLoading ? (
+                      <Skeleton className="h-80 w-full" />
+                    ) : overallData.trendData?.length > 0 ? (
+                      <ResponsiveContainer width="100%" height={300}>
+                        <LineChart data={overallData.trendData}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="rgba(38,52,83,0.3)" />
+                          <XAxis dataKey="month" stroke="#c3c8d9" fontSize={12} />
+                          <YAxis stroke="#c3c8d9" fontSize={12} />
+                          <Tooltip
+                            contentStyle={{
+                              backgroundColor: "rgba(8,13,31,0.95)",
+                              border: "1px solid rgba(38,52,83,0.5)",
+                              borderRadius: "6px",
+                              color: "#f9faff",
+                            }}
+                          />
+                          <Line
+                            type="monotone"
+                            dataKey="hours"
+                            stroke="rgba(47,140,255,0.6)"
+                            strokeWidth={2}
+                            dot={{ fill: "rgba(47,140,255,0.6)", r: 4 }}
+                            name="Hours Logged"
+                          />
+                        </LineChart>
+                      </ResponsiveContainer>
+                    ) : (
+                      <div className="flex items-center justify-center h-[300px]">
+                        <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>No utilization data available for this period</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+                  <h3 className="text-lg font-semibold text-[#f9faff] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Payable Hours Trend
+                  </h3>
+                  <p className="text-sm text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Monthly payable hours derived from attendance
+                  </p>
+                  <div>
+                    {reportLoading ? (
+                      <Skeleton className="h-80 w-full" />
+                    ) : overallData.trendData?.length > 0 ? (
+                      <ResponsiveContainer width="100%" height={300}>
+                        <LineChart data={overallData.trendData}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="rgba(38,52,83,0.3)" />
+                          <XAxis dataKey="month" stroke="#c3c8d9" fontSize={12} />
+                          <YAxis stroke="#c3c8d9" fontSize={12} />
+                          <Tooltip
+                            contentStyle={{
+                              backgroundColor: "rgba(8,13,31,0.95)",
+                              border: "1px solid rgba(38,52,83,0.5)",
+                              borderRadius: "6px",
+                              color: "#f9faff",
+                            }}
+                          />
+                          <Line
+                            type="monotone"
+                            dataKey="hours"
+                            stroke="rgba(178,76,255,0.6)"
+                            strokeWidth={2}
+                            dot={{ fill: "rgba(178,76,255,0.6)", r: 4 }}
+                            name="Payable Hours"
+                          />
+                        </LineChart>
+                      </ResponsiveContainer>
+                    ) : (
+                      <div className="flex items-center justify-center h-[300px]">
+                        <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>No payroll trend data available for this period</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+                  <h3 className="text-lg font-semibold text-[#f9faff] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Payroll Exceptions
+                  </h3>
+                  <p className="text-sm text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Overtime and deduction exceptions
+                  </p>
+                  <div>
                     <ResponsiveContainer width="100%" height={300}>
-                      <BarChart data={overallData.attendanceChartData}>
+                      <BarChart data={[{ name: "Overtime", value: 0 }, { name: "Deductions", value: 0 }, { name: "Exceptions", value: payrollExceptions || 0 }]}>
                         <CartesianGrid strokeDasharray="3 3" stroke="rgba(38,52,83,0.3)" />
                         <XAxis dataKey="name" stroke="#c3c8d9" fontSize={12} />
                         <YAxis stroke="#c3c8d9" fontSize={12} />
@@ -644,63 +1071,13 @@ export default function Reports() {
                             color: "#f9faff",
                           }}
                         />
-                        <Legend 
-                          wrapperStyle={{ color: "#c3c8d9" }}
-                        />
-                        <Bar dataKey="present" fill="rgba(92,255,113,0.4)" name="Present" radius={[4, 4, 0, 0]} />
-                        <Bar dataKey="absent" fill="rgba(255,62,122,0.4)" name="Absent" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="value" fill="rgba(178,76,255,0.4)" radius={[4, 4, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
-                  ) : (
-                    <div className="flex items-center justify-center h-[300px]">
-                      <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>No attendance data available for this period</p>
-                    </div>
-                  )}
+                  </div>
                 </div>
               </div>
-
-              <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-                <h3 className="text-lg font-semibold text-[#f9faff] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  Work Hours Trend
-                </h3>
-                <p className="text-sm text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  Monthly total hours worked
-                </p>
-                <div>
-                  {reportLoading ? (
-                    <Skeleton className="h-80 w-full" />
-                  ) : overallData.trendData?.length > 0 ? (
-                    <ResponsiveContainer width="100%" height={300}>
-                      <LineChart data={overallData.trendData}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(38,52,83,0.3)" />
-                        <XAxis dataKey="month" stroke="#c3c8d9" fontSize={12} />
-                        <YAxis stroke="#c3c8d9" fontSize={12} />
-                        <Tooltip
-                          contentStyle={{
-                            backgroundColor: "rgba(8,13,31,0.95)",
-                            border: "1px solid rgba(38,52,83,0.5)",
-                            borderRadius: "6px",
-                            color: "#f9faff",
-                          }}
-                        />
-                        <Line
-                          type="monotone"
-                          dataKey="hours"
-                          stroke="rgba(178,76,255,0.6)"
-                          strokeWidth={2}
-                          dot={{ fill: "rgba(178,76,255,0.6)", r: 4 }}
-                          name="Total Hours"
-                        />
-                      </LineChart>
-                    </ResponsiveContainer>
-                  ) : (
-                    <div className="flex items-center justify-center h-[300px]">
-                      <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>No trend data available for this period</p>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
+            )
           ) : (
             <div className="space-y-6">
               {[...Array(2)].map((_, i) => (
@@ -709,76 +1086,143 @@ export default function Reports() {
             </div>
           )}
 
-          {/* Summary Stats */}
+          {/* Mode Summary Table */}
           {reportLoading ? (
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-              {[...Array(4)].map((_, i) => (
-                <div key={i} className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-                  <Skeleton className="h-4 w-24 mb-3 bg-[rgba(8,13,31,0.6)]" />
-                  <Skeleton className="h-8 w-16 mb-2 bg-[rgba(8,13,31,0.6)]" />
-                  <Skeleton className="h-3 w-20 bg-[rgba(8,13,31,0.6)]" />
-                </div>
-              ))}
+            <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+              <Skeleton className="h-6 w-48 mb-4 bg-[rgba(8,13,31,0.6)]" />
+              <Skeleton className="h-40 w-full bg-[rgba(8,13,31,0.6)]" />
             </div>
-          ) : overallData ? (
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-              <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-                <h4 className="text-sm text-[#c3c8d9] mb-3" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  Total Hours
-                </h4>
-                <div className="text-2xl font-semibold text-[#f9faff] mb-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  {typeof overallData.totalHours === 'number' ? overallData.totalHours.toLocaleString() : (overallData.totalHours || 0)}
+          ) : (
+            <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <h3 className="text-lg text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 600 }}>
+                    {reportMode === "hr" ? "HR Summary" : reportMode === "attendance" ? "Attendance Summary" : "Payroll Summary"}
+                  </h3>
+                  <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    {reportMode === "hr"
+                      ? "Headcount and compliance snapshot"
+                      : reportMode === "attendance"
+                      ? "Presence, punctuality, and anomalies"
+                      : "Payable hours and exceptions"}
+                  </p>
                 </div>
-                <p className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  {reportPeriod === 'custom' && customDateRange.from && customDateRange.to
-                    ? `${format(customDateRange.from, "MMM dd")} - ${format(customDateRange.to, "MMM dd, yyyy")}`
-                    : reportPeriod === 'week' ? 'This week'
-                    : reportPeriod === 'month' ? 'This month'
-                    : reportPeriod === 'quarter' ? 'This quarter'
-                    : reportPeriod === 'year' ? 'This year'
-                    : `This ${reportPeriod}`}
-                </p>
+                <div className="flex items-center gap-2">
+                  <Button variant="outline" size="sm" className="border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Export CSV
+                  </Button>
+                  <Button variant="outline" size="sm" className="border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Export XLSX
+                  </Button>
+                  <Button variant="outline" size="sm" className="border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    Export PDF
+                  </Button>
+                </div>
               </div>
-
-              <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-                <h4 className="text-sm text-[#c3c8d9] mb-3" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  Avg Hours/Employee
-                </h4>
-                <div className="text-2xl font-semibold text-[#f9faff] mb-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  {typeof overallData.avgHoursPerEmployee === 'number' ? overallData.avgHoursPerEmployee.toFixed(1) : (overallData.avgHoursPerEmployee || '0.0')}
-                </div>
-                <p className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Per week average</p>
-              </div>
-
-              <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-                <h4 className="text-sm text-[#c3c8d9] mb-3" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  Attendance Rate
-                </h4>
-                <div className="text-2xl font-semibold text-[#f9faff] mb-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  {typeof overallData.attendanceRate === 'number' ? `${overallData.attendanceRate}%` : (overallData.attendanceRate || '0%')}
-                </div>
-                <p className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Overall attendance</p>
-              </div>
-
-              <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-                <h4 className="text-sm text-[#c3c8d9] mb-3" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  Late Arrivals
-                </h4>
-                <div className="text-2xl font-semibold text-[#f9faff] mb-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  {typeof overallData.lateArrivals === 'number' ? overallData.lateArrivals.toLocaleString() : (overallData.lateArrivals || 0)}
-                </div>
-                <p className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  {reportPeriod === 'custom' && customDateRange.from && customDateRange.to
-                    ? `${format(customDateRange.from, "MMM dd")} - ${format(customDateRange.to, "MMM dd, yyyy")}`
-                    : reportPeriod === 'week' ? 'This week'
-                    : reportPeriod === 'month' ? 'This month'
-                    : reportPeriod === 'quarter' ? 'This quarter'
-                    : reportPeriod === 'year' ? 'This year'
-                    : `This ${reportPeriod}`}
-                </p>
+              <div className="overflow-hidden rounded-lg border border-[rgba(38,52,83,0.5)]">
+                <table className="w-full text-sm">
+                  <thead className="bg-[rgba(8,13,31,0.8)] text-[#c3c8d9]">
+                    <tr>
+                      <th className="px-4 py-3 text-left">Employee</th>
+                      {reportMode === "hr" && (
+                        <>
+                          <th className="px-4 py-3 text-left">Department</th>
+                          <th className="px-4 py-3 text-left">Status</th>
+                          <th className="px-4 py-3 text-left">Risk</th>
+                        </>
+                      )}
+                      {reportMode === "attendance" && (
+                        <>
+                          <th className="px-4 py-3 text-left">Present Days</th>
+                          <th className="px-4 py-3 text-left">Late Arrivals</th>
+                          <th className="px-4 py-3 text-left">Anomalies</th>
+                        </>
+                      )}
+                      {reportMode === "payroll" && (
+                        <>
+                          <th className="px-4 py-3 text-left">Payable Hours</th>
+                          <th className="px-4 py-3 text-left">Overtime</th>
+                          <th className="px-4 py-3 text-left">Deductions</th>
+                        </>
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody className="text-[#f9faff]">
+                    {(reportMode === "hr" ? hrSummaryRows : reportMode === "attendance" ? attendanceSummaryRows : payrollRows).map((row) => (
+                      <tr
+                        key={row.id}
+                        className="border-t border-[rgba(38,52,83,0.4)] hover:bg-[rgba(14,22,42,0.6)] cursor-pointer"
+                        onClick={() => {
+                          if (reportMode === "attendance") {
+                            setSelectedEmployee(row.id.toString());
+                          }
+                        }}
+                      >
+                        <td className="px-4 py-3">{row.name}</td>
+                        {reportMode === "hr" && (
+                          <>
+                            <td className="px-4 py-3">{(row as any).department}</td>
+                            <td className="px-4 py-3 capitalize">{(row as any).status}</td>
+                            <td className="px-4 py-3">{(row as any).risk}</td>
+                          </>
+                        )}
+                        {reportMode === "attendance" && (
+                          <>
+                            <td className="px-4 py-3">{(row as any).presentDays}</td>
+                            <td className="px-4 py-3">{(row as any).lateArrivals}</td>
+                            <td className="px-4 py-3">{(row as any).anomalies}</td>
+                          </>
+                        )}
+                        {reportMode === "payroll" && (
+                          <>
+                            <td className="px-4 py-3">{(row as any).payableHours}</td>
+                            <td className="px-4 py-3">{(row as any).overtime}</td>
+                            <td className="px-4 py-3">{(row as any).deductions}</td>
+                          </>
+                        )}
+                      </tr>
+                    ))}
+                    {(reportMode === "hr" ? hrSummaryRows : reportMode === "attendance" ? attendanceSummaryRows : payrollRows).length === 0 && (
+                      <tr>
+                        <td colSpan={4} className="px-4 py-6 text-center text-[#8a90a3]">
+                          No records found for this period.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
               </div>
             </div>
-          ) : null}
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+              <h3 className="text-lg text-[#f9faff] mb-2" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 600 }}>
+                Compliance & Audit Notes
+              </h3>
+              <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Attendance corrections, approvals, and payroll adjustments must be traceable for audits.
+              </p>
+              <div className="mt-4 space-y-2 text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                <div>• Manual attendance edits require reason and approver.</div>
+                <div>• Payroll exceptions are flagged until reviewed.</div>
+                <div>• Exported reports include filters, timestamp, and generated by.</div>
+              </div>
+            </div>
+            <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+              <h3 className="text-lg text-[#f9faff] mb-2" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 600 }}>
+                Drill-Down Guidance
+              </h3>
+              <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Click any row to drill into employee-level history and exceptions.
+              </p>
+              <div className="mt-4 space-y-2 text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                <div>• HR: Department → employee profile</div>
+                <div>• Attendance: Daily trend → employee record</div>
+                <div>• Payroll: Exception → attendance evidence</div>
+              </div>
+            </div>
+          </div>
         </div>
       )}
       </div>

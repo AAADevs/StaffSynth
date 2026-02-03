@@ -1,7 +1,19 @@
 import mongoose from 'mongoose';
+// #region agent log
+fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:1',message:'db module loaded',data:{nodeEnv:process.env.NODE_ENV ?? null},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
+fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:2',message:'fetch availability',data:{hasFetch:typeof fetch === 'function'},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H5'})}).catch(()=>{});
+// #endregion
 
 // Use MONGODB_URI environment variable (fallback to DATABASE_URL for backward compatibility)
 let databaseUrl = process.env.MONGODB_URI || process.env.DATABASE_URL;
+// #region agent log
+try {
+  const parsed = new URL(databaseUrl || 'http://invalid.local');
+  fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:6',message:'databaseUrl parsed',data:{host:parsed.host,pathname:parsed.pathname},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H2'})}).catch(()=>{});
+} catch (e:any) {
+  fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:10',message:'databaseUrl parse failed',data:{hasUrl:Boolean(databaseUrl),error:e?.message||'parse_error'},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H2'})}).catch(()=>{});
+}
+// #endregion
 
 if (!databaseUrl) {
   throw new Error(
@@ -88,6 +100,9 @@ export let isMongoReady = false;
 
 // MongoDB connection
 export const connectDB = async () => {
+  // #region agent log
+  fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:93',message:'connectDB entry',data:{isConnected,readyState:mongoose.connection.readyState,hasPromise:Boolean(connectionPromise)},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H3'})}).catch(()=>{});
+  // #endregion
   // If already connected, return immediately
   if (isConnected && mongoose.connection.readyState === 1) {
     return;
@@ -114,27 +129,42 @@ export const connectDB = async () => {
         dbName: process.env.NODE_ENV === 'production' ? 'staffsynth' : (process.env.NODE_ENV === 'development' ? 'test' : undefined), // Explicitly use "staffsynth" in production, "test" in development
       };
 
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:118',message:'connectDB attempting connect',data:{dbName:options.dbName||null,readyState:mongoose.connection.readyState},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
+      // #endregion
       await mongoose.connect(databaseUrl, options);
       isConnected = true;
       isMongoReady = true; // Set ready flag on successful initial connection
       const dbName = mongoose.connection.db?.databaseName || 'unknown';
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:123',message:'connectDB success',data:{dbName,readyState:mongoose.connection.readyState},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
+      // #endregion
       console.log(`MongoDB connected successfully to database: ${dbName}`);
       
       // Handle connection events (only set once)
       if (!mongoose.connection.listeners('error').length) {
         mongoose.connection.on('error', (err) => {
+          // #region agent log
+          fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:130',message:'mongoose error event',data:{error:err?.message||'error'},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H4'})}).catch(()=>{});
+          // #endregion
           console.error('MongoDB connection error:', err);
           isConnected = false;
           isMongoReady = false; // Set ready flag to false on error
         });
 
         mongoose.connection.on('disconnected', () => {
+          // #region agent log
+          fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:136',message:'mongoose disconnected event',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H4'})}).catch(()=>{});
+          // #endregion
           console.warn('MongoDB disconnected');
           isConnected = false;
           isMongoReady = false; // Set ready flag to false on disconnect
         });
 
         mongoose.connection.on('reconnected', () => {
+          // #region agent log
+          fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:142',message:'mongoose reconnected event',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H4'})}).catch(()=>{});
+          // #endregion
           console.log('MongoDB reconnected successfully');
           isConnected = true;
           isMongoReady = true; // Set ready flag to true on reconnection
@@ -145,6 +175,9 @@ export const connectDB = async () => {
       isConnected = false;
       isMongoReady = false; // Set ready flag to false on connection failure
       connectionPromise = null;
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:150',message:'connectDB error',data:{error:error?.message||'error'},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
+      // #endregion
       console.error('MongoDB connection error:', error.message);
       throw error;
     }

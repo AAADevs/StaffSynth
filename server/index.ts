@@ -6,6 +6,20 @@ import { connectDB } from "./db"; // Import MongoDB connection
 import net from "net";
 import { exec } from "child_process";
 import { storage } from "./storage";
+// #region agent log
+fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/index.ts:9',message:'index module loaded',data:{nodeEnv:process.env.NODE_ENV ?? null},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
+fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/index.ts:10',message:'fetch availability',data:{hasFetch:typeof fetch === 'function'},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H5'})}).catch(()=>{});
+process.on('unhandledRejection',(reason:any)=>{
+  // #region agent log
+  fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/index.ts:12',message:'unhandledRejection',data:{reason:reason?.message||String(reason)},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
+  // #endregion
+});
+process.on('uncaughtException',(err:any)=>{
+  // #region agent log
+  fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/index.ts:18',message:'uncaughtException',data:{error:err?.message||String(err)},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
+  // #endregion
+});
+// #endregion
 
 const app = express();
 
@@ -488,10 +502,17 @@ async function killProcessOnPort(port: number): Promise<void> {
   try {
     // Connect to MongoDB first
     log("Connecting to MongoDB...");
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/index.ts:490',message:'server start connectDB',data:{nodeEnv:process.env.NODE_ENV ?? null},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H3'})}).catch(()=>{});
+    // #endregion
     try {
       await connectDB();
       log("MongoDB connected successfully");
     } catch (error: unknown) {
+      // #region agent log
+      const errObj = error as Error;
+      fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/index.ts:496',message:'connectDB threw',data:{error:errObj?.message||'error'},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
+      // #endregion
       if (
         process.env.NODE_ENV === "development" &&
         process.env.DEV_DB_TOLERANT !== "false"

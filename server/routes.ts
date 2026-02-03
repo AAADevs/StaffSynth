@@ -2091,16 +2091,30 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
 
   app.get("/api/attendance/heatmap", isAuthenticated, async (req: any, res) => {
     try {
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/routes.ts:2092',message:'heatmap entry',data:{query:req.query||{}},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
+      // #endregion
       const companyId = req.user?.companyId;
       if (!companyId) {
         return res.status(400).json({ error: "User must be associated with a company" });
       }
 
-      const employeeId = req.query.employeeId ? parseInt(req.query.employeeId as string, 10) : undefined;
+      const normalizeEmployeeId = (value: any): number | null => {
+        const num = typeof value === "number" ? value : Number(value);
+        return Number.isFinite(num) ? num : null;
+      };
+      const employeeIdRaw = req.query.employeeId ? String(req.query.employeeId) : undefined;
+      const employeeId = employeeIdRaw ? normalizeEmployeeId(employeeIdRaw) ?? undefined : undefined;
+      const employeeIdFilter = employeeIdRaw
+        ? { $in: [employeeIdRaw, ...(employeeId !== undefined ? [employeeId] : [])] }
+        : undefined;
       const days = parseInt(req.query.days as string, 10) || 30;
       const variant = req.query.variant || "dashboard";
       const startDateParam = req.query.startDate ? String(req.query.startDate) : undefined;
       const endDateParam = req.query.endDate ? String(req.query.endDate) : undefined;
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/routes.ts:2104',message:'heatmap params',data:{companyId,employeeId,days,variant,startDateParam,endDateParam},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H2'})}).catch(()=>{});
+      // #endregion
 
       // Get company timezone for date range
       const companySettings = await storage.getCompanySettings(companyId);
@@ -2127,6 +2141,9 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         const startDate = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
         startWorkDateStr = formatWorkDate(startDate);
       }
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/routes.ts:2126',message:'heatmap range',data:{startWorkDateStr,endWorkDateStr,timezone},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H3'})}).catch(()=>{});
+      // #endregion
 
       const mongoose = await import("mongoose");
       const db = mongoose.connection?.db;
@@ -2144,7 +2161,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         $or: [stringRange, dateRange],
       };
       if (employeeId) {
-        daysQuery.employeeId = employeeId;
+        daysQuery.employeeId = employeeIdFilter;
       }
 
       // Source of truth: attendance_days (raw collection to handle mixed workDate types)
@@ -2153,7 +2170,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         const collection = db.collection("attendance_days");
         const rawDays = await collection.find(daysQuery).toArray();
         attendanceDays = rawDays.map((day: any) => ({
-          employeeId: day.employeeId,
+          employeeId: normalizeEmployeeId(day.employeeId) ?? day.employeeId,
           workDate: day.workDate instanceof Date
             ? formatWorkDate(day.workDate)
             : String(day.workDate || ""),
@@ -2166,7 +2183,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         const AttendanceDayNewModel = mongoose.model("AttendanceDayNew");
         const rawDays = await AttendanceDayNewModel.find(daysQuery).lean();
         attendanceDays = rawDays.map((day: any) => ({
-          employeeId: day.employeeId,
+          employeeId: normalizeEmployeeId(day.employeeId) ?? day.employeeId,
           workDate: day.workDate instanceof Date
             ? formatWorkDate(day.workDate)
             : String(day.workDate || ""),
@@ -2176,6 +2193,9 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           status: day.status ?? null,
         }));
       }
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/routes.ts:2163',message:'attendanceDays fetched',data:{count:attendanceDays.length},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H3'})}).catch(()=>{});
+      // #endregion
 
       // Derive heatmap data from raw attendance records and merge with AttendanceDay data
       const AttendanceRecordModel = mongoose.model("AttendanceRecord");
@@ -2190,13 +2210,26 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         ],
       };
       if (employeeId) {
-        recordQuery.employeeId = employeeId;
+        recordQuery.employeeId = employeeIdFilter;
       }
       const allRecords = (await AttendanceRecordModel.find(recordQuery).lean()) as any[];
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/routes.ts:2194',message:'attendanceRecords fetched',data:{count:allRecords.length},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H4'})}).catch(()=>{});
+      // #endregion
+
+      // #region agent log
+      const latestRecord = (await AttendanceRecordModel.findOne({ companyId, ...(employeeId ? { employeeId } : {}) })
+        .sort({ clockIn: -1 })
+        .lean()) as any;
+      const earliestRecord = (await AttendanceRecordModel.findOne({ companyId, ...(employeeId ? { employeeId } : {}) })
+        .sort({ clockIn: 1 })
+        .lean()) as any;
+      fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/routes.ts:2199',message:'attendanceRecords range',data:{latestClockIn:latestRecord?.clockIn||null,latestWorkDate:latestRecord?.workDate||null,earliestClockIn:earliestRecord?.clockIn||null,earliestWorkDate:earliestRecord?.workDate||null},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H6'})}).catch(()=>{});
+      // #endregion
       const derivedMap = new Map<string, any>();
 
       for (const record of allRecords as any[]) {
-        if (employeeId && record.employeeId !== employeeId) continue;
+        if (employeeId && String(record.employeeId) !== String(employeeId)) continue;
         const recordDateRaw = record.workDate || record.clockIn || record.clockOut || 0;
         const recordDate = new Date(recordDateRaw);
         if (isNaN(recordDate.getTime())) continue;
@@ -2204,10 +2237,11 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         const dateKey = formatWorkDate(recordDate);
         if (dateKey < startWorkDateStr || dateKey > endWorkDateStr) continue;
 
-        const key = `${record.employeeId}-${dateKey}`;
+        const recordEmployeeId = normalizeEmployeeId(record.employeeId) ?? record.employeeId;
+        const key = `${recordEmployeeId}-${dateKey}`;
 
         const existing = derivedMap.get(key) || {
-          employeeId: record.employeeId,
+          employeeId: recordEmployeeId,
           workDate: dateKey,
           clockInUTC: null,
           clockOutUTC: null,
@@ -2239,9 +2273,10 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       if (attendanceDays && attendanceDays.length > 0) {
         const mergedMap = new Map<string, any>();
         for (const day of attendanceDays) {
-          const dayKey = `${day.employeeId}-${typeof day.workDate === "string" ? day.workDate : formatWorkDate(new Date(day.workDate))}`;
+          const dayEmployeeId = normalizeEmployeeId(day.employeeId) ?? day.employeeId;
+          const dayKey = `${dayEmployeeId}-${typeof day.workDate === "string" ? day.workDate : formatWorkDate(new Date(day.workDate))}`;
           mergedMap.set(dayKey, {
-            employeeId: day.employeeId,
+            employeeId: dayEmployeeId,
             workDate: typeof day.workDate === "string" ? day.workDate : formatWorkDate(new Date(day.workDate)),
             clockInUTC: day.clockInUTC ?? null,
             clockOutUTC: day.clockOutUTC ?? null,
@@ -2267,6 +2302,10 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       } else {
         attendanceDays = Array.from(derivedMap.values());
       }
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/routes.ts:2246',message:'attendanceDays merged',data:{count:attendanceDays.length},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H4'})}).catch(()=>{});
+      // #endregion
+
 
       const employees = await storage.getEmployees(companyId);
       const employeeMap = new Map();
@@ -2277,7 +2316,8 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const heatmapData: any[] = [];
 
       for (const day of attendanceDays) {
-        const employee = employeeMap.get(day.employeeId);
+        const employeeLookupId = normalizeEmployeeId(day.employeeId);
+        const employee = employeeLookupId !== null ? employeeMap.get(employeeLookupId) : undefined;
         if (!employee) continue;
 
         // Format date as YYYY-MM-DD from workDate
@@ -2374,9 +2414,15 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       if (!Array.isArray(heatmapData)) {
         return res.json([]);
       }
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/routes.ts:2282',message:'heatmap response',data:{count:heatmapData.length},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
+      // #endregion
 
       res.json(heatmapData);
     } catch (error: any) {
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/routes.ts:2288',message:'heatmap error',data:{error:error?.message||'error'},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
+      // #endregion
       console.error("Error fetching heatmap data:", error);
       res.status(500).json({ error: error.message });
     }
@@ -2598,6 +2644,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const desired = (attendanceStatus || "").toLowerCase();
       const hasTimes = Boolean(clockInUTC && clockOutUTC);
       let statusUpper: "ABSENT" | "PAID_LEAVE" | "HALF_DAY" | "URGENCY" | "PRESENT";
+      let diffMinutes = 0;
 
       if (!hasTimes) {
         if (desired === "paid_leave") {
@@ -2610,7 +2657,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           });
         }
       } else {
-        const diffMinutes = Math.max(0, Math.floor((clockOutUTC!.getTime() - clockInUTC!.getTime()) / (1000 * 60)));
+        diffMinutes = Math.max(0, Math.floor((clockOutUTC!.getTime() - clockInUTC!.getTime()) / (1000 * 60)));
         statusUpper =
           desired === "absent" ? "ABSENT" :
           desired === "paid_leave" ? "PAID_LEAVE" :
@@ -6343,6 +6390,142 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
     } catch (error: any) {
       console.error("Error fetching payroll entries:", error);
       res.status(500).json({ error: error.message || "Failed to fetch payroll entries" });
+    }
+  });
+
+  // #region agent log
+  app.use("/api/payroll/entries", (req, _res, next) => {
+    fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/routes.ts:6395',message:'payroll entries request',data:{method:req.method,path:req.path,hasUser:!!req.user},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
+    next();
+  });
+  // #endregion
+
+  // Compute payroll snapshot for a single entry (read-only)
+  app.get("/api/payroll/entries/:id/snapshot", isAuthenticated, async (req: any, res) => {
+    try {
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/routes.ts:6396',message:'snapshot request',data:{params:req.params,hasUser:!!req.user},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H4'})}).catch(()=>{});
+      // #endregion
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "Company ID is required" });
+      }
+
+      const entryId = parseInt(req.params.id, 10);
+      if (isNaN(entryId)) {
+        return res.status(400).json({ error: "Invalid payroll entry ID" });
+      }
+
+      const entry = await storage.getPayrollEntry(entryId, companyId);
+      if (!entry) {
+        return res.status(404).json({ error: "Payroll entry not found" });
+      }
+
+      const period = await storage.getPayrollPeriod(entry.payrollPeriodId, companyId);
+      if (!period) {
+        return res.status(404).json({ error: "Payroll period not found" });
+      }
+
+      const { payrollSnapshotBuilder } = await import("./services/payroll-snapshot-builder");
+      const snapshot = await payrollSnapshotBuilder.buildSnapshot({
+        employeeId: entry.employeeId,
+        companyId,
+        periodStart: new Date(period.periodStart),
+        periodEnd: new Date(period.periodEnd),
+      });
+
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/routes.ts:6418',message:'snapshot built',data:{entryId,workHours:snapshot?.workHours,overtimeHours:snapshot?.overtimeHours,absentDays:snapshot?.absentDays},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H4'})}).catch(()=>{});
+      // #endregion
+      res.json(snapshot);
+    } catch (error: any) {
+      console.error("Error building payroll snapshot:", error);
+      res.status(500).json({ error: error.message || "Failed to build payroll snapshot" });
+    }
+  });
+
+  // Update payroll entry (manual edit)
+  app.patch("/api/payroll/entries/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/routes.ts:6434',message:'edit entry request',data:{params:req.params,bodyKeys:Object.keys(req.body||{}),hasUser:!!req.user},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
+      // #endregion
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "Company ID is required" });
+      }
+
+      const userId = req.user?.id || req.user?.claims?.sub;
+      if (!userId) {
+        return res.status(401).json({ error: "User ID is required" });
+      }
+
+      const normalizedRole = req.user?.role?.toLowerCase().replace(/[\s-]/g, "_");
+      const isSuperAdmin = normalizedRole === "super_admin";
+      const userPermissions = await getUserPermissions(userId, storage);
+      const canEditPayroll = isSuperAdmin || userPermissions.includes(formatPermission("payroll", "edit"));
+      if (!canEditPayroll) {
+        // #region agent log
+        fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/routes.ts:6450',message:'edit entry forbidden',data:{isSuperAdmin,permissionsCount:userPermissions.length},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H2'})}).catch(()=>{});
+        // #endregion
+        return res.status(403).json({ error: "Forbidden: You don't have permission to edit payroll entries" });
+      }
+
+      const entryId = parseInt(req.params.id, 10);
+      if (isNaN(entryId)) {
+        return res.status(400).json({ error: "Invalid payroll entry ID" });
+      }
+
+      const entry = await storage.getPayrollEntry(entryId, companyId);
+      if (!entry) {
+        // #region agent log
+        fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/routes.ts:6460',message:'edit entry not found',data:{entryId,companyId},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H3'})}).catch(()=>{});
+        // #endregion
+        return res.status(404).json({ error: "Payroll entry not found" });
+      }
+
+      if (entry.status === "approved" || entry.status === "paid") {
+        return res.status(400).json({ error: "Cannot edit approved or paid payroll entries" });
+      }
+
+      const toNumber = (value: any, field: string) => {
+        if (value === undefined) return undefined;
+        const num = Number(value);
+        if (!Number.isFinite(num) || num < 0) {
+          throw new Error(`${field} must be a non-negative number`);
+        }
+        return num;
+      };
+
+      const grossPay = toNumber(req.body.grossPay, "grossPay");
+      const taxDeduction = toNumber(req.body.taxDeduction, "taxDeduction");
+      const loanDeduction = toNumber(req.body.loanDeduction, "loanDeduction");
+      const advanceDeduction = toNumber(req.body.advanceDeduction, "advanceDeduction");
+      const notes = typeof req.body.notes === "string" ? req.body.notes : undefined;
+
+      const nextGrossPay = grossPay ?? entry.grossPay ?? 0;
+      const nextTax = taxDeduction ?? entry.taxDeduction ?? 0;
+      const nextLoan = loanDeduction ?? entry.loanDeduction ?? 0;
+      const nextAdvance = advanceDeduction ?? entry.advanceDeduction ?? 0;
+      const nextNetPay = Math.max(0, nextGrossPay - (nextTax + nextLoan + nextAdvance));
+
+      const updated = await storage.updatePayrollEntry(entry.id, companyId, {
+        grossPay: nextGrossPay,
+        taxDeduction: nextTax,
+        loanDeduction: nextLoan,
+        advanceDeduction: nextAdvance,
+        netPay: nextNetPay,
+        ...(notes !== undefined ? { notes } : {}),
+        appliedRules: [
+          ...(entry.appliedRules || []),
+          `Manual edit by ${userId} on ${new Date().toISOString()}`,
+        ],
+      });
+
+      res.json(updated);
+    } catch (error: any) {
+      console.error("Error updating payroll entry:", error);
+      res.status(500).json({ error: error.message || "Failed to update payroll entry" });
     }
   });
 

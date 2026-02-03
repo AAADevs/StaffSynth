@@ -8,6 +8,7 @@ export interface PurpleLiquidButtonProps extends React.ButtonHTMLAttributes<HTML
   width?: string | number;
   height?: string | number;
   borderRadius?: string | number;
+  variant?: "default" | "green";
 }
 
 /**
@@ -37,6 +38,7 @@ export function PurpleLiquidButton({
   width,
   height = 36,
   borderRadius = 10,
+  variant = "default",
   ...props
 }: PurpleLiquidButtonProps) {
   const borderRadiusValue = typeof borderRadius === 'number' ? `${borderRadius}px` : borderRadius;
@@ -45,6 +47,16 @@ export function PurpleLiquidButton({
     height: typeof height === 'number' ? `${height}px` : height,
     borderRadius: borderRadiusValue,
   };
+  const baseLayerClass = cn(
+    "absolute inset-0 z-0",
+    variant === "green" ? "bg-[rgba(10,35,20,0.75)]" : "bg-[rgba(8,13,31,0.6)]"
+  );
+  const overlayLayerClass = cn(
+    "absolute inset-0 z-0",
+    variant === "green"
+      ? "bg-gradient-to-b from-[rgba(92,255,113,0.35)] to-[rgba(32,120,60,0.35)]"
+      : "bg-gradient-to-b from-[#b24cff] to-[#ff3fbf] opacity-10"
+  );
 
   return (
     <button
@@ -74,8 +86,8 @@ export function PurpleLiquidButton({
       />
       
       {/* Background layers */}
-      <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0" style={{ borderRadius: borderRadiusValue }} />
-      <div className="absolute inset-0 bg-gradient-to-b from-[#b24cff] to-[#ff3fbf] opacity-10 z-0" style={{ borderRadius: borderRadiusValue }} />
+      <div className={baseLayerClass} style={{ borderRadius: borderRadiusValue }} />
+      <div className={overlayLayerClass} style={{ borderRadius: borderRadiusValue }} />
       
       {/* Content */}
       <div className={cn("relative flex items-center justify-center h-full z-10", children ? "gap-2 px-4" : "px-0")}>

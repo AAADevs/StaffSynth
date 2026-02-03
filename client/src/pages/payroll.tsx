@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Button } from "@/components/ui/button";
+import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import {
   Card,
   CardContent,
@@ -86,6 +86,7 @@ interface PayrollEntry {
   status: "draft" | "approved" | "paid";
   calculatedAt: string;
   calculatedBy: string | null;
+  notes?: string | null;
   snapshotData?: {
     employeeId: number;
     periodStart: string;
@@ -190,6 +191,7 @@ export default function Payroll() {
       });
     },
   });
+
 
   // Approve payroll mutation
   const approvePayrollMutation = useMutation({
@@ -303,13 +305,16 @@ export default function Payroll() {
                 Manage payroll periods and calculations
               </p>
             </div>
-            <Button
+            <PurpleLiquidButton
               onClick={() => setCreatePeriodOpen(true)}
-              className="relative bg-[rgba(14,22,42,0.8)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.9)] border border-[rgba(38,52,83,0.6)] shadow-[inset_0_0_10px_rgba(255,255,255,0.08)]"
+              icon={Plus}
+              iconSize={16}
+              height={40}
+              borderRadius={14}
+              className="disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <Plus className="w-4 h-4 mr-2" />
               Create Period
-            </Button>
+            </PurpleLiquidButton>
           </div>
         </div>
 
@@ -358,62 +363,69 @@ export default function Payroll() {
                     <TableCell>
                       <div className="flex items-center gap-2">
                         {period.status === "draft" && (
-                          <Button
-                            size="sm"
-                            variant="outline"
+                          <PurpleLiquidButton
                             onClick={(e) => {
                               e.stopPropagation();
                               calculatePayrollMutation.mutate(period.id);
                             }}
                             disabled={calculatePayrollMutation.isPending}
-                            className="border-[rgba(38,52,83,0.6)] text-[#c3c8d9] hover:bg-[rgba(8,13,31,0.6)]"
+                            icon={Calculator}
+                            iconSize={12}
+                            height={32}
+                            borderRadius={10}
+                            className="disabled:opacity-50 disabled:cursor-not-allowed"
                           >
-                            <Calculator className="w-3 h-3 mr-1" />
                             Calculate
-                          </Button>
+                          </PurpleLiquidButton>
                         )}
                         {period.status === "processing" && (
-                          <Button
-                            size="sm"
-                            variant="outline"
+                          <PurpleLiquidButton
                             onClick={(e) => {
                               e.stopPropagation();
                               calculatePayrollMutation.mutate(period.id);
                             }}
                             disabled={calculatePayrollMutation.isPending}
-                            className="border-[rgba(38,52,83,0.6)] text-[#c3c8d9] hover:bg-[rgba(8,13,31,0.6)]"
+                            icon={Calculator}
+                            iconSize={12}
+                            height={32}
+                            borderRadius={10}
+                            className="disabled:opacity-50 disabled:cursor-not-allowed"
                           >
-                            <Calculator className="w-3 h-3 mr-1" />
                             Recalculate
-                          </Button>
+                          </PurpleLiquidButton>
                         )}
                         {period.status === "processing" && (
-                          <Button
-                            size="sm"
-                            className="bg-[rgba(47,140,255,0.2)] text-[#7cb4ff] hover:bg-[rgba(47,140,255,0.3)] border border-[rgba(47,140,255,0.4)]"
+                          <PurpleLiquidButton
                             onClick={(e) => {
                               e.stopPropagation();
                               approvePayrollMutation.mutate(period.id);
                             }}
                             disabled={approvePayrollMutation.isPending}
+                            icon={CheckCircle2}
+                            iconSize={12}
+                            height={32}
+                            borderRadius={10}
+                            variant="green"
+                            className="disabled:opacity-50 disabled:cursor-not-allowed"
                           >
-                            <CheckCircle2 className="w-3 h-3 mr-1" />
                             Approve
-                          </Button>
+                          </PurpleLiquidButton>
                         )}
                         {period.status === "approved" && (
-                          <Button
-                            size="sm"
-                            className="bg-[rgba(178,76,255,0.2)] text-[#d7b7ff] hover:bg-[rgba(178,76,255,0.3)] border border-[rgba(178,76,255,0.4)]"
+                          <PurpleLiquidButton
                             onClick={(e) => {
                               e.stopPropagation();
                               lockPayrollMutation.mutate(period.id);
                             }}
                             disabled={lockPayrollMutation.isPending}
+                            icon={Lock}
+                            iconSize={12}
+                            height={32}
+                            borderRadius={10}
+                            className="disabled:opacity-50 disabled:cursor-not-allowed"
                           >
-                            <Lock className="w-3 h-3 mr-1" />
                             Lock
-                          </Button>
+                          </PurpleLiquidButton>
                         )}
                       </div>
                     </TableCell>
@@ -559,23 +571,27 @@ export default function Payroll() {
             </div>
           </div>
           <DialogFooter>
-            <Button
-              variant="outline"
+            <PurpleLiquidButton
               onClick={() => setCreatePeriodOpen(false)}
-              className="border-[rgba(38,52,83,0.6)] text-[#c3c8d9] hover:bg-[rgba(8,13,31,0.6)]"
+              height={36}
+              borderRadius={10}
+              className="disabled:opacity-50 disabled:cursor-not-allowed"
             >
               Cancel
-            </Button>
-            <Button
+            </PurpleLiquidButton>
+            <PurpleLiquidButton
               onClick={handleCreatePeriod}
               disabled={createPeriodMutation.isPending}
-              className="bg-[rgba(47,140,255,0.2)] text-[#7cb4ff] hover:bg-[rgba(47,140,255,0.3)] border border-[rgba(47,140,255,0.4)]"
+              height={36}
+              borderRadius={10}
+              className="disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {createPeriodMutation.isPending ? "Creating..." : "Create Period"}
-            </Button>
+            </PurpleLiquidButton>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
 
       {/* Payroll Breakdown Drawer */}
       {selectedPeriodId && periods.find((p) => p.id === selectedPeriodId) && (
