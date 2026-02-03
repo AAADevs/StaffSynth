@@ -33,24 +33,28 @@ const sidebarModes = [
     label: "HR Management",
     icon: Users,
     items: hrMenuItems,
+    hidden: false,  // Always visible
   },
   {
     id: "task",
     label: "Task Management",
     icon: ListChecks,
     items: [],
+    hidden: true,   // TEMPORARILY HIDDEN - Enable when ready for production
   },
   {
     id: "inventory",
     label: "Inventory Management",
     icon: Package,
     items: [],
+    hidden: true,   // TEMPORARILY HIDDEN - Enable when ready for production
   },
   {
     id: "sales",
     label: "Sales Management",
     icon: Share2,
     items: [],
+    hidden: true,   // TEMPORARILY HIDDEN - Enable when ready for production
   },
 ];
 
@@ -155,7 +159,7 @@ export function NewSidebar() {
             </div>
           )}
           <div className="flex flex-col gap-1 w-full">
-            {sidebarModes.map((mode) => {
+            {sidebarModes.filter((mode) => !mode.hidden).map((mode) => {
               const ModeIcon = mode.icon;
               const isActiveMode = activeMode === mode.id;
               return (
