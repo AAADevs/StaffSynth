@@ -279,18 +279,20 @@ async function createIndexes() {
     );
     console.log("    Active devices lookup");
 
-    // 3. UNIQUE SPARSE INDEX: Push device ID lookup
+    // 3. PARTIAL UNIQUE INDEX: Push device ID lookup
+    // Only enforces uniqueness when pushDeviceId exists and is a non-null string
+    // This allows multiple devices without push support while ensuring push-enabled devices remain unique
     await createIndexSafely(
       devicesCollection,
       { pushDeviceId: 1 },
       {
         unique: true,
-        sparse: true,
-        name: "idx_biometric_push_deviceid",
+        partialFilterExpression: { pushDeviceId: { $exists: true, $type: "string" } },
+        name: "idx_biometric_push_deviceid_partial",
         background: true
       }
     );
-    console.log("    Push device lookup");
+    console.log("    Push device lookup (partial unique)");
 
     // 4. COMPOUND INDEX: Connection status monitoring
     await createIndexSafely(

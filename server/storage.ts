@@ -1803,10 +1803,12 @@ const BiometricDeviceSchema = new mongoose.Schema({
     enum: ["none", "zkteco_push"], 
     default: "none"
   },
-  pushDeviceId: { type: String, default: null }, // ENCRYPTED - MongoDB CSFLE
-  pushSecret: { type: String, default: null }, // ENCRYPTED - MongoDB CSFLE
-  pushLastSeenAt: { type: Date, default: null },
-  pushLastError: { type: String, default: null },
+  // pushDeviceId: NO default - must be completely absent for partial unique index to work
+  // Setting to null or empty string will be stripped by pre-save hook
+  pushDeviceId: { type: String },
+  pushSecret: { type: String },
+  pushLastSeenAt: { type: Date },
+  pushLastError: { type: String },
   
   // Device Information
   firmwareVersion: { type: String, default: null },
@@ -1848,8 +1850,15 @@ BiometricDeviceSchema.index({ deviceId: 1, companyId: 1 }, { unique: true }); //
 BiometricDeviceSchema.index({ companyId: 1 }); // All devices for company
 BiometricDeviceSchema.index({ companyId: 1, isActive: 1 }); // Active devices only
 
-// Push integration
-BiometricDeviceSchema.index({ pushDeviceId: 1 }, { unique: true, sparse: true }); // Push device lookup
+// Push integration - PARTIAL UNIQUE INDEX: only enforces uniqueness when pushDeviceId exists and is not null
+// This allows multiple devices without pushDeviceId while ensuring push-enabled devices remain unique
+BiometricDeviceSchema.index(
+  { pushDeviceId: 1 }, 
+  { 
+    unique: true, 
+    partialFilterExpression: { pushDeviceId: { $exists: true, $type: "string" } }
+  }
+);
 
 // Status queries
 BiometricDeviceSchema.index({ companyId: 1, connectionStatus: 1 }); // Connection status monitoring
@@ -1858,6 +1867,20 @@ BiometricDeviceSchema.index({ lastSeenAt: 1 }); // Device health monitoring
 
 // Remote access tracking
 BiometricDeviceSchema.index({ companyId: 1, allowRemoteAdminAccess: 1 }); // Remote access enabled devices
+
+// ========== PUSH DEVICE ID SANITIZATION ==========
+// Strip null/empty pushDeviceId to ensure partial unique index works correctly
+BiometricDeviceSchema.pre('save', function(next) {
+  // Sanitize pushDeviceId: remove if null, undefined, or empty string
+  // This ensures the partial unique index works correctly
+  const pushId = (this as any).pushDeviceId;
+  if (pushId === null || pushId === undefined || pushId === '') {
+    (this as any).pushDeviceId = undefined;
+    // Remove the field entirely from the document
+    this.set('pushDeviceId', undefined);
+  }
+  next();
+});
 
 // ========== IMMUTABILITY ENFORCEMENT ==========
 BiometricDeviceSchema.pre('save', function(next) {
@@ -1885,14 +1908,32 @@ BiometricDeviceSchema.pre('save', function(next) {
 
 BiometricDeviceSchema.pre(['updateOne', 'findOneAndUpdate', 'updateMany'], function(next) {
   const update = this.getUpdate() as any;
-  if (!update || !update.$set) return next();
+  if (!update) return next();
   
-  // Remove immutable fields from update
-  const immutableFields = ['id', 'deviceId', 'companyId', 'createdAt'];
-  for (const field of immutableFields) {
-    if (field in update.$set) {
-      delete update.$set[field];
+  // Sanitize pushDeviceId in $set: convert null/empty to $unset
+  if (update.$set) {
+    const pushId = update.$set.pushDeviceId;
+    if (pushId === null || pushId === '' || pushId === undefined) {
+      delete update.$set.pushDeviceId;
+      // Add to $unset to remove the field entirely
+      if (!update.$unset) update.$unset = {};
+      update.$unset.pushDeviceId = 1;
     }
+    
+    // Remove immutable fields from update
+    const immutableFields = ['id', 'deviceId', 'companyId', 'createdAt'];
+    for (const field of immutableFields) {
+      if (field in update.$set) {
+        delete update.$set[field];
+      }
+    }
+  }
+  
+  // Also handle direct field updates (without $set)
+  if (update.pushDeviceId === null || update.pushDeviceId === '' || update.pushDeviceId === undefined) {
+    delete update.pushDeviceId;
+    if (!update.$unset) update.$unset = {};
+    update.$unset.pushDeviceId = 1;
   }
   
   next();
@@ -6076,6 +6117,18 @@ export class DatabaseStorage implements IStorage {
       if (device.departmentId) deviceData.departmentId = device.departmentId;
       if (device.notes) deviceData.notes = device.notes;
       
+      // Push integration fields - CRITICAL: only set if non-empty to avoid duplicate key errors
+      // The pushDeviceId partial unique index requires the field to be absent (not null) for non-push devices
+      if ((device as any).pushMode && (device as any).pushMode !== 'none') {
+        deviceData.pushMode = (device as any).pushMode;
+      }
+      if ((device as any).pushDeviceId && (device as any).pushDeviceId.trim() !== '') {
+        deviceData.pushDeviceId = (device as any).pushDeviceId.trim();
+      }
+      if ((device as any).pushSecret && (device as any).pushSecret.trim() !== '') {
+        deviceData.pushSecret = (device as any).pushSecret.trim();
+      }
+      
       const newDevice = new BiometricDeviceModel(deviceData);
       const saved = await newDevice.save();
       return toPlainObject<BiometricDevice>(saved);
@@ -6102,6 +6155,7 @@ export class DatabaseStorage implements IStorage {
     }
     
     const updateData: any = { updatedAt: new Date() };
+    const unsetData: any = {};
     
     // Handle password encryption if password is being updated
     if (device.adminPassword) {
@@ -6115,9 +6169,27 @@ export class DatabaseStorage implements IStorage {
       }
     }
     
+    // CRITICAL: Sanitize pushDeviceId to avoid duplicate key errors
+    // If pushDeviceId is null or empty string, remove it from the document entirely
+    if ('pushDeviceId' in updateData) {
+      if (updateData.pushDeviceId === null || updateData.pushDeviceId === '' || 
+          (typeof updateData.pushDeviceId === 'string' && updateData.pushDeviceId.trim() === '')) {
+        delete updateData.pushDeviceId;
+        unsetData.pushDeviceId = 1;
+      } else if (typeof updateData.pushDeviceId === 'string') {
+        updateData.pushDeviceId = updateData.pushDeviceId.trim();
+      }
+    }
+    
+    // Build update operation
+    const updateOp: any = { $set: updateData };
+    if (Object.keys(unsetData).length > 0) {
+      updateOp.$unset = unsetData;
+    }
+    
     const updated = await BiometricDeviceModel.findOneAndUpdate(
       { id },
-      { $set: updateData },
+      updateOp,
       { new: true }
     );
     
