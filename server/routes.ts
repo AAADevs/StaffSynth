@@ -8111,6 +8111,232 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
     }
   });
 
+  // Download raw biometric logs as CSV
+  app.get("/api/biometric-devices/:id/logs/download/csv", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      const id = parseInt(req.params.id);
+      
+      // Verify device belongs to company
+      const device = await storage.getBiometricDevice(id, companyId);
+      if (!device) {
+        return res.status(404).json({ error: "Device not found" });
+      }
+      if (companyId && device.companyId !== companyId) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+      
+      // Get all biometric logs for this device
+      const mongoose = await import("mongoose");
+      const db = mongoose.default.connection.db;
+      if (!db) {
+        return res.status(500).json({ error: "Database not connected" });
+      }
+      
+      const logs = await db.collection("biometric_logs")
+        .find({ 
+          companyId, 
+          deviceId: device.deviceId 
+        })
+        .sort({ punchTimeUTC: -1 })
+        .toArray();
+      
+      // Generate CSV
+      const csvRows = [
+        ["Biometric ID", "Punch Time (UTC)", "Work Date", "Punch Type", "Device ID", "Created At"].join(",")
+      ];
+      
+      for (const log of logs) {
+        csvRows.push([
+          log.biometricId || "",
+          log.punchTimeUTC ? new Date(log.punchTimeUTC).toISOString() : "",
+          log.workDate || "",
+          log.punchType || "",
+          log.deviceId || "",
+          log.createdAt ? new Date(log.createdAt).toISOString() : ""
+        ].map(val => `"${String(val).replace(/"/g, '""')}"`).join(","));
+      }
+      
+      const csvContent = csvRows.join("\n");
+      const filename = `biometric-logs-${device.deviceName.replace(/[^a-zA-Z0-9]/g, "-")}-${new Date().toISOString().split("T")[0]}.csv`;
+      
+      res.setHeader("Content-Type", "text/csv");
+      res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+      res.send(csvContent);
+    } catch (error: any) {
+      console.error("Error downloading logs CSV:", error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Download raw biometric logs as PDF
+  app.get("/api/biometric-devices/:id/logs/download/pdf", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      const id = parseInt(req.params.id);
+      
+      // Verify device belongs to company
+      const device = await storage.getBiometricDevice(id, companyId);
+      if (!device) {
+        return res.status(404).json({ error: "Device not found" });
+      }
+      if (companyId && device.companyId !== companyId) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+      
+      // Get all biometric logs for this device
+      const mongoose = await import("mongoose");
+      const db = mongoose.default.connection.db;
+      if (!db) {
+        return res.status(500).json({ error: "Database not connected" });
+      }
+      
+      const logs = await db.collection("biometric_logs")
+        .find({ 
+          companyId, 
+          deviceId: device.deviceId 
+        })
+        .sort({ punchTimeUTC: -1 })
+        .toArray();
+      
+      // Generate PDF using jsPDF
+      const { jsPDF } = await import("jspdf");
+      const autoTable = (await import("jspdf-autotable")).default;
+      
+      const doc = new jsPDF({ orientation: "landscape" });
+      
+      // Title
+      doc.setFontSize(16);
+      doc.text(`Biometric Logs - ${device.deviceName}`, 14, 15);
+      doc.setFontSize(10);
+      doc.text(`Generated: ${new Date().toLocaleString()}`, 14, 22);
+      doc.text(`Device Model: ${device.deviceModel || "N/A"} | IP: ${device.ipAddress || "N/A"}`, 14, 28);
+      doc.text(`Total Records: ${logs.length}`, 14, 34);
+      
+      // Table data
+      const tableData = logs.map(log => [
+        log.biometricId || "",
+        log.punchTimeUTC ? new Date(log.punchTimeUTC).toLocaleString() : "",
+        log.workDate || "",
+        log.punchType || "",
+        log.createdAt ? new Date(log.createdAt).toLocaleString() : ""
+      ]);
+      
+      // Add table
+      autoTable(doc, {
+        head: [["Biometric ID", "Punch Time", "Work Date", "Type", "Created At"]],
+        body: tableData,
+        startY: 40,
+        styles: { fontSize: 8 },
+        headStyles: { fillColor: [66, 66, 66] }
+      });
+      
+      const filename = `biometric-logs-${device.deviceName.replace(/[^a-zA-Z0-9]/g, "-")}-${new Date().toISOString().split("T")[0]}.pdf`;
+      
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+      res.send(Buffer.from(doc.output("arraybuffer")));
+    } catch (error: any) {
+      console.error("Error downloading logs PDF:", error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Upload biometric logs from CSV (for data migration when replacing devices)
+  app.post("/api/biometric-devices/:id/logs/upload", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      const id = parseInt(req.params.id);
+      
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+      
+      // Verify device belongs to company
+      const device = await storage.getBiometricDevice(id, companyId);
+      if (!device) {
+        return res.status(404).json({ error: "Device not found" });
+      }
+      if (device.companyId !== companyId) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+      
+      const { logs } = req.body;
+      
+      if (!Array.isArray(logs) || logs.length === 0) {
+        return res.status(400).json({ error: "No logs provided. Expected array of log objects." });
+      }
+      
+      // Validate and insert logs
+      const mongoose = await import("mongoose");
+      const db = mongoose.default.connection.db;
+      if (!db) {
+        return res.status(500).json({ error: "Database not connected" });
+      }
+      
+      const validLogs: any[] = [];
+      const errors: string[] = [];
+      
+      for (let i = 0; i < logs.length; i++) {
+        const log = logs[i];
+        
+        // Validate required fields
+        if (!log.biometricId) {
+          errors.push(`Row ${i + 1}: Missing biometricId`);
+          continue;
+        }
+        if (!log.punchTimeUTC) {
+          errors.push(`Row ${i + 1}: Missing punchTimeUTC`);
+          continue;
+        }
+        if (!log.workDate) {
+          errors.push(`Row ${i + 1}: Missing workDate`);
+          continue;
+        }
+        if (!log.punchType || !["IN", "OUT"].includes(log.punchType.toUpperCase())) {
+          errors.push(`Row ${i + 1}: Invalid punchType (must be IN or OUT)`);
+          continue;
+        }
+        
+        validLogs.push({
+          companyId,
+          deviceId: device.deviceId,
+          biometricId: String(log.biometricId),
+          punchTimeUTC: new Date(log.punchTimeUTC),
+          workDate: log.workDate,
+          punchType: log.punchType.toUpperCase(),
+          createdAt: new Date()
+        });
+      }
+      
+      if (validLogs.length === 0) {
+        return res.status(400).json({ 
+          error: "No valid logs to import",
+          errors: errors.slice(0, 10)
+        });
+      }
+      
+      // Insert logs (allow duplicates to be handled by app logic)
+      const result = await db.collection("biometric_logs").insertMany(validLogs, { ordered: false });
+      
+      res.json({
+        success: true,
+        imported: result.insertedCount,
+        total: logs.length,
+        skipped: logs.length - validLogs.length,
+        errors: errors.length > 0 ? errors.slice(0, 10) : undefined
+      });
+    } catch (error: any) {
+      console.error("Error uploading logs:", error);
+      // Handle duplicate key errors gracefully
+      if (error.code === 11000) {
+        res.status(400).json({ error: "Some logs already exist (duplicate entries)" });
+      } else {
+        res.status(500).json({ error: error.message });
+      }
+    }
+  });
+
   // Check device status
   app.get("/api/biometric-devices/:id/status", isAuthenticated, async (req: any, res) => {
     try {

@@ -60,6 +60,10 @@ import {
   Settings,
   History,
   X,
+  Download,
+  Upload,
+  FileText,
+  FileSpreadsheet,
 } from "lucide-react";
 
 // Device models supported
@@ -161,6 +165,8 @@ export function BiometricDeviceManager() {
   const [testingDeviceId, setTestingDeviceId] = useState<number | null>(null);
   const [syncingDeviceId, setSyncingDeviceId] = useState<number | null>(null);
   const [logsDeviceId, setLogsDeviceId] = useState<number | null>(null);
+  const [downloadingDeviceId, setDownloadingDeviceId] = useState<number | null>(null);
+  const [uploadModalDeviceId, setUploadModalDeviceId] = useState<number | null>(null);
   const [overrideModal, setOverrideModal] = useState<{
     open: boolean;
     deviceId: number | null;
@@ -535,6 +541,51 @@ export function BiometricDeviceManager() {
     setLogsDeviceId(id);
   };
 
+  const handleDownloadLogs = async (id: number, format: "csv" | "pdf") => {
+    setDownloadingDeviceId(id);
+    try {
+      const res = await apiRequest("GET", `/api/biometric-devices/${id}/logs/download/${format}`);
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || `Failed to download ${format.toUpperCase()}`);
+      }
+      
+      const blob = await res.blob();
+      const contentDisposition = res.headers.get("Content-Disposition");
+      let filename = `biometric-logs.${format}`;
+      if (contentDisposition) {
+        const match = contentDisposition.match(/filename="?([^"]+)"?/);
+        if (match) filename = match[1];
+      }
+      
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+      
+      toast({
+        title: "Download started",
+        description: `${format.toUpperCase()} file download initiated`,
+      });
+    } catch (error: any) {
+      toast({
+        title: "Download failed",
+        description: error.message || `Failed to download ${format.toUpperCase()}`,
+        variant: "destructive",
+      });
+    } finally {
+      setDownloadingDeviceId(null);
+    }
+  };
+
+  const handleOpenUploadModal = (id: number) => {
+    setUploadModalDeviceId(id);
+  };
+
   const onSubmit = (data: DeviceFormData) => {
     saveMutation.mutate(data);
   };
@@ -690,71 +741,111 @@ export function BiometricDeviceManager() {
                           </div>
                         )}
                       </TableCell>
-                      <TableCell className="align-middle">
-                        <div className="flex items-center gap-2">
-                          {/* Test Connection - Device-specific action */}
+                      <TableCell className="align-middle min-w-[280px]">
+                        <div className="flex items-center gap-1 flex-nowrap">
+                          {/* Test Connection */}
                           <Button
                             size="sm"
                             variant="outline"
                             onClick={() => handleTestConnection(device.id)}
                             disabled={testingDeviceId === device.id || syncingDeviceId === device.id}
                             title="Test Connection"
-                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] h-[32px] w-[32px] p-0"
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] h-[26px] w-[26px] min-w-[26px] p-0 flex-shrink-0"
                             style={{ fontFamily: "'Aeonik', sans-serif" }}
                           >
                             {testingDeviceId === device.id ? (
-                              <RefreshCw className="w-4 h-4 animate-spin" />
+                              <RefreshCw className="w-3 h-3 animate-spin" />
                             ) : (
-                              <Wifi className="w-4 h-4" />
+                              <Wifi className="w-3 h-3" />
                             )}
                           </Button>
-                          {/* Sync Attendance - Device-specific action */}
+                          {/* Sync Attendance */}
                           <Button
                             size="sm"
                             variant="outline"
                             onClick={() => handleSyncAttendance(device.id)}
                             disabled={syncingDeviceId === device.id || testingDeviceId === device.id}
                             title="Sync Attendance"
-                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] h-[32px] w-[32px] p-0"
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] h-[26px] w-[26px] min-w-[26px] p-0 flex-shrink-0"
                             style={{ fontFamily: "'Aeonik', sans-serif" }}
                           >
                             {syncingDeviceId === device.id ? (
-                              <RefreshCw className="w-4 h-4 animate-spin" />
+                              <RefreshCw className="w-3 h-3 animate-spin" />
                             ) : (
-                              <RefreshCw className="w-4 h-4" />
+                              <RefreshCw className="w-3 h-3" />
                             )}
                           </Button>
-                          {/* View Sync Logs - Device-specific action */}
+                          {/* View Sync Logs */}
                           <Button
                             size="sm"
                             variant="outline"
                             onClick={() => handleViewLogs(device.id)}
                             title="View Sync Logs"
-                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] h-[32px] w-[32px] p-0"
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] h-[26px] w-[26px] min-w-[26px] p-0 flex-shrink-0"
                             style={{ fontFamily: "'Aeonik', sans-serif" }}
                           >
-                            <History className="w-4 h-4" />
+                            <History className="w-3 h-3" />
                           </Button>
-                          {/* Edit and Delete - Device management actions */}
+                          {/* Download CSV */}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handleDownloadLogs(device.id, "csv")}
+                            disabled={downloadingDeviceId === device.id}
+                            title="Download Raw Logs (CSV)"
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(34,197,94,0.3)] text-[#22c55e] hover:bg-[rgba(34,197,94,0.1)] hover:border-[rgba(34,197,94,0.5)] h-[26px] w-[26px] min-w-[26px] p-0 flex-shrink-0"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          >
+                            {downloadingDeviceId === device.id ? (
+                              <RefreshCw className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <FileSpreadsheet className="w-3 h-3" />
+                            )}
+                          </Button>
+                          {/* Download PDF */}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handleDownloadLogs(device.id, "pdf")}
+                            disabled={downloadingDeviceId === device.id}
+                            title="Download Raw Logs (PDF)"
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(59,130,246,0.3)] text-[#3b82f6] hover:bg-[rgba(59,130,246,0.1)] hover:border-[rgba(59,130,246,0.5)] h-[26px] w-[26px] min-w-[26px] p-0 flex-shrink-0"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          >
+                            <FileText className="w-3 h-3" />
+                          </Button>
+                          {/* Upload CSV */}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handleOpenUploadModal(device.id)}
+                            title="Upload Logs (CSV)"
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(251,191,36,0.3)] text-[#fbbf24] hover:bg-[rgba(251,191,36,0.1)] hover:border-[rgba(251,191,36,0.5)] h-[26px] w-[26px] min-w-[26px] p-0 flex-shrink-0"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          >
+                            <Upload className="w-3 h-3" />
+                          </Button>
+                          {/* Edit Device */}
                           <Button
                             size="sm"
                             variant="outline"
                             onClick={() => handleEdit(device)}
                             title="Edit Device"
-                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] h-[32px] w-[32px] p-0"
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] h-[26px] w-[26px] min-w-[26px] p-0 flex-shrink-0"
                             style={{ fontFamily: "'Aeonik', sans-serif" }}
                           >
-                            <Edit className="w-4 h-4" />
+                            <Edit className="w-3 h-3" />
                           </Button>
+                          {/* Delete Device */}
                           <Button
                             size="sm"
                             variant="outline"
                             onClick={() => handleDelete(device.id)}
                             title="Delete Device"
-                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(255,62,122,0.3)] text-[#ff3e7a] hover:bg-[rgba(255,62,122,0.1)] hover:border-[rgba(255,62,122,0.5)] h-[32px]"
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(255,62,122,0.3)] text-[#ff3e7a] hover:bg-[rgba(255,62,122,0.1)] hover:border-[rgba(255,62,122,0.5)] h-[26px] w-[26px] min-w-[26px] p-0 flex-shrink-0"
                             style={{ fontFamily: "'Aeonik', sans-serif" }}
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <Trash2 className="w-3 h-3" />
                           </Button>
                         </div>
                       </TableCell>
@@ -806,6 +897,18 @@ export function BiometricDeviceManager() {
           onConfirm={handleOverrideConfirm}
           onCancel={handleOverrideCancel}
           isSuperAdmin={isSuperAdmin}
+        />
+      )}
+
+      {/* Upload Logs Modal */}
+      {uploadModalDeviceId && (
+        <UploadLogsModal
+          deviceId={uploadModalDeviceId}
+          deviceName={devices.find(d => d.id === uploadModalDeviceId)?.deviceName || 'Device'}
+          open={uploadModalDeviceId !== null}
+          onOpenChange={(open) => {
+            if (!open) setUploadModalDeviceId(null);
+          }}
         />
       )}
     </div>
@@ -919,6 +1022,284 @@ function SyncLogsDialog({
             </Table>
           </div>
         )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// Upload Logs Modal Component
+function UploadLogsModal({
+  deviceId,
+  deviceName,
+  open,
+  onOpenChange,
+}: {
+  deviceId: number;
+  deviceName: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [csvContent, setCsvContent] = useState("");
+  const [parsedLogs, setParsedLogs] = useState<any[]>([]);
+  const [parseError, setParseError] = useState<string | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+
+  const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const content = e.target?.result as string;
+      setCsvContent(content);
+      parseCSV(content);
+    };
+    reader.readAsText(file);
+  };
+
+  const parseCSV = (content: string) => {
+    try {
+      setParseError(null);
+      const lines = content.trim().split("\n");
+      if (lines.length < 2) {
+        setParseError("CSV must have a header row and at least one data row");
+        setParsedLogs([]);
+        return;
+      }
+
+      // Parse header
+      const header = lines[0].split(",").map(h => h.replace(/"/g, "").trim().toLowerCase());
+      
+      // Find column indices
+      const biometricIdIdx = header.findIndex(h => h.includes("biometric") && h.includes("id"));
+      const punchTimeIdx = header.findIndex(h => h.includes("punch") && h.includes("time"));
+      const workDateIdx = header.findIndex(h => h.includes("work") && h.includes("date"));
+      const punchTypeIdx = header.findIndex(h => h.includes("punch") && h.includes("type") || h === "type");
+
+      if (biometricIdIdx === -1) {
+        setParseError("CSV must have a 'Biometric ID' column");
+        setParsedLogs([]);
+        return;
+      }
+      if (punchTimeIdx === -1) {
+        setParseError("CSV must have a 'Punch Time' column");
+        setParsedLogs([]);
+        return;
+      }
+      if (workDateIdx === -1) {
+        setParseError("CSV must have a 'Work Date' column");
+        setParsedLogs([]);
+        return;
+      }
+      if (punchTypeIdx === -1) {
+        setParseError("CSV must have a 'Punch Type' or 'Type' column");
+        setParsedLogs([]);
+        return;
+      }
+
+      // Parse data rows
+      const logs: any[] = [];
+      for (let i = 1; i < lines.length; i++) {
+        const values = lines[i].split(",").map(v => v.replace(/"/g, "").trim());
+        if (values.length < Math.max(biometricIdIdx, punchTimeIdx, workDateIdx, punchTypeIdx) + 1) {
+          continue; // Skip malformed rows
+        }
+
+        const biometricId = values[biometricIdIdx];
+        const punchTimeUTC = values[punchTimeIdx];
+        const workDate = values[workDateIdx];
+        const punchType = values[punchTypeIdx]?.toUpperCase();
+
+        if (biometricId && punchTimeUTC && workDate && (punchType === "IN" || punchType === "OUT")) {
+          logs.push({
+            biometricId,
+            punchTimeUTC,
+            workDate,
+            punchType,
+          });
+        }
+      }
+
+      if (logs.length === 0) {
+        setParseError("No valid log entries found in CSV");
+        setParsedLogs([]);
+        return;
+      }
+
+      setParsedLogs(logs);
+    } catch (err: any) {
+      setParseError(`Error parsing CSV: ${err.message}`);
+      setParsedLogs([]);
+    }
+  };
+
+  const handleUpload = async () => {
+    if (parsedLogs.length === 0) {
+      toast({
+        title: "No logs to upload",
+        description: "Please select a valid CSV file first",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setIsUploading(true);
+    try {
+      const res = await apiRequest("POST", `/api/biometric-devices/${deviceId}/logs/upload`, {
+        logs: parsedLogs,
+      });
+
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Upload failed");
+      }
+
+      const result = await res.json();
+      
+      toast({
+        title: "Upload successful",
+        description: `Imported ${result.imported} of ${result.total} logs${result.skipped > 0 ? ` (${result.skipped} skipped)` : ""}`,
+      });
+
+      queryClient.invalidateQueries({ queryKey: [`/api/biometric-devices/${deviceId}/sync-logs`] });
+      onOpenChange(false);
+    } catch (error: any) {
+      toast({
+        title: "Upload failed",
+        description: error.message || "Failed to upload logs",
+        variant: "destructive",
+      });
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
+        <DialogHeader>
+          <DialogTitle className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            Upload Biometric Logs - {deviceName}
+          </DialogTitle>
+          <DialogDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            Import biometric logs from a CSV file (for data migration from old devices)
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-4">
+          {/* File Input */}
+          <div className="space-y-2">
+            <label className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              Select CSV File
+            </label>
+            <Input
+              type="file"
+              accept=".csv"
+              onChange={handleFileSelect}
+              className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] file:bg-[rgba(178,76,255,0.2)] file:text-[#b24cff] file:border-0 file:rounded file:px-3 file:py-1 file:mr-3"
+              style={{ fontFamily: "'Aeonik', sans-serif" }}
+            />
+          </div>
+
+          {/* CSV Format Info */}
+          <div className="bg-[rgba(14,22,42,0.6)] rounded-lg p-4 border border-[rgba(38,52,83,0.5)]">
+            <h4 className="text-sm font-medium text-[#f9faff] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              Expected CSV Format
+            </h4>
+            <p className="text-xs text-[#c3c8d9] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              Your CSV should have the following columns:
+            </p>
+            <code className="text-xs text-[#22c55e] bg-[rgba(0,0,0,0.3)] p-2 rounded block overflow-x-auto">
+              Biometric ID, Punch Time (UTC), Work Date, Punch Type
+            </code>
+            <p className="text-xs text-[#8b8fa3] mt-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              Example: "EMP001", "2026-02-03T09:00:00.000Z", "2026-02-03", "IN"
+            </p>
+          </div>
+
+          {/* Parse Error */}
+          {parseError && (
+            <div className="bg-[rgba(255,62,122,0.1)] border border-[rgba(255,62,122,0.3)] rounded-lg p-3">
+              <p className="text-sm text-[#ff3e7a]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                {parseError}
+              </p>
+            </div>
+          )}
+
+          {/* Parsed Preview */}
+          {parsedLogs.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-[#22c55e]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  {parsedLogs.length} valid log entries found
+                </span>
+              </div>
+              <div className="max-h-48 overflow-y-auto border border-[rgba(38,52,83,0.5)] rounded-lg">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="border-[rgba(38,52,83,0.5)]">
+                      <TableHead className="text-[#c3c8d9] text-xs" style={{ fontFamily: "'Aeonik', sans-serif" }}>Biometric ID</TableHead>
+                      <TableHead className="text-[#c3c8d9] text-xs" style={{ fontFamily: "'Aeonik', sans-serif" }}>Punch Time</TableHead>
+                      <TableHead className="text-[#c3c8d9] text-xs" style={{ fontFamily: "'Aeonik', sans-serif" }}>Work Date</TableHead>
+                      <TableHead className="text-[#c3c8d9] text-xs" style={{ fontFamily: "'Aeonik', sans-serif" }}>Type</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {parsedLogs.slice(0, 10).map((log, idx) => (
+                      <TableRow key={idx} className="border-[rgba(38,52,83,0.5)]">
+                        <TableCell className="text-[#f9faff] text-xs" style={{ fontFamily: "'Aeonik', sans-serif" }}>{log.biometricId}</TableCell>
+                        <TableCell className="text-[#f9faff] text-xs" style={{ fontFamily: "'Aeonik', sans-serif" }}>{log.punchTimeUTC}</TableCell>
+                        <TableCell className="text-[#f9faff] text-xs" style={{ fontFamily: "'Aeonik', sans-serif" }}>{log.workDate}</TableCell>
+                        <TableCell className="text-xs" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          <Badge className={log.punchType === "IN" ? "bg-[rgba(34,197,94,0.2)] text-[#22c55e]" : "bg-[rgba(255,62,122,0.2)] text-[#ff3e7a]"}>
+                            {log.punchType}
+                          </Badge>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+                {parsedLogs.length > 10 && (
+                  <p className="text-xs text-[#8b8fa3] p-2 text-center" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    ... and {parsedLogs.length - 10} more
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Actions */}
+          <div className="flex justify-end gap-2 pt-4">
+            <Button
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+              className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
+              style={{ fontFamily: "'Aeonik', sans-serif" }}
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={handleUpload}
+              disabled={parsedLogs.length === 0 || isUploading}
+              className="bg-[#b24cff] hover:bg-[#9333ea] text-white"
+              style={{ fontFamily: "'Aeonik', sans-serif" }}
+            >
+              {isUploading ? (
+                <>
+                  <RefreshCw className="w-4 h-4 mr-2 animate-spin" />
+                  Uploading...
+                </>
+              ) : (
+                <>
+                  <Upload className="w-4 h-4 mr-2" />
+                  Upload {parsedLogs.length} Logs
+                </>
+              )}
+            </Button>
+          </div>
+        </div>
       </DialogContent>
     </Dialog>
   );
