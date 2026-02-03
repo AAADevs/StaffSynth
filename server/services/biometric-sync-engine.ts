@@ -23,8 +23,8 @@ import {
   SyncResult,
   PunchProcessingResult,
   AttendanceStatus,
+  computeAttendanceStatus,
 } from '../models/attendance-engine';
-import { computeAttendanceStatus } from './attendance-computation-engine';
 
 // ============================================================================
 // TIMEZONE UTILITIES

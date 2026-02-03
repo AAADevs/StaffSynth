@@ -542,9 +542,10 @@ export async function getLockedAttendanceDays(
     query.workDate = { $lte: endDate };
   }
   
-  return AttendanceDayEngineModel.find(query)
+  const results = await AttendanceDayEngineModel.find(query)
     .sort({ workDate: -1 })
     .lean();
+  return results as unknown as IAttendanceDayDocument[];
 }
 
 /**

@@ -1779,6 +1779,7 @@ const BiometricDeviceSchema = new mongoose.Schema({
     default: null
   },
   lastSyncError: { type: String, default: null },
+  lastSyncSource: { type: String, default: null }, // 'scheduler', 'manual', 'device_online', etc.
   conflictResolution: { 
     type: String, 
     enum: ["server_wins", "device_wins", "merge"],

@@ -407,13 +407,14 @@ export async function getEmployeeAttendanceHistory(
   startDate: Date,
   endDate: Date
 ): Promise<IAttendanceDayDocument[]> {
-  return AttendanceDayEngineModel.find({
+  const results = await AttendanceDayEngineModel.find({
     companyId,
     employeeId,
     workDate: { $gte: startDate, $lte: endDate }
   })
     .sort({ workDate: -1 })
     .lean();
+  return results as unknown as IAttendanceDayDocument[];
 }
 
 /**

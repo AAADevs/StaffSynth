@@ -593,20 +593,20 @@ export function BiometricDeviceManager() {
   const getStatusBadge = (device: BiometricDevice) => {
     if (!device.isActive) {
       return (
-        <Badge className="bg-[rgba(38,52,83,0.5)] text-[#c3c8d9] border border-[rgba(38,52,83,0.5)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+        <Badge className="bg-[rgba(38,52,83,0.5)] text-[#c3c8d9] border border-[rgba(38,52,83,0.5)] h-[18px]" style={{ fontFamily: "'Aeonik', sans-serif", fontSize: '10px' }}>
           Inactive
         </Badge>
       );
     }
     if (device.isOnline) {
       return (
-        <Badge className="bg-[rgba(34,197,94,0.2)] text-[#22c55e] border border-[rgba(34,197,94,0.3)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+        <Badge className="bg-[rgba(34,197,94,0.2)] text-[#22c55e] border border-[rgba(34,197,94,0.3)] h-[18px]" style={{ fontFamily: "'Aeonik', sans-serif", fontSize: '10px' }}>
           Online
         </Badge>
       );
     }
     return (
-      <Badge className="bg-[rgba(255,62,122,0.2)] text-[#ff3e7a] border border-[rgba(255,62,122,0.3)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+      <Badge className="bg-[rgba(255,62,122,0.2)] text-[#ff3e7a] border border-[rgba(255,62,122,0.3)] h-[18px]" style={{ fontFamily: "'Aeonik', sans-serif", fontSize: '10px' }}>
         Offline
       </Badge>
     );
@@ -659,13 +659,14 @@ export function BiometricDeviceManager() {
               <Table>
                 <TableHeader>
                   <TableRow className="border-[rgba(38,52,83,0.5)]">
-                    <TableHead className="text-[#c3c8d9] align-middle" style={{ fontFamily: "'Aeonik', sans-serif" }}>Device Name</TableHead>
-                    <TableHead className="text-[#c3c8d9] align-middle" style={{ fontFamily: "'Aeonik', sans-serif" }}>Model</TableHead>
-                    <TableHead className="text-[#c3c8d9] align-middle" style={{ fontFamily: "'Aeonik', sans-serif" }}>IP Address</TableHead>
-                    <TableHead className="text-[#c3c8d9] align-middle" style={{ fontFamily: "'Aeonik', sans-serif" }}>Status</TableHead>
-                    <TableHead className="text-[#c3c8d9] align-middle" style={{ fontFamily: "'Aeonik', sans-serif" }}>Sync Mode</TableHead>
-                    <TableHead className="text-[#c3c8d9] align-middle" style={{ fontFamily: "'Aeonik', sans-serif" }}>Last Sync</TableHead>
-                    <TableHead className="text-[#c3c8d9] align-middle" style={{ fontFamily: "'Aeonik', sans-serif" }}>Actions</TableHead>
+                    <TableHead className="text-[#c3c8d9] align-middle whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>Device Name</TableHead>
+                    <TableHead className="text-[#c3c8d9] align-middle whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>Model</TableHead>
+                    <TableHead className="text-[#c3c8d9] align-middle whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>IP Address</TableHead>
+                    <TableHead className="text-[#c3c8d9] align-middle whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>Status</TableHead>
+                    <TableHead className="text-[#c3c8d9] align-middle whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>Sync Mode</TableHead>
+                    <TableHead className="text-[#c3c8d9] align-middle whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>Last Sync</TableHead>
+                    <TableHead className="text-[#c3c8d9] align-middle whitespace-nowrap max-w-[140px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Note</TableHead>
+                    <TableHead className="text-[#c3c8d9] align-middle whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -689,19 +690,19 @@ export function BiometricDeviceManager() {
                       <TableCell className="text-[#f9faff] align-middle" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                         <div className="flex flex-col gap-1 items-start">
                           <Badge 
-                            className={
+                            className={`h-[18px] ${
                               device.syncMode === 'realtime' 
                                 ? "bg-[rgba(34,197,94,0.2)] text-[#22c55e] border-[rgba(34,197,94,0.3)]"
                                 : device.syncMode === 'scheduled'
                                 ? "bg-[rgba(59,130,246,0.2)] text-[#3b82f6] border-[rgba(59,130,246,0.3)]"
                                 : "bg-[rgba(38,52,83,0.5)] text-[#c3c8d9] border-[rgba(38,52,83,0.5)]"
-                            }
+                            }`}
                             style={{ fontFamily: "'Aeonik', sans-serif", fontSize: '10px', lineHeight: '1.2' }}
                           >
                             {device.syncMode || 'scheduled'}
                           </Badge>
                           {device.syncMode === 'scheduled' && device.syncInterval && (
-                            <span className="text-[10px] text-[#c3c8d9] leading-tight">
+                            <span className="text-[10px] text-[#c3c8d9] leading-tight whitespace-nowrap">
                               Every {Math.floor(device.syncInterval / 60)}m
                             </span>
                           )}
@@ -710,36 +711,48 @@ export function BiometricDeviceManager() {
                       <TableCell className="text-[#f9faff] align-middle" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                         {device.lastSyncAt ? (
                           <div className="flex flex-col gap-1 items-start">
-                            <div className="flex items-center gap-2 text-sm leading-tight">
+                            <div className="flex items-center gap-2 text-sm leading-tight whitespace-nowrap">
                               <Clock className="w-4 h-4 text-[#c3c8d9] flex-shrink-0" />
-                              <span>{new Date(device.lastSyncAt).toLocaleString()}</span>
+                              <span>
+                                {(() => {
+                                  const d = new Date(device.lastSyncAt);
+                                  const day = d.getDate().toString().padStart(2, '0');
+                                  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+                                  const month = months[d.getMonth()];
+                                  const year = d.getFullYear();
+                                  const hours = d.getHours().toString().padStart(2, '0');
+                                  const minutes = d.getMinutes().toString().padStart(2, '0');
+                                  return `${day} ${month} ${year}, ${hours}:${minutes}`;
+                                })()}
+                              </span>
                             </div>
                             {device.lastSyncStatus && (
                               <Badge 
                                 className={
                                   device.lastSyncStatus === 'success'
-                                    ? "bg-[rgba(34,197,94,0.2)] text-[#22c55e] border-[rgba(34,197,94,0.3)]"
+                                    ? "bg-[rgba(34,197,94,0.2)] text-[#22c55e] border-[rgba(34,197,94,0.3)] h-[18px]"
                                     : device.lastSyncStatus === 'partial'
-                                    ? "bg-[rgba(251,191,36,0.2)] text-[#fbbf24] border-[rgba(251,191,36,0.3)]"
-                                    : "bg-[rgba(255,62,122,0.2)] text-[#ff3e7a] border-[rgba(255,62,122,0.3)]"
+                                    ? "bg-[rgba(251,191,36,0.2)] text-[#fbbf24] border-[rgba(251,191,36,0.3)] h-[18px]"
+                                    : "bg-[rgba(255,62,122,0.2)] text-[#ff3e7a] border-[rgba(255,62,122,0.3)] h-[18px]"
                                 }
                                 style={{ fontFamily: "'Aeonik', sans-serif", fontSize: '10px', lineHeight: '1.2' }}
                               >
                                 {device.lastSyncStatus}
                               </Badge>
                             )}
-                            <p className="text-xs text-[#8b8fa3] mt-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                              Biometric devices may take up to 60 seconds to register logs.
-                            </p>
                           </div>
                         ) : (
-                          <div className="flex flex-col gap-1 items-start">
-                            <span className="text-[#c3c8d9]">Never</span>
-                            <p className="text-xs text-[#8b8fa3] mt-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                              Biometric devices may take up to 60 seconds to register logs.
-                            </p>
+                          <div className="flex items-center gap-2 text-[#c3c8d9]">
+                            <Clock className="w-4 h-4 flex-shrink-0" />
+                            <span className="text-sm">Not synced yet</span>
                           </div>
                         )}
+                      </TableCell>
+                      {/* Note Column */}
+                      <TableCell className="align-middle max-w-[140px]">
+                        <p className="text-[10px] text-[#8b8fa3] leading-tight" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          Biometric devices may take up to 60 seconds to register logs.
+                        </p>
                       </TableCell>
                       <TableCell className="align-middle min-w-[280px]">
                         <div className="flex items-center gap-1 flex-nowrap">

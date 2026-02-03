@@ -241,6 +241,32 @@ export const ATTENDANCE_CONSTANTS = {
 } as const;
 
 // ============================================================================
+// STATUS COMPUTATION UTILITY
+// ============================================================================
+
+/**
+ * Compute attendance status from work minutes
+ * 
+ * Rules:
+ * - present: >= 420 minutes (7 hours)
+ * - halfday: >= 300 and < 420 minutes (5-7 hours)
+ * - absent: < 300 minutes (< 5 hours)
+ * 
+ * Note: paid_leave is ONLY set via manual override, never computed
+ */
+export function computeAttendanceStatus(workMinutes: number): AttendanceStatus {
+  if (workMinutes >= ATTENDANCE_CONSTANTS.PRESENT_MIN_MINUTES) {
+    return 'present';
+  }
+  
+  if (workMinutes >= ATTENDANCE_CONSTANTS.HALFDAY_MIN_MINUTES) {
+    return 'halfday';
+  }
+  
+  return 'absent';
+}
+
+// ============================================================================
 // MODEL EXPORTS
 // ============================================================================
 

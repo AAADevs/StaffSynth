@@ -4,6 +4,60 @@ fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{metho
 fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:2',message:'fetch availability',data:{hasFetch:typeof fetch === 'function'},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H5'})}).catch(()=>{});
 // #endregion
 
+// ============================================================================
+// RETRY/FALLBACK CONFIGURATION
+// Configurable via environment variables:
+//   MONGODB_MAX_RETRIES (default: 5)
+//   MONGODB_INITIAL_DELAY_MS (default: 1000)
+//   MONGODB_MAX_DELAY_MS (default: 30000)
+// ============================================================================
+const RETRY_CONFIG = {
+  maxRetries: parseInt(process.env.MONGODB_MAX_RETRIES || '5', 10),
+  initialDelayMs: parseInt(process.env.MONGODB_INITIAL_DELAY_MS || '1000', 10),
+  maxDelayMs: parseInt(process.env.MONGODB_MAX_DELAY_MS || '30000', 10),
+  backoffMultiplier: 2,             // Exponential backoff multiplier
+  retryableErrors: [                // Error patterns that should trigger retry
+    'ESERVFAIL',                    // DNS server failure
+    'ENOTFOUND',                    // DNS lookup failed
+    'ETIMEDOUT',                    // Connection timed out
+    'ECONNREFUSED',                 // Connection refused
+    'ECONNRESET',                   // Connection reset
+    'EAI_AGAIN',                    // DNS temporary failure
+    'ENETUNREACH',                  // Network unreachable
+    'MongoNetworkError',            // Generic network error
+    'MongoServerSelectionError',    // Server selection timeout
+    'queryTxt',                     // SRV record lookup failure
+    'getaddrinfo',                  // Address resolution failure
+    'socket hang up',               // Socket disconnection
+  ],
+};
+
+// Helper: Check if error is retryable
+function isRetryableError(error: any): boolean {
+  const errorMessage = error?.message || error?.toString() || '';
+  const errorName = error?.name || '';
+  const errorCode = error?.code || '';
+  
+  return RETRY_CONFIG.retryableErrors.some(pattern => 
+    errorMessage.includes(pattern) || 
+    errorName.includes(pattern) || 
+    errorCode === pattern
+  );
+}
+
+// Helper: Calculate delay with exponential backoff
+function calculateRetryDelay(attempt: number): number {
+  const delay = RETRY_CONFIG.initialDelayMs * Math.pow(RETRY_CONFIG.backoffMultiplier, attempt - 1);
+  // Add jitter (±20%) to prevent thundering herd
+  const jitter = delay * 0.2 * (Math.random() - 0.5);
+  return Math.min(delay + jitter, RETRY_CONFIG.maxDelayMs);
+}
+
+// Helper: Sleep for specified milliseconds
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
 // Use MONGODB_URI environment variable (fallback to DATABASE_URL for backward compatibility)
 let databaseUrl = process.env.MONGODB_URI || process.env.DATABASE_URL;
 // #region agent log
@@ -98,10 +152,10 @@ let connectionPromise: Promise<void> | null = null;
 // Set to false on 'disconnected' or 'error'
 export let isMongoReady = false;
 
-// MongoDB connection
+// MongoDB connection with retry logic
 export const connectDB = async () => {
   // #region agent log
-  fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:93',message:'connectDB entry',data:{isConnected,readyState:mongoose.connection.readyState,hasPromise:Boolean(connectionPromise)},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H3'})}).catch(()=>{});
+  fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:connectDB',message:'connectDB entry',data:{isConnected,readyState:mongoose.connection.readyState,hasPromise:Boolean(connectionPromise)},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H3'})}).catch(()=>{});
   // #endregion
   // If already connected, return immediately
   if (isConnected && mongoose.connection.readyState === 1) {
@@ -114,77 +168,195 @@ export const connectDB = async () => {
   }
 
   connectionPromise = (async () => {
-    try {
-      // If connection exists but is not ready, close it first
-      if (mongoose.connection.readyState !== 0) {
-        await mongoose.connection.close();
+    let lastError: any = null;
+    
+    for (let attempt = 1; attempt <= RETRY_CONFIG.maxRetries; attempt++) {
+      try {
+        // If connection exists but is not ready, close it first
+        if (mongoose.connection.readyState !== 0) {
+          await mongoose.connection.close().catch(() => {});
+        }
+
+        // Set connection options for better error handling and serverless compatibility
+        const options = {
+          serverSelectionTimeoutMS: 15000, // Increased to 15s for DNS retry scenarios
+          socketTimeoutMS: 45000, // Close sockets after 45s of inactivity
+          maxPoolSize: 10, // Maintain up to 10 socket connections
+          minPoolSize: 2, // Maintain at least 2 socket connections (increased for stability)
+          dbName: process.env.NODE_ENV === 'production' ? 'staffsynth' : (process.env.NODE_ENV === 'development' ? 'test' : undefined),
+          retryWrites: true, // Enable retry writes for transient failures
+          retryReads: true,  // Enable retry reads for transient failures
+        };
+
+        // #region agent log
+        fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:connect-attempt',message:'connectDB attempting',data:{attempt,maxRetries:RETRY_CONFIG.maxRetries,dbName:options.dbName||null},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
+        // #endregion
+        
+        if (attempt > 1) {
+          console.log(`🔄 MongoDB connection attempt ${attempt}/${RETRY_CONFIG.maxRetries}...`);
+        }
+        
+        await mongoose.connect(databaseUrl, options);
+        isConnected = true;
+        isMongoReady = true; // Set ready flag on successful initial connection
+        const dbName = mongoose.connection.db?.databaseName || 'unknown';
+        
+        // #region agent log
+        fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:connect-success',message:'connectDB success',data:{attempt,dbName,readyState:mongoose.connection.readyState},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
+        // #endregion
+        
+        if (attempt > 1) {
+          console.log(`✅ MongoDB connected successfully after ${attempt} attempts to database: ${dbName}`);
+        } else {
+          console.log(`MongoDB connected successfully to database: ${dbName}`);
+        }
+        
+        // Handle connection events (only set once)
+        setupConnectionEventHandlers();
+        
+        return; // Success - exit retry loop
+        
+      } catch (error: any) {
+        lastError = error;
+        const errorMsg = error?.message || 'Unknown error';
+        
+        // #region agent log
+        fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:connect-error',message:'connectDB attempt failed',data:{attempt,error:errorMsg,isRetryable:isRetryableError(error)},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
+        // #endregion
+        
+        // Check if error is retryable and we have attempts left
+        if (isRetryableError(error) && attempt < RETRY_CONFIG.maxRetries) {
+          const delayMs = calculateRetryDelay(attempt);
+          console.warn(`⚠️ MongoDB connection attempt ${attempt}/${RETRY_CONFIG.maxRetries} failed: ${errorMsg}`);
+          console.log(`   Retrying in ${Math.round(delayMs / 1000)} seconds...`);
+          await sleep(delayMs);
+          continue; // Retry
+        }
+        
+        // Non-retryable error or max retries reached
+        isConnected = false;
+        isMongoReady = false;
+        connectionPromise = null;
+        
+        if (attempt >= RETRY_CONFIG.maxRetries) {
+          console.error(`❌ MongoDB connection failed after ${RETRY_CONFIG.maxRetries} attempts: ${errorMsg}`);
+        } else {
+          console.error(`❌ MongoDB connection failed (non-retryable): ${errorMsg}`);
+        }
+        
+        throw error;
       }
-
-      // Set connection options for better error handling and serverless compatibility
-      const options = {
-        serverSelectionTimeoutMS: 10000, // 10s timeout for Vercel
-        socketTimeoutMS: 45000, // Close sockets after 45s of inactivity
-        maxPoolSize: 10, // Maintain up to 10 socket connections
-        minPoolSize: 2, // Maintain at least 2 socket connections (increased for stability)
-        dbName: process.env.NODE_ENV === 'production' ? 'staffsynth' : (process.env.NODE_ENV === 'development' ? 'test' : undefined), // Explicitly use "staffsynth" in production, "test" in development
-      };
-
-      // #region agent log
-      fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:118',message:'connectDB attempting connect',data:{dbName:options.dbName||null,readyState:mongoose.connection.readyState},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
-      // #endregion
-      await mongoose.connect(databaseUrl, options);
-      isConnected = true;
-      isMongoReady = true; // Set ready flag on successful initial connection
-      const dbName = mongoose.connection.db?.databaseName || 'unknown';
-      // #region agent log
-      fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:123',message:'connectDB success',data:{dbName,readyState:mongoose.connection.readyState},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
-      // #endregion
-      console.log(`MongoDB connected successfully to database: ${dbName}`);
-      
-      // Handle connection events (only set once)
-      if (!mongoose.connection.listeners('error').length) {
-        mongoose.connection.on('error', (err) => {
-          // #region agent log
-          fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:130',message:'mongoose error event',data:{error:err?.message||'error'},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H4'})}).catch(()=>{});
-          // #endregion
-          console.error('MongoDB connection error:', err);
-          isConnected = false;
-          isMongoReady = false; // Set ready flag to false on error
-        });
-
-        mongoose.connection.on('disconnected', () => {
-          // #region agent log
-          fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:136',message:'mongoose disconnected event',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H4'})}).catch(()=>{});
-          // #endregion
-          console.warn('MongoDB disconnected');
-          isConnected = false;
-          isMongoReady = false; // Set ready flag to false on disconnect
-        });
-
-        mongoose.connection.on('reconnected', () => {
-          // #region agent log
-          fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:142',message:'mongoose reconnected event',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H4'})}).catch(()=>{});
-          // #endregion
-          console.log('MongoDB reconnected successfully');
-          isConnected = true;
-          isMongoReady = true; // Set ready flag to true on reconnection
-        });
-      }
-
-    } catch (error: any) {
-      isConnected = false;
-      isMongoReady = false; // Set ready flag to false on connection failure
-      connectionPromise = null;
-      // #region agent log
-      fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:150',message:'connectDB error',data:{error:error?.message||'error'},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
-      // #endregion
-      console.error('MongoDB connection error:', error.message);
-      throw error;
+    }
+    
+    // Should not reach here, but just in case
+    if (lastError) {
+      throw lastError;
     }
   })();
 
   return connectionPromise;
 };
+
+// Setup connection event handlers (only once)
+function setupConnectionEventHandlers() {
+  if (mongoose.connection.listeners('error').length > 0) {
+    return; // Already set up
+  }
+  
+  mongoose.connection.on('error', (err) => {
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:event-error',message:'mongoose error event',data:{error:err?.message||'error'},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H4'})}).catch(()=>{});
+    // #endregion
+    console.error('MongoDB connection error:', err);
+    isConnected = false;
+    isMongoReady = false;
+    
+    // Attempt reconnection for retryable errors
+    if (isRetryableError(err)) {
+      console.log('🔄 Attempting automatic reconnection...');
+      connectionPromise = null; // Reset to allow new connection attempt
+      // Don't await - let it happen in background
+      connectDB().catch(e => console.error('Reconnection failed:', e?.message));
+    }
+  });
+
+  mongoose.connection.on('disconnected', () => {
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:event-disconnected',message:'mongoose disconnected event',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H4'})}).catch(()=>{});
+    // #endregion
+    console.warn('MongoDB disconnected');
+    isConnected = false;
+    isMongoReady = false;
+  });
+
+  mongoose.connection.on('reconnected', () => {
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:event-reconnected',message:'mongoose reconnected event',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H4'})}).catch(()=>{});
+    // #endregion
+    console.log('MongoDB reconnected successfully');
+    isConnected = true;
+    isMongoReady = true;
+  });
+}
+
+// ============================================================================
+// UTILITY EXPORTS
+// ============================================================================
+
+// Health check function - useful for readiness probes
+export async function checkMongoHealth(): Promise<{ healthy: boolean; latencyMs?: number; error?: string }> {
+  const startTime = Date.now();
+  try {
+    if (mongoose.connection.readyState !== 1) {
+      return { healthy: false, error: 'Not connected' };
+    }
+    // Ping the database
+    await mongoose.connection.db?.admin().ping();
+    return { healthy: true, latencyMs: Date.now() - startTime };
+  } catch (error: any) {
+    return { healthy: false, error: error?.message || 'Ping failed', latencyMs: Date.now() - startTime };
+  }
+}
+
+// Force reconnection (useful for manual intervention)
+export async function forceReconnect(): Promise<void> {
+  console.log('🔄 Forcing MongoDB reconnection...');
+  isConnected = false;
+  isMongoReady = false;
+  connectionPromise = null;
+  
+  try {
+    if (mongoose.connection.readyState !== 0) {
+      await mongoose.connection.close().catch(() => {});
+    }
+  } catch (e) {
+    // Ignore close errors
+  }
+  
+  await connectDB();
+}
+
+// Get current connection status
+export function getConnectionStatus(): {
+  isConnected: boolean;
+  isReady: boolean;
+  readyState: number;
+  readyStateDescription: string;
+} {
+  const stateDescriptions: Record<number, string> = {
+    0: 'disconnected',
+    1: 'connected',
+    2: 'connecting',
+    3: 'disconnecting',
+  };
+  
+  return {
+    isConnected,
+    isReady: isMongoReady,
+    readyState: mongoose.connection.readyState,
+    readyStateDescription: stateDescriptions[mongoose.connection.readyState] || 'unknown',
+  };
+}
 
 // Export mongoose instance
 export { mongoose };

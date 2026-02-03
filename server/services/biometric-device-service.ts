@@ -4,11 +4,21 @@ import { Request } from 'express';
 import mongoose from 'mongoose';
 import { fromZonedTime, toZonedTime } from 'date-fns-tz';
 
+// ============================================================================
+// CONSTANTS
+// ============================================================================
+const DEVICE_CONNECTION_TIMEOUT_MS = 15000; // 15 seconds for initial connection
+const DEVICE_OPERATION_TIMEOUT_MS = 30000; // 30 seconds for fetching logs
+const MIN_LOG_TIMESTAMP_MS = new Date('2020-01-01').getTime(); // Ignore logs before this
+const MAX_FUTURE_DRIFT_MS = 24 * 60 * 60 * 1000; // 24 hours max future drift
+
 export interface SyncAttendanceLogsResult {
   success: boolean;
   created: number;
   skipped: number;
   error?: string;
+  logsReceived?: number;
+  syncDurationMs?: number;
 }
 
 export interface SyncAttendanceLogsOptions {
@@ -182,14 +192,67 @@ function determinePunchType(log: any, previousLogs: any[]): "IN" | "OUT" {
 }
 
 /**
- * Fetch logs from device
+ * Fetch logs from device with timeout and error handling
+ * CRITICAL: Always fetches fresh device config from storage to handle IP changes
  */
-async function fetchLogsFromDevice(device: any): Promise<any[]> {
-      const zk = new ZKLib(device.ipAddress, device.port, device.timeout || 10000, device.port);
-      await zk.createSocket();
-      const response = await zk.getAttendances();
-      await zk.disconnect();
-  return Array.isArray(response?.data) ? response.data : [];
+async function fetchLogsFromDevice(device: any): Promise<{ logs: any[]; error: string | null }> {
+  let zk: any = null;
+  const deviceId = device.id;
+  const deviceName = device.deviceName || `Device ${deviceId}`;
+  
+  try {
+    // Validate device config
+    if (!device.ipAddress || !device.port) {
+      return { logs: [], error: `Device ${deviceName} missing IP or port configuration` };
+    }
+    
+    const timeout = Math.min(device.timeout || DEVICE_CONNECTION_TIMEOUT_MS, DEVICE_CONNECTION_TIMEOUT_MS);
+    
+    console.log(`[BIOMETRIC FETCH] Connecting to device ${deviceName} at ${device.ipAddress}:${device.port}`);
+    
+    // Create socket with timeout
+    zk = new ZKLib(device.ipAddress, device.port, timeout, device.port);
+    
+    // Connection with timeout
+    const connectPromise = zk.createSocket();
+    const connectTimeoutPromise = new Promise((_, reject) => {
+      setTimeout(() => reject(new Error(`Connection timeout after ${timeout}ms`)), timeout);
+    });
+    
+    await Promise.race([connectPromise, connectTimeoutPromise]);
+    
+    // Fetch attendances with timeout
+    const fetchPromise = zk.getAttendances();
+    const fetchTimeoutPromise = new Promise((_, reject) => {
+      setTimeout(() => reject(new Error(`Fetch timeout after ${DEVICE_OPERATION_TIMEOUT_MS}ms`)), DEVICE_OPERATION_TIMEOUT_MS);
+    });
+    
+    const response = await Promise.race([fetchPromise, fetchTimeoutPromise]) as any;
+    
+    // Disconnect gracefully (don't await - non-blocking)
+    zk.disconnect().catch((e: any) => {
+      console.warn(`[BIOMETRIC FETCH] Disconnect warning for ${deviceName}:`, e.message);
+    });
+    
+    const logs = Array.isArray(response?.data) ? response.data : [];
+    console.log(`[BIOMETRIC FETCH] Received ${logs.length} logs from device ${deviceName}`);
+    
+    return { logs, error: null };
+  } catch (error: any) {
+    const errorMessage = error.message || 'Unknown device error';
+    console.error(`[BIOMETRIC FETCH] Error fetching from device ${deviceName}:`, errorMessage);
+    
+    // Attempt disconnect on error
+    if (zk) {
+      try {
+        await zk.disconnect();
+      } catch (disconnectError) {
+        // Ignore disconnect errors
+      }
+    }
+    
+    return { logs: [], error: errorMessage };
+  }
 }
 
 /**
@@ -490,43 +553,103 @@ export async function cleanupOrphanOpenSessions(): Promise<number> {
  * 
  * Pipeline:
  * fetchLogsFromDevice() → normalizeToUTC() → save biometric_logs → processLogsSequentially()
+ * 
+ * CRITICAL FIXES:
+ * 1. Always fetch fresh device config (handles IP changes)
+ * 2. Always update lastSyncAt even if no new logs
+ * 3. Proper timeout handling
+ * 4. Multi-device isolation (one failure doesn't block others)
+ * 5. Device time drift handling
  */
 export async function syncAttendanceLogs(
   deviceId: number,
   options?: SyncAttendanceLogsOptions
 ): Promise<SyncAttendanceLogsResult> {
+  const syncStartTime = Date.now();
   let created = 0;
   let skipped = 0;
+  let logsReceived = 0;
+  const source = options?.source || "unknown";
+
+  // Helper to update device sync status
+  const updateDeviceSyncStatus = async (success: boolean, error?: string) => {
+    try {
+      const BiometricDeviceModel = mongoose.model('BiometricDevice');
+      const updateResult = await BiometricDeviceModel.updateOne(
+        { id: deviceId },
+        { 
+          $set: { 
+            lastSyncAt: new Date(),
+            lastSyncStatus: success ? "success" : "failed",
+            lastSyncError: error || null,
+            lastSyncSource: source
+          } 
+        }
+      );
+      if (updateResult.matchedCount === 0) {
+        console.warn(`[BIOMETRIC SYNC] updateDeviceSyncStatus: No document matched for device id=${deviceId}`);
+      }
+    } catch (updateError: any) {
+      console.warn(`[BIOMETRIC SYNC] Failed to update sync status for device ${deviceId}:`, updateError.message);
+    }
+  };
 
   try {
-    // Get device
+    // CRITICAL: Always fetch fresh device config to handle IP changes
     const device = await storage.getBiometricDevice(deviceId).catch(() => null);
-    if (!device || !device.ipAddress || !device.port || !device.companyId) {
-      return { success: false, created: 0, skipped: 0, error: "Device not found or missing IP/port" };
+    if (!device || !device.companyId) {
+      const error = "Device not found or missing company";
+      await updateDeviceSyncStatus(false, error);
+      return { success: false, created: 0, skipped: 0, error, logsReceived: 0 };
     }
 
-    const ipRegex = /^((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/;
-    if (!ipRegex.test(String(device.ipAddress))) {
-      return { success: false, created: 0, skipped: 0, error: "Invalid device IP address format" };
+    // Validate IP if present
+    if (device.ipAddress) {
+      const ipRegex = /^((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/;
+      if (!ipRegex.test(String(device.ipAddress))) {
+        const error = "Invalid device IP address format";
+        await updateDeviceSyncStatus(false, error);
+        return { success: false, created: 0, skipped: 0, error, logsReceived: 0 };
+      }
+    }
+
+    if (!device.ipAddress || !device.port) {
+      const error = "Device missing IP/port configuration";
+      await updateDeviceSyncStatus(false, error);
+      return { success: false, created: 0, skipped: 0, error, logsReceived: 0 };
     }
 
     const companyId = String(device.companyId);
     const company = await storage.getCompanySettings(companyId).catch(() => null);
     const companyTimezone = company?.timezone || 'Asia/Karachi';
     const normalizedDeviceId = String(device.deviceId || deviceId);
+    const deviceName = device.deviceName || `Device ${deviceId}`;
 
+    // Auto-close stale sessions before syncing
     const closed = await autoClosePastSessions(companyId, companyTimezone);
     if (closed > 0) {
-      console.log(`[AUTO-CLOSE] Closed ${closed} stale session(s) before syncing device ${normalizedDeviceId}`);
+      console.log(`[AUTO-CLOSE] Closed ${closed} stale session(s) before syncing device ${deviceName}`);
     }
 
-    // Step 1: Fetch logs from device
-    console.log(`[BIOMETRIC RAW] Fetching logs from device ${normalizedDeviceId}...`);
-    const rawLogs = await fetchLogsFromDevice(device);
-    console.log(`[BIOMETRIC RAW] Fetched ${rawLogs.length} logs`);
+    // Step 1: Fetch logs from device (with timeout handling)
+    console.log(`[BIOMETRIC SYNC] Starting sync for device ${deviceName} (source: ${source})`);
+    const fetchResult = await fetchLogsFromDevice(device);
+    
+    if (fetchResult.error) {
+      // Device connection failed - update status but don't throw
+      await updateDeviceSyncStatus(false, fetchResult.error);
+      return { success: false, created: 0, skipped: 0, error: fetchResult.error, logsReceived: 0 };
+    }
+    
+    const rawLogs = fetchResult.logs;
+    logsReceived = rawLogs.length;
 
+    // CRITICAL: Update lastSyncAt even if no logs (device is reachable)
     if (rawLogs.length === 0) {
-      return { success: true, created: 0, skipped: 0 };
+      await updateDeviceSyncStatus(true);
+      const syncDurationMs = Date.now() - syncStartTime;
+      console.log(`[BIOMETRIC SYNC] No logs from device ${deviceName} (sync took ${syncDurationMs}ms)`);
+      return { success: true, created: 0, skipped: 0, logsReceived: 0, syncDurationMs };
     }
 
     // Step 2: Build employee lookup
@@ -589,6 +712,22 @@ export async function syncAttendanceLogs(
 
       const deviceTimestamp = rawTime instanceof Date ? rawTime : new Date(rawTime);
       if (isNaN(deviceTimestamp.getTime()) || !isFinite(deviceTimestamp.getTime())) {
+        skipped += 1;
+        continue;
+      }
+
+      // CRITICAL: Device time drift protection
+      // Reject logs that are too far in the future (device clock ahead) or too old
+      const timestampMs = deviceTimestamp.getTime();
+      const now = Date.now();
+      if (timestampMs > now + MAX_FUTURE_DRIFT_MS) {
+        // Device clock is too far ahead - skip this log
+        console.warn(`[BIOMETRIC SYNC] Skipping future log from device ${normalizedDeviceId}: timestamp ${deviceTimestamp.toISOString()} is ${Math.round((timestampMs - now) / 1000 / 60)} minutes in the future`);
+        skipped += 1;
+        continue;
+      }
+      if (timestampMs < MIN_LOG_TIMESTAMP_MS) {
+        // Log is too old (before 2020) - likely invalid
         skipped += 1;
         continue;
       }
@@ -662,11 +801,36 @@ export async function syncAttendanceLogs(
     const processResult = await processLogsSequentially(companyId, normalizedDeviceId, typedLogs);
     created = processResult.daysCreated;
     
+    const syncDurationMs = Date.now() - syncStartTime;
+    console.log(`[BIOMETRIC SYNC] Completed for device ${deviceName}: ${created} created, ${skipped} skipped, ${logsReceived} logs received (${syncDurationMs}ms)`);
     console.log(`[ACTIVE SESSION COUNT] Opened: ${processResult.sessionsOpened}, Closed: ${processResult.sessionsClosed}`);
 
-    return { success: true, created, skipped };
+    // CRITICAL: Always update lastSyncAt on successful sync
+    await updateDeviceSyncStatus(true);
+
+    return { success: true, created, skipped, logsReceived, syncDurationMs };
   } catch (error: any) {
-    console.warn("[BIOMETRIC SYNC] Fatal error:", error.message);
-    return { success: false, created: 0, skipped: 0, error: error.message || "Device sync failed" };
+    const errorMessage = error.message || "Device sync failed";
+    console.error(`[BIOMETRIC SYNC] Fatal error for device ${deviceId}:`, errorMessage);
+    
+    // Update device status on failure
+    try {
+      const BiometricDeviceModel = mongoose.model('BiometricDevice');
+      await BiometricDeviceModel.updateOne(
+        { id: deviceId },
+        { 
+          $set: { 
+            lastSyncAt: new Date(),
+            lastSyncStatus: "failed",
+            lastSyncError: errorMessage,
+            lastSyncSource: source
+          } 
+        }
+      );
+    } catch (updateError: any) {
+      console.warn(`[BIOMETRIC SYNC] Failed to update error status for device ${deviceId}:`, updateError.message);
+    }
+    
+    return { success: false, created: 0, skipped: 0, error: errorMessage, logsReceived };
   }
 }
