@@ -1944,7 +1944,7 @@ BiometricDeviceSchema.pre(['updateOne', 'findOneAndUpdate', 'updateMany'], funct
 const DeviceUnmappedLogSchema = new mongoose.Schema({
   // Primary Identifiers (IMMUTABLE)
   id: { type: Number, required: true, unique: true },
-  deviceId: { type: Number, required: true },
+  deviceId: { type: String, required: true },
   companyId: { type: String, required: true }, // Multi-tenant isolation
   
   // Unmapped biometric data
@@ -1973,7 +1973,7 @@ DeviceUnmappedLogSchema.index({ deviceLogHash: 1, companyId: 1 }); // Prevent du
 const DeviceSyncLogSchema = new mongoose.Schema({
   // Primary Identifiers (IMMUTABLE)
   id: { type: Number, required: true, unique: true },
-  deviceId: { type: Number, required: true },
+  deviceId: { type: String, required: true },
   companyId: { type: String, required: true }, // Multi-tenant isolation
   
   // Sync Operation Details
@@ -2089,7 +2089,7 @@ AttendanceDaySchema.index({ companyId: 1, status: 1, workDate: 1 }); // Status-b
 const AdminDeviceAuditLogSchema = new mongoose.Schema({
   // Primary Identifiers (IMMUTABLE)
   id: { type: Number, required: true, unique: true },
-  deviceId: { type: Number, required: true },
+  deviceId: { type: String, required: true },
   companyId: { type: String, required: true }, // Multi-tenant isolation
   
   // Access Details

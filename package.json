@@ -15,6 +15,14 @@
     "db:clean-safe": "tsx server/scripts/clean-database-safe.ts",
     "db:recreate": "tsx server/scripts/recreate-collections.ts",
     "attendance:repair": "tsx server/scripts/attendance/repair-attendance.ts",
+    "cleanup:biometric": "tsx server/scripts/cleanupBiometricData.ts",
+    "cleanup:biometric:dry": "tsx server/scripts/cleanupBiometricData.ts --dry-run",
+    "cleanup:biometric:backup": "tsx server/scripts/cleanupBiometricData.ts --backup",
+    "migrate:schema:deviceid": "tsx server/scripts/migrateDeviceIdSchema.ts",
+    "db:index:dedup": "tsx server/scripts/setupDeduplicationIndex.ts",
+    "db:index:dedup:validate": "tsx server/scripts/setupDeduplicationIndex.ts --validate",
+    "db:index:dedup:remove": "tsx server/scripts/setupDeduplicationIndex.ts --remove",
+    "migrate": "tsx server/scripts/runMigration.ts",
     "clean-db": "node scripts/cleanDatabase.js",
     "qa:smoke": "tsx scripts/qa-smoke.ts",
     "deploy:production": "bash deploy-production.sh",
@@ -23,6 +31,10 @@
     "fix:523:complete": "bash fix-523-complete.sh",
     "diagnose:523": "bash diagnose-523.sh",
     "verify:523": "bash verify-523-fix.sh"
+    ,
+    "test:server": "cd server && npx vitest run --run"
+    ,
+    "cleanup:biometric:run": "cross-env NODE_ENV=production tsx server/scripts/cleanupOldBiometricLogs.ts"
   },
   "dependencies": {
     "@google-cloud/storage": "^7.17.2",
@@ -146,7 +158,8 @@
     "tailwindcss": "^3.4.17",
     "tsx": "^4.20.5",
     "typescript": "5.6.3",
-    "vite": "^7.3.0"
+    "vite": "^7.3.0",
+    "vitest": "^4.0.18"
   },
   "overrides": {
     "esbuild": "^0.25.0"

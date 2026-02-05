@@ -19,10 +19,10 @@ echo ""
 # Update MONGODB_URI to Atlas
 echo "2. Updating MONGODB_URI to Atlas..."
 if grep -q "^MONGODB_URI=" .env; then
-    sed -i 's|^MONGODB_URI=.*|MONGODB_URI=mongodb+srv://adnandawoodkhan_db_user:s7ILlZlEpfmJLgSl@cluster0.du8w5uq.mongodb.net/staffsynth?retryWrites=true\&w=majority|' .env
+    sed -i 's|^MONGODB_URI=.*|MONGODB_URI=mongodb://adnandawoodkhan_db_user:s7ILlZlEpfmJLgSl@ac-0gqb4jv-shard-00-00.du8w5uq.mongodb.net:27017,ac-0gqb4jv-shard-00-01.du8w5uq.mongodb.net:27017,ac-0gqb4jv-shard-00-02.du8w5uq.mongodb.net:27017/staffsynth?replicaSet=atlas-2n03g4-shard-0\&authSource=admin\&tls=true\&retryWrites=true\&w=majority|' .env
     echo "   ✓ MONGODB_URI updated to Atlas"
 else
-    echo "   MONGODB_URI=mongodb+srv://adnandawoodkhan_db_user:s7ILlZlEpfmJLgSl@cluster0.du8w5uq.mongodb.net/staffsynth?retryWrites=true&w=majority" >> .env
+    echo "   MONGODB_URI=mongodb://adnandawoodkhan_db_user:s7ILlZlEpfmJLgSl@ac-0gqb4jv-shard-00-00.du8w5uq.mongodb.net:27017,ac-0gqb4jv-shard-00-01.du8w5uq.mongodb.net:27017,ac-0gqb4jv-shard-00-02.du8w5uq.mongodb.net:27017/staffsynth?replicaSet=atlas-2n03g4-shard-0&authSource=admin&tls=true&retryWrites=true&w=majority" >> .env
     echo "   ✓ MONGODB_URI added"
 fi
 echo ""
