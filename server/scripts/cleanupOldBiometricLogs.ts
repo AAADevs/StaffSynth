@@ -21,6 +21,27 @@ async function ensureConnected(uri: string) {
     console.info("Connected to MongoDB");
   } catch (err) {
     console.error("Failed to connect to MongoDB:", err);
+
+    // If the configured URI used SRV (mongodb+srv) and a DNS/TXT lookup failed
+    // allow an explicit non-SRV fallback URI via environment variables.
+    // This helps when the runtime's DNS resolver cannot resolve Atlas SRV/TXT records.
+    const looksLikeSrv = String(uri).includes("mongodb+srv") || String(uri).includes(".mongodb.net");
+    if (looksLikeSrv) {
+      const fallback = process.env.MONGODB_URI_NOSRV || process.env.MONGODB_URI_LEGACY || process.env.MONGODB_URI_ALT;
+      if (fallback) {
+        console.info("Attempting MongoDB connection using non-SRV fallback URI from environment...");
+        try {
+          await mongoose.connect(fallback, DB_NAME ? { dbName: DB_NAME, autoIndex: false } : { autoIndex: false });
+          console.info("Connected to MongoDB (fallback non-SRV URI)");
+          return;
+        } catch (err2) {
+          console.error("Fallback MongoDB connection failed:", err2);
+        }
+      } else {
+        console.warn("No non-SRV fallback URI found. Set MONGODB_URI_NOSRV or MONGODB_URI_LEGACY to an explicit mongodb:// host list to bypass SRV lookups.");
+      }
+    }
+
     throw err;
   }
 }

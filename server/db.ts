@@ -60,6 +60,9 @@ function sleep(ms: number): Promise<void> {
 
 // Use MONGODB_URI environment variable (fallback to DATABASE_URL for backward compatibility)
 let databaseUrl = process.env.MONGODB_URI || process.env.DATABASE_URL;
+// Optional explicit non-SRV fallback (explicit host list) to bypass SRV/TXT DNS lookups
+const explicitNoSrvFallback = process.env.MONGODB_URI_NOSRV || process.env.MONGODB_URI_LEGACY || process.env.MONGODB_URI_ALT;
+let fallbackTried = false;
 // #region agent log
 try {
   const parsed = new URL(databaseUrl || 'http://invalid.local');
@@ -224,6 +227,17 @@ export const connectDB = async () => {
         fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:connect-error',message:'connectDB attempt failed',data:{attempt,error:errorMsg,isRetryable:isRetryableError(error)},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
         // #endregion
         
+        // If this looks like an SRV/TXT DNS failure and we have an explicit non-SRV fallback, try it once
+        const looksLikeSrvFailure = String(errorMsg || '').includes('queryTxt') || String(errorMsg || '').includes('ESERVFAIL') || String(databaseUrl || '').includes('.mongodb.net') || String(databaseUrl || '').includes('mongodb+srv');
+        if (looksLikeSrvFailure && explicitNoSrvFallback && !fallbackTried) {
+          console.warn('Detected SRV/TXT DNS failure; attempting explicit non-SRV fallback URI...');
+          databaseUrl = explicitNoSrvFallback;
+          fallbackTried = true;
+          // immediate retry without counting this as a terminal failure
+          await sleep(500);
+          continue;
+        }
+
         // Check if error is retryable and we have attempts left
         if (isRetryableError(error) && attempt < RETRY_CONFIG.maxRetries) {
           const delayMs = calculateRetryDelay(attempt);
@@ -360,3 +374,23 @@ export function getConnectionStatus(): {
 
 // Export mongoose instance
 export { mongoose };
+
+// Lightweight global handlers to surface promise rejection problems clearly
+// These reduce noisy PromiseRejectionHandledWarning by logging context when rejections are unhandled.
+if (typeof process !== 'undefined' && process && process.on) {
+  process.on('unhandledRejection', (reason, promise) => {
+    try {
+      console.error('Unhandled Promise Rejection at:', promise, 'reason:', reason);
+    } catch (e) {
+      // swallow
+    }
+  });
+
+  process.on('rejectionHandled', (promise) => {
+    try {
+      console.warn('Promise rejection was handled asynchronously for:', promise);
+    } catch (e) {
+      // swallow
+    }
+  });
+}
