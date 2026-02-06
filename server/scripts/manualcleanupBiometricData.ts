@@ -38,7 +38,7 @@ import { prompts } from "./cleanup-prompts";
 // ============================================================================
 
 const CONFIG = {
-  BIOMETRIC_LOGS_RETENTION_DAYS: 60,        // Keep last 60 days
+  BIOMETRIC_LOGS_RETENTION_DAYS: Number(process.env.BIOMETRIC_LOGS_RETENTION_DAYS || 60),        // Keep last N days (configurable)
   INCOMPLETE_SESSION_AGE_HOURS: 24,         // Sessions open > 24 hours likely orphaned
   BACKUP_DIR: process.env.BACKUP_DIR || "./backups/cleanup",
   DRY_RUN: process.argv.includes("--dry-run"),

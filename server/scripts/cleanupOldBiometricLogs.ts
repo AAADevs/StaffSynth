@@ -9,7 +9,14 @@ const COLLECTION_NAME = process.env.BIOMETRIC_COLLECTION_NAME || "biometric_logs
 const DAYS = Number(process.env.CLEANUP_DAYS) || 60;
 const BATCH_SIZE = Number(process.env.CLEANUP_BATCH_SIZE) || 1000;
 const PAUSE_MS = Number(process.env.CLEANUP_PAUSE_MS) || 200; // short pause between batches
-const DRY_RUN = (process.env.DRY_RUN === "1" || process.env.DRY_RUN === "true");
+const DRY_RUN = (process.env.DRY_RUN === "1" || process.env.DRY_RUN === "true") || process.argv.includes("--dry-run");
+const CONFIRM_DELETE = process.argv.includes("--confirm-delete") || process.env.CONFIRM_DELETE === "1";
+
+// Safety: refuse to run automatic deletes unless explicitly confirmed
+if (!DRY_RUN && !CONFIRM_DELETE) {
+  console.error("Automatic deletion disabled. Use --dry-run to inspect or --confirm-delete to run destructive actions.");
+  process.exit(2);
+}
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));

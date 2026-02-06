@@ -199,7 +199,7 @@ export const connectDB = async () => {
           console.log(`🔄 MongoDB connection attempt ${attempt}/${RETRY_CONFIG.maxRetries}...`);
         }
         
-        await mongoose.connect(databaseUrl, options);
+        await mongoose.connect(databaseUrl as string, options);
         isConnected = true;
         isMongoReady = true; // Set ready flag on successful initial connection
         const dbName = mongoose.connection.db?.databaseName || 'unknown';

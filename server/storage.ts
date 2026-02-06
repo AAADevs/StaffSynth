@@ -4,6 +4,34 @@ import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
 import { validateImmutableFields } from "./utils/immutable-fields";
 
+// Storage profile abstraction for Hybrid Storage (enterprise-lite)
+export type StorageProfile = 'atlasFree' | 'atlasM2' | 'vpsArchive';
+
+export interface StorageConfig {
+  profile: StorageProfile;
+  biometricRetentionDays: number;
+  archiveRoot: string;
+  archiveBatchSize: number;
+  maxFreeTierBytes?: number;
+}
+
+export function getStorageConfig(): StorageConfig {
+  const profile = (process.env.STORAGE_PROFILE || 'atlasFree') as StorageProfile;
+  const biometricRetentionDays = Number(process.env.BIOMETRIC_LOGS_RETENTION_DAYS || 60);
+  const archiveRoot = process.env.ARCHIVE_ROOT || './archives';
+  const archiveBatchSize = Number(process.env.ARCHIVE_BATCH_SIZE || 2000);
+  const maxFreeTierBytes = process.env.ATLAS_FREE_MAX_BYTES ? Number(process.env.ATLAS_FREE_MAX_BYTES) : undefined;
+
+  return { profile, biometricRetentionDays, archiveRoot, archiveBatchSize, maxFreeTierBytes };
+}
+
+// Migration hook placeholder: called when changing storage profile (atlasFree -> atlasM2 etc.)
+export async function runStorageMigrationHook(from: StorageProfile, to: StorageProfile) {
+  console.log(`Running storage migration hook: ${from} -> ${to}`);
+  // Implement operations such as adjusting TTLs, pausing archival jobs, or snapshotting data.
+  // Left intentionally minimal here; teams should implement promotion steps as needed.
+}
+
 // ===== PAYROLL DOMAIN TYPES (STABILIZATION ONLY) =====
 // Types match MongoDB schema fields used in storage.ts
 
