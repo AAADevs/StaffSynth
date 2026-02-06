@@ -59,8 +59,17 @@ function sleep(ms: number): Promise<void> {
 }
 
 // Use MONGODB_URI environment variable (fallback to DATABASE_URL for backward compatibility)
-let databaseUrl = process.env.MONGODB_URI || process.env.DATABASE_URL;
-// Optional explicit non-SRV fallback (explicit host list) to bypass SRV/TXT DNS lookups
+// **CRITICAL**: Prefer MONGODB_URI_NOSRV (explicit host list) over MONGODB_URI (SRV) to avoid
+// continuous DNS lookups and queryTxt ESERVFAIL errors. SRV requires periodic TXT/SRV record
+// lookups; explicit host lists do not.
+let databaseUrl = process.env.MONGODB_URI_NOSRV || 
+                 process.env.MONGODB_URI_LEGACY || 
+                 process.env.MONGODB_URI_ALT || 
+                 process.env.MONGODB_URI || 
+                 process.env.DATABASE_URL;
+// Legacy fallback: if only SRV URI is available, track that we'll need it
+const hasSrvUri = process.env.MONGODB_URI && process.env.MONGODB_URI.includes('mongodb+srv');
+const hasNonSrvUri = process.env.MONGODB_URI_NOSRV || process.env.MONGODB_URI_LEGACY || process.env.MONGODB_URI_ALT;
 const explicitNoSrvFallback = process.env.MONGODB_URI_NOSRV || process.env.MONGODB_URI_LEGACY || process.env.MONGODB_URI_ALT;
 let fallbackTried = false;
 // #region agent log
@@ -76,6 +85,15 @@ if (!databaseUrl) {
   throw new Error(
     "MONGODB_URI must be set. Did you forget to provision a database?",
   );
+}
+
+// Log URI strategy for debugging
+if (hasNonSrvUri && !hasSrvUri) {
+  console.log('✓ Using explicit non-SRV URI (MONGODB_URI_NOSRV) - avoids DNS SRV/TXT lookups');
+} else if (hasNonSrvUri && hasSrvUri) {
+  console.log('✓ Explicit non-SRV URI (MONGODB_URI_NOSRV) available and preferred over SRV - avoids DNS SRV/TXT lookups');
+} else if (hasSrvUri) {
+  console.warn('⚠️ Using SRV URI (MONGODB_URI with mongodb+srv://) - will perform periodic DNS SRV/TXT lookups. Consider setting MONGODB_URI_NOSRV for reliable DNS-free operation.');
 }
 
 // In local/development environment, ensure we use "test" database

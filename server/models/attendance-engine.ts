@@ -17,6 +17,27 @@ import mongoose, { Schema, Document, Model } from 'mongoose';
 // ============================================================================
 
 /**
+ * Daily attendance state machine states
+ * NONE: No punch recorded yet
+ * IN: Employee clocked in (session open)
+ * OUT: Employee clocked out (session may reopen)
+ * CLOSED: Day is finalized (no more changes)
+ */
+export type AttendanceState = 'NONE' | 'IN' | 'OUT' | 'CLOSED';
+
+/**
+ * Punch processing flags (can be combined)
+ */
+export interface PunchFlags {
+  LATE?: boolean;           // Punch after grace period
+  EARLY_EXIT?: boolean;     // Left before shift end - grace period
+  DUPLICATE?: boolean;      // Within 2-minute debounce window
+  MISSING_OUT?: boolean;    // No corresponding OUT for IN
+  OT?: boolean;             // Overtime: beyond shift.end + graceOut
+  MANUAL?: boolean;         // HR/Admin manual entry
+}
+
+/**
  * Raw punch source types
  * biometric: Direct from biometric device
  * manual: HR/Admin manual entry
@@ -119,12 +140,15 @@ export interface IAttendanceDay {
   companyId: string;
   employeeId: number;
   workDate: Date;              // 00:00 UTC representing the work date in company timezone
+  state: AttendanceState;      // Current FSM state: NONE|IN|OUT|CLOSED
   clockIn: Date | null;
   clockOut: Date | null;
   workMinutes: number;
   status: AttendanceStatus;
   source: AttendanceSource;
   deviceId: string | null;
+  flags: PunchFlags;           // Processing flags (LATE, EARLY_EXIT, DUPLICATE, etc.)
+  lastPunchAt: Date | null;    // Timestamp of last punch for debounce checking
   isLocked: boolean;           // Manual edit flag - biometric sync ignores locked records
   updatedAt: Date;
   createdAt: Date;
@@ -144,6 +168,12 @@ const AttendanceDayEngineSchema = new Schema<IAttendanceDayDocument>({
   workDate: { 
     type: Date, 
     required: true 
+  },
+  state: {
+    type: String,
+    enum: ['NONE', 'IN', 'OUT', 'CLOSED'],
+    default: 'NONE',
+    required: true
   },
   clockIn: { 
     type: Date, 
@@ -173,6 +203,14 @@ const AttendanceDayEngineSchema = new Schema<IAttendanceDayDocument>({
   deviceId: { 
     type: String, 
     default: null 
+  },
+  flags: {
+    type: mongoose.Schema.Types.Mixed,
+    default: {},
+  },
+  lastPunchAt: {
+    type: Date,
+    default: null
   },
   isLocked: { 
     type: Boolean, 
@@ -229,7 +267,7 @@ export const ATTENDANCE_CONSTANTS = {
   HALFDAY_MIN_MINUTES: 5 * 60,      // >= 300 minutes (5 hours) = Half Day
   
   // Punch rules
-  DUPLICATE_PUNCH_WINDOW_MINUTES: 15, // Ignore punches within 15 min of last punch
+  DUPLICATE_PUNCH_WINDOW_MINUTES: 2, // Debounce: ignore punches within 2 minutes
   
   // Auto-absent rule
   AUTO_ABSENT_HOURS: 17,             // No valid punch within 17 hours = Absent
@@ -239,6 +277,244 @@ export const ATTENDANCE_CONSTANTS = {
   MAX_SHIFT_HOURS: 16,               // Maximum shift duration allowed
   MAX_SHIFT_MINUTES: 16 * 60,        // 960 minutes
 } as const;
+
+// ============================================================================
+// STATE MACHINE: Valid Transitions
+// ============================================================================
+
+/**
+ * Deterministic state transition rules
+ * Prevents invalid punch sequences (e.g., OUT without IN)
+ */
+const VALID_TRANSITIONS: Record<AttendanceState, AttendanceState[]> = {
+  'NONE': ['IN', 'OUT'],           // First punch can be IN or OUT (recovery)
+  'IN': ['OUT', 'CLOSED'],         // IN can transition to OUT or CLOSED (day end without OUT)
+  'OUT': ['IN', 'CLOSED'],         // OUT can transition back to IN (multiple sessions) or CLOSED
+  'CLOSED': [],                     // CLOSED is terminal
+};
+
+/**
+ * Check if transition is valid under state machine rules
+ */
+export function isValidTransition(from: AttendanceState, to: AttendanceState): boolean {
+  return VALID_TRANSITIONS[from].includes(to);
+}
+
+// ============================================================================
+// PUNCH PROCESSING ENGINE
+// ============================================================================
+
+export interface ShiftWindow {
+  startUTC: Date;    // Shift start in UTC
+  endUTC: Date;      // Shift end in UTC
+  graceInMinutes: number;    // Early clock-in grace period
+  graceOutMinutes: number;   // Late clock-out grace period
+  otAllowanceMinutes?: number; // Additional OT allowance after shift end + grace
+}
+
+export interface ProcessPunchOptions {
+  shiftWindow: ShiftWindow;
+  employeeTimezone: string;
+  source: PunchSource;
+  deviceId?: string | null;
+  manualOverride?: boolean;
+}
+
+export interface ProcessPunchResult {
+  success: boolean;
+  state: AttendanceState;
+  clockIn: Date | null;
+  clockOut: Date | null;
+  workMinutes: number;
+  flags: PunchFlags;
+  ignored: boolean;
+  ignoredReason: string | null;
+  message: string;
+}
+
+/**
+ * CORE: Process a single punch deterministically
+ * 
+ * Implements the state machine with shift-based windows and debounce filtering.
+ * This is the ONLY function that modifies attendance state.
+ * 
+ * @param empId         Employee ID
+ * @param timestamp     Punch time in UTC
+ * @param deviceId      Device that recorded the punch
+ * @param currentState  Current attendance record (or null if new day)
+ * @param options       Shift window, timezone, source, etc.
+ * @returns             Processing result with new state and flags
+ */
+export function processPunch(
+  empId: number,
+  timestamp: Date,
+  deviceId: string | null,
+  currentState: IAttendanceDay | null,
+  options: ProcessPunchOptions
+): ProcessPunchResult {
+  const { shiftWindow, source, manualOverride } = options;
+  const flags: PunchFlags = {};
+
+  // ========== GUARD: No punch after day is CLOSED ==========
+  if (currentState?.state === 'CLOSED') {
+    return {
+      success: false,
+      state: 'CLOSED',
+      clockIn: currentState.clockIn,
+      clockOut: currentState.clockOut,
+      workMinutes: currentState.workMinutes,
+      flags: currentState.flags,
+      ignored: true,
+      ignoredReason: 'Day is CLOSED; no more punches accepted',
+      message: `Employee ${empId}: Day locked`,
+    };
+  }
+
+  // ========== DEBOUNCE: Skip duplicate punches within 2 minutes ==========
+  if (
+    currentState?.lastPunchAt &&
+    !manualOverride &&
+    (timestamp.getTime() - currentState.lastPunchAt.getTime()) < ATTENDANCE_CONSTANTS.DUPLICATE_PUNCH_WINDOW_MINUTES * 60_000
+  ) {
+    flags.DUPLICATE = true;
+    return {
+      success: false,
+      state: currentState.state,
+      clockIn: currentState.clockIn,
+      clockOut: currentState.clockOut,
+      workMinutes: currentState.workMinutes,
+      flags,
+      ignored: true,
+      ignoredReason: `Duplicate punch within ${ATTENDANCE_CONSTANTS.DUPLICATE_PUNCH_WINDOW_MINUTES} minutes`,
+      message: `Employee ${empId}: Duplicate punch ignored`,
+    };
+  }
+
+  // ========== DETERMINE PUNCH TYPE (IN or OUT) based on state ==========
+  let punchType: 'IN' | 'OUT';
+  const currentState_val = currentState?.state || 'NONE';
+
+  if (currentState_val === 'NONE') {
+    // First punch of day: heuristically determine if it's IN or OUT
+    // Usually IN, but if timestamp is after shift.end + grace, treat as OUT (recovery)
+    punchType = timestamp < shiftWindow.endUTC ? 'IN' : 'OUT';
+  } else if (currentState_val === 'IN') {
+    // Next punch after IN should be OUT (unless it's another IN for recovery)
+    punchType = 'OUT';
+  } else if (currentState_val === 'OUT') {
+    // After OUT, next punch is IN (multiple sessions)
+    punchType = 'IN';
+  } else {
+    // CLOSED: should have been caught above
+    punchType = 'IN'; // fallback
+  }
+
+  // ========== VALIDATE PUNCH AGAINST SHIFT WINDOW ==========
+  const clockInWindowStart = new Date(shiftWindow.startUTC.getTime() - options.shiftWindow.graceInMinutes * 60_000);
+  const clockInWindowEnd = new Date(shiftWindow.startUTC.getTime() + 2 * 60 * 60_000); // +2 hours grace
+
+  const clockOutWindowStart = new Date(shiftWindow.endUTC.getTime() - 2 * 60 * 60_000); // -2 hours grace
+  const clockOutWindowEnd = shiftWindow.otAllowanceMinutes
+    ? new Date(shiftWindow.endUTC.getTime() + (options.shiftWindow.graceOutMinutes + shiftWindow.otAllowanceMinutes) * 60_000)
+    : new Date(shiftWindow.endUTC.getTime() + options.shiftWindow.graceOutMinutes * 60_000);
+
+  if (punchType === 'IN') {
+    if (timestamp < clockInWindowStart) {
+      // Too early
+      flags.EARLY_EXIT = true; // Misnomer; really "wrong time" but reuse flag
+      return {
+        success: false,
+        state: currentState_val as AttendanceState,
+        clockIn: currentState?.clockIn || null,
+        clockOut: currentState?.clockOut || null,
+        workMinutes: currentState?.workMinutes || 0,
+        flags,
+        ignored: true,
+        ignoredReason: `Clock-IN outside valid window (before ${clockInWindowStart.toISOString()})`,
+        message: `Employee ${empId}: Clock-IN too early`,
+      };
+    }
+    if (timestamp > clockInWindowEnd) {
+      // Too late (after shift grace)
+      flags.LATE = true;
+    }
+  } else if (punchType === 'OUT') {
+    if (timestamp < clockOutWindowStart) {
+      flags.EARLY_EXIT = true;
+    }
+    if (timestamp > clockOutWindowEnd) {
+      flags.OT = true;
+    }
+  }
+
+  // ========== STATE TRANSITION ==========
+  let newState: AttendanceState = currentState_val as AttendanceState;
+  if (punchType === 'IN') {
+    newState = 'IN';
+  } else if (punchType === 'OUT') {
+    newState = 'OUT';
+  }
+
+  if (!isValidTransition(currentState_val as AttendanceState, newState)) {
+    return {
+      success: false,
+      state: currentState_val as AttendanceState,
+      clockIn: currentState?.clockIn || null,
+      clockOut: currentState?.clockOut || null,
+      workMinutes: currentState?.workMinutes || 0,
+      flags,
+      ignored: true,
+      ignoredReason: `Invalid state transition: ${currentState_val} → ${newState}`,
+      message: `Employee ${empId}: Invalid punch sequence`,
+    };
+  }
+
+  // ========== UPDATE CLOCK IN/OUT AND COMPUTE WORK MINUTES ==========
+  let newClockIn = currentState?.clockIn || null;
+  let newClockOut = currentState?.clockOut || null;
+
+  if (punchType === 'IN') {
+    newClockIn = timestamp;
+  } else if (punchType === 'OUT') {
+    newClockOut = timestamp;
+  }
+
+  let newWorkMinutes = 0;
+  if (newClockIn && newClockOut) {
+    newWorkMinutes = Math.max(0, Math.floor((newClockOut.getTime() - newClockIn.getTime()) / (1000 * 60)));
+    if (newWorkMinutes < 1) {
+      flags.DUPLICATE = true;
+      return {
+        success: false,
+        state: currentState_val as AttendanceState,
+        clockIn: newClockIn,
+        clockOut: newClockOut,
+        workMinutes: 0,
+        flags,
+        ignored: true,
+        ignoredReason: `Work duration < 1 minute (duplicate or error)`,
+        message: `Employee ${empId}: Invalid work duration`,
+      };
+    }
+  }
+
+  if (manualOverride) {
+    flags.MANUAL = true;
+  }
+
+  // ========== SUCCESS: Return new state ==========
+  return {
+    success: true,
+    state: newState,
+    clockIn: newClockIn,
+    clockOut: newClockOut,
+    workMinutes: newWorkMinutes,
+    flags,
+    ignored: false,
+    ignoredReason: null,
+    message: `Employee ${empId}: Punch processed (state=${punchType})`,
+  };
+}
 
 // ============================================================================
 // STATUS COMPUTATION UTILITY

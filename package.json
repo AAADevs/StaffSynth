@@ -35,7 +35,9 @@
     "test:server": "cd server && npx vitest run --run"
     ,
     "cleanup:biometric:run": "cross-env NODE_ENV=production tsx server/scripts/cleanupOldBiometricLogs.ts --dry-run",
-    "cleanup:biometric:confirm": "cross-env NODE_ENV=production tsx server/scripts/cleanupOldBiometricLogs.ts --confirm-delete"
+    "cleanup:biometric:confirm": "cross-env NODE_ENV=production tsx server/scripts/cleanupOldBiometricLogs.ts --confirm-delete",
+    "emergency-cleanup": "cross-env NODE_ENV=production tsx server/scripts/emergency-cleanup-quota.ts",
+    "cleanup:biometric:aggressive": "cross-env NODE_ENV=production tsx server/scripts/cleanup-biometric-aggressive.ts"
   },
   "dependencies": {
     "@google-cloud/storage": "^7.17.2",
