@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Bell, ChevronUp, ChevronDown, Users as UsersIcon, Activity as ActivityIcon, Clock as ClockIcon, ArrowLeft, ArrowRight } from "lucide-react";
+import { ChevronUp, ChevronDown, Users as UsersIcon, Activity as ActivityIcon, Clock as ClockIcon, ArrowLeft, ArrowRight } from "lucide-react";
 import { StatCard } from "@/components/stat-card";
 import { format } from "date-fns";
 import { formatInCompanyTimezone, toCompanyTimezone } from "@/lib/timezone";
@@ -7,13 +7,9 @@ import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { useState, useMemo, useEffect, useRef } from "react";
 import type { Employee, AttendanceWithEmployee } from "@shared/schema";
 import { SubscriptionStatus } from "@/components/subscription-status";
-import { useAuth } from "@/hooks/useAuth";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiRequest } from "@/lib/queryClient";
 import { AttendanceHeatmap } from "@/components/attendance-heatmap";
-import { startAttendanceEventSource, stopAttendanceEventSource } from "@/lib/attendance-events";
-import { useQueryClient } from "@tanstack/react-query";
 import { StatusBadge } from "@/components/attendance/StatusBadge";
 import { AttendanceTable } from "@/components/attendance/AttendanceTable";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -68,7 +64,6 @@ interface StatsData {
 }
 
 export default function HrManagementDashboard() {
-  const { user } = useAuth();
   const companyTimezone = useCompanyTimezone();
   const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
   const [expandedEmployeeId, setExpandedEmployeeId] = useState<number | null>(null);
@@ -79,28 +74,6 @@ export default function HrManagementDashboard() {
   const hasInitializedRef = useRef(false);
   
   
-  // Fetch company settings for company name and logo
-  const { data: companySettings } = useQuery<{ logoUrl?: string; companyName?: string } | null>({
-    queryKey: ["/api/settings/company"],
-    retry: false,
-  });
-
-  const companyLogoUrl = companySettings?.logoUrl
-    ? (companySettings.logoUrl.startsWith("http") 
-        ? companySettings.logoUrl 
-        : companySettings.logoUrl.startsWith("/") 
-          ? companySettings.logoUrl 
-          : `/uploads/${companySettings.logoUrl}`)
-    : null;
-
-  // Check if user is super admin
-  const normalizedRole = user?.role?.toLowerCase().replace(/[\s-]/g, "_");
-  const isSuperAdmin = normalizedRole === "super_admin" || normalizedRole === "super admin";
-  
-  // For super admin, use company logo as profile picture if available
-  const profileImageUrl = isSuperAdmin && companyLogoUrl 
-    ? companyLogoUrl 
-    : user?.profileImageUrl;
   const { data: stats, isLoading: statsLoading } = useQuery<StatsData>({
     queryKey: ["/api/stats"],
     // No refetchInterval - updates come via Change Streams SSE
@@ -205,31 +178,6 @@ export default function HrManagementDashboard() {
         .map((r) => Number(r.employeeId))
     );
   }, [activeAttendanceData, companyTimezone]);
-
-  // Fetch biometric devices to check connection status
-  type BiometricDevice = {
-    id: number;
-    isOnline: boolean;
-    isActive: boolean;
-  };
-
-  const { data: devices = [] } = useQuery<BiometricDevice[]>({
-    queryKey: ["/api/biometric-devices"],
-    queryFn: async () => {
-      const res = await apiRequest("GET", "/api/biometric-devices");
-      if (!res.ok) {
-        if (res.status === 403) return [];
-        throw new Error("Failed to fetch devices");
-      }
-      return await res.json();
-    },
-    // No refetchInterval - updates come via Change Streams SSE
-    refetchOnWindowFocus: true, // Keep for safety
-  });
-
-  // Check if primary device (or any active device) is online
-  const primaryDevice = devices.find(d => d.isActive) || devices[0];
-  const isDeviceOnline = primaryDevice?.isOnline ?? false;
 
   // Calculate duration between clock in and clock out
   const calculateDuration = (clockIn: Date | string, clockOut: Date | string | null) => {
@@ -367,117 +315,6 @@ export default function HrManagementDashboard() {
 
       {/* Dashboard Content */}
       <div className="flex-1 flex flex-col overflow-hidden relative z-10">
-        {/* Header */}
-        <div className="relative h-[88px] border-b border-[rgba(38,52,83,0.3)] bg-[rgba(8,13,31,0.9)] backdrop-blur-sm flex-shrink-0 z-20">
-          <div className="absolute inset-0 bg-gradient-to-r from-[rgba(47,140,255,0.05)] to-[rgba(178,76,255,0.05)]" />
-          <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-[#2f8cff] to-transparent opacity-60" />
-          <div className="relative flex items-center justify-between h-full px-8">
-            <div className="flex flex-col gap-1">
-              <h1 className="text-2xl font-medium text-[#f9faff] tracking-tight" style={{ fontFamily: "'Aeonik'" }}>
-                HR Management Dashboard
-              </h1>
-              <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
-                Real-time overview of your attendance system
-              </p>
-            </div>
-            <div className="flex items-center gap-3">
-              {/* Live Data Badge */}
-              <div 
-                className={`relative flex items-center gap-2 px-3 py-1.5 rounded-full bg-transparent ${
-                  isDeviceOnline 
-                    ? 'shadow-[inset_0_0_10px_rgba(196,255,208,0.1)]' 
-                    : 'shadow-[inset_0_0_10px_rgba(239,68,68,0.1)]'
-                }`}
-              >
-                {/* -45 degree static light sweep on border only */}
-                <div 
-                  className="absolute inset-0 rounded-full"
-                  style={{
-                    padding: '1px',
-                    background: isDeviceOnline
-                      ? 'linear-gradient(-45deg, rgba(196,255,208,0.4) 0%, rgba(196,255,208,0.15) 25%, rgba(196,255,208,0.05) 50%, rgba(196,255,208,0.15) 75%, rgba(196,255,208,0.4) 100%)'
-                      : 'linear-gradient(-45deg, rgba(239,68,68,0.4) 0%, rgba(239,68,68,0.15) 25%, rgba(239,68,68,0.05) 50%, rgba(239,68,68,0.15) 75%, rgba(239,68,68,0.4) 100%)',
-                    WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                    WebkitMaskComposite: 'xor',
-                    mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                    maskComposite: 'exclude',
-                    pointerEvents: 'none'
-                  }}
-                />
-                <div 
-                  className={`relative z-10 w-2 h-2 rounded-full ${
-                    isDeviceOnline 
-                      ? 'bg-green-400 shadow-[0px_0px_8px_0px_rgba(34,197,94,0.8)]' 
-                      : 'bg-red-400 shadow-[0px_0px_8px_0px_rgba(239,68,68,0.8)]'
-                  }`}
-                />
-                <span 
-                  className={`relative z-10 text-xs ${
-                    isDeviceOnline ? 'text-[#c4ffd0]' : 'text-[#fca5a5]'
-                  }`}
-                  style={{ fontFamily: "'Aeonik'" }}
-                >
-                  Live Data
-                </span>
-              </div>
-              {/* Notification Icon */}
-              <div
-                id="notification-bell-anchor"
-                className="notification-bell-wrapper relative z-50 pointer-events-auto w-9 h-9"
-                aria-hidden="true"
-              />
-              {/* User Info */}
-              {user && (
-                <div className="flex items-center gap-3">
-                  <div className="text-right hidden sm:block min-w-0">
-                    {companySettings?.companyName && (
-                      <p 
-                        className="text-sm font-medium truncate mb-0 text-[#f9faff]" 
-                        data-testid="text-company-name"
-                        style={{ fontFamily: "'Aeonik', sans-serif", lineHeight: '1.5' }}
-                      >
-                        {companySettings.companyName}
-                      </p>
-                    )}
-                    <p className="text-[12px] truncate mb-0 text-[#f9faff]" data-testid="text-user-name" style={{ fontFamily: "'Aeonik', sans-serif", lineHeight: '1.5' }}>
-                      {user.firstName} {user.lastName}
-                    </p>
-                    <p className="text-xs text-muted-foreground capitalize truncate mb-0" data-testid="text-user-role" style={{ fontFamily: "'Aeonik', sans-serif", lineHeight: '1.5' }}>
-                      {user.role || "User"}
-                    </p>
-                  </div>
-                  <div className="relative">
-                    <Avatar className="relative w-10 h-10 border-2 border-[rgba(47,140,255,0.3)]">
-                      {profileImageUrl ? (
-                        <AvatarImage
-                          src={profileImageUrl.startsWith("data:") || profileImageUrl.startsWith("http") 
-                            ? profileImageUrl 
-                            : profileImageUrl.startsWith("/uploads/") 
-                              ? profileImageUrl 
-                              : profileImageUrl.startsWith("/") 
-                                ? profileImageUrl 
-                                : `/uploads/${profileImageUrl}`}
-                          alt={isSuperAdmin && companyLogoUrl ? "Company logo" : `${user.firstName} ${user.lastName}`}
-                          className="object-cover"
-                          onError={(e) => {
-                            const target = e.target as HTMLImageElement;
-                            target.style.display = 'none';
-                          }}
-                        />
-                      ) : (
-                        <AvatarFallback className="bg-gradient-to-b from-[#2f8cff] to-[#b24cff] text-white text-xs font-medium" style={{ fontFamily: "'Aeonik'" }}>
-                          {user.firstName?.[0]?.toUpperCase() || ""}
-                          {user.lastName?.[0]?.toUpperCase() || ""}
-                        </AvatarFallback>
-                      )}
-                    </Avatar>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
         {/* Main Content */}
         <div className="flex-1 overflow-auto relative z-10 min-h-0">
           <div className="relative w-full h-full">

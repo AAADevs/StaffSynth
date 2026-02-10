@@ -130,6 +130,10 @@ function AuthenticatedLayout() {
 
   // Route to page title and description mapping
   const pageInfo: Record<string, { title: string; description: string }> = {
+    "/": {
+      title: "HR Management Dashboard",
+      description: "Real-time overview of your attendance system"
+    },
     "/employees": {
       title: "Employees",
       description: "Manage your workforce and employee information"
@@ -185,13 +189,7 @@ function AuthenticatedLayout() {
           mountTarget={bellAnchor}
           fallbackClassName="notification-bell-wrapper fixed top-6 right-8 z-50 pointer-events-auto"
         />
-        {isHrDashboard ? (
-          <main className="flex-1 overflow-hidden relative min-h-0">
-            <Router />
-          </main>
-        ) : (
-          <>
-            <header className="relative h-[88px] border-b border-[rgba(38,52,83,0.3)] bg-[rgba(8,13,31,0.9)] backdrop-blur-sm flex-shrink-0 z-30">
+        <header data-header className="relative h-[88px] border-b border-[rgba(38,52,83,0.3)] bg-[rgba(8,13,31,0.9)] backdrop-blur-sm flex-shrink-0 z-30">
               <div className="absolute inset-0 bg-gradient-to-r from-[rgba(47,140,255,0.05)] to-[rgba(178,76,255,0.05)]" />
               <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-[#2f8cff] to-transparent opacity-60" />
               <div className="relative flex items-center justify-between h-full px-8">
@@ -209,7 +207,7 @@ function AuthenticatedLayout() {
                     </div>
                   )}
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="header-actions flex items-center gap-3 flex-shrink-0 relative">
                   {/* Live Data Badge */}
                   <div 
                     className={`relative flex items-center gap-2 px-3 py-1.5 rounded-full bg-transparent ${
@@ -250,15 +248,18 @@ function AuthenticatedLayout() {
                     </span>
                   </div>
                   {/* Notification Icon */}
-                  <div
-                    ref={setBellAnchorRef}
-                    className="notification-bell-wrapper relative z-50 pointer-events-auto w-9 h-9"
-                    aria-hidden="true"
-                  />
+                  <div className="notification-wrapper relative flex-shrink-0 pointer-events-auto">
+                    <div
+                      ref={setBellAnchorRef}
+                      className="notification-bell-wrapper relative z-50 pointer-events-auto w-9 h-9"
+                      aria-hidden="true"
+                    />
+                  </div>
                   
                   {/* User Info */}
                   {user && (
-                    <div className="flex items-center gap-3 relative z-40">
+                    <div className="profile-wrapper relative flex-shrink-0 pointer-events-auto">
+                      <div className="flex items-center gap-3 relative z-40">
                       <div className="text-right hidden sm:block min-w-0">
                         {companySettings?.companyName && (
                           <p 
@@ -302,17 +303,22 @@ function AuthenticatedLayout() {
                         )}
                       </Avatar>
                       </div>
+                      </div>
                     </div>
                   )}
                 </div>
               </div>
-            </header>
-            <main className="flex-1 overflow-auto min-h-0">
+        </header>
+        {isHrDashboard ? (
+          <main className="flex-1 overflow-hidden relative min-h-0">
+            <Router />
+          </main>
+        ) : (
+          <main className="flex-1 overflow-auto min-h-0">
             <div className="max-w-7xl mx-4 px-4 py-8">
-                <Router />
-              </div>
-            </main>
-          </>
+              <Router />
+            </div>
+          </main>
         )}
       </div>
     </div>
