@@ -8,9 +8,9 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { useAuth } from "@/hooks/useAuth";
 import { useQuery } from "@tanstack/react-query";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Bell } from "lucide-react";
+import NotificationBell from "@/components/notification-bell";
 import { apiRequest } from "@/lib/queryClient";
-import { useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { startChangeStreamEventSource, stopChangeStreamEventSource } from "@/lib/change-streams-events";
 import { startAttendanceEventSource, stopAttendanceEventSource } from "@/lib/attendance-events";
 
@@ -123,6 +123,10 @@ function AuthenticatedLayout() {
   const isDeviceOnline = primaryDevice?.isOnline ?? false;
 
   const isHrDashboard = location === "/";
+  const [bellAnchor, setBellAnchor] = useState<HTMLDivElement | null>(null);
+  const setBellAnchorRef = useCallback((node: HTMLDivElement | null) => {
+    setBellAnchor(node);
+  }, []);
 
   // Route to page title and description mapping
   const pageInfo: Record<string, { title: string; description: string }> = {
@@ -177,6 +181,10 @@ function AuthenticatedLayout() {
       
       {/* Main Content Area */}
       <div className="flex-1 overflow-hidden flex flex-col min-w-0">
+        <NotificationBell
+          mountTarget={bellAnchor}
+          fallbackClassName="notification-bell-wrapper fixed top-6 right-8 z-50 pointer-events-auto"
+        />
         {isHrDashboard ? (
           <main className="flex-1 overflow-hidden relative min-h-0">
             <Router />
@@ -242,25 +250,15 @@ function AuthenticatedLayout() {
                     </span>
                   </div>
                   {/* Notification Icon */}
-                  <button className="w-9 h-9 rounded-[10px] bg-transparent flex items-center justify-center hover:opacity-80 transition-opacity overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] relative">
-                    {/* -45 degree static light sweep on border only */}
-                    <div 
-                      className="absolute inset-0 rounded-[10px]"
-                      style={{
-                        padding: '1px',
-                        background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                        WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                        WebkitMaskComposite: 'xor',
-                        mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                        maskComposite: 'exclude',
-                        pointerEvents: 'none'
-                      }}
-                    />
-                    <Bell className="w-4 h-4 text-[#c3c8d9] relative z-10" />
-                  </button>
+                  <div
+                    ref={setBellAnchorRef}
+                    className="notification-bell-wrapper relative z-50 pointer-events-auto w-9 h-9"
+                    aria-hidden="true"
+                  />
+                  
                   {/* User Info */}
                   {user && (
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-3 relative z-40">
                       <div className="text-right hidden sm:block min-w-0">
                         {companySettings?.companyName && (
                           <p 

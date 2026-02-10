@@ -31,23 +31,29 @@ function safeFormatTime(
   }
 }
 
-// Safe date formatter (for date-only formatting)
-function safeFormatDate(
+
+// Format workDate (YYYY-MM-DD) without timezone shifting
+function formatWorkDateDisplay(
   value?: string | Date | null,
-  timezone?: string,
-  fallback: string = '—'
+  fallback: string = '-'
 ): string {
   if (!value) return fallback;
-  
+
   try {
+    if (typeof value === "string") {
+      const match = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (match) {
+        const [, year, month, day] = match;
+        return `${month}/${day}/${year}`;
+      }
+    }
+
     const date = value instanceof Date ? value : new Date(value);
     if (isNaN(date.getTime())) return fallback;
-    
-    if (timezone) {
-      return formatInCompanyTimezone(date, "MM/dd/yyyy", timezone);
-    } else {
-      return format(date, "MM/dd/yyyy");
-    }
+    const year = date.getUTCFullYear();
+    const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+    const day = String(date.getUTCDate()).padStart(2, "0");
+    return `${month}/${day}/${year}`;
   } catch {
     return fallback;
   }
@@ -128,7 +134,7 @@ export function AttendanceTable({
     }
   };
 
-  // STEP 4: Sort by latest first (descending by workDate, then clockIn, then createdAt)
+  // STEP 4: Sort by workDate desc, clockIn asc, createdAt asc
   // Safe date parsing to prevent crashes
   const sortedRecords = useMemo(() => {
     const sorted = [...normalizedRecords].sort((a, b) => {
@@ -137,14 +143,46 @@ export function AttendanceTable({
       let workDateB = 0;
       try {
         if ((a as any).workDate) {
-          const dateA = (a as any).workDate instanceof Date ? (a as any).workDate : new Date((a as any).workDate);
-          if (!isNaN(dateA.getTime())) workDateA = dateA.getTime();
+          const raw = (a as any).workDate;
+          if (typeof raw === "string") {
+            const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+            if (match) {
+              const [, year, month, day] = match;
+              workDateA = Date.UTC(Number(year), Number(month) - 1, Number(day));
+            } else {
+              const dateA = new Date(raw);
+              if (!isNaN(dateA.getTime())) {
+                workDateA = Date.UTC(dateA.getUTCFullYear(), dateA.getUTCMonth(), dateA.getUTCDate());
+              }
+            }
+          } else {
+            const dateA = raw instanceof Date ? raw : new Date(raw);
+            if (!isNaN(dateA.getTime())) {
+              workDateA = Date.UTC(dateA.getUTCFullYear(), dateA.getUTCMonth(), dateA.getUTCDate());
+            }
+          }
         }
       } catch {}
       try {
         if ((b as any).workDate) {
-          const dateB = (b as any).workDate instanceof Date ? (b as any).workDate : new Date((b as any).workDate);
-          if (!isNaN(dateB.getTime())) workDateB = dateB.getTime();
+          const raw = (b as any).workDate;
+          if (typeof raw === "string") {
+            const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+            if (match) {
+              const [, year, month, day] = match;
+              workDateB = Date.UTC(Number(year), Number(month) - 1, Number(day));
+            } else {
+              const dateB = new Date(raw);
+              if (!isNaN(dateB.getTime())) {
+                workDateB = Date.UTC(dateB.getUTCFullYear(), dateB.getUTCMonth(), dateB.getUTCDate());
+              }
+            }
+          } else {
+            const dateB = raw instanceof Date ? raw : new Date(raw);
+            if (!isNaN(dateB.getTime())) {
+              workDateB = Date.UTC(dateB.getUTCFullYear(), dateB.getUTCMonth(), dateB.getUTCDate());
+            }
+          }
         }
       } catch {}
       
@@ -152,25 +190,35 @@ export function AttendanceTable({
         return workDateB - workDateA; // Descending (latest first)
       }
       
-      // Secondary: clockIn (safe parsing)
-      let clockInA = 0;
-      let clockInB = 0;
+      // Secondary: clockIn (safe parsing, ascending)
+      let clockInA: number | null = null;
+      let clockInB: number | null = null;
       try {
-        const dateA = a.clockIn instanceof Date ? a.clockIn : new Date(a.clockIn);
-        if (!isNaN(dateA.getTime())) clockInA = dateA.getTime();
+        if (a.clockIn) {
+          const dateA = a.clockIn instanceof Date ? a.clockIn : new Date(a.clockIn);
+          if (!isNaN(dateA.getTime())) clockInA = dateA.getTime();
+        }
       } catch {}
       try {
-        const dateB = b.clockIn instanceof Date ? b.clockIn : new Date(b.clockIn);
-        if (!isNaN(dateB.getTime())) clockInB = dateB.getTime();
+        if (b.clockIn) {
+          const dateB = b.clockIn instanceof Date ? b.clockIn : new Date(b.clockIn);
+          if (!isNaN(dateB.getTime())) clockInB = dateB.getTime();
+        }
       } catch {}
       
-      if (clockInA !== clockInB) {
-        return clockInB - clockInA; // Descending (latest first)
+      if (clockInA !== null && clockInB !== null && clockInA !== clockInB) {
+        return clockInA - clockInB; // Ascending
+      }
+      if (clockInA !== null && clockInB === null) {
+        return -1;
+      }
+      if (clockInA === null && clockInB !== null) {
+        return 1;
       }
       
-      // Fallback: createdAt (safe parsing)
-      let createdA = 0;
-      let createdB = 0;
+      // Fallback: createdAt (safe parsing, ascending)
+      let createdA: number | null = null;
+      let createdB: number | null = null;
       try {
         if ((a as any).createdAt) {
           const dateA = (a as any).createdAt instanceof Date ? (a as any).createdAt : new Date((a as any).createdAt);
@@ -184,7 +232,16 @@ export function AttendanceTable({
         }
       } catch {}
       
-      return createdB - createdA; // Descending
+      if (createdA !== null && createdB !== null && createdA !== createdB) {
+        return createdA - createdB; // Ascending
+      }
+      if (createdA !== null && createdB === null) {
+        return -1;
+      }
+      if (createdA === null && createdB !== null) {
+        return 1;
+      }
+      return 0;
     });
     return sorted;
   }, [normalizedRecords]);
@@ -313,7 +370,7 @@ export function AttendanceTable({
               const isHalfDay = normalizedStatus === "half_day" || (hoursWorked >= 4.5 && hoursWorked < 6);
               const isUrgency = normalizedStatus === "urgency";
               const isClockedOut = record.clockOut !== null && record.clockOut !== undefined;
-              const fallbackWorkDate = (record as any).workDate || record.clockIn || record.clockOut || null;
+              const workDateForDisplay = (record as any).workDate || null;
 
               // Action button visibility (only for attendance variant)
               // STEP 6: Edit button visible only for admin/super-admin
@@ -395,7 +452,7 @@ export function AttendanceTable({
                           className="text-[11px] leading-[14px] text-[#8a90a3]"
                           style={{ fontFamily: "'Aeonik', sans-serif" }}
                         >
-                          {safeFormatDate(record.clockIn, companyTimezone)}
+                          {formatWorkDateDisplay(workDateForDisplay)}
                         </p>
                       )}
                       {isAbsentOrLeave && (
@@ -403,7 +460,7 @@ export function AttendanceTable({
                           className="text-[11px] leading-[14px] text-[#8a90a3]"
                           style={{ fontFamily: "'Aeonik', sans-serif" }}
                         >
-                          {safeFormatDate(fallbackWorkDate, companyTimezone)}
+                          {formatWorkDateDisplay(workDateForDisplay)}
                         </p>
                       )}
                     </div>
@@ -477,7 +534,7 @@ export function AttendanceTable({
                           className="text-[11px] leading-[14px] text-[#8a90a3]"
                           style={{ fontFamily: "'Aeonik', sans-serif" }}
                         >
-                          {safeFormatDate(record.clockOut, companyTimezone)}
+                          {formatWorkDateDisplay(workDateForDisplay)}
                         </p>
                       )}
                       {isAbsentOrLeave && (
@@ -485,7 +542,7 @@ export function AttendanceTable({
                           className="text-[11px] leading-[14px] text-[#8a90a3]"
                           style={{ fontFamily: "'Aeonik', sans-serif" }}
                         >
-                          {safeFormatDate(fallbackWorkDate, companyTimezone)}
+                          {formatWorkDateDisplay(workDateForDisplay)}
                         </p>
                       )}
                     </div>
@@ -602,3 +659,4 @@ export function AttendanceTable({
     </div>
   );
 }
+

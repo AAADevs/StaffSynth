@@ -1,8 +1,15 @@
+/**
+ * This module does NOT decide attendance.
+ * All logic is centralized in attendance-engine.ts.
+ */
 import ZKLib from 'zklib-js';
 import { storage } from '../storage';
 import { Request } from 'express';
 import mongoose from 'mongoose';
 import { fromZonedTime, toZonedTime } from 'date-fns-tz';
+import type { ProcessPunchOptions } from '../models/attendance-engine';
+import { processEmployeePunch } from './attendance-punch-processor';
+import { shiftWindowService } from './shift-window-service';
 
 // ============================================================================
 // CONSTANTS
@@ -88,9 +95,6 @@ export async function testBiometricConnection(device: any): Promise<TestConnecti
 }
 
 const BiometricLogModel = mongoose.model('BiometricLog');
-const AttendanceSessionModel = mongoose.model('AttendanceSession');
-const AttendanceDayNewModel = mongoose.model('AttendanceDayNew');
-const AttendanceRecordModel = mongoose.model('AttendanceRecord');
 
 function normalizeToUTC(deviceTimestamp: Date, companyTimezone: string = 'Asia/Karachi'): Date {
   return fromZonedTime(deviceTimestamp, companyTimezone);
@@ -104,92 +108,13 @@ function deriveWorkDate(punchTimeUTC: Date, timezone: string): string {
   return `${year}-${month}-${day}`;
 }
 
-function getTodayWorkDate(timezone: string): string {
-  return deriveWorkDate(new Date(), timezone);
-}
-
-const FULL_SHIFT_MINUTES = 8 * 60;
-const HALF_SHIFT_MINUTES = 4.5 * 60;
-const SHORT_PUNCH_MINUTES = 15;
-
-function determineDayStatus(workMinutes: number, paidLeave = false) {
-  if (paidLeave) return 'PAID_LEAVE';
-  if (workMinutes >= FULL_SHIFT_MINUTES) return 'PRESENT';
-  if (workMinutes >= HALF_SHIFT_MINUTES && workMinutes < 6 * 60) return 'HALF_DAY';
-  if (workMinutes >= 6 * 60) return 'PRESENT';
-  return 'URGENCY';
-}
-
-async function getNextNumericId(model: any): Promise<number> {
-  const max = await model.findOne({ id: { $exists: true, $ne: null } }).sort({ id: -1 }).lean();
-  const next = (max && typeof max.id === "number") ? (max.id + 1) : 1;
-  return next;
-}
-
-async function ensureDayNumericId(doc: any): Promise<number> {
-  if (doc && typeof doc.id === "number") return doc.id;
-  let nextId = await getNextNumericId(AttendanceDayNewModel);
-  // Retry on duplicate (rare, but possible under concurrency)
-  for (let i = 0; i < 5; i++) {
-    try {
-      const updated = await AttendanceDayNewModel.findByIdAndUpdate(
-        doc._id,
-        { $set: { id: nextId } },
-        { new: true }
-      ).lean() as any;
-      if (updated?.id) return updated.id;
-    } catch (e: any) {
-      if (e?.code === 11000) {
-        nextId = await getNextNumericId(AttendanceDayNewModel);
-        continue;
-      }
-      throw e;
-    }
-  }
-  // Best-effort fallback: return NaN-like sentinel
-  return -1;
-}
-
-async function ensureSessionNumericId(doc: any): Promise<number> {
-  if (doc && typeof doc.id === "number") return doc.id;
-  let nextId = await getNextNumericId(AttendanceSessionModel);
-  for (let i = 0; i < 5; i++) {
-    try {
-      const updated = await AttendanceSessionModel.findByIdAndUpdate(
-        doc._id,
-        { $set: { id: nextId } },
-        { new: true }
-      ).lean() as any;
-      if (updated?.id) return updated.id;
-    } catch (e: any) {
-      if (e?.code === 11000) {
-        nextId = await getNextNumericId(AttendanceSessionModel);
-        continue;
-      }
-      throw e;
-    }
-  }
-  return -1;
-}
-
-/**
- * Determine punch type from device log
- * Most devices don't provide explicit IN/OUT, so we infer from context
- */
-function determinePunchType(log: any, previousLogs: any[]): "IN" | "OUT" {
-  // If device provides type, use it
-  if (log.type === "IN" || log.punchType === "IN") return "IN";
-  if (log.type === "OUT" || log.punchType === "OUT") return "OUT";
-  
-  // Infer from sequence: first punch of day = IN, subsequent = OUT
-  const sameDayLogs = previousLogs.filter(l => {
-    const logDate = new Date(l.punchTimeUTC || l.timestamp || l.recordTime);
-    const currentDate = new Date(log.timestamp || log.recordTime);
-    return logDate.toISOString().slice(0, 10) === currentDate.toISOString().slice(0, 10);
-  });
-  
-  return sameDayLogs.length === 0 ? "IN" : "OUT";
-}
+type NormalizedLog = {
+  biometricId: string;
+  punchTimeUTC: Date;
+  employeeId: number;
+  workDate: string;
+  explicitPunchType: "IN" | "OUT" | null;
+};
 
 /**
  * Fetch logs from device with timeout and error handling
@@ -261,7 +186,7 @@ async function fetchLogsFromDevice(device: any): Promise<{ logs: any[]; error: s
 async function saveBiometricLogs(
   companyId: string,
   deviceId: string,
-  logs: Array<{ biometricId: string; punchTimeUTC: Date; punchType: "IN" | "OUT"; workDate: string; punchTypeSource?: "device" | "inferred" }>
+  logs: Array<{ biometricId: string; punchTimeUTC: Date; punchType: "IN" | "OUT"; workDate: string; }>
 ): Promise<number> {
   let saved = 0;
   for (const log of logs) {
@@ -286,273 +211,43 @@ async function saveBiometricLogs(
 }
 
 /**
- * Process logs sequentially
- * IN creates session, OUT closes session and moves to attendance_days
+ * Resolve process options for a punch (shift window + timezone)
  */
-async function processLogsSequentially(
+async function resolveProcessOptions(
   companyId: string,
-  deviceId: string,
-  logs: Array<{ biometricId: string; punchTimeUTC: Date; punchType: "IN" | "OUT"; employeeId: number; workDate: string; punchTypeSource?: "device" | "inferred" }>
-): Promise<{ sessionsOpened: number; sessionsClosed: number; daysCreated: number }> {
-  let sessionsOpened = 0;
-  let sessionsClosed = 0;
-  let daysCreated = 0;
-
-  // Sort logs chronologically
-  logs.sort((a, b) => a.punchTimeUTC.getTime() - b.punchTimeUTC.getTime());
-
-  for (const log of logs) {
-    try {
-      const openSession = await AttendanceSessionModel.findOne({
-        companyId,
-        employeeId: log.employeeId,
-        status: "OPEN",
-      }).sort({ clockInUTC: -1 });
-
-      const effectivePunchType = (log.punchType === "IN" && openSession) ? "OUT" : log.punchType;
-
-      if (effectivePunchType === "IN") {
-        const existingSession = await AttendanceSessionModel.findOne({
-          companyId,
-          employeeId: log.employeeId,
-          status: "OPEN",
-          workDate: log.workDate
-        });
-
-        if (!existingSession) {
-          try {
-            const createdSession = await AttendanceSessionModel.create({
-              id: undefined,
-              companyId,
-              employeeId: log.employeeId,
-              biometricId: log.biometricId,
-              clockInUTC: log.punchTimeUTC,
-              deviceId,
-              workDate: log.workDate,
-              status: "OPEN",
-              source: "BIOMETRIC",
-            });
-            await ensureSessionNumericId(createdSession);
-            sessionsOpened++;
-            console.log(`[ATTENDANCE STATUS] Employee ${log.employeeId} status=ACTIVE workDate=${log.workDate} clockInUTC=${log.punchTimeUTC.toISOString()}`);
-          } catch (error: any) {
-            if (error?.code === 11000) {
-              const existingAfterConflict = await AttendanceSessionModel.findOne({
-                companyId,
-                employeeId: log.employeeId,
-                status: "OPEN",
-              }).lean();
-              if (existingAfterConflict) {
-                continue;
-              }
-            }
-            throw error;
-          }
-        }
-      } else if (effectivePunchType === "OUT") {
-        const activeSession = openSession || (await AttendanceSessionModel.findOne({
-          companyId,
-          employeeId: log.employeeId,
-          status: "OPEN",
-        }).sort({ clockInUTC: -1 }));
-
-        if (activeSession) {
-          if (activeSession.clockInUTC && log.punchTimeUTC <= activeSession.clockInUTC) {
-            console.warn(`[BIOMETRIC] Ignoring OUT punch before clockIn employee=${log.employeeId} clockIn=${activeSession.clockInUTC.toISOString()} punch=${log.punchTimeUTC.toISOString()}`);
-            continue;
-          }
-          // Honor manual overrides: never overwrite an overridden/day-manual final record with biometric data
-          const workDateForDay = activeSession.workDate || log.workDate;
-          const existingDay = await AttendanceDayNewModel.findOne({
-            companyId,
-            employeeId: log.employeeId,
-            workDate: workDateForDay,
-          }).lean() as any;
-          
-          if (existingDay && (existingDay.isOverridden === true || existingDay.source === "MANUAL")) {
-            await AttendanceSessionModel.deleteOne({ _id: activeSession._id });
-            sessionsClosed++;
-            console.log(`[SESSION CLOSED] Employee ${log.employeeId} workDate=${workDateForDay} status=ACTIVE→(manual_override_kept)`);
-            continue;
-          }
-          
-          const clockInUTC = activeSession.clockInUTC;
-          const clockOutUTC = log.punchTimeUTC;
-          const workMinutes = Math.max(0, Math.floor((clockOutUTC.getTime() - clockInUTC.getTime()) / (1000 * 60)));
-          if (workMinutes < 1) {
-            console.warn(`[BIOMETRIC] Ignoring duplicate punch (minutes<1) employee=${log.employeeId} clockIn=${clockInUTC.toISOString()} clockOut=${clockOutUTC.toISOString()}`);
-            continue;
-          }
-          const isInferredOut = log.punchTypeSource !== "device" && effectivePunchType === "OUT";
-          if (isInferredOut && workMinutes < SHORT_PUNCH_MINUTES) {
-            console.warn(
-              `[BIOMETRIC] Ignoring inferred OUT for short punch (<${SHORT_PUNCH_MINUTES}m) employee=${log.employeeId} workMinutes=${workMinutes}`
-            );
-            continue;
-          }
-          const status = determineDayStatus(workMinutes);
-
-          let dayDoc = await AttendanceDayNewModel.findOne({ companyId, employeeId: log.employeeId, workDate: workDateForDay }) as any;
-          if (!dayDoc) {
-            dayDoc = await AttendanceDayNewModel.create({
-              id: undefined,
-              companyId,
-              employeeId: log.employeeId,
-              workDate: workDateForDay,
-              clockInUTC,
-              clockOutUTC,
-              workMinutes,
-              source: "BIOMETRIC",
-              deviceId,
-              status,
-              isOverridden: false,
-            });
-          } else {
-            dayDoc.clockInUTC = clockInUTC;
-            dayDoc.clockOutUTC = clockOutUTC;
-            dayDoc.workMinutes = workMinutes;
-            dayDoc.source = "BIOMETRIC";
-            dayDoc.deviceId = deviceId;
-            dayDoc.status = status;
-            await dayDoc.save();
-          }
-          await ensureDayNumericId(dayDoc);
-
-          await AttendanceSessionModel.deleteOne({ _id: activeSession._id });
-          sessionsClosed++;
-          daysCreated++;
-          console.log(`[ATTENDANCE STATUS] Employee ${log.employeeId} status=${status} workDate=${log.workDate} clockInUTC=${clockInUTC.toISOString()} clockOutUTC=${clockOutUTC.toISOString()}`);
-        }
-      }
-    } catch (error: any) {
-      console.warn(`[BIOMETRIC] Error processing log:`, error.message);
-    }
+  employee: any,
+  punchTimeUTC: Date,
+  employeeTimezone: string
+): Promise<ProcessPunchOptions | null> {
+  try {
+    const shift = employee?.shift ?? null;
+    const window = await shiftWindowService.getShiftWindow(punchTimeUTC, shift as any, companyId, employee.id);
+    const shiftWindow = {
+      startUTC: window.shiftStart,
+      endUTC: window.shiftEnd,
+      graceInMinutes: (shift && (shift.clockInLateMargin ?? shift.clockInLateMargin === 0) ? (shift.clockInLateMargin as number) : 0),
+      graceOutMinutes: (shift && (shift.clockOutEarlyMargin ?? shift.clockOutEarlyMargin === 0) ? (shift.clockOutEarlyMargin as number) : 0),
+    };
+    return {
+      shiftWindow,
+      employeeTimezone,
+      source: 'biometric',
+    };
+  } catch {
+    return null;
   }
-
-  return { sessionsOpened, sessionsClosed, daysCreated };
-}
-
-async function autoClosePastSessions(companyId: string, timezone: string): Promise<number> {
-  const todayWorkDate = getTodayWorkDate(timezone);
-  const staleSessions = await AttendanceSessionModel.find({
-    companyId,
-    status: "OPEN",
-    workDate: { $lt: todayWorkDate }
-  }).lean() as any[];
-
-  if (staleSessions.length === 0) {
-    return 0;
-  }
-
-  let totalClosed = 0;
-
-  for (const session of staleSessions) {
-    try {
-      const lastOutLog = session.source === "BIOMETRIC" && session.biometricId
-        ? await BiometricLogModel.findOne({
-            companyId,
-            biometricId: session.biometricId,
-            workDate: session.workDate,
-            punchType: "OUT"
-          })
-            .sort({ punchTimeUTC: -1 })
-            .lean() as any
-        : null;
-
-      if (session.source === "BIOMETRIC" && !lastOutLog) {
-        // No OUT punch for this session — do not create an URGENCY day.
-        await AttendanceSessionModel.deleteOne({ _id: session._id });
-        totalClosed++;
-        console.log(`[SESSION CLOSED] Auto-closed employee ${session.employeeId} workDate=${session.workDate} (no OUT punch, skipped day creation)`);
-        continue;
-      }
-
-      const fallbackEnd = fromZonedTime(new Date(`${session.workDate}T23:59:59.999`), timezone);
-      const clockOutUTC = lastOutLog?.punchTimeUTC ?? fallbackEnd;
-      if (clockOutUTC.getTime() <= session.clockInUTC.getTime()) {
-        await AttendanceSessionModel.deleteOne({ _id: session._id });
-        totalClosed++;
-        console.log(`[SESSION CLOSED] Auto-closed employee ${session.employeeId} workDate=${session.workDate} (invalid OUT, skipped day creation)`);
-        continue;
-      }
-      const workMinutes = Math.max(0, Math.floor((clockOutUTC.getTime() - session.clockInUTC.getTime()) / (1000 * 60)));
-
-      const status = determineDayStatus(workMinutes);
-      
-      const existingDay = await AttendanceDayNewModel.findOne({
-        companyId,
-        employeeId: session.employeeId,
-        workDate: session.workDate
-      }) as any;
-      
-      if (existingDay && (existingDay.isOverridden === true || existingDay.source === "MANUAL")) {
-        // Keep manual override and just clear the orphan session
-        await AttendanceSessionModel.deleteOne({ _id: session._id });
-        totalClosed++;
-        console.log(`[SESSION CLOSED] Auto-closed employee ${session.employeeId} workDate=${session.workDate} status=ACTIVE→(manual_override_kept)`);
-        continue;
-      }
-      
-      let dayDoc = existingDay;
-      if (!dayDoc) {
-        dayDoc = await AttendanceDayNewModel.create({
-          id: undefined,
-          companyId,
-          employeeId: session.employeeId,
-          workDate: session.workDate,
-          clockInUTC: session.clockInUTC,
-          clockOutUTC,
-          workMinutes,
-          source: "BIOMETRIC",
-          deviceId: session.deviceId,
-          status,
-          isOverridden: false,
-        });
-      } else {
-        dayDoc.clockInUTC = session.clockInUTC;
-        dayDoc.clockOutUTC = clockOutUTC;
-        dayDoc.workMinutes = workMinutes;
-        dayDoc.source = "BIOMETRIC";
-        dayDoc.deviceId = session.deviceId;
-        dayDoc.status = status;
-        await dayDoc.save();
-      }
-      await ensureDayNumericId(dayDoc);
-
-      await AttendanceSessionModel.deleteOne({ _id: session._id });
-      totalClosed++;
-      console.log(`[ATTENDANCE STATUS] Employee ${session.employeeId} status=${status} workDate=${session.workDate} (auto_close_orphan_session)`);
-    } catch (error: any) {
-      console.warn(`[BIOMETRIC SYNC] Failed to auto-close session ${session._id}:`, error.message);
-    }
-  }
-
-  return totalClosed;
 }
 
 export async function cleanupOrphanOpenSessions(): Promise<number> {
-  const employees = await storage.getEmployees();
-  const companyIds = Array.from(new Set(employees.map(emp => emp.companyId).filter(Boolean)));
-  let totalClosed = 0;
-
-  for (const companyId of companyIds) {
-    const settings = await storage.getCompanySettings(companyId);
-    const timezone = settings?.timezone || 'Asia/Karachi';
-    const closed = await autoClosePastSessions(companyId, timezone);
-    if (closed > 0) {
-      console.log(`[BIOMETRIC SYNC] Auto-closed ${closed} stale session(s) for company ${companyId}`);
-      totalClosed += closed;
-    }
-  }
-
-  return totalClosed;
+  // No-op: attendance cleanup decisions are handled by attendance-engine.ts.
+  return 0;
 }
 
 /**
  * RAW + DUMB BIOMETRIC SYNC
  * 
  * Pipeline:
- * fetchLogsFromDevice() → normalizeToUTC() → save biometric_logs → processLogsSequentially()
+ * fetchLogsFromDevice() → normalizeToUTC() → processEmployeePunch() → save biometric_logs
  * 
  * CRITICAL FIXES:
  * 1. Always fetch fresh device config (handles IP changes)
@@ -625,12 +320,6 @@ export async function syncAttendanceLogs(
     const normalizedDeviceId = String(device.deviceId || deviceId);
     const deviceName = device.deviceName || `Device ${deviceId}`;
 
-    // Auto-close stale sessions before syncing
-    const closed = await autoClosePastSessions(companyId, companyTimezone);
-    if (closed > 0) {
-      console.log(`[AUTO-CLOSE] Closed ${closed} stale session(s) before syncing device ${deviceName}`);
-    }
-
     // Step 1: Fetch logs from device (with timeout handling)
     console.log(`[BIOMETRIC SYNC] Starting sync for device ${deviceName} (source: ${source})`);
     const fetchResult = await fetchLogsFromDevice(device);
@@ -667,19 +356,6 @@ export async function syncAttendanceLogs(
     }
 
     // Step 3: Normalize and filter logs
-    // Get previous logs for punch type inference (last known per employee)
-    const previousLogs = await BiometricLogModel.find({ companyId, deviceId: normalizedDeviceId })
-      .sort({ punchTimeUTC: -1 })
-      .limit(1000)
-      .lean();
-
-    type NormalizedLog = {
-      biometricId: string;
-      punchTimeUTC: Date;
-      employeeId: number;
-      workDate: string;
-      explicitPunchType: "IN" | "OUT" | null;
-    };
     const normalizedLogs: NormalizedLog[] = [];
 
     for (const raw of rawLogs) {
@@ -687,14 +363,14 @@ export async function syncAttendanceLogs(
       const biometricIdRaw = raw?.deviceUserId ?? raw?.userId ?? raw?.uid ?? raw?.enrollNumber ?? null;
       if (!biometricIdRaw) {
         skipped += 1;
-          continue;
-        }
+        continue;
+      }
 
       const biometricId = String(biometricIdRaw).trim();
       if (!biometricId) {
         skipped += 1;
-          continue;
-        }
+        continue;
+      }
 
       // Resolve employee
       const employeeId = employeeLookup.get(biometricId);
@@ -750,60 +426,68 @@ export async function syncAttendanceLogs(
       });
     }
 
-    // Step 4: Infer punch types using open sessions + previous logs (per employee)
-    const previousPunchByEmployee = new Map<number, "IN" | "OUT">();
-    for (const prev of previousLogs as any[]) {
-      const prevBiometricId = prev?.biometricId ? String(prev.biometricId).trim() : "";
-      const prevEmployeeId = prevBiometricId ? employeeLookup.get(prevBiometricId) : undefined;
-      if (!prevEmployeeId) continue;
-      if (previousPunchByEmployee.has(prevEmployeeId)) continue;
-      previousPunchByEmployee.set(prevEmployeeId, prev?.punchType === "OUT" ? "OUT" : "IN");
-    }
-
-    const uniqueEmployeeIds = Array.from(new Set(normalizedLogs.map(log => log.employeeId)));
-    const openSessions = await AttendanceSessionModel.find({
-      companyId,
-      status: "OPEN",
-      employeeId: { $in: uniqueEmployeeIds }
-    }).lean();
-    const openSessionEmployees = new Set<number>(openSessions.map((s: any) => s.employeeId));
-
+    // Step 4: Process logs sequentially through centralized attendance engine
     normalizedLogs.sort((a, b) => a.punchTimeUTC.getTime() - b.punchTimeUTC.getTime());
-    const typedLogs = normalizedLogs.map((log) => {
-      let punchType: "IN" | "OUT";
-      let punchTypeSource: "device" | "inferred";
+    const employeeMap = new Map<number, any>((employees || []).map((emp: any) => [emp.id, emp]));
+    const processedLogs: Array<{ biometricId: string; punchTimeUTC: Date; punchType: "IN" | "OUT"; workDate: string; }> = [];
 
-      if (log.explicitPunchType) {
-        punchType = log.explicitPunchType;
-        punchTypeSource = "device";
-      } else if (openSessionEmployees.has(log.employeeId)) {
-        punchType = "OUT";
-        punchTypeSource = "inferred";
-        openSessionEmployees.delete(log.employeeId);
-      } else if (previousPunchByEmployee.get(log.employeeId) === "IN") {
-        punchType = "OUT";
-        punchTypeSource = "inferred";
-      } else {
-        punchType = "IN";
-        punchTypeSource = "inferred";
-        openSessionEmployees.add(log.employeeId);
+    for (const log of normalizedLogs) {
+      const employee = employeeMap.get(log.employeeId);
+      if (!employee) {
+        skipped += 1;
+        continue;
       }
 
-      previousPunchByEmployee.set(log.employeeId, punchType);
-      return { ...log, punchType, punchTypeSource };
-    });
+      const options = await resolveProcessOptions(companyId, employee, log.punchTimeUTC, companyTimezone);
+      if (!options) {
+        skipped += 1;
+        continue;
+      }
+
+      let result: Awaited<ReturnType<typeof processEmployeePunch>> | null = null;
+      try {
+        result = await processEmployeePunch(
+          log.employeeId,
+          companyId,
+          log.punchTimeUTC,
+          normalizedDeviceId,
+          options
+        );
+      } catch (error: any) {
+        console.warn(`[BIOMETRIC] Error processing punch for employee ${log.employeeId}:`, error?.message || error);
+        if (log.explicitPunchType) {
+          processedLogs.push({
+            biometricId: log.biometricId,
+            punchTimeUTC: log.punchTimeUTC,
+            workDate: log.workDate,
+            punchType: log.explicitPunchType,
+          });
+        } else {
+          skipped += 1;
+        }
+        continue;
+      }
+
+      if (result.success && !result.ignored) {
+        created += 1;
+      }
+
+      const punchType = log.explicitPunchType ?? result.punchType;
+      processedLogs.push({
+        biometricId: log.biometricId,
+        punchTimeUTC: log.punchTimeUTC,
+        workDate: log.workDate,
+        punchType,
+      });
+    }
 
     // Step 5: Save raw biometric logs
-    const savedLogs = await saveBiometricLogs(companyId, normalizedDeviceId, typedLogs);
+    const savedLogs = await saveBiometricLogs(companyId, normalizedDeviceId, processedLogs);
     console.log(`[BIOMETRIC RAW] Saved ${savedLogs} raw logs`);
 
-    // Step 6: Process logs sequentially
-    const processResult = await processLogsSequentially(companyId, normalizedDeviceId, typedLogs);
-    created = processResult.daysCreated;
-    
+    // Step 6: Summary
     const syncDurationMs = Date.now() - syncStartTime;
     console.log(`[BIOMETRIC SYNC] Completed for device ${deviceName}: ${created} created, ${skipped} skipped, ${logsReceived} logs received (${syncDurationMs}ms)`);
-    console.log(`[ACTIVE SESSION COUNT] Opened: ${processResult.sessionsOpened}, Closed: ${processResult.sessionsClosed}`);
 
     // CRITICAL: Always update lastSyncAt on successful sync
     await updateDeviceSyncStatus(true);

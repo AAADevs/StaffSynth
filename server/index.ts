@@ -575,6 +575,15 @@ async function killProcessOnPort(port: number): Promise<void> {
       log("[SKIPPED] Change streams disabled (set ENABLE_CHANGE_STREAMS=true to enable)");
     }
 
+    // Start missing clock-out scheduler (runs every 30 minutes)
+    try {
+      const { startMissingClockOutScheduler } = await import('./services/notifications/scheduler');
+      startMissingClockOutScheduler();
+      log('✓ Missing clock-out scheduler started');
+    } catch (err: any) {
+      log(`Warning: Failed to start missing clock-out scheduler: ${err?.message || err}`, 'warn');
+    }
+
     // Initialize subscription plans if they don't exist
     try {
       const { subscriptionPlanService } = await import("./modules/subscription-plans/service");

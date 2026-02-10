@@ -2285,7 +2285,7 @@ function toPlainObject<T>(doc: any): T {
 export interface IStorage {
   // Employees
   getEmployees(companyId?: string): Promise<EmployeeWithDepartment[]>;
-  getEmployee(id: number): Promise<EmployeeWithDepartment | undefined>;
+  getEmployee(id: number, companyId?: string): Promise<EmployeeWithDepartment | null>;
   createEmployee(employee: InsertEmployee): Promise<Employee>;
   updateEmployee(id: number, employee: Partial<InsertEmployee>): Promise<Employee>;
   deleteEmployee(id: number): Promise<void>;
@@ -2572,13 +2572,13 @@ export class DatabaseStorage implements IStorage {
     }));
   }
 
-  async getEmployee(id: number, companyId?: string): Promise<EmployeeWithDepartment | undefined> {
+  async getEmployee(id: number, companyId?: string): Promise<EmployeeWithDepartment | null> {
     const filter: any = { id };
     if (companyId) {
       filter.companyId = companyId;
     }
     const employee = await EmployeeModel.findOne(filter);
-    if (!employee) return undefined;
+    if (!employee) return null;
 
     const departmentFilter = employee.departmentId ? { id: employee.departmentId } : null;
     if (departmentFilter && companyId) {

@@ -45,9 +45,9 @@ async function main() {
       let totalMB = 0;
       for (const coll of collections) {
         try {
-          const stats = await db.collection(coll.name).stats();
-          const sizeMB = Math.round((stats.size || 0) / (1024 * 1024) * 100) / 100;
-          const docCount = stats.count || 0;
+          const stats = await db.command({ collStats: coll.name });
+          const sizeMB = Math.round((stats?.size || 0) / (1024 * 1024) * 100) / 100;
+          const docCount = stats?.count || 0;
           totalMB += sizeMB;
           console.log(`  - ${coll.name}: ${sizeMB} MB (${docCount} docs)`);
         } catch (e) {

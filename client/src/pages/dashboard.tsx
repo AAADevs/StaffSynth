@@ -421,22 +421,11 @@ export default function HrManagementDashboard() {
                 </span>
               </div>
               {/* Notification Icon */}
-              <button className="w-9 h-9 rounded-[10px] bg-transparent flex items-center justify-center hover:opacity-80 transition-opacity overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] relative">
-                {/* -45 degree static light sweep on border only */}
-                <div 
-                  className="absolute inset-0 rounded-[10px]"
-                  style={{
-                    padding: '1px',
-                    background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                    WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                    WebkitMaskComposite: 'xor',
-                    mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                    maskComposite: 'exclude',
-                    pointerEvents: 'none'
-                  }}
-                />
-                <Bell className="w-4 h-4 text-[#c3c8d9] relative z-10" />
-              </button>
+              <div
+                id="notification-bell-anchor"
+                className="notification-bell-wrapper relative z-50 pointer-events-auto w-9 h-9"
+                aria-hidden="true"
+              />
               {/* User Info */}
               {user && (
                 <div className="flex items-center gap-3">

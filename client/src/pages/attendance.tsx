@@ -7,7 +7,6 @@ import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import { Link } from "wouter";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
-import { invalidateAttendanceQueries } from "@/lib/attendance-sync";
 import { getDistinctAttendanceStatuses, getAttendanceStatusLabel } from "@/lib/attendance-filters";
 import {
   Dialog,
@@ -350,6 +349,29 @@ export default function Attendance() {
 
   // Filter attendance records
   const filteredAttendance = useMemo(() => {
+    const workDateToKey = (value: unknown): number | null => {
+      if (!value) return null;
+      if (typeof value === "string") {
+        const match = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (match) {
+          const [, year, month, day] = match;
+          return Number(year) * 10000 + Number(month) * 100 + Number(day);
+        }
+        return null;
+      }
+      if (value instanceof Date) {
+        return value.getUTCFullYear() * 10000 + (value.getUTCMonth() + 1) * 100 + value.getUTCDate();
+      }
+      const parsed = new Date(String(value));
+      if (isNaN(parsed.getTime())) return null;
+      return parsed.getUTCFullYear() * 10000 + (parsed.getUTCMonth() + 1) * 100 + parsed.getUTCDate();
+    };
+
+    const getCompanyDateKey = (date: Date): number => {
+      const str = format(date, "yyyy-MM-dd");
+      return workDateToKey(str) ?? 0;
+    };
+
     const filtered = (attendance?.filter((record) => {
     // Filter by employee if specified
     if (filterEmployeeId && record.employeeId !== filterEmployeeId) {
@@ -366,20 +388,27 @@ export default function Attendance() {
     
     // Filter by period
     if (filterPeriod !== "all") {
-      const recordDate = new Date(record.clockIn);
-      const now = new Date();
-      
+      const recordWorkDateKey = workDateToKey((record as any).workDate);
+      if (!recordWorkDateKey) return true; // Safe fallback if workDate missing
+      const now = toCompanyTimezone(new Date(), companyTimezone);
+
       if (filterPeriod === "today") {
-        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-        if (recordDate < today) return false;
+        const todayKey = getCompanyDateKey(now);
+        if (recordWorkDateKey !== todayKey) return false;
       } else if (filterPeriod === "week") {
-        const weekAgo = new Date(now);
-        weekAgo.setDate(weekAgo.getDate() - 7);
-        if (recordDate < weekAgo) return false;
+        const weekStart = new Date(now);
+        weekStart.setDate(weekStart.getDate() - weekStart.getDay());
+        const weekEnd = new Date(weekStart);
+        weekEnd.setDate(weekStart.getDate() + 6);
+        const startKey = getCompanyDateKey(weekStart);
+        const endKey = getCompanyDateKey(weekEnd);
+        if (recordWorkDateKey < startKey || recordWorkDateKey > endKey) return false;
       } else if (filterPeriod === "month") {
-        const monthAgo = new Date(now);
-        monthAgo.setMonth(monthAgo.getMonth() - 1);
-        if (recordDate < monthAgo) return false;
+        const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+        const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+        const startKey = getCompanyDateKey(monthStart);
+        const endKey = getCompanyDateKey(monthEnd);
+        if (recordWorkDateKey < startKey || recordWorkDateKey > endKey) return false;
       }
     }
     
@@ -766,6 +795,34 @@ export default function Attendance() {
     setCurrentPage(1);
   }, [filterEmployeeId, filterStatus, filterPeriod]);
 
+  const invalidateAttendanceEditQueries = () => {
+    const attendanceFilters = {
+      page: currentPage,
+      pageSize,
+      startDate: dateRange.startDate,
+      endDate: dateRange.endDate,
+      employeeId: filterEmployeeId,
+    };
+
+    queryClient.invalidateQueries({ queryKey: ["attendance"] });
+    queryClient.invalidateQueries({ queryKey: ["attendance", "list"] });
+    queryClient.invalidateQueries({ queryKey: ["attendance", attendanceFilters] });
+    queryClient.invalidateQueries({
+      queryKey: ["/api/attendance", currentPage, pageSize, dateRange.startDate, dateRange.endDate, filterEmployeeId],
+    });
+    queryClient.invalidateQueries({ queryKey: ["notifications"] });
+    queryClient.invalidateQueries({ queryKey: ["notifications", "unread-count"] });
+  };
+
+  const attendanceQueryKey = [
+    "/api/attendance",
+    currentPage,
+    pageSize,
+    dateRange.startDate,
+    dateRange.endDate,
+    filterEmployeeId,
+  ];
+
   // Edit attendance mutation
   const editMutation = useMutation({
     mutationFn: async ({ id, data, isBiometric, isOverride, recordType }: { id: number; data: { clockIn?: string | null; clockOut?: string | null; attendanceStatus?: string; overrideReason?: string; workDate?: string }; isBiometric?: boolean; isOverride?: boolean; recordType?: string }) => {
@@ -806,8 +863,28 @@ export default function Attendance() {
         return await res.json();
       }
     },
+    onMutate: async ({ id, data }) => {
+      await queryClient.cancelQueries({ queryKey: attendanceQueryKey });
+      const previous = queryClient.getQueryData(attendanceQueryKey);
+      queryClient.setQueryData(attendanceQueryKey, (old: any) => {
+        if (!old || !Array.isArray(old.records)) return old;
+        const updatedRecords = old.records.map((record: any) => {
+          if (record?.id !== id) return record;
+          return {
+            ...record,
+            ...(data.clockIn !== undefined ? { clockIn: data.clockIn } : {}),
+            ...(data.clockOut !== undefined ? { clockOut: data.clockOut } : {}),
+            ...(data.attendanceStatus !== undefined ? { attendanceStatus: data.attendanceStatus } : {}),
+            ...(data.workDate !== undefined ? { workDate: data.workDate } : {}),
+            ...(data.overrideReason !== undefined ? { overrideReason: data.overrideReason } : {}),
+          };
+        });
+        return { ...old, records: updatedRecords };
+      });
+      return { previous };
+    },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
+      invalidateAttendanceEditQueries();
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
       setEditingRecord(null);
       setEditFormData(null);
@@ -816,7 +893,10 @@ export default function Attendance() {
         description: "Attendance record updated successfully",
       });
     },
-    onError: (error: any) => {
+    onError: (error: any, _vars, context: any) => {
+      if (context?.previous) {
+        queryClient.setQueryData(attendanceQueryKey, context.previous);
+      }
       toast({
         title: "Update Failed",
         description: error.message || "Failed to update attendance record",
@@ -2138,7 +2218,7 @@ export default function Attendance() {
         }}
         record={overrideRecord}
         onSuccess={() => {
-          queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
+          invalidateAttendanceEditQueries();
           queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
           toast({
             title: "Success",

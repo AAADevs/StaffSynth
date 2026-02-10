@@ -26,6 +26,26 @@ import {
   ATTENDANCE_CONSTANTS,
 } from '../models/attendance-engine';
 
+function getEmployeeDisplayName(employee: unknown, employeeId: number): string {
+  const fallback = `Employee ${employeeId}`;
+  if (typeof employee !== "object" || employee === null) return fallback;
+
+  const record = employee as Record<string, unknown>;
+  const fullName = typeof record.fullName === "string" ? record.fullName.trim() : "";
+  if (fullName) return fullName;
+
+  const displayName = typeof record.displayName === "string" ? record.displayName.trim() : "";
+  if (displayName) return displayName;
+
+  const firstName = typeof record.firstName === "string" ? record.firstName.trim() : "";
+  const lastName = typeof record.lastName === "string" ? record.lastName.trim() : "";
+  const combined = `${firstName} ${lastName}`.trim();
+  if (combined) return combined;
+  if (firstName) return firstName;
+
+  return fallback;
+}
+
 /**
  * Comprehensive result of punch processing
  */
@@ -195,6 +215,87 @@ export async function processEmployeePunch(
       `[PERSIST] Upserted=${upsertResult.upsertedId ? 'new' : 'existing'} ` +
       `Modified=${upsertResult.modifiedCount}`
     );
+
+    // ========== NOTIFICATIONS (non-blocking) ==========
+    (async () => {
+      try {
+        const now2 = new Date();
+        const { notificationService } = await import('../services/notifications/notification.service');
+        const { storage } = await import('../storage');
+        const employee = await storage.getEmployee(employeeId, companyId).catch(() => null);
+        const displayName = getEmployeeDisplayName(employee, employeeId);
+
+        const timeIso = punchTimestamp.toISOString();
+        const minuteBucket = Math.floor(Date.now() / (10 * 60 * 1000)); // 10-min buckets
+
+        // Clock-in
+        if (machineResult.success && machineResult.state === 'IN' && prevState !== 'IN') {
+          const dedupe = `EMP_CLOCK_IN:${employeeId}:${minuteBucket}`;
+          notificationService.createNotification({
+            companyId,
+            userId: null,
+            type: 'EMP_CLOCK_IN',
+            title: 'Employee Clocked In',
+            message: `${displayName} clocked in at ${timeIso}`,
+            meta: { employeeId, time: timeIso },
+            priority: 'normal',
+            dedupeHash: dedupe,
+          }).catch((e: any) => console.error('[Notification] EMP_CLOCK_IN failed', e));
+        }
+
+        // Clock-out
+        if (machineResult.success && machineResult.state === 'OUT' && prevState !== 'OUT') {
+          const dedupe = `EMP_CLOCK_OUT:${employeeId}:${minuteBucket}`;
+          notificationService.createNotification({
+            companyId,
+            userId: null,
+            type: 'EMP_CLOCK_OUT',
+            title: 'Employee Clocked Out',
+            message: `${displayName} clocked out at ${timeIso}`,
+            meta: { employeeId, time: timeIso },
+            priority: 'normal',
+            dedupeHash: dedupe,
+          }).catch((e: any) => console.error('[Notification] EMP_CLOCK_OUT failed', e));
+        }
+
+        // Late arrival
+        if (machineResult.flags && (machineResult.flags as any).LATE) {
+          const clockIn = machineResult.clockIn || punchTimestamp;
+          const grace = options.shiftWindow?.graceInMinutes ?? 0;
+          const minutesLate = options.shiftWindow && clockIn
+            ? Math.max(0, Math.round((clockIn.getTime() - options.shiftWindow.startUTC.getTime()) / 60000) - grace)
+            : undefined;
+          const dedupe = `LATE_ARRIVAL:${employeeId}:${Math.floor(Date.now() / (10 * 60 * 1000))}`;
+          notificationService.createNotification({
+            companyId,
+            userId: null,
+            type: 'LATE_ARRIVAL',
+            title: 'Late Arrival',
+            message: `${displayName} arrived late (${minutesLate ?? 'N/A'} min)`,
+            meta: { employeeId, minutesLate },
+            priority: 'normal',
+            dedupeHash: dedupe,
+          }).catch((e: any) => console.error('[Notification] LATE_ARRIVAL failed', e));
+        }
+
+        // Early exit
+        if (machineResult.flags && (machineResult.flags as any).EARLY_EXIT) {
+          const dedupe = `EARLY_EXIT:${employeeId}:${minuteBucket}`;
+          notificationService.createNotification({
+            companyId,
+            userId: null,
+            type: 'EARLY_EXIT',
+            title: 'Early Exit',
+            message: `${displayName} left early`,
+            meta: { employeeId },
+            priority: 'normal',
+            dedupeHash: dedupe,
+          }).catch((e: any) => console.error('[Notification] EARLY_EXIT failed', e));
+        }
+      } catch (err: any) {
+        console.error('[Notification] dispatch helper failed', err?.message || err);
+      }
+    })();
 
     // ========== RETURN RESULT ==========
     return {
