@@ -1487,6 +1487,7 @@ const AttendanceDayNewSchema = new mongoose.Schema({
 
 AttendanceDayNewSchema.index({ companyId: 1, employeeId: 1, workDate: 1 }, { unique: true });
 AttendanceDayNewSchema.index({ companyId: 1, workDate: 1 });
+AttendanceDayNewSchema.index({ companyId: 1, workDate: -1, _id: -1 });
 AttendanceDayNewSchema.index({ companyId: 1, employeeId: 1 });
 AttendanceDayNewSchema.index({ id: 1 }, { unique: true, sparse: true });
 AttendanceDayNewSchema.index({ companyId: 1, status: 1 });

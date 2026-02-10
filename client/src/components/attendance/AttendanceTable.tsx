@@ -78,6 +78,7 @@ function normalizeAttendanceRows(data: unknown): AttendanceWithEmployee[] {
 interface AttendanceTableProps {
   records: AttendanceWithEmployee[];
   isLoading?: boolean;
+  isFetching?: boolean;
   variant: "dashboard" | "attendance";
   // Callbacks (only for attendance variant)
   onEdit?: (record: AttendanceWithEmployee) => void;
@@ -89,6 +90,7 @@ interface AttendanceTableProps {
 export function AttendanceTable({
   records,
   isLoading = false,
+  isFetching = false,
   variant,
   onEdit,
   onDelete,
@@ -325,7 +327,7 @@ export function AttendanceTable({
       {/* Table Body */}
       <div className="relative flex-1 min-h-0 flex flex-col z-10">
         <div className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 pb-4" style={{ scrollbarWidth: 'thin' }}>
-          {isLoading ? (
+          {isLoading && sortedRecords.length === 0 ? (
             <div className="space-y-0">
               {[...Array(8)].map((_, i) => (
                 <div 
@@ -652,6 +654,28 @@ export function AttendanceTable({
               <p className="text-[14px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 No attendance records found
               </p>
+            </div>
+          )}
+          {/* show lightweight skeleton rows on top while fetching next page but keep existing rows */}
+          {isFetching && sortedRecords.length > 0 && (
+            <div className="absolute inset-x-0 top-16 z-20 pointer-events-none">
+              {[...Array(3)].map((_, i) => (
+                <div
+                  key={`fetch-skel-${i}`}
+                  className={`h-[44px] grid gap-0 px-4 items-center ${
+                    i % 2 === 0 ? "bg-[rgba(38,52,83,0.08)]" : "bg-[rgba(20,27,43,0.04)]"
+                  }`} 
+                  style={{ gridTemplateColumns }}
+                >
+                  <Skeleton className="h-6 w-6 rounded-full" />
+                  <Skeleton className="h-3 w-28" />
+                  <Skeleton className="h-3 w-20" />
+                  <Skeleton className="h-3 w-16" />
+                  <Skeleton className="h-3 w-20" />
+                  <Skeleton className="h-3 w-16" />
+                  <Skeleton className="h-3 w-20" />
+                </div>
+              ))}
             </div>
           )}
         </div>

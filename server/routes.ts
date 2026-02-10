@@ -2255,6 +2255,74 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   });
 
   // Attendance routes
+  app.get("/api/attendance/active", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const employeeIdRaw = req.query.employeeId;
+      const employeeId = employeeIdRaw ? parseInt(String(employeeIdRaw), 10) : undefined;
+      if (employeeIdRaw && Number.isNaN(employeeId)) {
+        return res.status(400).json({ error: "employeeId must be a number" });
+      }
+
+      const limitRaw = req.query.limit ? parseInt(String(req.query.limit), 10) : 500;
+      const limitNum = Number.isFinite(limitRaw) ? Math.max(1, Math.min(limitRaw, 10000)) : 500;
+
+      const mongoose = await import("mongoose");
+      const AttendanceSessionModel = mongoose.model("AttendanceSession");
+
+      const sessionsQuery: any = {
+        companyId,
+        status: "OPEN",
+      };
+      if (employeeId !== undefined) {
+        sessionsQuery.employeeId = employeeId;
+      }
+
+      const toLowerSource = (source: string | undefined) => {
+        const s = String(source || "").toUpperCase();
+        if (s === "BIOMETRIC") return "biometric";
+        if (s === "MANUAL") return "manual";
+        if (s === "SYSTEM") return "system";
+        return "system";
+      };
+
+      const sessions = (await AttendanceSessionModel.find(sessionsQuery)
+        .sort({ clockInUTC: -1, _id: -1 })
+        .limit(limitNum)
+        .lean()) as any[];
+
+      const employees = await storage.getEmployees(companyId);
+      const employeeMap = new Map(employees.map((emp: any) => [emp.id, emp]));
+
+      const records = sessions.map((s: any) => ({
+        id: typeof s.id === "number" ? s.id : undefined,
+        recordType: "session",
+        employeeId: s.employeeId,
+        companyId: s.companyId,
+        workDate: new Date(`${s.workDate}T00:00:00.000Z`),
+        clockIn: s.clockInUTC,
+        clockOut: null,
+        attendanceStatus: "active",
+        source: toLowerSource(s.source),
+        deviceId: s.deviceId || null,
+        employee: employeeMap.get(s.employeeId) || null,
+      }));
+
+      res.json({ records });
+    } catch (error: any) {
+      if (DevDbGuard.isMongoError(error) && DevDbGuard.DEV_DB_TOLERANT) {
+        console.warn(`[/api/attendance/active] Mongo reconnect error (tolerated in dev):`, error.message);
+        res.status(200).json({ records: [] });
+        return;
+      }
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   app.get("/api/attendance", isAuthenticated, async (req: any, res) => {
     try {
       const requestId = `attendance-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -2270,9 +2338,14 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         console.log(`[${requestId}] /api/attendance - companyId=${companyId} query=`, req.query);
       }
 
-      const { employeeId, page, limit, activeOnly, startDate, endDate, month, year } = req.query;
+      const { employeeId, page, limit, activeOnly, startDate, endDate, month, year, cursor, lastRecordId } = req.query;
       const pageNum = page ? parseInt(page as string, 10) : 1;
-      const limitNum = limit ? parseInt(limit as string, 10) : 50;
+      const limitRaw = limit ? parseInt(limit as string, 10) : 50;
+      const limitNum = Number.isFinite(limitRaw) ? Math.max(1, Math.min(limitRaw, 500)) : 50;
+
+      if (activeOnly === "true") {
+        return res.status(400).json({ error: "Use /api/attendance/active for open sessions" });
+      }
 
       const companySettings = await storage.getCompanySettings(companyId);
       const timezone = companySettings?.timezone || "UTC";
@@ -2310,215 +2383,137 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
 
       const mongoose = await import("mongoose");
-      const AttendanceSessionModel = mongoose.model("AttendanceSession");
       const AttendanceDayNewModel = mongoose.model("AttendanceDayNew");
 
-      // Active sessions: any OPEN session (shift may cross midnight).
-      const sessionsQuery: any = {
-        companyId,
-        status: "OPEN",
+      const query: any = { companyId };
+      if (employeeId) {
+        const employeeIdNum = parseInt(String(employeeId), 10);
+        if (Number.isNaN(employeeIdNum)) {
+          return res.status(400).json({ error: "employeeId must be a number" });
+        }
+        query.employeeId = employeeIdNum;
+      }
+
+      const rangeFilter = (startWorkDateStr && endWorkDateStr)
+        ? { workDate: { $gte: startWorkDateStr, $lte: endWorkDateStr } }
+        : null;
+
+      const encodeCursor = (doc: any): string => {
+        const workDateValue = typeof doc.workDate === "string"
+          ? doc.workDate
+          : new Date(doc.workDate).toISOString().slice(0, 10);
+        const payload = {
+          workDate: workDateValue,
+          id: String(doc._id),
+        };
+        return Buffer.from(JSON.stringify(payload)).toString("base64");
       };
-      if (activeOnly !== "true") {
-        sessionsQuery.workDate = todayWorkDateStr;
-      }
-      if (employeeId) {
-        sessionsQuery.employeeId = parseInt(String(employeeId), 10);
-      }
 
-      const openSessions = (await AttendanceSessionModel.find(sessionsQuery).lean()) as any[];
-      const openSessionsAll = (await AttendanceSessionModel.find({ companyId, status: "OPEN" }).lean()) as any[];
+      const decodeCursor = (raw: string): { workDate: string; id: string } | null => {
+        try {
+          const decoded = JSON.parse(Buffer.from(String(raw), "base64").toString("utf8"));
+          if (!decoded || !decoded.workDate || !decoded.id) return null;
+          return { workDate: String(decoded.workDate), id: String(decoded.id) };
+        } catch {
+          return null;
+        }
+      };
 
-      // Days query: attendance_days only (no attendance_records, no biometric_logs)
-      const daysQuery: any = { companyId };
-      if (employeeId) {
-        daysQuery.employeeId = parseInt(String(employeeId), 10);
-      }
-      if (startWorkDateStr && endWorkDateStr) {
-        daysQuery.workDate = { $gte: startWorkDateStr, $lte: endWorkDateStr };
+      if (page) {
+        console.warn(`[${requestId}] /api/attendance - deprecated 'page' query param used; prefer 'cursor' or 'lastRecordId' for cursor-pagination`);
       }
 
-      const daysQueryForAttendance = (activeOnly === "true")
-        ? { ...daysQuery, clockOutUTC: null, clockInUTC: { $ne: null } }
-        : daysQuery;
+      let cursorFilter: any = null;
+      // Accept either `cursor` (encoded workDate+id) or `lastRecordId` (raw ObjectId of last record)
+      const cursorRaw = cursor ?? lastRecordId ?? null;
+      if (cursorRaw) {
+        // Try decode as encoded cursor first
+        let decoded = decodeCursor(String(cursorRaw));
+        // If not an encoded cursor but a plain lastRecordId was provided, resolve workDate from DB
+        if (!decoded && lastRecordId) {
+          try {
+            const lastDoc = await AttendanceDayNewModel.findById(String(lastRecordId)).select({ workDate: 1 }).lean();
+            if (!lastDoc) {
+              return res.status(400).json({ error: "Invalid lastRecordId" });
+            }
+            decoded = { workDate: String(lastDoc.workDate), id: String(lastRecordId) };
+          } catch (err) {
+            return res.status(400).json({ error: "Invalid lastRecordId" });
+          }
+        }
 
-      const days = ((await AttendanceDayNewModel.find(daysQueryForAttendance).sort({ workDate: -1 }).lean()) as any[]);
+        if (!decoded) {
+          return res.status(400).json({ error: "Invalid cursor" });
+        }
+
+        const cursorId = new mongoose.Types.ObjectId(decoded.id);
+        cursorFilter = {
+          $or: [
+            { workDate: { $lt: decoded.workDate } },
+            { workDate: decoded.workDate, _id: { $lt: cursorId } },
+          ],
+        };
+      }
+
+      if (rangeFilter && cursorFilter) {
+        query.$and = [rangeFilter, cursorFilter];
+      } else if (rangeFilter) {
+        Object.assign(query, rangeFilter);
+      } else if (cursorFilter) {
+        Object.assign(query, cursorFilter);
+      }
+
+      const selectFields = {
+        id: 1,
+        employeeId: 1,
+        companyId: 1,
+        workDate: 1,
+        clockInUTC: 1,
+        clockOutUTC: 1,
+        status: 1,
+        source: 1,
+        deviceId: 1,
+        isOverridden: 1,
+        overriddenBy: 1,
+        overriddenAt: 1,
+        overrideReason: 1,
+      };
+
+      const sort = { workDate: -1, _id: -1 };
+      let days = [] as any[];
+      let total = 0;
+      let totalPages = 0;
+      let hasMore = false;
+      let nextCursor: string | null = null;
+
+      if (cursor) {
+        const results = (await AttendanceDayNewModel.find(query)
+          .select(selectFields)
+          .sort(sort)
+          .limit(limitNum + 1)
+          .lean()) as any[];
+
+        hasMore = results.length > limitNum;
+        days = hasMore ? results.slice(0, limitNum) : results;
+        nextCursor = hasMore && days.length > 0 ? encodeCursor(days[days.length - 1]) : null;
+      } else {
+        const effectivePageNum = Math.max(1, pageNum);
+        const skip = (effectivePageNum - 1) * limitNum;
+        days = (await AttendanceDayNewModel.find(query)
+          .select(selectFields)
+          .sort(sort)
+          .skip(skip)
+          .limit(limitNum)
+          .lean()) as any[];
+
+        total = await AttendanceDayNewModel.countDocuments(query);
+        totalPages = limitNum > 0 ? Math.ceil(total / limitNum) : 0;
+        hasMore = effectivePageNum < totalPages;
+        nextCursor = hasMore && days.length > 0 ? encodeCursor(days[days.length - 1]) : null;
+      }
 
       const employees = await storage.getEmployees(companyId);
       const employeeMap = new Map(employees.map((emp: any) => [emp.id, emp]));
-
-      // Consistency detection (no auto-fix, no response changes)
-      try {
-        const logConsistencyWarning = (payload: {
-          companyId: string;
-          empId: number;
-          date: string | null;
-          issueType: string;
-          timestamp: string;
-        }) => {
-          try {
-            console.warn("[ATTENDANCE_INCONSISTENCY]", JSON.stringify(payload));
-          } catch {
-            console.warn("[ATTENDANCE_INCONSISTENCY]", payload);
-          }
-        };
-
-        const toWorkDateStr = (value: any): string | null => {
-          if (!value) return null;
-          if (typeof value === "string") return value.slice(0, 10);
-          const date = value instanceof Date ? value : new Date(value);
-          if (isNaN(date.getTime())) return null;
-          const zoned = toZonedTime(date, timezone);
-          return `${zoned.getFullYear()}-${String(zoned.getMonth() + 1).padStart(2, "0")}-${String(zoned.getDate()).padStart(2, "0")}`;
-        };
-
-        const nowIso = new Date().toISOString();
-        const dayByKey = new Map<string, any>();
-        for (const day of days) {
-          const workDateStr = toWorkDateStr(day.workDate);
-          if (!workDateStr) continue;
-          const key = `${day.employeeId}|${workDateStr}`;
-          dayByKey.set(key, day);
-        }
-
-        // 1) Session exists + Day exists + no override
-        for (const session of openSessions) {
-          const workDateStr = toWorkDateStr(session.workDate);
-          if (!workDateStr) continue;
-          const key = `${session.employeeId}|${workDateStr}`;
-          const day = dayByKey.get(key);
-          if (day && day.isOverridden !== true) {
-            logConsistencyWarning({
-              companyId,
-              empId: session.employeeId,
-              date: workDateStr,
-              issueType: "session_day_no_override",
-              timestamp: nowIso,
-            });
-          }
-        }
-
-        // 2) State = IN but no session
-        const startRangeUTC = fromZonedTime(new Date(`${startWorkDateStr}T00:00:00.000`), timezone);
-        const endRangeUTC = fromZonedTime(new Date(`${endWorkDateStr}T23:59:59.999`), timezone);
-        const { AttendanceDayEngineModel } = await import("./models/attendance-engine");
-        const engineDays = (await AttendanceDayEngineModel.find({
-          companyId,
-          state: "IN",
-          workDate: { $gte: startRangeUTC, $lte: endRangeUTC },
-        }).lean()) as any[];
-
-        const openSessionKey = new Set<string>();
-        for (const session of openSessionsAll) {
-          const workDateStr = toWorkDateStr(session.workDate);
-          if (!workDateStr) continue;
-          openSessionKey.add(`${session.employeeId}|${workDateStr}`);
-        }
-
-        for (const engineDay of engineDays) {
-          const workDateStr = toWorkDateStr(engineDay.workDate);
-          if (!workDateStr) continue;
-          const key = `${engineDay.employeeId}|${workDateStr}`;
-          if (!openSessionKey.has(key)) {
-            logConsistencyWarning({
-              companyId,
-              empId: engineDay.employeeId,
-              date: workDateStr,
-              issueType: "state_in_without_session",
-              timestamp: nowIso,
-            });
-          }
-        }
-
-        // 3) Day exists without biometric logs
-        const biometricIdByEmployee = new Map<number, string>();
-        const employeeIdByBiometricId = new Map<string, number>();
-        for (const emp of employees) {
-          if (emp?.biometricId) {
-            const biometricId = String(emp.biometricId).trim();
-            if (!biometricId) continue;
-            biometricIdByEmployee.set(emp.id, biometricId);
-            employeeIdByBiometricId.set(biometricId, emp.id);
-          }
-        }
-
-        const biometricDayTargets = days.filter((day: any) => {
-          if (String(day.source || "").toUpperCase() !== "BIOMETRIC") return false;
-          const biometricId = biometricIdByEmployee.get(day.employeeId);
-          return Boolean(biometricId);
-        });
-
-        const biometricIds = Array.from(new Set(biometricDayTargets.map((day: any) => biometricIdByEmployee.get(day.employeeId) as string)));
-
-        if (biometricIds.length > 0) {
-          const BiometricLogModel = mongoose.model("BiometricLog");
-          const logs = (await BiometricLogModel.find({
-            companyId,
-            biometricId: { $in: biometricIds },
-            workDate: { $gte: startWorkDateStr, $lte: endWorkDateStr },
-          }).select({ biometricId: 1, workDate: 1 }).lean()) as any[];
-
-          const logsKey = new Set<string>();
-          for (const log of logs) {
-            const logEmpId = employeeIdByBiometricId.get(String(log.biometricId));
-            if (!logEmpId) continue;
-            const workDateStr = toWorkDateStr(log.workDate);
-            if (!workDateStr) continue;
-            logsKey.add(`${logEmpId}|${workDateStr}`);
-          }
-
-          for (const day of biometricDayTargets) {
-            const workDateStr = toWorkDateStr(day.workDate);
-            if (!workDateStr) continue;
-            const key = `${day.employeeId}|${workDateStr}`;
-            if (!logsKey.has(key)) {
-              logConsistencyWarning({
-                companyId,
-                empId: day.employeeId,
-                date: workDateStr,
-                issueType: "day_without_biometric_logs",
-                timestamp: nowIso,
-              });
-            }
-          }
-        }
-
-        // 4) Multiple open sessions
-        const sessionsByEmployee = new Map<number, any[]>();
-        for (const session of openSessionsAll) {
-          if (!sessionsByEmployee.has(session.employeeId)) {
-            sessionsByEmployee.set(session.employeeId, []);
-          }
-          sessionsByEmployee.get(session.employeeId)!.push(session);
-        }
-        for (const [empId, sessions] of sessionsByEmployee.entries()) {
-          if (sessions.length > 1) {
-            logConsistencyWarning({
-              companyId,
-              empId,
-              date: toWorkDateStr(sessions[0]?.workDate),
-              issueType: "multiple_open_sessions",
-              timestamp: nowIso,
-            });
-          }
-
-          if (sessions.length > 1) {
-            const sorted = [...sessions].sort((a, b) => {
-              const aTime = a.clockInUTC ? new Date(a.clockInUTC).getTime() : 0;
-              const bTime = b.clockInUTC ? new Date(b.clockInUTC).getTime() : 0;
-              return aTime - bTime;
-            });
-            logConsistencyWarning({
-              companyId,
-              empId,
-              date: toWorkDateStr(sorted[0]?.workDate),
-              issueType: "overlapping_sessions",
-              timestamp: nowIso,
-            });
-          }
-        }
-      } catch (consistencyError: any) {
-        console.warn("[ATTENDANCE_INCONSISTENCY] detector_error", consistencyError?.message || consistencyError);
-      }
 
       const toLowerStatus = (status: string | undefined) => {
         const s = String(status || "").toUpperCase();
@@ -2538,24 +2533,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return "system";
       };
 
-      const sessionRecords = openSessions.map((s: any) => {
-        const employee = employeeMap.get(s.employeeId) || null;
-        return {
-          id: typeof s.id === "number" ? s.id : undefined,
-          recordType: "session",
-          employeeId: s.employeeId,
-          companyId: s.companyId,
-          workDate: new Date(`${s.workDate}T00:00:00.000Z`),
-          clockIn: s.clockInUTC,
-          clockOut: null,
-          attendanceStatus: "active",
-          source: toLowerSource(s.source),
-          deviceId: s.deviceId || null,
-          employee,
-        };
-      });
-
-      const dayRecords = days.map((d: any) => {
+      const records = days.map((d: any) => {
         const employee = employeeMap.get(d.employeeId) || null;
         return {
           id: typeof d.id === "number" ? d.id : undefined,
@@ -2576,83 +2554,20 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         };
       });
 
-      const statusRank = (rec: any) => {
-        if (rec.clockOut === null || rec.clockOut === undefined || rec.attendanceStatus === "active") return 5;
-        const status = String(rec.attendanceStatus || "").toLowerCase();
-        if (status === "present") return 4;
-        if (status === "urgency") return 3;
-        if (status === "half_day") return 2;
-        if (status === "paid_leave") return 1;
-        if (status === "absent") return 0;
-        return 0;
+      const response: any = {
+        records,
+        nextCursor,
+        hasMore,
       };
 
-      const sourceRank = (rec: any) => {
-        if (rec.isOverridden === true) return 4;
-        const source = String(rec.source || "").toLowerCase();
-        if (source === "manual") return 3;
-        if (source === "biometric") return 2;
-        if (source === "system") return 1;
-        return 0;
-      };
-
-      const recency = (rec: any) => {
-        const clockOut = rec.clockOut ? new Date(rec.clockOut).getTime() : 0;
-        const clockIn = rec.clockIn ? new Date(rec.clockIn).getTime() : 0;
-        return Math.max(clockOut, clockIn);
-      };
-
-      const pickBestRecord = (current: any, incoming: any) => {
-        if (!current) return incoming;
-        const statusDiff = statusRank(incoming) - statusRank(current);
-        if (statusDiff !== 0) return statusDiff > 0 ? incoming : current;
-        const sourceDiff = sourceRank(incoming) - sourceRank(current);
-        if (sourceDiff !== 0) return sourceDiff > 0 ? incoming : current;
-        return recency(incoming) >= recency(current) ? incoming : current;
-      };
-
-      // Deduplicate by employeeId + workDate, prefer active/present over absent
-      const byKey = new Map<string, any>();
-      for (const rec of dayRecords) {
-        const key = `${rec.employeeId}|${(rec.workDate as Date).toISOString().slice(0, 10)}`;
-        const existing = byKey.get(key);
-        byKey.set(key, pickBestRecord(existing, rec));
-      }
-      for (const rec of sessionRecords) {
-        const key = `${rec.employeeId}|${(rec.workDate as Date).toISOString().slice(0, 10)}`;
-        const existing = byKey.get(key);
-        byKey.set(key, pickBestRecord(existing, rec));
+      if (!cursor) {
+        response.total = total;
+        response.page = Math.max(1, pageNum);
+        response.limit = limitNum;
+        response.totalPages = totalPages;
       }
 
-      let allRecords = Array.from(byKey.values());
-
-      // Sort newest workDate, then newest clockIn
-      allRecords.sort((a: any, b: any) => {
-        const wa = a.workDate ? new Date(a.workDate).getTime() : 0;
-        const wb = b.workDate ? new Date(b.workDate).getTime() : 0;
-        if (wb !== wa) return wb - wa;
-        const ca = a.clockIn ? new Date(a.clockIn).getTime() : 0;
-        const cb = b.clockIn ? new Date(b.clockIn).getTime() : 0;
-        return cb - ca;
-      });
-
-      // If caller requests only active sessions, enforce it strictly.
-      if (activeOnly === "true") {
-        allRecords = allRecords.filter((r: any) => r.clockOut === null || r.clockOut === undefined);
-      }
-
-      const totalRecords = allRecords.length;
-      const totalPages = Math.ceil(totalRecords / limitNum);
-      const skip = (pageNum - 1) * limitNum;
-      const paginatedRecords = allRecords.slice(skip, skip + limitNum);
-
-      res.json({
-        records: paginatedRecords,
-        total: totalRecords,
-        page: pageNum,
-        limit: limitNum,
-        totalPages,
-      });
+      res.json(response);
     } catch (error: any) {
       // STEP 4: Handle Mongo reconnect errors gracefully
       if (DevDbGuard.isMongoError(error) && DevDbGuard.DEV_DB_TOLERANT) {
@@ -2660,6 +2575,8 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         // Return HTTP 200 with fallback payload
         res.status(200).json({
           records: [],
+          nextCursor: null,
+          hasMore: false,
           total: 0,
           page: 1,
           limit: 50,
@@ -2791,6 +2708,47 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         console.warn(`[/api/attendance/recent] Mongo reconnect error (tolerated in dev):`, error.message);
         // Return HTTP 200 with fallback payload
         res.status(200).json([]);
+        return;
+      }
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Lightweight attendance summary for dashboard
+  app.get("/api/attendance/summary", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) return res.status(400).json({ error: "User must be associated with a company" });
+
+      const companySettings = await storage.getCompanySettings(companyId);
+      const timezone = companySettings?.timezone || "UTC";
+      const { toZonedTime } = await import("date-fns-tz");
+      const now = new Date();
+      const zonedNow = toZonedTime(now, timezone);
+      const todayWorkDateStr = `${zonedNow.getFullYear()}-${String(zonedNow.getMonth() + 1).padStart(2, "0")}-${String(zonedNow.getDate()).padStart(2, "0")}`;
+
+      const mongoose = await import("mongoose");
+      const AttendanceDayNewModel = mongoose.model("AttendanceDayNew");
+      const AttendanceSessionModel = mongoose.model("AttendanceSession");
+
+      // Total employees (fast): use storage.getEmployees
+      const employees = await storage.getEmployees(companyId);
+      const totalEmployees = Array.isArray(employees) ? employees.length : 0;
+
+      // Present today: days with status PRESENT or HALF_DAY
+      const presentToday = await AttendanceDayNewModel.countDocuments({ companyId, workDate: todayWorkDateStr, status: { $in: ["PRESENT", "HALF_DAY"] } });
+
+      // Absent today: status ABSENT
+      const absentToday = await AttendanceDayNewModel.countDocuments({ companyId, workDate: todayWorkDateStr, status: "ABSENT" });
+
+      // Active sessions (open)
+      const activeSessions = await AttendanceSessionModel.countDocuments({ companyId, status: "OPEN" });
+
+      res.json({ totalEmployees, presentToday, absentToday, activeSessions });
+    } catch (error: any) {
+      if (DevDbGuard.isMongoError(error) && DevDbGuard.DEV_DB_TOLERANT) {
+        console.warn(`[/api/attendance/summary] Mongo reconnect error (tolerated in dev):`, error.message);
+        res.status(200).json({ totalEmployees: 0, presentToday: 0, absentToday: 0, activeSessions: 0 });
         return;
       }
       res.status(500).json({ error: error.message });

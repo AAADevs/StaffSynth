@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronUp, ChevronDown, Users as UsersIcon, Activity as ActivityIcon, Clock as ClockIcon, ArrowLeft, ArrowRight } from "lucide-react";
 import { StatCard } from "@/components/stat-card";
 import { format } from "date-fns";
@@ -69,8 +69,9 @@ export default function HrManagementDashboard() {
   const [expandedEmployeeId, setExpandedEmployeeId] = useState<number | null>(null);
   // STEP 1: Force employee selection - default to first employee
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | undefined>(undefined);
-  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | undefined>(undefined);
   const [pageSize] = useState<number>(12);
+  const hasInitializedRef = useRef(false);
   const hasInitializedRef = useRef(false);
   
   
@@ -91,67 +92,24 @@ export default function HrManagementDashboard() {
     };
   }, [companyTimezone]);
 
-  const { data: attendanceData, isLoading: attendanceLoading } = useQuery<{
-    records: AttendanceWithEmployee[];
-    total: number;
-    page: number;
-    limit: number;
-    totalPages: number;
-  }>({
-    queryKey: ["/api/attendance", currentPage, pageSize, dateRange.startDate, dateRange.endDate],
-    queryFn: async () => {
-      let url = `/api/attendance?page=${currentPage}&limit=${pageSize}`;
-      if (dateRange.startDate && dateRange.endDate) {
-        url += `&startDate=${dateRange.startDate}&endDate=${dateRange.endDate}`;
-      }
-      const res = await apiRequest("GET", url);
-      if (!res.ok) throw new Error("Failed to fetch attendance records");
-      return await res.json();
-    },
-    // No refetchInterval - updates come via Change Streams SSE
-    refetchOnWindowFocus: true, // Keep for safety
-  });
-
-  const { data: employees, isLoading: employeesLoading } = useQuery<Employee[]>({
-    queryKey: ["/api/employees"],
-  });
-
-  const { data: employeeAttendanceData, isLoading: employeeAttendanceLoading } = useQuery<{
-    records: AttendanceWithEmployee[];
-    total: number;
-  }>({
-    queryKey: ["/api/attendance", "employee", selectedEmployeeId, dateRange.startDate, dateRange.endDate],
-    queryFn: async () => {
-      if (!selectedEmployeeId) return { records: [], total: 0 };
-      let url = `/api/attendance?startDate=${dateRange.startDate}&endDate=${dateRange.endDate}&employeeId=${selectedEmployeeId}`;
-      const res = await apiRequest("GET", url);
-      if (!res.ok) throw new Error("Failed to fetch attendance records");
-      const data = await res.json();
-      return {
-        records: data.records || [],
-        total: data.total || 0,
-      };
-    },
-    enabled: selectedEmployeeId !== undefined,
-  });
-
-  // Fetch recent punches for Employee Overview
-  const { data: recentPunches = [], isLoading: recentPunchesLoading } = useQuery<AttendanceWithEmployee[]>({
-    queryKey: ["/api/attendance/recent", 50],
-    queryFn: async () => {
-      const res = await apiRequest("GET", "/api/attendance/recent?limit=50");
-      if (!res.ok) throw new Error("Failed to fetch recent attendance");
-      return await res.json();
-    },
-    refetchOnWindowFocus: true,
+  // Dashboard should use lightweight endpoints only: summary + recent(5)
+  const { data: attendanceSummary, isLoading: summaryLoading } = useQuery({
+    queryKey: ["/api/attendance/summary"],
+                    <AttendanceTable
+                      records={recentFive || []}
+                      isLoading={recentLoading}
+                      isFetching={recentFetching}
+                      variant="dashboard"
+                    />
+                  
   });
 
   const { data: activeAttendanceData } = useQuery<{
     records: AttendanceWithEmployee[];
   }>({
-    queryKey: ["/api/attendance", "active-sessions"],
+    queryKey: ["/api/attendance/active"],
     queryFn: async () => {
-      const res = await apiRequest("GET", "/api/attendance?activeOnly=true&limit=10000&page=1");
+      const res = await apiRequest("GET", "/api/attendance/active?limit=10000");
       if (!res.ok) throw new Error("Failed to fetch active sessions");
       return await res.json();
     },
@@ -645,135 +603,12 @@ export default function HrManagementDashboard() {
                 <div className="relative flex-1 min-h-0 flex flex-col z-10">
                   <ErrorBoundary>
                     <AttendanceTable
-                      records={attendanceData?.records || []}
-                      isLoading={attendanceLoading}
+                      records={recentFive || []}
+                      isLoading={recentLoading}
+                      isFetching={recentFetching}
                       variant="dashboard"
                     />
                   </ErrorBoundary>
-                  
-                  {/* Pagination */}
-                  {attendanceData && attendanceData.total > 0 && (
-                    <div className="mt-4 flex items-center justify-between flex-wrap gap-4 pb-[24px] px-4 relative z-10 flex-shrink-0">
-                      {/* Showing records text */}
-                      <p 
-                        className="text-[11px] leading-[32.5px] text-[#c3c8d9]"
-                        style={{ fontFamily: "'Aeonik', sans-serif" }}
-                      >
-                        Showing {((currentPage - 1) * pageSize) + 1}-{Math.min(currentPage * pageSize, attendanceData.total)} of {attendanceData.total} records
-                      </p>
-                      
-                      {/* Pagination Controls - Only show if more than 1 page */}
-                      {attendanceData.totalPages > 1 && (
-                        <div className="flex items-center gap-2">
-                          {/* Previous Button */}
-                          <button
-                            onClick={(e) => {
-                              e.preventDefault();
-                              if (currentPage > 1) {
-                                setCurrentPage(currentPage - 1);
-                              }
-                            }}
-                            disabled={currentPage === 1}
-                            className="flex items-center gap-1 px-3 py-1 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer hover:opacity-80 transition-opacity"
-                          >
-                            <ArrowLeft className="h-4 w-4 text-[#8a90a3]" />
-                            <p 
-                              className="text-[11px] leading-[32.5px] text-[#8a90a3]"
-                              style={{ fontFamily: "'Aeonik', sans-serif" }}
-                            >
-                              Previous
-                            </p>
-                          </button>
-                          
-                          {/* Page Numbers */}
-                          <div className="flex items-center gap-2">
-                            {Array.from({ length: Math.min(5, attendanceData.totalPages) }, (_, i) => {
-                              let pageNum: number;
-                              if (attendanceData.totalPages <= 5) {
-                                pageNum = i + 1;
-                              } else if (currentPage <= 3) {
-                                pageNum = i + 1;
-                              } else if (currentPage >= attendanceData.totalPages - 2) {
-                                pageNum = attendanceData.totalPages - 4 + i;
-                              } else {
-                                pageNum = currentPage - 2 + i;
-                              }
-                              const isActive = currentPage === pageNum;
-                              return (
-                                <button
-                                  key={pageNum}
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    setCurrentPage(pageNum);
-                                  }}
-                                  className={`relative w-[26px] h-[26px] rounded-[8px] flex items-center justify-center transition-all overflow-hidden ${
-                                    isActive 
-                                      ? 'cursor-default' 
-                                      : 'cursor-pointer hover:opacity-80'
-                                  }`}
-                                >
-                                  {/* Liquid-button border effect */}
-                                  <div 
-                                    className="absolute inset-0 z-0 rounded-[8px]"
-                                    style={{
-                                      padding: '1px',
-                                      background: isActive
-                                        ? 'linear-gradient(-45deg, rgba(178,76,255,0.4) 0%, rgba(255,63,191,0.15) 25%, rgba(178,76,255,0.05) 50%, rgba(255,63,191,0.15) 75%, rgba(178,76,255,0.4) 100%)'
-                                        : 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                                      WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                      WebkitMaskComposite: 'xor',
-                                      mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                      maskComposite: 'exclude',
-                                      pointerEvents: 'none'
-                                    }}
-                                  />
-                                  
-                                  {/* Background layer */}
-                                  <div 
-                                    className="absolute inset-[1px] rounded-[8px] z-0"
-                                    style={{
-                                      background: isActive
-                                        ? 'linear-gradient(to bottom, rgba(178,76,255,0.1), rgba(255,63,191,0.1))'
-                                        : 'rgba(16,23,43,0.8)'
-                                    }}
-                                  />
-                                  
-                                  <p 
-                                    className={`text-[16px] leading-[22px] relative z-10 ${
-                                      isActive ? 'text-[#c3c8d9]' : 'text-[#c3c8d9]'
-                                    }`}
-                                    style={{ fontFamily: "'Aeonik', sans-serif" }}
-                                  >
-                                    {pageNum}
-                                  </p>
-                                </button>
-                              );
-                            })}
-                          </div>
-                          
-                          {/* Next Button */}
-                          <button
-                            onClick={(e) => {
-                              e.preventDefault();
-                              if (currentPage < attendanceData.totalPages) {
-                                setCurrentPage(currentPage + 1);
-                              }
-                            }}
-                            disabled={currentPage >= attendanceData.totalPages}
-                            className="flex items-center gap-1 px-3 py-1 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer hover:opacity-80 transition-opacity"
-                          >
-                            <p 
-                              className="text-[11px] leading-[32.5px] text-[#c3c8d9]"
-                              style={{ fontFamily: "'Aeonik', sans-serif" }}
-                            >
-                              Next
-                            </p>
-                            <ArrowRight className="h-4 w-4 text-[#c3c8d9]" />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
                 </div>
               </div>
             </div>
