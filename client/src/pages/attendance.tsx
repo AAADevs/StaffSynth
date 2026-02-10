@@ -218,9 +218,7 @@ export default function Attendance() {
       return await res.json();
     },
     // Keep previous page while fetching next to avoid blank table on pagination
-    keepPreviousData: true,
     staleTime: 30_000,
-    cacheTime: 300_000,
     refetchOnWindowFocus: false,
   });
 
@@ -231,14 +229,17 @@ export default function Attendance() {
     if (!attendanceData?.nextCursor) return;
     const next = attendanceData.nextCursor;
     const nextKey = ["/api/attendance", filterEmployeeId ?? null, dateRange.startDate ?? null, dateRange.endDate ?? null, next, pageSize];
-    queryClient.prefetchQuery(nextKey, async () => {
-      const effectiveLimit = filterEmployeeId ? 10000 : pageSize;
-      let url = `/api/attendance?limit=${effectiveLimit}&cursor=${encodeURIComponent(next)}`;
-      if (filterEmployeeId) url += `&employeeId=${filterEmployeeId}`;
-      if (dateRange.startDate && dateRange.endDate) url += `&startDate=${dateRange.startDate}&endDate=${dateRange.endDate}`;
-      const res = await apiRequest("GET", url);
-      if (!res.ok) throw new Error("Failed to prefetch attendance records");
-      return await res.json();
+    queryClient.prefetchQuery({
+      queryKey: nextKey,
+      queryFn: async () => {
+        const effectiveLimit = filterEmployeeId ? 10000 : pageSize;
+        let url = `/api/attendance?limit=${effectiveLimit}&cursor=${encodeURIComponent(next)}`;
+        if (filterEmployeeId) url += `&employeeId=${filterEmployeeId}`;
+        if (dateRange.startDate && dateRange.endDate) url += `&startDate=${dateRange.startDate}&endDate=${dateRange.endDate}`;
+        const res = await apiRequest("GET", url);
+        if (!res.ok) throw new Error("Failed to prefetch attendance records");
+        return await res.json();
+      }
     });
   }, [attendanceData?.nextCursor, filterEmployeeId, dateRange.startDate, dateRange.endDate, pageSize, queryClient]);
 

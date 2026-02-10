@@ -2436,7 +2436,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             if (!lastDoc) {
               return res.status(400).json({ error: "Invalid lastRecordId" });
             }
-            decoded = { workDate: String(lastDoc.workDate), id: String(lastRecordId) };
+            decoded = { workDate: String((lastDoc as any).workDate), id: String(lastRecordId) };
           } catch (err) {
             return res.status(400).json({ error: "Invalid lastRecordId" });
           }
@@ -2489,7 +2489,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       if (cursor) {
         const results = (await AttendanceDayNewModel.find(query)
           .select(selectFields)
-          .sort(sort)
+          .sort(sort as any)
           .limit(limitNum + 1)
           .lean()) as any[];
 
@@ -2501,7 +2501,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         const skip = (effectivePageNum - 1) * limitNum;
         days = (await AttendanceDayNewModel.find(query)
           .select(selectFields)
-          .sort(sort)
+          .sort(sort as any)
           .skip(skip)
           .limit(limitNum)
           .lean()) as any[];

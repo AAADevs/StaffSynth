@@ -9,6 +9,7 @@ import type { Employee, AttendanceWithEmployee } from "@shared/schema";
 import { SubscriptionStatus } from "@/components/subscription-status";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiRequest } from "@/lib/queryClient";
+import { useAttendanceList } from "@/hooks/useAttendanceList";
 import { AttendanceHeatmap } from "@/components/attendance-heatmap";
 import { StatusBadge } from "@/components/attendance/StatusBadge";
 import { AttendanceTable } from "@/components/attendance/AttendanceTable";
@@ -69,9 +70,7 @@ export default function HrManagementDashboard() {
   const [expandedEmployeeId, setExpandedEmployeeId] = useState<number | null>(null);
   // STEP 1: Force employee selection - default to first employee
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | undefined>(undefined);
-  const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | undefined>(undefined);
   const [pageSize] = useState<number>(12);
-  const hasInitializedRef = useRef(false);
   const hasInitializedRef = useRef(false);
   
   
@@ -93,16 +92,63 @@ export default function HrManagementDashboard() {
   }, [companyTimezone]);
 
   // Dashboard should use lightweight endpoints only: summary + recent(5)
-  const { data: attendanceSummary, isLoading: summaryLoading } = useQuery({
-    queryKey: ["/api/attendance/summary"],
-                    <AttendanceTable
-                      records={recentFive || []}
-                      isLoading={recentLoading}
-                      isFetching={recentFetching}
-                      variant="dashboard"
-                    />
-                  
+  const { data: attendanceSummary, isLoading: summaryLoading } = useQuery<{
+    totalEmployees: number;
+    presentToday: number;
+    absentToday: number;
+    activeSessions: number;
+  }>(
+    {
+      queryKey: ["/api/attendance/summary"],
+      queryFn: async () => {
+        const res = await apiRequest("GET", "/api/attendance/summary");
+        if (!res.ok) throw new Error("Failed to fetch attendance summary");
+        return await res.json();
+      },
+      refetchOnWindowFocus: true,
+    }
+  );
+
+  const { records: recentFive = [], total: recentTotal, isLoading: recentLoading, isFetching: recentFetching } = useAttendanceList({}, 1, 5);
+
+  const { data: recentPunches = [], isLoading: recentPunchesLoading } = useQuery<AttendanceWithEmployee[]>({
+    queryKey: ["/api/attendance/recent", 50],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/attendance/recent?limit=50");
+      if (!res.ok) throw new Error("Failed to fetch recent attendance (50)");
+      return await res.json();
+    },
+    refetchOnWindowFocus: true,
   });
+
+  const { data: employees = [], isLoading: employeesLoading } = useQuery<Employee[]>({
+    queryKey: ["/api/employees"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/employees");
+      if (!res.ok) throw new Error("Failed to fetch employees");
+      return await res.json();
+    },
+  });
+
+  const { data: employeeAttendanceData, isLoading: employeeAttendanceLoading } = useQuery<{
+    records: AttendanceWithEmployee[];
+  }>(
+    {
+      queryKey: ["/api/attendance", selectedEmployeeId ?? null, dateRange.startDate ?? null, dateRange.endDate ?? null],
+      enabled: !!selectedEmployeeId,
+      queryFn: async () => {
+        if (!selectedEmployeeId) return { records: [] };
+        let url = `/api/attendance?limit=10000&employeeId=${selectedEmployeeId}`;
+        if (dateRange.startDate && dateRange.endDate) {
+          url += `&startDate=${dateRange.startDate}&endDate=${dateRange.endDate}`;
+        }
+        const res = await apiRequest("GET", url);
+        if (!res.ok) throw new Error("Failed to fetch employee attendance");
+        return await res.json();
+      },
+      refetchOnWindowFocus: true,
+    }
+  );
 
   const { data: activeAttendanceData } = useQuery<{
     records: AttendanceWithEmployee[];
