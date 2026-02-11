@@ -20,6 +20,8 @@ import {
   IAttendanceDayDocument,
   ATTENDANCE_CONSTANTS,
 } from '../models/attendance-engine';
+import { storage } from "../storage";
+import { notificationService } from "./notifications/notification.service";
 
 // ============================================================================
 // TYPES
@@ -287,6 +289,43 @@ export async function processAutoAbsent(
           createdAt: new Date(),
           updatedAt: new Date()
         });
+
+        try {
+          const employee = await storage.getEmployee(shift.employeeId, companyId).catch(() => null);
+          const displayName = employee
+            ? `${employee.firstName || ""} ${employee.lastName || ""}`.trim() || `Employee ${shift.employeeId}`
+            : `Employee ${shift.employeeId}`;
+          const shiftEndLocal = new Date(workDate);
+          const [endHour, endMinute] = shift.shiftEndTime.split(":").map(Number);
+          shiftEndLocal.setUTCHours(endHour, endMinute, 0, 0);
+          const shiftEndUTC = fromZonedTime(shiftEndLocal, companyTimezone);
+          const shiftEndDisplay = new Intl.DateTimeFormat("en-US", {
+            timeZone: companyTimezone,
+            month: "short",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+          }).format(shiftEndUTC);
+
+          const { formatMissedPunchMessage } = await import("./integrations/whatsapp.service");
+          const message = formatMissedPunchMessage({
+            name: displayName,
+            shiftEnd: shiftEndDisplay,
+          });
+
+          await notificationService.sendWhatsApp({
+            companyId,
+            eventType: "missed",
+            text: message,
+            payload: {
+              employeeId: shift.employeeId,
+              workDate: workDate.toISOString().slice(0, 10),
+              shiftEnd: shiftEndDisplay,
+            },
+          });
+        } catch (err) {
+          console.error("[WhatsApp] auto-absent missed punch send failed", err);
+        }
       }
       
       console.log(

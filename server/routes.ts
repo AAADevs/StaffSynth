@@ -4,8 +4,8 @@ import * as crypto from "crypto";
 import { fromZonedTime, toZonedTime } from 'date-fns-tz';
 import { storage } from "./storage";
 import { zktecoService } from "./services/zkteco-service";
-import { bitrix24Service } from "./services/bitrix24-service";
 import { setupAuth, isAuthenticated } from "./auth";
+import { z } from "zod";
 import type { InsertEmployee } from "@shared/schema";
 import {
   insertEmployeeSchema,
@@ -135,6 +135,70 @@ async function canUpdateTimezone(userId: string, companyId: string): Promise<boo
   
   return false;
 }
+
+function getEmployeeDisplayName(employee: unknown, employeeId: number): string {
+  const fallback = `Employee ${employeeId}`;
+  if (typeof employee !== "object" || employee === null) return fallback;
+
+  const record = employee as Record<string, unknown>;
+  const fullName = typeof record.fullName === "string" ? record.fullName.trim() : "";
+  if (fullName) return fullName;
+
+  const displayName = typeof record.displayName === "string" ? record.displayName.trim() : "";
+  if (displayName) return displayName;
+
+  const firstName = typeof record.firstName === "string" ? record.firstName.trim() : "";
+  const lastName = typeof record.lastName === "string" ? record.lastName.trim() : "";
+  const combined = `${firstName} ${lastName}`.trim();
+  if (combined) return combined;
+  if (firstName) return firstName;
+
+  return fallback;
+}
+
+type RateLimitEntry = { count: number; resetAt: number };
+const rateLimitBuckets = new Map<string, RateLimitEntry>();
+
+function isRateLimited(key: string, limit: number, windowMs: number): boolean {
+  const now = Date.now();
+  const entry = rateLimitBuckets.get(key);
+  if (!entry || now > entry.resetAt) {
+    rateLimitBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return false;
+  }
+  entry.count += 1;
+  if (entry.count > limit) {
+    return true;
+  }
+  return false;
+}
+
+function maskValue(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const raw = String(value);
+  if (raw.length <= 4) return "*".repeat(raw.length);
+  return `${raw.slice(0, 2)}***${raw.slice(-2)}`;
+}
+
+function maskGroupJid(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const raw = String(value);
+  const [prefix, suffix] = raw.split("@");
+  if (!suffix) return maskValue(raw);
+  return `${maskValue(prefix)}@${suffix}`;
+}
+
+const whatsappIntegrationInputSchema = z.object({
+  enabled: z.boolean().optional(),
+  provider: z.string().optional(),
+  phoneNumber: z.string().trim().min(3).optional(),
+  groupJid: z.string().trim().min(3).optional(),
+  notifyClockIn: z.boolean().optional(),
+  notifyClockOut: z.boolean().optional(),
+  notifyMissed: z.boolean().optional(),
+  templateApproved: z.boolean().optional(),
+  accessToken: z.string().trim().min(10).optional(),
+});
 
 type ManualAttendanceOverrideInput = {
   companyId: string;
@@ -515,6 +579,28 @@ async function applyManualAttendanceOverride(
   if (dayDocId !== null) {
     attendanceEventsService.emitUpdated(dayDocId, companyId);
   }
+
+  (async () => {
+    try {
+      const { notificationService } = await import("./services/notifications/notification.service");
+      const { formatManualEditMessage } = await import("./services/integrations/whatsapp.service");
+      const employeeRecord = await storage.getEmployee(employeeId, companyId).catch(() => null);
+      const displayName = getEmployeeDisplayName(employeeRecord, employeeId);
+      const message = formatManualEditMessage({
+        name: displayName,
+        date: workDateStr,
+        reason,
+      });
+      await notificationService.sendWhatsApp({
+        companyId,
+        eventType: "manual_edit",
+        text: message,
+        payload: { employeeId, workDate: workDateStr, reason },
+      });
+    } catch (err) {
+      console.error("[WhatsApp] manual edit send failed", err);
+    }
+  })();
 
   const apiRecord = {
     id: (() => {
@@ -1953,25 +2039,11 @@ app.post("/api/employees", isAuthenticated, async (req: any, res) => {
       monthlyTaxDeduction: validatedRaw.monthlyTaxDeduction ?? undefined,
       currency: validatedRaw.currency ?? defaultCurrency,
       status: employeeStatus as string,
-      bitrix24Id: validatedRaw.bitrix24Id ?? null,
       companyId, // Add companyId from session (MongoDB field, not in PostgreSQL schema)
     } as InsertEmployee & { companyId: string };
 
     // Create employee
     const employee = await storage.createEmployee(validated as any);
-
-    // Optionally sync to Bitrix24
-    if (bitrix24Service.isConfigured()) {
-      try {
-        const completeEmployee = await storage.getEmployee(employee.id);
-        if (completeEmployee) {
-          const bitrix24Id = await bitrix24Service.syncEmployeeToBitrix24(completeEmployee as any);
-          await storage.updateEmployee(employee.id, { bitrix24Id });
-        }
-      } catch (error) {
-        console.error("Failed to sync to Bitrix24:", error);
-      }
-    }
 
     res.json(employee);
   } catch (error: any) {
@@ -5297,120 +5369,6 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
     }
   });
 
-  // Bitrix24 sync routes
-  app.post("/api/sync/employees", async (req, res) => {
-    try {
-      if (!bitrix24Service.isConfigured()) {
-        return res.status(400).json({ error: "Bitrix24 not configured" });
-      }
-
-      const employees = await storage.getEmployees();
-
-      // Build formattedEmployees first (no forward reference)
-      const formattedEmployees = employees.map((e: any) => {
-        // pick and normalize the fields you need for Bitrix
-        return {
-          biometricId: e.biometricId ?? null,
-          id: e.id,
-          employeeId: e.employeeId ?? null,
-          firstName: e.firstName ?? "",
-          lastName: e.lastName ?? "",
-          email: e.email ?? "",
-          phone: e.phone ?? "",
-          createdAt: e.createdAt ?? null,
-          updatedAt: e.updatedAt ?? null,
-          departmentId: e.departmentId ?? null,
-          shiftId: e.shiftId ?? null,
-          position: e.position ?? null,
-          photoUrl: e.photoUrl ?? null,
-          basicSalary: e.basicSalary ?? null,
-          medicalAllowance: e.medicalAllowance ?? null,
-          transportationAllowance: e.transportationAllowance ?? null,
-          hourlyRate: e.hourlyRate ?? null,
-          monthlySalary: e.monthlySalary ?? null,
-          salaryType: e.salaryType ?? "monthly",
-          overtimeRate: e.overtimeRate ?? 1.5,
-          monthlyTaxDeduction: e.monthlyTaxDeduction ?? null,
-          currency: e.currency ?? "PKR",
-          status: e.status ?? "active",
-          bitrix24Id: e.bitrix24Id ?? null,
-        };
-      });
-
-      const result = await bitrix24Service.syncEmployeesToBitrix24(formattedEmployees as any);
-
-      // Create sync log
-      await storage.createSyncLog({
-        syncType: "employee_to_bitrix24",
-        status: result.failed === 0 ? "success" : "failed",
-        recordsProcessed: result.success,
-        errorMessage: result.errors && result.errors.length > 0 ? result.errors.join("; ") : null,
-      });
-
-      res.json(result);
-    } catch (error: any) {
-      await storage.createSyncLog({
-        syncType: "employee_to_bitrix24",
-        status: "failed",
-        recordsProcessed: 0,
-        errorMessage: error.message,
-      });
-      res.status(500).json({ error: error.message });
-    }
-  });
-
-  app.post("/api/sync/employees/manual", async (req, res) => {
-    try {
-      if (!bitrix24Service.isConfigured()) {
-        return res.status(400).json({ error: "Bitrix24 not configured" });
-      }
-
-      const { employeeIds } = req.body;
-
-      if (!employeeIds || !Array.isArray(employeeIds)) {
-        return res.status(400).json({ error: "employeeIds array is required" });
-      }
-
-      // Fetch the selected employees from storage
-      const allEmployees = await storage.getEmployees();
-      const selectedEmployees = allEmployees.filter((e) => employeeIds.includes(e.id));
-
-      if (selectedEmployees.length === 0) {
-        return res.status(400).json({ error: "No valid employees found with the provided IDs" });
-      }
-
-      const result = await bitrix24Service.syncEmployeesToBitrix24(selectedEmployees as unknown as any[]);
-
-      // Create sync log
-      await storage.createSyncLog({
-        syncType: "employee_to_bitrix24",
-        status: result.failed === 0 ? "success" : "partial",
-        recordsProcessed: result.success,
-        errorMessage: result.errors && result.errors.length > 0 ? result.errors.join("; ") : null,
-      });
-
-      res.json(result);
-    } catch (error: any) {
-      await storage.createSyncLog({
-        syncType: "employee_to_bitrix24",
-        status: "failed",
-        recordsProcessed: 0,
-        errorMessage: error.message,
-      });
-      res.status(500).json({ error: error.message });
-    }
-  });
-
-  app.get("/api/sync/logs", async (req, res) => {
-    try {
-      const limit = parseInt(req.query.limit as string, 10) || 50;
-      const logs = await storage.getSyncLogs(limit);
-      res.json(logs);
-    } catch (error: any) {
-      res.status(500).json({ error: error.message });
-    }
-  });
-
   // Reports routes
   app.get("/api/reports", isAuthenticated, async (req: any, res) => {
     try {
@@ -6625,6 +6583,157 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
     } catch (error: any) {
       res.status(400).json({ error: error.message });
     }
+  });
+
+  // WhatsApp integration routes
+  app.get("/api/integrations/whatsapp", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+
+      const config = await storage.getWhatsAppIntegration(companyId);
+      const response = {
+        enabled: config?.enabled ?? false,
+        provider: config?.provider ?? "meta",
+        phoneNumberMasked: maskValue(config?.phoneNumber || null),
+        groupJidMasked: maskGroupJid(config?.groupJid || null),
+        notifyClockIn: config?.notifyClockIn ?? true,
+        notifyClockOut: config?.notifyClockOut ?? true,
+        notifyMissed: config?.notifyMissed ?? true,
+        templateApproved: config?.templateApproved ?? false,
+        accessTokenConfigured: Boolean(config?.accessToken),
+      };
+
+      res.json(response);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/integrations/whatsapp", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+
+      const clientIp = extractClientIP(req);
+      const rateKey = `whatsapp:create:${companyId}:${clientIp}`;
+      if (isRateLimited(rateKey, 30, 60_000)) {
+        return res.status(429).json({ error: "Too many requests" });
+      }
+
+      const parsed = whatsappIntegrationInputSchema.parse(req.body || {});
+      const cleaned: any = {
+        enabled: parsed.enabled,
+        provider: parsed.provider,
+        notifyClockIn: parsed.notifyClockIn,
+        notifyClockOut: parsed.notifyClockOut,
+        notifyMissed: parsed.notifyMissed,
+        templateApproved: parsed.templateApproved,
+      };
+      if (parsed.phoneNumber) cleaned.phoneNumber = parsed.phoneNumber;
+      if (parsed.groupJid) cleaned.groupJid = parsed.groupJid;
+      if (parsed.accessToken) cleaned.accessToken = parsed.accessToken;
+
+      const updated = await storage.upsertWhatsAppIntegration(cleaned, companyId);
+      res.json({
+        enabled: updated.enabled ?? false,
+        provider: updated.provider ?? "meta",
+        phoneNumberMasked: maskValue(updated.phoneNumber || null),
+        groupJidMasked: maskGroupJid(updated.groupJid || null),
+        notifyClockIn: updated.notifyClockIn ?? true,
+        notifyClockOut: updated.notifyClockOut ?? true,
+        notifyMissed: updated.notifyMissed ?? true,
+        templateApproved: updated.templateApproved ?? false,
+        accessTokenConfigured: Boolean(updated.accessToken),
+      });
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.put("/api/integrations/whatsapp", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+
+      const clientIp = extractClientIP(req);
+      const rateKey = `whatsapp:update:${companyId}:${clientIp}`;
+      if (isRateLimited(rateKey, 30, 60_000)) {
+        return res.status(429).json({ error: "Too many requests" });
+      }
+
+      const parsed = whatsappIntegrationInputSchema.parse(req.body || {});
+      const cleaned: any = {
+        enabled: parsed.enabled,
+        provider: parsed.provider,
+        notifyClockIn: parsed.notifyClockIn,
+        notifyClockOut: parsed.notifyClockOut,
+        notifyMissed: parsed.notifyMissed,
+        templateApproved: parsed.templateApproved,
+      };
+      if (parsed.phoneNumber) cleaned.phoneNumber = parsed.phoneNumber;
+      if (parsed.groupJid) cleaned.groupJid = parsed.groupJid;
+      if (parsed.accessToken) cleaned.accessToken = parsed.accessToken;
+
+      const updated = await storage.upsertWhatsAppIntegration(cleaned, companyId);
+      res.json({
+        enabled: updated.enabled ?? false,
+        provider: updated.provider ?? "meta",
+        phoneNumberMasked: maskValue(updated.phoneNumber || null),
+        groupJidMasked: maskGroupJid(updated.groupJid || null),
+        notifyClockIn: updated.notifyClockIn ?? true,
+        notifyClockOut: updated.notifyClockOut ?? true,
+        notifyMissed: updated.notifyMissed ?? true,
+        templateApproved: updated.templateApproved ?? false,
+        accessTokenConfigured: Boolean(updated.accessToken),
+      });
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.delete("/api/integrations/whatsapp", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+
+      const clientIp = extractClientIP(req);
+      const rateKey = `whatsapp:delete:${companyId}:${clientIp}`;
+      if (isRateLimited(rateKey, 10, 60_000)) {
+        return res.status(429).json({ error: "Too many requests" });
+      }
+
+      const result = await storage.deleteWhatsAppIntegration(companyId);
+      res.json({ success: true, deleted: result.deleted });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // WhatsApp webhook verification
+  app.get("/api/integrations/whatsapp/webhook", (req, res) => {
+    const mode = req.query["hub.mode"];
+    const token = req.query["hub.verify_token"];
+    const challenge = req.query["hub.challenge"];
+
+    const verifyToken = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN;
+    if (mode === "subscribe" && token && verifyToken && token === verifyToken) {
+      return res.status(200).send(challenge);
+    }
+    return res.sendStatus(403);
+  });
+
+  app.post("/api/integrations/whatsapp/webhook", async (_req, res) => {
+    // Basic webhook receiver - extend with signature validation if app secret is configured.
+    res.sendStatus(200);
   });
 
   // Policy Endpoints

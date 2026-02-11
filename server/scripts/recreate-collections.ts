@@ -112,6 +112,8 @@ async function recreateCollections() {
     const CompanySettingsModel = mongoose.model('CompanySettings');
     const BiometricDeviceModel = mongoose.model('BiometricDevice');
     const DeviceSyncLogModel = mongoose.model('DeviceSyncLog');
+    const WhatsAppIntegrationModel = mongoose.model('WhatsAppIntegration');
+    const WhatsAppMessageLogModel = mongoose.model('WhatsAppMessageLog');
     const LegacySubscriptionModel = mongoose.model('LegacySubscription');
 
     // Create collections by creating indexes (this creates the collection if it doesn't exist)
@@ -128,6 +130,8 @@ async function recreateCollections() {
       { name: 'companysettings', model: CompanySettingsModel },
       { name: 'biometricdevices', model: BiometricDeviceModel },
       { name: 'devicesynclogs', model: DeviceSyncLogModel },
+      { name: 'whatsappintegrations', model: WhatsAppIntegrationModel },
+      { name: 'whatsappmessagelogs', model: WhatsAppMessageLogModel },
       { name: 'legacysubscriptions', model: LegacySubscriptionModel },
       { name: 'companies', model: CompanyModel },
       { name: 'invitations', model: InvitationModel },

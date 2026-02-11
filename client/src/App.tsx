@@ -160,7 +160,7 @@ function AuthenticatedLayout() {
     },
     "/integrations": {
       title: "Integrations",
-      description: "Manage connections with Bitrix24 CRM"
+      description: "Manage attendance notification integrations"
     },
     "/users": {
       title: "Users & Roles",

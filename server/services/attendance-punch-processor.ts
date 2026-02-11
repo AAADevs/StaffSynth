@@ -16,6 +16,7 @@
  */
 
 import mongoose from 'mongoose';
+import { toZonedTime } from 'date-fns-tz';
 import {
   AttendanceDayEngineModel,
   IAttendanceDay,
@@ -224,6 +225,12 @@ export async function processEmployeePunch(
         const { storage } = await import('../storage');
         const employee = await storage.getEmployee(employeeId, companyId).catch(() => null);
         const displayName = getEmployeeDisplayName(employee, employeeId);
+        const companySettings = await storage.getCompanySettings(companyId).catch(() => null);
+        const timezone = companySettings?.timezone || "UTC";
+        const zoned = toZonedTime(punchTimestamp, timezone);
+        const timeDisplay = zoned.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+        const dateDisplay = zoned.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "2-digit" });
+        const departmentName = (employee as any)?.department?.name || "N/A";
 
         const timeIso = punchTimestamp.toISOString();
         const minuteBucket = Math.floor(Date.now() / (10 * 60 * 1000)); // 10-min buckets
@@ -241,6 +248,20 @@ export async function processEmployeePunch(
             priority: 'normal',
             dedupeHash: dedupe,
           }).catch((e: any) => console.error('[Notification] EMP_CLOCK_IN failed', e));
+
+          const { formatClockInMessage } = await import('../services/integrations/whatsapp.service');
+          const message = formatClockInMessage({
+            name: displayName,
+            time: timeDisplay,
+            date: dateDisplay,
+            department: departmentName,
+          });
+          notificationService.sendWhatsApp({
+            companyId,
+            eventType: "clock_in",
+            text: message,
+            payload: { employeeId, time: timeIso },
+          }).catch((e: any) => console.error('[WhatsApp] clock_in failed', e));
         }
 
         // Clock-out
@@ -256,6 +277,21 @@ export async function processEmployeePunch(
             priority: 'normal',
             dedupeHash: dedupe,
           }).catch((e: any) => console.error('[Notification] EMP_CLOCK_OUT failed', e));
+
+          const { formatClockOutMessage } = await import('../services/integrations/whatsapp.service');
+          const hours = attendanceDay.workMinutes
+            ? (attendanceDay.workMinutes / 60).toFixed(2)
+            : "0.00";
+          const message = formatClockOutMessage({
+            name: displayName,
+            hours,
+          });
+          notificationService.sendWhatsApp({
+            companyId,
+            eventType: "clock_out",
+            text: message,
+            payload: { employeeId, time: timeIso, hours },
+          }).catch((e: any) => console.error('[WhatsApp] clock_out failed', e));
         }
 
         // Late arrival

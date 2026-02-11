@@ -444,7 +444,6 @@ This document defines production-grade MongoDB schemas for StaffSynth's attendan
   
   // Biometric Integration
   biometricId: String | null,       // ZKTeco device user ID (ENCRYPTED)
-  bitrix24Id: String | null,       // External system integration
   
   // Payroll Information (ENCRYPTED - sensitive financial data)
   basicSalary: Number,               // Base monthly salary (ENCRYPTED)
@@ -821,48 +820,6 @@ This document defines production-grade MongoDB schemas for StaffSynth's attendan
 
 ---
 
-## 8. General Sync Logs Collection
-
-**Collection Name:** `sync_logs`
-
-### Schema Definition
-
-```javascript
-{
-  // Primary Identifiers (IMMUTABLE)
-  _id: ObjectId,
-  id: Number,                       // Application-level unique ID (IMMUTABLE)
-  companyId: String | null,        // Multi-tenant isolation (null for system-wide syncs)
-  
-  // Sync Operation Details
-  syncType: String,                // Enum: "employee_to_bitrix24" | "attendance_to_bitrix24" | "full_sync"
-  status: String,                  // Enum: "success" | "failed" | "pending"
-  
-  // Record Counts (IMMUTABLE after completion)
-  recordsProcessed: Number,        // Total records processed
-  recordsCreated: Number,          // New records created
-  recordsUpdated: Number,          // Existing records updated
-  recordsFailed: Number,           // Records that failed
-  
-  // Error Tracking
-  errorMessage: String | null,     // Error details
-  errorDetails: Object | null,      // Structured error information
-  
-  // Timestamps
-  createdAt: Date                 // IMMUTABLE
-}
-```
-
-### Index Requirements
-
-```javascript
-// Primary lookups
-{ companyId: 1, createdAt: -1 }                   // Recent syncs
-{ syncType: 1, status: 1, createdAt: -1 }          // Type and status queries
-```
-
----
-
 ## Summary: Encryption Requirements
 
 ### **MUST ENCRYPT** (MongoDB Client-Side Field Level Encryption):
@@ -915,7 +872,7 @@ This document defines production-grade MongoDB schemas for StaffSynth's attendan
 3. **Performance Considerations:**
    - Compound indexes support common query patterns
    - Sparse indexes for optional fields (deviceLogHash, biometricId)
-   - TTL indexes can be added for old sync logs if needed
+   - TTL indexes can be added for old device sync logs if needed
 
 4. **Compliance:**
    - All financial data encrypted at rest

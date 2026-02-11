@@ -1,4 +1,4 @@
-// Bitrix24-style default roles
+// CRM-style default roles
 // These roles are automatically created when the system initializes
 
 import { PERMISSION_GROUPS, formatPermission, type Resource, type Action } from "../permissions/permissions.map";
@@ -10,7 +10,7 @@ export interface DefaultRole {
   permissions: string[];
 }
 
-// Bitrix24-inspired role hierarchy
+// CRM-inspired role hierarchy
 export const DEFAULT_ROLES: DefaultRole[] = [
   {
     name: "Super Admin",

@@ -2,7 +2,7 @@
 
 ## Overview
 
-StaffSynth has been refactored into a clean, modular CRM-style architecture inspired by Bitrix24. The codebase is now organized into logical modules with clear separation of concerns.
+StaffSynth has been refactored into a clean, modular CRM-style architecture. The codebase is now organized into logical modules with clear separation of concerns.
 
 ## Architecture
 
@@ -47,7 +47,7 @@ modules/{module-name}/
 └── types.ts         # TypeScript types
 ```
 
-## Bitrix24-Style Role System
+## CRM-Style Role System
 
 ### Default Roles
 

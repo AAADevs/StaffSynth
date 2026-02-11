@@ -1,14 +1,14 @@
 # StaffSynth
 
 ## Overview
-StaffSynth is a professional HR and Accounting Data Application designed for comprehensive Time and Attendance Management. It integrates with biometric devices (such as ZKTeco terminals) for automatic attendance capture and Bitrix24 CRM for employee data synchronization, providing a complete solution for HR and payroll needs. The project aims to streamline attendance tracking, payroll processing, and employee management within organizations.
+StaffSynth is a professional HR and Accounting Data Application designed for comprehensive Time and Attendance Management. It integrates with biometric devices (such as ZKTeco terminals) for automatic attendance capture and supports attendance notifications via WhatsApp (Meta Cloud API), providing a complete solution for HR and payroll needs. The project aims to streamline attendance tracking, payroll processing, and employee management within organizations.
 
 ## User Preferences
 - Enterprise-focused design with data clarity priority
 - Professional color palette suitable for HR applications
 - Comprehensive data tables with filtering and search
 - Real-time status indicators for integrations
-- Detailed sync logs for audit trails
+- Detailed delivery logs for audit trails
 
 ## System Architecture
 The application uses a modern tech stack with a clear separation of concerns.
@@ -41,7 +41,7 @@ The design system follows enterprise productivity patterns, featuring:
 - **Confirmation System**: All critical database mutations require explicit user confirmation via a reusable `ConfirmDialog` component.
 
 ### System Design Choices
-- **Database Schema**: Structured around `users`, `employees`, `departments`, `shifts`, `attendance_records`, `payroll_records`, `sync_logs`, `device_status`, and `subscriptions` tables.
+- **Database Schema**: Structured around `users`, `employees`, `departments`, `shifts`, `attendance_records`, `payroll_records`, `device_sync_logs`, `device_status`, and `subscriptions` tables.
 - **Authentication Flow**: Utilizes Crossway Consulting Auth for secure sign-in and session management, linking application users to employee records.
 - **Subscription Management**: 
   - Trial subscriptions automatically created on user signup (3-day duration)
@@ -53,7 +53,7 @@ The design system follows enterprise productivity patterns, featuring:
 
 ## External Dependencies
 - **Biometric Devices (e.g. ZKTeco)**: Integrated for real-time attendance data fetching via UDP protocol, including smart retry mechanisms, diagnostics, and manual user/attendance management.
-- **Bitrix24 CRM**: Integrates via webhooks for employee data synchronization (automatic and manual) and tracks sync history.
+- **WhatsApp (Meta Cloud API)**: Used for attendance notifications and operational messaging.
 - **Crossway Consulting Auth**: Used for secure user authentication across multiple providers.
 - **PostgreSQL**: Primary database for all application data.
 

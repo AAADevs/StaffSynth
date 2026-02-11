@@ -113,8 +113,8 @@
 - Sections: Personal Info, Employment Details, Access Control, Biometric Data
 - Photo upload with preview (circular crop, 200x200px)
 - Department/Position dropdowns with search
-- Bitrix24 sync toggle with last sync timestamp
-- Form actions: Save, Save & Sync to Bitrix24, Cancel (all right-aligned)
+- Notification opt-in toggle with last sent timestamp (if available)
+- Form actions: Save, Cancel (all right-aligned)
 
 **Date Range Pickers**:
 - Calendar dropdown with preset ranges (Today, This Week, This Month, Custom)
@@ -139,12 +139,12 @@
 
 ### Integration Status Components
 
-**Bitrix24 Integration Panel**:
+**WhatsApp Integration Panel**:
 - Connection status card (Connected/Disconnected with green/red indicator)
-- Last sync timestamp
-- Sync Now button (primary action)
-- Auto-sync toggle switch
-- Sync log table (scrollable, max-h-64): Timestamp, Action, Status, Records synced
+- Last notification timestamp
+- Test message button (primary action)
+- Auto-notify toggle switch
+- Delivery log table (scrollable, max-h-64): Timestamp, Recipient, Status, Template
 - Configuration link to settings
 
 **Biometric Device Monitor**:

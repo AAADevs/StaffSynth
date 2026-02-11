@@ -36,7 +36,7 @@
 #### Utilities (`src/core/utils/`)
 - `workspace.util.ts` - Workspace/tenant isolation utilities
 
-### 3. Bitrix24-Style Permission System
+### 3. CRM-Style Permission System
 
 #### Permissions Map (`src/modules/permissions/permissions.map.ts`)
 - Complete resource and action definitions
@@ -104,7 +104,7 @@ This serves as a template for other modules.
 ### Phase 3: Frontend Reorganization
 - [ ] Organize components by module
 - [ ] Update routing structure
-- [ ] Create Bitrix24-style navigation
+- [ ] Create CRM-style navigation
 - [ ] Apply color theme (navy blue, bright blue accents)
 
 ### Phase 4: Workspace Isolation
@@ -126,7 +126,7 @@ This serves as a template for other modules.
 - Consistent module structure
 - Easy to extend and maintain
 
-### 2. Bitrix24-Style Roles
+### 2. CRM-Style Roles
 - Hierarchical role system
 - Permission-based access control
 - Backward compatible with legacy roles
@@ -217,7 +217,7 @@ const filteredItems = filterByWorkspace(items, workspaceId);
 4. **Type Safety** - Strong TypeScript support
 5. **Consistency** - Standardized module structure
 6. **Multi-Tenancy** - Workspace isolation ready
-7. **Role-Based Access** - Bitrix24-style permissions
+7. **Role-Based Access** - CRM-style permissions
 
 ---
 

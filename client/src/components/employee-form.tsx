@@ -111,7 +111,6 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
       position: employee?.position || "",
       status: employee?.status || "active",
       biometricId: employee?.biometricId || "",
-      bitrix24Id: employee?.bitrix24Id || "",
       basicSalary: typeof employee?.basicSalary === "number" ? employee.basicSalary : 0,
       medicalAllowance: typeof employee?.medicalAllowance === "number" ? employee.medicalAllowance : 0,
       transportationAllowance: typeof employee?.transportationAllowance === "number" ? employee.transportationAllowance : 0,
@@ -159,7 +158,6 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
         position: employee.position || "",
         status: employee.status || "active",
         biometricId: employee.biometricId || "",
-        bitrix24Id: employee.bitrix24Id || "",
         basicSalary: typeof employee.basicSalary === "number" ? employee.basicSalary : 0,
         medicalAllowance: typeof employee.medicalAllowance === "number" ? employee.medicalAllowance : 0,
         transportationAllowance: typeof employee.transportationAllowance === "number" ? employee.transportationAllowance : 0,
@@ -587,30 +585,6 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   {...field} 
                   value={field.value ?? ""} 
                   data-testid="input-biometric-id"
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
-                  style={{ fontFamily: "'Aeonik', sans-serif" }}
-                />
-                </FormControl>
-              <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
-              </FormItem>
-            )}
-          />
-
-        {/* Bitrix24 ID - top: 658px, left: 267px */}
-          <FormField
-            control={form.control}
-            name="bitrix24Id"
-            render={({ field }) => (
-            <FormItem className="absolute left-[267px] top-[658px] w-[225px]">
-              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Bitrix24 ID (optional)
-              </FormLabel>
-                <FormControl>
-                <Input 
-                  placeholder="Bitrix24 contact ID" 
-                  {...field} 
-                  value={field.value ?? ""} 
-                  data-testid="input-bitrix24-id"
                   className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />

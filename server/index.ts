@@ -584,6 +584,15 @@ async function killProcessOnPort(port: number): Promise<void> {
       log(`Warning: Failed to start missing clock-out scheduler: ${err?.message || err}`, 'warn');
     }
 
+    // Start WhatsApp retry queue scheduler
+    try {
+      const { startWhatsAppQueueScheduler } = await import("./services/integrations/whatsapp.service");
+      startWhatsAppQueueScheduler();
+      log("✓ WhatsApp queue scheduler started");
+    } catch (err: any) {
+      log(`Warning: Failed to start WhatsApp queue scheduler: ${err?.message || err}`, "warn");
+    }
+
     // Initialize subscription plans if they don't exist
     try {
       const { subscriptionPlanService } = await import("./modules/subscription-plans/service");

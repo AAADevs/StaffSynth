@@ -164,7 +164,6 @@ interface Employee {
   status: string;
   hireDate?: Date | null;
   salary?: number | null;
-  bitrix24Id?: string | null;
   companyId: string; // Multi-tenant: company association
   createdAt: Date;
   updatedAt: Date;
@@ -241,6 +240,34 @@ interface EmployeeLeave {
   createdAt: Date;
 }
 
+interface WhatsAppIntegration {
+  id: number;
+  companyId: string;
+  enabled?: boolean;
+  provider?: string | null;
+  phoneNumber?: string | null;
+  groupJid?: string | null;
+  notifyClockIn?: boolean;
+  notifyClockOut?: boolean;
+  notifyMissed?: boolean;
+  templateApproved?: boolean;
+  accessToken?: string | null;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+interface WhatsAppMessageLog {
+  id: number;
+  companyId: string;
+  eventType: string;
+  payload?: any;
+  apiResponse?: any;
+  status: "success" | "failed" | "queued" | "skipped";
+  retries?: number;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
 // Legacy Subscription interface - deprecated, use modules/subscriptions/models.ts instead
 // Keeping for backward compatibility with old routes that will be migrated
 interface LegacySubscription {
@@ -263,6 +290,8 @@ type InsertAttendanceRecord = Omit<AttendanceRecord, 'id' | 'createdAt' | 'updat
 type InsertEmployeeLoan = Omit<EmployeeLoan, 'id' | 'createdAt' | 'updatedAt'>;
 type InsertCompanyHoliday = Omit<CompanyHoliday, 'id' | 'createdAt'>;
 type InsertEmployeeLeave = Omit<EmployeeLeave, 'id' | 'createdAt'>;
+type InsertWhatsAppIntegration = Omit<WhatsAppIntegration, 'id' | 'createdAt' | 'updatedAt'>;
+type InsertWhatsAppMessageLog = Omit<WhatsAppMessageLog, 'id' | 'createdAt' | 'updatedAt'>;
 type InsertSubscription = Omit<LegacySubscription, 'id' | 'createdAt' | 'updatedAt'>;
 type UpsertUser = Partial<User> & { id: string };
 type EmployeeWithDepartment = Employee & { department: Department | null; shift: Shift | null };
@@ -270,8 +299,6 @@ type AttendanceWithEmployee = AttendanceRecord & { employee: Employee | null };
 type PayrollRecordWithEmployee = any;
 type PayrollRecord = any;
 type InsertPayrollRecord = any;
-type SyncLog = any;
-type InsertSyncLog = any;
 type DeviceStatus = any;
 type InsertDeviceStatus = any;
 type CompanySettings = any;
@@ -382,8 +409,7 @@ const EmployeeSchema = new mongoose.Schema({
     default: null
     // TODO: Add encryption marker for CSFLE (sensitive identifier)
   },
-  bitrix24Id: { type: String, default: null }, // External system integration
-  
+
   // Payroll Information (ENCRYPTED - sensitive financial data)
   basicSalary: { 
     type: Number, 
@@ -2064,6 +2090,70 @@ DeviceSyncLogSchema.index({ companyId: 1, status: 1, startedAt: -1 }); // Failed
 DeviceSyncLogSchema.index({ startedAt: -1 }); // Chronological sync logs
 DeviceSyncLogSchema.index({ companyId: 1, syncType: 1, startedAt: -1 }); // Type-specific sync history
 
+// WhatsApp Integration Configuration (Meta Cloud API)
+const WhatsAppIntegrationSchema = new mongoose.Schema({
+  id: { type: Number, required: true, unique: true },
+  companyId: { type: String, required: true, unique: true }, // Multi-tenant isolation
+  enabled: { type: Boolean, default: false },
+  provider: { type: String, default: "meta" },
+  phoneNumber: { type: String, default: null },
+  groupJid: { type: String, default: null },
+  notifyClockIn: { type: Boolean, default: true },
+  notifyClockOut: { type: Boolean, default: true },
+  notifyMissed: { type: Boolean, default: true },
+  templateApproved: { type: Boolean, default: false },
+  accessToken: { type: String, default: null }, // Encrypted at rest
+  createdAt: { type: Date, default: Date.now, immutable: true },
+  updatedAt: { type: Date, default: Date.now },
+}, {
+  strict: true,
+  minimize: false,
+  validateBeforeSave: true,
+});
+
+WhatsAppIntegrationSchema.index({ companyId: 1 }, { unique: true });
+
+WhatsAppIntegrationSchema.pre("save", function(next) {
+  // @ts-ignore - mongoose document typing
+  this.updatedAt = new Date();
+  next();
+});
+
+WhatsAppIntegrationSchema.pre(["updateOne", "findOneAndUpdate", "updateMany"], function(next) {
+  const update = this.getUpdate() as any;
+  if (!update) return next();
+  if (!update.$set) update.$set = {};
+  update.$set.updatedAt = new Date();
+
+  const immutableFields = ["id", "companyId", "createdAt"];
+  for (const field of immutableFields) {
+    if (field in update.$set) {
+      delete update.$set[field];
+    }
+  }
+  next();
+});
+
+// WhatsApp Message Logs
+const WhatsAppMessageLogSchema = new mongoose.Schema({
+  id: { type: Number, required: true, unique: true },
+  companyId: { type: String, required: true }, // Multi-tenant isolation
+  eventType: { type: String, required: true },
+  payload: { type: mongoose.Schema.Types.Mixed, default: null },
+  apiResponse: { type: mongoose.Schema.Types.Mixed, default: null },
+  status: { type: String, enum: ["success", "failed", "queued", "skipped"], required: true },
+  retries: { type: Number, default: 0 },
+  createdAt: { type: Date, default: Date.now, immutable: true },
+  updatedAt: { type: Date, default: Date.now },
+}, {
+  strict: true,
+  minimize: false,
+  validateBeforeSave: true,
+});
+
+WhatsAppMessageLogSchema.index({ companyId: 1, createdAt: -1 });
+WhatsAppMessageLogSchema.index({ companyId: 1, status: 1, createdAt: -1 });
+
 // AttendanceDay Schema - Single clean data model per (companyId, employeeId, workDate)
 // CRITICAL: Only ONE AttendanceDay may exist per (companyId, employeeId, workDate)
 const AttendanceDaySchema = new mongoose.Schema({
@@ -2154,6 +2244,8 @@ AdminDeviceAuditLogSchema.index({ ipAddress: 1, accessedAt: -1 }); // IP-based a
 const BiometricDeviceModel = mongoose.model('BiometricDevice', BiometricDeviceSchema);
 const DeviceSyncLogModel = mongoose.model('DeviceSyncLog', DeviceSyncLogSchema);
 const DeviceUnmappedLogModel = mongoose.model('DeviceUnmappedLog', DeviceUnmappedLogSchema);
+const WhatsAppIntegrationModel = mongoose.model('WhatsAppIntegration', WhatsAppIntegrationSchema);
+const WhatsAppMessageLogModel = mongoose.model('WhatsAppMessageLog', WhatsAppMessageLogSchema);
 const AttendanceDayModel = mongoose.model('AttendanceDay', AttendanceDaySchema);
 const AdminDeviceAuditLogModel = mongoose.model('AdminDeviceAuditLog', AdminDeviceAuditLogSchema);
 
@@ -2326,13 +2418,17 @@ export interface IStorage {
   clockOut(recordId: number, companyId: string): Promise<AttendanceRecord>;
   cleanupOrphanedRecords(companyId?: string): Promise<number>;
 
-  // Sync Logs
-  getSyncLogs(limit: number): Promise<SyncLog[]>;
-  createSyncLog(log: InsertSyncLog): Promise<SyncLog>;
-
   // Device Status
   getDeviceStatus(deviceId: string): Promise<DeviceStatus | undefined>;
   upsertDeviceStatus(status: InsertDeviceStatus): Promise<DeviceStatus>;
+
+  // WhatsApp Integrations
+  getWhatsAppIntegration(companyId: string): Promise<WhatsAppIntegration | null>;
+  upsertWhatsAppIntegration(config: InsertWhatsAppIntegration, companyId: string): Promise<WhatsAppIntegration>;
+  deleteWhatsAppIntegration(companyId: string): Promise<{ deleted: number }>;
+  createWhatsAppMessageLog(log: InsertWhatsAppMessageLog): Promise<WhatsAppMessageLog>;
+  updateWhatsAppMessageLog(id: number, updates: Partial<WhatsAppMessageLog>): Promise<WhatsAppMessageLog | null>;
+  listWhatsAppMessageLogs(companyId: string, params?: { status?: string; limit?: number }): Promise<WhatsAppMessageLog[]>;
 
   // Users
   getUser(id: string): Promise<User | undefined>;
@@ -3788,15 +3884,6 @@ export class DatabaseStorage implements IStorage {
     return result.modifiedCount;
   }
 
-  // Sync Logs (simplified for now)
-  async getSyncLogs(limit: number): Promise<SyncLog[]> {
-    return [];
-  }
-
-  async createSyncLog(log: InsertSyncLog): Promise<SyncLog> {
-    return { ...log, id: 1, createdAt: new Date() } as SyncLog;
-  }
-
   // Device Status (simplified for now)
   async getDeviceStatus(deviceId: string): Promise<DeviceStatus | undefined> {
     return undefined;
@@ -3804,6 +3891,123 @@ export class DatabaseStorage implements IStorage {
 
   async upsertDeviceStatus(status: InsertDeviceStatus): Promise<DeviceStatus> {
     return { ...status, id: 1, createdAt: new Date(), updatedAt: new Date() } as DeviceStatus;
+  }
+
+  async getWhatsAppIntegration(companyId: string): Promise<WhatsAppIntegration | null> {
+    if (!companyId) return null;
+    const { decryptField } = await import("./utils/mongodb-encryption");
+    const doc = await WhatsAppIntegrationModel.findOne({ companyId }).lean();
+    if (!doc) return null;
+    const plain = toPlainObject<WhatsAppIntegration>(doc as any);
+    if (plain.accessToken) {
+      plain.accessToken = decryptField(String(plain.accessToken));
+    }
+    return plain;
+  }
+
+  async upsertWhatsAppIntegration(
+    config: InsertWhatsAppIntegration,
+    companyId: string
+  ): Promise<WhatsAppIntegration> {
+    if (!companyId) {
+      throw new Error("companyId is required");
+    }
+    const { encryptField, decryptField } = await import("./utils/mongodb-encryption");
+    const existing = await WhatsAppIntegrationModel.findOne({ companyId });
+    const accessToken = config.accessToken ? encryptField(config.accessToken) : undefined;
+
+    if (existing) {
+      const update: any = {
+        enabled: config.enabled ?? existing.enabled,
+        provider: config.provider ?? existing.provider,
+        phoneNumber: config.phoneNumber ?? existing.phoneNumber,
+        groupJid: config.groupJid ?? existing.groupJid,
+        notifyClockIn: config.notifyClockIn ?? existing.notifyClockIn,
+        notifyClockOut: config.notifyClockOut ?? existing.notifyClockOut,
+        notifyMissed: config.notifyMissed ?? existing.notifyMissed,
+        templateApproved: config.templateApproved ?? existing.templateApproved,
+      };
+      if (accessToken !== undefined) {
+        update.accessToken = accessToken;
+      }
+      const updated = await WhatsAppIntegrationModel.findOneAndUpdate(
+        { companyId },
+        { $set: update },
+        { new: true }
+      ).lean();
+      if (!updated) {
+        throw new Error("Failed to update WhatsApp integration");
+      }
+      const plain = toPlainObject<WhatsAppIntegration>(updated as any);
+      if (plain.accessToken) {
+        plain.accessToken = decryptField(String(plain.accessToken));
+      }
+      return plain;
+    }
+
+    const id = await this.getNextId(WhatsAppIntegrationModel);
+    const doc = await WhatsAppIntegrationModel.create({
+      id,
+      companyId,
+      enabled: config.enabled ?? false,
+      provider: config.provider ?? "meta",
+      phoneNumber: config.phoneNumber ?? null,
+      groupJid: config.groupJid ?? null,
+      notifyClockIn: config.notifyClockIn ?? true,
+      notifyClockOut: config.notifyClockOut ?? true,
+      notifyMissed: config.notifyMissed ?? true,
+      templateApproved: config.templateApproved ?? false,
+      accessToken: accessToken ?? null,
+    });
+    const plain = toPlainObject<WhatsAppIntegration>(doc as any);
+    if (plain.accessToken) {
+      plain.accessToken = decryptField(String(plain.accessToken));
+    }
+    return plain;
+  }
+
+  async deleteWhatsAppIntegration(companyId: string): Promise<{ deleted: number }> {
+    if (!companyId) {
+      return { deleted: 0 };
+    }
+    const result = await WhatsAppIntegrationModel.deleteOne({ companyId });
+    return { deleted: typeof result.deletedCount === "number" ? result.deletedCount : 0 };
+  }
+
+  async createWhatsAppMessageLog(log: InsertWhatsAppMessageLog): Promise<WhatsAppMessageLog> {
+    const id = await this.getNextId(WhatsAppMessageLogModel);
+    const doc = await WhatsAppMessageLogModel.create({
+      id,
+      ...log,
+      status: log.status || "queued",
+      retries: typeof log.retries === "number" ? log.retries : 0,
+    });
+    return toPlainObject<WhatsAppMessageLog>(doc as any);
+  }
+
+  async updateWhatsAppMessageLog(
+    id: number,
+    updates: Partial<WhatsAppMessageLog>
+  ): Promise<WhatsAppMessageLog | null> {
+    const update = {
+      ...updates,
+      updatedAt: new Date(),
+    };
+    const doc = await WhatsAppMessageLogModel.findOneAndUpdate({ id }, { $set: update }, { new: true }).lean();
+    return doc ? toPlainObject<WhatsAppMessageLog>(doc as any) : null;
+  }
+
+  async listWhatsAppMessageLogs(
+    companyId: string,
+    params?: { status?: string; limit?: number }
+  ): Promise<WhatsAppMessageLog[]> {
+    const query: any = { companyId };
+    if (params?.status) {
+      query.status = params.status;
+    }
+    const limit = Math.max(1, Math.min(200, Number(params?.limit ?? 50)));
+    const docs = await WhatsAppMessageLogModel.find(query).sort({ createdAt: -1 }).limit(limit).lean();
+    return docs.map((doc: any) => toPlainObject<WhatsAppMessageLog>(doc));
   }
 
   // Stats
@@ -4965,6 +5169,12 @@ export class DatabaseStorage implements IStorage {
     // 9. Delete device sync logs for company (using companyId directly)
     const deviceSyncLogsResult = await DeviceSyncLogModel.deleteMany({ companyId });
     deletedCounts.deviceSyncLogs = deviceSyncLogsResult.deletedCount || 0;
+
+    // 9b. Delete WhatsApp integrations and logs for company
+    const whatsappIntegrationResult = await WhatsAppIntegrationModel.deleteMany({ companyId });
+    deletedCounts.whatsappIntegrations = whatsappIntegrationResult.deletedCount || 0;
+    const whatsappLogsResult = await WhatsAppMessageLogModel.deleteMany({ companyId });
+    deletedCounts.whatsappMessageLogs = whatsappLogsResult.deletedCount || 0;
     
     // 10. Delete biometric devices for the company (using companyId directly)
     const biometricDevicesResult = await BiometricDeviceModel.deleteMany({ companyId });

@@ -1,5 +1,6 @@
 import { storage } from "../../storage";
 import { notificationService } from "./notification.service";
+import { fromZonedTime } from "date-fns-tz";
 
 export interface MissingClockOutResult {
   checked: number;
@@ -73,6 +74,35 @@ export async function checkMissingClockOuts(): Promise<MissingClockOutResult> {
           priority: "normal",
           dedupeHash,
         });
+
+        try {
+          const { formatMissedPunchMessage } = await import("../integrations/whatsapp.service");
+          const settingsTimezone = settings?.timezone || "UTC";
+          const shiftEndTime = employee?.shift?.endTime || settings?.defaultShiftEndTime || "17:00";
+          const workDateStr = session.workDate || clockIn.toISOString().slice(0, 10);
+          const shiftEndLocal = new Date(`${workDateStr}T${shiftEndTime}:00`);
+          const shiftEndUTC = fromZonedTime(shiftEndLocal, settingsTimezone);
+          const shiftEndDisplay = new Intl.DateTimeFormat("en-US", {
+            timeZone: settingsTimezone,
+            month: "short",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+          }).format(shiftEndUTC);
+
+          const message = formatMissedPunchMessage({
+            name: displayName,
+            shiftEnd: shiftEndDisplay,
+          });
+          await notificationService.sendWhatsApp({
+            companyId,
+            eventType: "missed",
+            text: message,
+            payload: { employeeId, workDate: workDateStr, shiftEnd: shiftEndDisplay },
+          });
+        } catch (err) {
+          console.error("[WhatsApp] missed punch send failed", err);
+        }
 
         result.notified++;
       } catch (err: any) {

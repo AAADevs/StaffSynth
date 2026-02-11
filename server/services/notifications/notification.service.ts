@@ -21,6 +21,18 @@ export interface NotificationListParams {
   type?: string;
 }
 
+export interface WhatsAppNotificationInput {
+  companyId: string;
+  eventType: string;
+  text: string;
+  payload?: any;
+  template?: {
+    name: string;
+    language?: { code: string };
+    components?: any[];
+  };
+}
+
 function normalizePriority(priority?: NotificationPriority): NotificationPriority {
   if (priority === "low" || priority === "high" || priority === "normal") return priority;
   return "normal";
@@ -248,6 +260,16 @@ export const notificationService = {
   unreadCount,
   clearByIds,
   clearAll,
+  sendWhatsApp: async (input: WhatsAppNotificationInput) => {
+    const { sendWhatsAppMessage } = await import("../integrations/whatsapp.service");
+    return sendWhatsAppMessage({
+      companyId: input.companyId,
+      eventType: input.eventType,
+      text: input.text,
+      payload: input.payload,
+      template: input.template,
+    });
+  },
 };
 
 export default notificationService;

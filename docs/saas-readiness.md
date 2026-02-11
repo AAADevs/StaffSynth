@@ -10,7 +10,7 @@
 | Subscription management | ⚠️ | `subscriptions` table exists but only enforces a 3-day trial. Define plans, billing cycle, quotas, and webhook handlers before enabling public signup. |
 | Company onboarding & settings | ⚠️ | `companySettings` is single-row, implying one company per deployment. After adding multi-tenancy, convert to per-organization settings. |
 | Data storage | ⚠️ | `storage.ts` still uses Mongo while `shared/schema.ts` targets PostgreSQL/Drizzle. Decide on one persistence layer, remove the other, and align migrations/backups accordingly. |
-| Background processing / schedulers | ⚠️ | Sync jobs run inline via API routes. For SaaS scale, move long-running Bitrix/ZKTeco sync to background workers or queues. |
+| Background processing / schedulers | ⚠️ | Sync jobs run inline via API routes. For SaaS scale, move long-running ZKTeco sync and notification dispatch to background workers or queues. |
 | CI/CD & Testing | ⚠️ | No automated tests or pipelines were found. Add unit/integration tests plus deployment scripts before production release. |
 | Documentation & onboarding | ⚠️ | README covers product vision but lacks deployment, tenant management, and ops runbooks. Expand docs once architecture decisions above are implemented. |
 

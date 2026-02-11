@@ -37,7 +37,10 @@ MONGODB_URI=mongodb://adnandawoodkhan_db_user:s7ILlZlEpfmJLgSl@ac-0gqb4jv-shard-
 export MONGODB_URI_NOSRV="mongodb://adnandawoodkhan_db_user:s7ILlZlEpfmJLgSl@ac-0gqb4jv-shard-00-00.du8w5uq.mongodb.net:27017,ac-0gqb4jv-shard-00-01.du8w5uq.mongodb.net:27017,ac-0gqb4jv-shard-00-02.du8w5uq.mongodb.net:27017/staffsynth?replicaSet=atlas-2n03g4-shard-0&authSource=admin&tls=true&retryWrites=true&w=majority"
 
 # Integrations (optional)
-BITRIX24_WEBHOOK_URL=
+WHATSAPP_ACCESS_TOKEN=
+WHATSAPP_PHONE_NUMBER_ID=
+WHATSAPP_BUSINESS_ACCOUNT_ID=
+WHATSAPP_WEBHOOK_VERIFY_TOKEN=
 BIOMETRIC_DEVICE_IP=
 BIOMETRIC_DEVICE_PORT=4370
 BIOMETRIC_DEVICE_TYPE=GENERIC
@@ -202,4 +205,3 @@ echo "  http://$(hostname -I | awk '{print $1}'):3000"
 echo "  or"
 echo "  http://your-domain.com:3000"
 echo ""
-

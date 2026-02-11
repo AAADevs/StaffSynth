@@ -54,8 +54,11 @@ SMTP_USER=your-email@gmail.com
 SMTP_PASSWORD=your-app-password
 SMTP_FROM=noreply@staffsynth.com
 
-# Bitrix24 Integration
-BITRIX24_WEBHOOK_URL=https://your-domain.bitrix24.com/rest/1/webhook_code
+# WhatsApp Integration (Meta Cloud API)
+WHATSAPP_ACCESS_TOKEN=your-meta-cloud-api-access-token
+WHATSAPP_PHONE_NUMBER_ID=your-phone-number-id
+WHATSAPP_BUSINESS_ACCOUNT_ID=your-business-account-id
+WHATSAPP_WEBHOOK_VERIFY_TOKEN=your-webhook-verify-token
 
 # Biometric Device Configuration
 BIOMETRIC_DEVICE_IP=192.168.1.100

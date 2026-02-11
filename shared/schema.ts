@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, timestamp, integer, boolean, serial, time, index, jsonb, numeric, date } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, timestamp, integer, boolean, serial, time, index, jsonb, numeric, date, bigint } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
@@ -38,7 +38,6 @@ export const employees = pgTable("employees", {
   position: text("position"),
   status: text("status").notNull().default("active"), // active, inactive, on_leave
   biometricId: varchar("biometric_id", { length: 50 }), // ZKTeco device user ID
-  bitrix24Id: varchar("bitrix24_id", { length: 50 }), // Bitrix24 contact ID
   photoUrl: text("photo_url"),
   // Payroll fields
   basicSalary: numeric("basic_salary", { precision: 10, scale: 2 }).default("0"), // Base monthly salary
@@ -167,16 +166,6 @@ export const leaves = pgTable("leaves", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
-// Sync logs table - track Bitrix24 sync operations
-export const syncLogs = pgTable("sync_logs", {
-  id: serial("id").primaryKey(),
-  syncType: text("sync_type").notNull(), // employee_to_bitrix24, attendance_to_bitrix24
-  status: text("status").notNull(), // success, failed, pending
-  recordsProcessed: integer("records_processed").default(0),
-  errorMessage: text("error_message"),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-});
-
 // Biometric devices table - comprehensive device configuration
 export const biometricDevices = pgTable("biometric_devices", {
   id: serial("id").primaryKey(),
@@ -269,6 +258,36 @@ export const deviceSyncLogs = pgTable("device_sync_logs", {
   startedAt: timestamp("started_at").defaultNow().notNull(),
   completedAt: timestamp("completed_at"),
   duration: integer("duration"), // milliseconds
+});
+
+// WhatsApp integration configuration (Meta Cloud API)
+export const whatsappIntegrations = pgTable("whatsapp_integrations", {
+  id: bigint("id", { mode: "number" }).primaryKey(),
+  companyId: bigint("company_id", { mode: "number" }),
+  enabled: boolean("enabled").default(false),
+  provider: varchar("provider", { length: 20 }).default("meta"),
+  phoneNumber: varchar("phone_number", { length: 20 }),
+  groupJid: varchar("group_jid", { length: 120 }),
+  notifyClockIn: boolean("notify_clock_in").default(true),
+  notifyClockOut: boolean("notify_clock_out").default(true),
+  notifyMissed: boolean("notify_missed").default(true),
+  templateApproved: boolean("template_approved").default(false),
+  accessToken: text("access_token"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// WhatsApp message logs
+export const whatsappMessageLogs = pgTable("whatsapp_message_logs", {
+  id: bigint("id", { mode: "number" }).primaryKey(),
+  companyId: bigint("company_id", { mode: "number" }),
+  eventType: varchar("event_type", { length: 50 }).notNull(),
+  payload: jsonb("payload"),
+  apiResponse: jsonb("api_response"),
+  status: varchar("status", { length: 20 }).notNull(),
+  retries: integer("retries").default(0),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
 // Device status table - track ZKTeco device connection (legacy, kept for compatibility)
@@ -707,11 +726,6 @@ export const insertAttendanceRecordSchema = createInsertSchema(attendanceRecords
   companyId: z.string().optional(), // Multi-tenant: company association (optional for backward compatibility)
 });
 
-export const insertSyncLogSchema = createInsertSchema(syncLogs).omit({
-  id: true,
-  createdAt: true,
-});
-
 export const insertDeviceStatusSchema = createInsertSchema(deviceStatus).omit({
   id: true,
   updatedAt: true,
@@ -846,6 +860,14 @@ export const insertDeviceSyncLogSchema = createInsertSchema(deviceSyncLogs).omit
   startedAt: true,
 });
 
+export const insertWhatsappIntegrationSchema = createInsertSchema(whatsappIntegrations).omit({
+  id: true,
+});
+
+export const insertWhatsappMessageLogSchema = createInsertSchema(whatsappMessageLogs).omit({
+  id: true,
+});
+
 // Role and Permission schemas
 export const insertRoleSchema = createInsertSchema(roles).omit({
   id: true,
@@ -919,9 +941,6 @@ export type InsertAttendanceRecord = z.infer<typeof insertAttendanceRecordSchema
 export type AttendanceOverrideRequest = typeof attendanceOverrideRequests.$inferSelect;
 export type InsertAttendanceOverrideRequest = z.infer<typeof insertAttendanceOverrideRequestSchema>;
 
-export type SyncLog = typeof syncLogs.$inferSelect;
-export type InsertSyncLog = z.infer<typeof insertSyncLogSchema>;
-
 export type DeviceStatus = typeof deviceStatus.$inferSelect;
 export type InsertDeviceStatus = z.infer<typeof insertDeviceStatusSchema>;
 
@@ -955,6 +974,10 @@ export type BiometricDevice = typeof biometricDevices.$inferSelect;
 export type InsertBiometricDevice = z.infer<typeof insertBiometricDeviceSchema>;
 export type DeviceSyncLog = typeof deviceSyncLogs.$inferSelect;
 export type InsertDeviceSyncLog = z.infer<typeof insertDeviceSyncLogSchema>;
+export type WhatsappIntegration = typeof whatsappIntegrations.$inferSelect;
+export type InsertWhatsappIntegration = z.infer<typeof insertWhatsappIntegrationSchema>;
+export type WhatsappMessageLog = typeof whatsappMessageLogs.$inferSelect;
+export type InsertWhatsappMessageLog = z.infer<typeof insertWhatsappMessageLogSchema>;
 
 // Extended types for API responses
 export type PayrollRecordWithEmployee = PayrollRecord & {

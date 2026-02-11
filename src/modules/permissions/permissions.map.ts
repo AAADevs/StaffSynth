@@ -1,4 +1,4 @@
-// Bitrix24-style permission definitions
+// CRM-style permission definitions
 // This file maps all available permissions in the system
 
 export const RESOURCES = [

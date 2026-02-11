@@ -2,7 +2,7 @@
 
 ## Overview
 
-This document outlines the migration from the current codebase structure to a clean CRM-style architecture inspired by Bitrix24.
+This document outlines the migration from the current codebase structure to a clean CRM-style architecture.
 
 ## New Directory Structure
 
@@ -35,7 +35,7 @@ src/
   server.ts            # Server entry point
 ```
 
-## Bitrix24-Style Role System
+## CRM-Style Role System
 
 ### Default Roles
 
@@ -78,7 +78,7 @@ Each user belongs to a workspace. All data access is scoped to the user's worksp
 ### Phase 3: Frontend Reorganization
 - [ ] Organize components by module
 - [ ] Update routing structure
-- [ ] Apply Bitrix24-style navigation
+- [ ] Apply CRM-style navigation
 - [ ] Apply color theme
 
 ### Phase 4: Integration & Testing
