@@ -10,6 +10,7 @@ import { fromZonedTime, toZonedTime } from 'date-fns-tz';
 import type { ProcessPunchOptions } from '../models/attendance-engine';
 import { processEmployeePunch } from './attendance-punch-processor';
 import { shiftWindowService } from './shift-window-service';
+import { recordSync } from './punch-rejection-dashboard';
 
 // ============================================================================
 // CONSTANTS
@@ -63,33 +64,154 @@ export function extractClientIP(req: Request): string | null {
 export interface TestConnectionResult {
   success: boolean;
   message: string;
+  details?: {
+    ip: string;
+    port: number;
+    protocol: string;
+    connectionTimeMs?: number;
+    errorType?: string;
+    errorCode?: string;
+    logsCount?: number;
+  };
 }
 
 /**
- * Test connection to a biometric device
+ * Test connection to a biometric device with detailed diagnostics
  */
 export async function testBiometricConnection(device: any): Promise<TestConnectionResult> {
+  const startTime = Date.now();
+  let zk: any = null;
+  
   try {
-    if (!device || !device.ipAddress || !device.port) {
+    // Validate device configuration
+    if (!device) {
       return {
         success: false,
-        message: 'Device IP address or port not configured',
+        message: 'Device configuration is missing',
+        details: { ip: 'N/A', port: 0, protocol: 'unknown', errorType: 'INVALID_CONFIG' },
+      };
+    }
+    
+    if (!device.ipAddress) {
+      return {
+        success: false,
+        message: 'Device IP address is not configured',
+        details: { ip: 'N/A', port: device.port || 0, protocol: 'ZKTeco', errorType: 'MISSING_IP' },
+      };
+    }
+    
+    if (!device.port) {
+      return {
+        success: false,
+        message: 'Device port is not configured',
+        details: { ip: device.ipAddress, port: 0, protocol: 'ZKTeco', errorType: 'MISSING_PORT' },
       };
     }
 
-    const zk = new ZKLib(device.ipAddress, device.port, device.timeout || 10000, device.port);
-    await zk.createSocket();
-    await zk.getAttendances();
-    await zk.disconnect();
+    // Validate IP format
+    const ipRegex = /^((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/;
+    if (!ipRegex.test(String(device.ipAddress))) {
+      return {
+        success: false,
+        message: `Invalid IP address format: ${device.ipAddress}`,
+        details: { ip: device.ipAddress, port: device.port, protocol: 'ZKTeco', errorType: 'INVALID_IP_FORMAT' },
+      };
+    }
 
+    console.log(`[BIOMETRIC TEST] Testing connection to ${device.ipAddress}:${device.port}`);
+    
+    const timeout = Math.min(device.timeout || 10000, DEVICE_CONNECTION_TIMEOUT_MS);
+    zk = new ZKLib(device.ipAddress, device.port, timeout, device.port);
+    
+    // Connection with timeout
+    const connectPromise = zk.createSocket();
+    const connectTimeoutPromise = new Promise((_, reject) => {
+      setTimeout(() => reject(new Error(`Connection timeout after ${timeout}ms`)), timeout);
+    });
+    
+    await Promise.race([connectPromise, connectTimeoutPromise]);
+    
+    const connectionTimeMs = Date.now() - startTime;
+    
+    // Try to fetch a small sample of logs to verify full connectivity
+    let logsCount = 0;
+    try {
+      const response = await zk.getAttendances();
+      logsCount = Array.isArray(response?.data) ? response.data.length : 0;
+    } catch (fetchError: any) {
+      console.warn(`[BIOMETRIC TEST] Connected but failed to fetch logs:`, fetchError.message);
+      // Connection successful even if fetch fails
+    }
+    
+    // Disconnect gracefully
+    try {
+      await zk.disconnect();
+    } catch (disconnectError) {
+      // Ignore disconnect errors
+    }
+
+    console.log(`[BIOMETRIC TEST] Connection successful to ${device.ipAddress}:${device.port} (${connectionTimeMs}ms, ${logsCount} logs)`);
+    
     return {
       success: true,
-      message: 'Connection successful',
+      message: `Connection successful (${connectionTimeMs}ms latency, ${logsCount} logs available)`,
+      details: {
+        ip: device.ipAddress,
+        port: device.port,
+        protocol: 'ZKTeco UDP',
+        connectionTimeMs,
+        logsCount,
+      },
     };
   } catch (error: any) {
+    const connectionTimeMs = Date.now() - startTime;
+    const errorMessage = error.message || 'Unknown connection error';
+    
+    // Categorize the error
+    let errorType = 'UNKNOWN';
+    let errorCode = undefined;
+    
+    if (errorMessage.includes('timeout')) {
+      errorType = 'TIMEOUT';
+    } else if (errorMessage.includes('ECONNREFUSED')) {
+      errorType = 'CONNECTION_REFUSED';
+      errorCode = 'ECONNREFUSED';
+    } else if (errorMessage.includes('EHOSTUNREACH')) {
+      errorType = 'HOST_UNREACHABLE';
+      errorCode = 'EHOSTUNREACH';
+    } else if (errorMessage.includes('ENETUNREACH')) {
+      errorType = 'NETWORK_UNREACHABLE';
+      errorCode = 'ENETUNREACH';
+    } else if (errorMessage.includes('ENOTFOUND')) {
+      errorType = 'DNS_FAILURE';
+      errorCode = 'ENOTFOUND';
+    } else if (errorMessage.includes('ECONNRESET')) {
+      errorType = 'CONNECTION_RESET';
+      errorCode = 'ECONNRESET';
+    }
+    
+    console.error(`[BIOMETRIC TEST] Connection failed to ${device?.ipAddress}:${device?.port}:`, errorMessage, `(${errorType})`);
+    
+    // Attempt disconnect on error
+    if (zk) {
+      try {
+        await zk.disconnect();
+      } catch (disconnectError) {
+        // Ignore disconnect errors
+      }
+    }
+    
     return {
       success: false,
-      message: error.message || 'Connection failed',
+      message: errorMessage,
+      details: {
+        ip: device?.ipAddress || 'N/A',
+        port: device?.port || 0,
+        protocol: 'ZKTeco UDP',
+        connectionTimeMs,
+        errorType,
+        errorCode,
+      },
     };
   }
 }
@@ -355,9 +477,14 @@ export async function syncAttendanceLogs(
       }
     }
 
-    // Step 3: Normalize and filter logs
-    const normalizedLogs: NormalizedLog[] = [];
-
+    // Step 3: Convert raw logs to unified ingestion format and process through unified pipeline
+    // This ensures consistent handling between PUSH and PULL modes
+    const { ingestPunchBatch } = await import('./unified-punch-ingestion');
+    const { logger } = await import('../lib/logger');
+    type IngestPunchInput = Parameters<typeof ingestPunchBatch>[0][number];
+    
+    const punchInputs: IngestPunchInput[] = [];
+    
     for (const raw of rawLogs) {
       // Extract biometric ID
       const biometricIdRaw = raw?.deviceUserId ?? raw?.userId ?? raw?.uid ?? raw?.enrollNumber ?? null;
@@ -366,15 +493,8 @@ export async function syncAttendanceLogs(
         continue;
       }
 
-      const biometricId = String(biometricIdRaw).trim();
-      if (!biometricId) {
-        skipped += 1;
-        continue;
-      }
-
-      // Resolve employee
-      const employeeId = employeeLookup.get(biometricId);
-      if (!employeeId) {
+      const deviceUserId = String(biometricIdRaw).trim();
+      if (!deviceUserId) {
         skipped += 1;
         continue;
       }
@@ -392,98 +512,60 @@ export async function syncAttendanceLogs(
         continue;
       }
 
-      // CRITICAL: Device time drift protection
-      // Reject logs that are too far in the future (device clock ahead) or too old
-      const timestampMs = deviceTimestamp.getTime();
-      const now = Date.now();
-      if (timestampMs > now + MAX_FUTURE_DRIFT_MS) {
-        // Device clock is too far ahead - skip this log
-        console.warn(`[BIOMETRIC SYNC] Skipping future log from device ${normalizedDeviceId}: timestamp ${deviceTimestamp.toISOString()} is ${Math.round((timestampMs - now) / 1000 / 60)} minutes in the future`);
-        skipped += 1;
-        continue;
-      }
-      if (timestampMs < MIN_LOG_TIMESTAMP_MS) {
-        // Log is too old (before 2020) - likely invalid
-        skipped += 1;
-        continue;
-      }
-
       // Normalize to UTC
       const punchTimeUTC = normalizeToUTC(deviceTimestamp, companyTimezone);
-      const workDate = deriveWorkDate(punchTimeUTC, companyTimezone);
 
-      const explicitPunchType = raw.type === "IN" || raw.punchType === "IN"
-        ? "IN"
-        : raw.type === "OUT" || raw.punchType === "OUT"
-          ? "OUT"
-          : null;
-      normalizedLogs.push({
-        biometricId,
+      // Add to batch for unified processing
+      punchInputs.push({
+        companyId,
+        deviceId: normalizedDeviceId,
+        deviceUserId,
         punchTimeUTC,
-        employeeId,
-        workDate,
-        explicitPunchType
+        source: 'pull' as const,
+        rawPayload: raw,
       });
     }
 
-    // Step 4: Process logs sequentially through centralized attendance engine
-    normalizedLogs.sort((a, b) => a.punchTimeUTC.getTime() - b.punchTimeUTC.getTime());
-    const employeeMap = new Map<number, any>((employees || []).map((emp: any) => [emp.id, emp]));
+    // Step 4: Process through unified ingestion pipeline
+    // This handles: raw_attendance_logs write, mapping, validation, processEmployeePunch
+    if (punchInputs.length > 0) {
+      const result = await ingestPunchBatch(punchInputs);
+      
+      created = result.successful;
+      skipped += result.failed + result.duplicates;
+      
+      logger.attendanceSuccess('SYNC', 'PULL_BATCH_COMPLETE', {
+        companyId,
+        deviceId: normalizedDeviceId,
+        data: {
+          total: result.total,
+          successful: result.successful,
+          failed: result.failed,
+          duplicates: result.duplicates,
+        },
+      });
+    }
+
+    // Step 5: Also save to legacy biometric_logs for backward compatibility
+    // Build processed logs from successful results
     const processedLogs: Array<{ biometricId: string; punchTimeUTC: Date; punchType: "IN" | "OUT"; workDate: string; }> = [];
-
-    for (const log of normalizedLogs) {
-      const employee = employeeMap.get(log.employeeId);
-      if (!employee) {
-        skipped += 1;
-        continue;
+    
+    for (const input of punchInputs) {
+      // Check if this punch was mapped to an employee
+      const employeeId = employeeLookup.get(input.deviceUserId);
+      if (employeeId) {
+        const workDate = deriveWorkDate(input.punchTimeUTC, companyTimezone);
+        processedLogs.push({
+          biometricId: input.deviceUserId,
+          punchTimeUTC: input.punchTimeUTC,
+          workDate,
+          punchType: 'IN', // Will be determined by the engine
+        });
       }
-
-      const options = await resolveProcessOptions(companyId, employee, log.punchTimeUTC, companyTimezone);
-      if (!options) {
-        skipped += 1;
-        continue;
-      }
-
-      let result: Awaited<ReturnType<typeof processEmployeePunch>> | null = null;
-      try {
-        result = await processEmployeePunch(
-          log.employeeId,
-          companyId,
-          log.punchTimeUTC,
-          normalizedDeviceId,
-          options
-        );
-      } catch (error: any) {
-        console.warn(`[BIOMETRIC] Error processing punch for employee ${log.employeeId}:`, error?.message || error);
-        if (log.explicitPunchType) {
-          processedLogs.push({
-            biometricId: log.biometricId,
-            punchTimeUTC: log.punchTimeUTC,
-            workDate: log.workDate,
-            punchType: log.explicitPunchType,
-          });
-        } else {
-          skipped += 1;
-        }
-        continue;
-      }
-
-      if (result.success && !result.ignored) {
-        created += 1;
-      }
-
-      const punchType = log.explicitPunchType ?? result.punchType;
-      processedLogs.push({
-        biometricId: log.biometricId,
-        punchTimeUTC: log.punchTimeUTC,
-        workDate: log.workDate,
-        punchType,
-      });
     }
-
-    // Step 5: Save raw biometric logs
+    
     const savedLogs = await saveBiometricLogs(companyId, normalizedDeviceId, processedLogs);
-    console.log(`[BIOMETRIC RAW] Saved ${savedLogs} raw logs`);
+    console.log(`[BIOMETRIC RAW] Saved ${savedLogs} raw logs to legacy biometric_logs`);
 
     // Step 6: Summary
     const syncDurationMs = Date.now() - syncStartTime;
@@ -491,6 +573,9 @@ export async function syncAttendanceLogs(
 
     // CRITICAL: Always update lastSyncAt on successful sync
     await updateDeviceSyncStatus(true);
+    
+    // Track sync for alert health monitoring
+    recordSync(companyId);
 
     return { success: true, created, skipped, logsReceived, syncDurationMs };
   } catch (error: any) {

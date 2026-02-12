@@ -65,6 +65,9 @@ export interface PunchProcessorResult {
   ignored: boolean;
   reason: string;
   log: string; // Human-readable decision log
+  // Action and state for unified ingestion pipeline
+  action: 'CLOCK_IN' | 'CLOCK_OUT' | 'IGNORED';
+  state: string;
 }
 
 /**
@@ -96,6 +99,50 @@ export async function processEmployeePunch(
       `[PUNCH] Employee=${employeeId} Timestamp=${punchTimestamp.toISOString()} ` +
       `Source=${options.source} DeviceId=${deviceId || 'manual'}`
     );
+
+    // ========== AUTO-CLOSE STUCK SESSIONS (>24h open) ==========
+    // Before processing, check if there's a stuck session that needs auto-closing
+    const STUCK_SESSION_HOURS = 24;
+    const stuckSessionCutoff = new Date(punchTimestamp.getTime() - STUCK_SESSION_HOURS * 60 * 60 * 1000);
+    
+    // Find any open session (state = 'IN') for this employee that's older than 24 hours
+    const stuckSession = await AttendanceDayEngineModel.findOne({
+      companyId,
+      employeeId,
+      state: 'IN',
+      clockIn: { $lt: stuckSessionCutoff },
+      isLocked: { $ne: true }, // Don't auto-close manually locked sessions
+    }).lean() as IAttendanceDay | null;
+    
+    if (stuckSession) {
+      logs.push(`[STUCK] Found stuck session from ${stuckSession.clockIn?.toISOString()} - auto-closing`);
+      
+      // Auto-close the stuck session with 8 hours default work time
+      const DEFAULT_AUTO_CLOSE_HOURS = 8;
+      const autoClockOut = stuckSession.clockIn 
+        ? new Date(stuckSession.clockIn.getTime() + DEFAULT_AUTO_CLOSE_HOURS * 60 * 60 * 1000)
+        : punchTimestamp;
+      
+      const workMinutes = DEFAULT_AUTO_CLOSE_HOURS * 60;
+      const autoStatus = computeAttendanceStatus(workMinutes);
+      
+      await AttendanceDayEngineModel.updateOne(
+        { _id: (stuckSession as any)._id },
+        {
+          $set: {
+            state: 'OUT',
+            clockOut: autoClockOut,
+            workMinutes,
+            status: autoStatus,
+            'flags.MISSING_OUT': true,
+            'flags.AUTO_CLOSED_STUCK': true,
+            updatedAt: new Date(),
+          },
+        }
+      );
+      
+      logs.push(`[STUCK] Auto-closed stuck session: clockOut=${autoClockOut.toISOString()}, workMinutes=${workMinutes}`);
+    }
 
     // ========== FETCH CURRENT STATE ==========
     const currentDay = await AttendanceDayEngineModel.findOne({
@@ -141,6 +188,8 @@ export async function processEmployeePunch(
         ignored: true,
         reason: 'Day locked by manual override',
         log: logs.join(' | '),
+        action: 'IGNORED',
+        state: prevState,
       };
     }
 
@@ -334,6 +383,12 @@ export async function processEmployeePunch(
     })();
 
     // ========== RETURN RESULT ==========
+    // Compute action for unified ingestion pipeline
+    const action: 'CLOCK_IN' | 'CLOCK_OUT' | 'IGNORED' = 
+      machineResult.ignored ? 'IGNORED' :
+      machineResult.state === 'IN' ? 'CLOCK_IN' :
+      machineResult.state === 'OUT' ? 'CLOCK_OUT' : 'IGNORED';
+    
     return {
       success: machineResult.success,
       employeeId,
@@ -349,6 +404,8 @@ export async function processEmployeePunch(
       ignored: machineResult.ignored,
       reason: machineResult.ignoredReason || 'Successfully processed',
       log: logs.join(' | '),
+      action,
+      state: machineResult.state,
     };
   } catch (error: any) {
     logs.push(`[ERROR] ${error?.message || String(error)}`);
@@ -367,6 +424,8 @@ export async function processEmployeePunch(
       ignored: true,
       reason: `Exception: ${error?.message || String(error)}`,
       log: logs.join(' | '),
+      action: 'IGNORED',
+      state: 'UNKNOWN',
     };
   }
 }

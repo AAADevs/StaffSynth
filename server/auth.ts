@@ -112,11 +112,33 @@ export async function setupAuth(app: Express) {
 
   // Google OAuth Strategy
   if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
-    // Build callback URL - use environment variable or construct from VERCEL_URL
-    const callbackURL = process.env.GOOGLE_CALLBACK_URL || 
-      (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}/api/auth/google/callback` : 
-       process.env.NODE_ENV === 'production' ? 'https://staffsynth.vercel.app/api/auth/google/callback' : 
-       '/api/auth/google/callback');
+    // Build callback URL - use environment variable or construct dynamically
+    // Priority: GOOGLE_CALLBACK_URL > FRONTEND_URL > API_BASE_URL > VERCEL_URL > default
+    const getCallbackURL = (): string => {
+      if (process.env.GOOGLE_CALLBACK_URL) {
+        return process.env.GOOGLE_CALLBACK_URL;
+      }
+      
+      const baseUrl = process.env.FRONTEND_URL || 
+                      process.env.API_BASE_URL || 
+                      (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null);
+      
+      if (baseUrl) {
+        return `${baseUrl.replace(/\/$/, '')}/api/auth/google/callback`;
+      }
+      
+      // Fallback for development
+      if (process.env.NODE_ENV !== 'production') {
+        return '/api/auth/google/callback';
+      }
+      
+      // Production fallback - should ideally be set via env vars
+      console.warn('[Auth] GOOGLE_CALLBACK_URL not set - using relative path. Set FRONTEND_URL or GOOGLE_CALLBACK_URL for production.');
+      return '/api/auth/google/callback';
+    };
+    
+    const callbackURL = getCallbackURL();
+    console.log(`[Auth] Google OAuth callback URL: ${callbackURL}`);
 
     passport.use(new GoogleStrategy(
       {
@@ -190,31 +212,71 @@ export async function setupAuth(app: Express) {
 
   // Google OAuth routes
   app.get("/api/auth/google", (req, res, next) => {
+    // Check if Google OAuth is configured
+    if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
+      console.error("[Auth] Google OAuth attempted but not configured");
+      return res.redirect(`/?error=${encodeURIComponent("Google Sign-In is not configured")}`);
+    }
+    
     // Store the mode (signin/signup) in session if provided
     if (req.query.mode) {
       (req.session as any).authMode = req.query.mode;
     }
+    
+    console.log("[Auth] Starting Google OAuth flow");
+    
     passport.authenticate("google", {
       scope: ["profile", "email"],
     })(req, res, next);
   });
 
   app.get("/api/auth/google/callback", (req, res, next) => {
-    passport.authenticate("google", (err: any, user: any) => {
+    console.log("[Auth] Google OAuth callback received");
+    
+    // Check for OAuth error in query string
+    if (req.query.error) {
+      console.error("[Auth] Google OAuth error in callback:", req.query.error, req.query.error_description);
+      const errorMsg = req.query.error_description || req.query.error || "Authentication failed";
+      return res.redirect(`/?error=${encodeURIComponent(String(errorMsg))}`);
+    }
+    
+    passport.authenticate("google", (err: any, user: any, info: any) => {
       if (err) {
-        console.error("Google OAuth callback error:", err);
-        return res.redirect(`/?error=${encodeURIComponent(err.message || "Authentication failed")}`);
+        console.error("[Auth] Google OAuth callback error:", {
+          error: err.message || err,
+          stack: err.stack,
+          info: info,
+        });
+        
+        // Handle specific error cases
+        let errorMessage = "Authentication failed";
+        if (err.message?.includes("redirect_uri_mismatch")) {
+          errorMessage = "OAuth redirect URI mismatch. Check Google Console settings.";
+        } else if (err.message?.includes("invalid_client")) {
+          errorMessage = "Invalid OAuth client. Check GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.";
+        } else if (err.message) {
+          errorMessage = err.message;
+        }
+        
+        return res.redirect(`/?error=${encodeURIComponent(errorMessage)}`);
       }
+      
       if (!user) {
-        return res.redirect(`/?error=${encodeURIComponent("Authentication failed")}`);
+        console.error("[Auth] Google OAuth callback: No user returned", { info });
+        return res.redirect(`/?error=${encodeURIComponent("Authentication failed - no user data received")}`);
       }
 
+      console.log("[Auth] Google OAuth successful, creating session for:", user.id || user.email);
+      
       req.login(user, (loginErr: any) => {
         if (loginErr) {
-          console.error("Login error:", loginErr);
+          console.error("[Auth] Session creation error:", loginErr);
           return res.redirect(`/?error=${encodeURIComponent("Failed to create session")}`);
         }
-        // Successful login - redirect to dashboard
+        
+        console.log("[Auth] Google OAuth session created successfully");
+        
+        // Redirect to dashboard
         return res.redirect("/");
       });
     })(req, res, next);

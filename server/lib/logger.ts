@@ -6,6 +6,34 @@
 
 const isDevelopment = process.env.NODE_ENV === "development";
 
+// Attendance pipeline stages for structured logging
+export type AttendancePipelineStage = 
+  | "INGESTION"      // Raw punch received (PUSH or PULL)
+  | "VALIDATION"     // Validating punch data
+  | "MAPPING"        // Employee mapping lookup
+  | "PROCESSING"     // Punch processor state machine
+  | "STORAGE"        // Writing to attendance_days
+  | "SESSION"        // Session management (open/close)
+  | "AUTO_ABSENT"    // Auto-absent job
+  | "RECONCILIATION" // Data reconciliation
+  | "SYNC"           // Device sync operations
+  | "ALERT";         // Alert system
+
+export interface AttendanceLogEntry {
+  stage: AttendancePipelineStage;
+  action: string;
+  companyId?: string;
+  deviceId?: string;
+  employeeId?: number;
+  deviceUserId?: string;
+  punchTimeUTC?: Date | string;
+  success: boolean;
+  reason?: string;
+  data?: Record<string, unknown>;
+  durationMs?: number;
+  timestamp: string;
+}
+
 export const logger = {
   log: (...args: any[]) => {
     if (isDevelopment) {
@@ -35,6 +63,86 @@ export const logger = {
     if (isDevelopment) {
       console.info(...args);
     }
+  },
+  
+  /**
+   * Structured attendance pipeline logging
+   * Always logs in JSON format for parsing by log aggregators
+   * In production, logs to stdout; in development, also pretty-prints
+   */
+  attendance: (entry: Omit<AttendanceLogEntry, 'timestamp'>) => {
+    const logEntry: AttendanceLogEntry = {
+      ...entry,
+      timestamp: new Date().toISOString(),
+    };
+    
+    const jsonLog = JSON.stringify({
+      type: 'attendance_pipeline',
+      ...logEntry,
+    });
+    
+    // Always log structured attendance events (critical for debugging)
+    console.log(jsonLog);
+    
+    // In development, also pretty-print for readability
+    if (isDevelopment) {
+      const statusIcon = entry.success ? '✓' : '✗';
+      const stagePad = entry.stage.padEnd(14);
+      const actionPad = entry.action.padEnd(25);
+      console.log(
+        `[ATT] ${statusIcon} ${stagePad} | ${actionPad} | ` +
+        `emp:${entry.employeeId ?? '-'} dev:${entry.deviceId ?? '-'} ` +
+        `${entry.reason ? `| ${entry.reason}` : ''}`
+      );
+    }
+  },
+  
+  /**
+   * Log attendance rejection with full context
+   */
+  attendanceRejection: (
+    stage: AttendancePipelineStage,
+    reason: string,
+    context: {
+      companyId?: string;
+      deviceId?: string;
+      employeeId?: number;
+      deviceUserId?: string;
+      punchTimeUTC?: Date | string;
+      data?: Record<string, unknown>;
+    }
+  ) => {
+    logger.attendance({
+      stage,
+      action: 'REJECTION',
+      success: false,
+      reason,
+      ...context,
+    });
+  },
+  
+  /**
+   * Log attendance success with context
+   */
+  attendanceSuccess: (
+    stage: AttendancePipelineStage,
+    action: string,
+    context: {
+      companyId?: string;
+      deviceId?: string;
+      employeeId?: number;
+      deviceUserId?: string;
+      punchTimeUTC?: Date | string;
+      data?: Record<string, unknown>;
+      durationMs?: number;
+    }
+  ) => {
+    logger.attendance({
+      stage,
+      action,
+      success: true,
+      ...context,
+    });
   },
 };
 

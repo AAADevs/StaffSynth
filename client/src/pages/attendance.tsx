@@ -1558,18 +1558,18 @@ export default function Attendance() {
           
           {/* Pagination - Inside Content Container, after table */}
           {attendanceData && (
-            <div className="mt-4 flex items-center justify-between flex-wrap gap-4 pb-[24px] relative z-10 flex-shrink-0">
+            <div className="mt-4 flex items-center justify-between flex-wrap gap-4 pb-[24px] relative z-10 flex-shrink-0 border-t border-[rgba(255,255,255,0.1)] pt-4">
               {attendanceData.total ? (
-                <p className="text-[11px] leading-[32.5px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  Showing {1} - {Math.min(pageSize, attendanceData.total)} of {attendanceData.total} records
+                <p className="text-[11px] leading-[24px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  Showing {(cursorIndex * pageSize) + 1} - {Math.min((cursorIndex + 1) * pageSize, attendanceData.total)} of {attendanceData.total} records
                 </p>
               ) : (
-                <p className="text-[11px] leading-[32.5px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  Showing {attendanceData.records?.length || 0} records
+                <p className="text-[11px] leading-[24px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  Showing {filteredAttendance?.length || 0} records
                 </p>
               )}
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-3">
                 <button
                   onClick={(e) => {
                     e.preventDefault();
@@ -1578,12 +1578,21 @@ export default function Attendance() {
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }
                   }}
-                  disabled={cursorIndex === 0}
-                  className={`flex items-center gap-1 px-3 py-1 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer hover:opacity-80 transition-opacity ${cursorIndex === 0 ? 'opacity-50 cursor-not-allowed' : ''}`}
+                  disabled={cursorIndex === 0 || isFetching}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-all ${
+                    cursorIndex > 0 && !isFetching 
+                      ? 'hover:bg-[rgba(255,255,255,0.1)] cursor-pointer' 
+                      : 'opacity-40 cursor-not-allowed'
+                  }`}
                 >
                   <ArrowLeft className="h-4 w-4 text-[#8a90a3]" />
-                  <p className="text-[11px] leading-[32.5px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Previous</p>
+                  <span className="text-[12px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Previous</span>
                 </button>
+
+                {/* Page indicator */}
+                <span className="text-[12px] text-[#c3c8d9] px-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  Page {cursorIndex + 1}{attendanceData.total ? ` of ${Math.ceil(attendanceData.total / pageSize)}` : ''}
+                </span>
 
                 <button
                   onClick={(e) => {
@@ -1597,10 +1606,14 @@ export default function Attendance() {
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }
                   }}
-                  disabled={!attendanceData?.nextCursor}
-                  className={`flex items-center gap-1 px-3 py-1 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer hover:opacity-80 transition-opacity ${!attendanceData?.nextCursor ? 'opacity-50 cursor-not-allowed' : ''}`}
+                  disabled={!attendanceData?.nextCursor || isFetching}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-all ${
+                    attendanceData?.nextCursor && !isFetching 
+                      ? 'hover:bg-[rgba(255,255,255,0.1)] cursor-pointer' 
+                      : 'opacity-40 cursor-not-allowed'
+                  }`}
                 >
-                  <p className="text-[11px] leading-[32.5px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Next</p>
+                  <span className="text-[12px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Next</span>
                   <ArrowRight className="h-4 w-4 text-[#c3c8d9]" />
                 </button>
               </div>

@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronUp, ChevronDown, Users as UsersIcon, Activity as ActivityIcon, Clock as ClockIcon, ArrowLeft, ArrowRight } from "lucide-react";
+import { ChevronUp, ChevronDown, Users as UsersIcon, Activity as ActivityIcon, Clock as ClockIcon, ArrowLeft, ArrowRight, ExternalLink } from "lucide-react";
+import { Link } from "wouter";
 import { StatCard } from "@/components/stat-card";
 import { format } from "date-fns";
 import { formatInCompanyTimezone, toCompanyTimezone } from "@/lib/timezone";
@@ -70,7 +71,8 @@ export default function HrManagementDashboard() {
   const [expandedEmployeeId, setExpandedEmployeeId] = useState<number | null>(null);
   // STEP 1: Force employee selection - default to first employee
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | undefined>(undefined);
-  const [pageSize] = useState<number>(12);
+  const [pageSize] = useState<number>(10);
+  const [currentPage, setCurrentPage] = useState<number>(1);
   const hasInitializedRef = useRef(false);
   
   
@@ -109,7 +111,13 @@ export default function HrManagementDashboard() {
     }
   );
 
-  const { records: recentFive = [], total: recentTotal, isLoading: recentLoading, isFetching: recentFetching } = useAttendanceList({}, 1, 5);
+  // Dashboard attendance table with pagination
+  const { records: dashboardAttendance = [], total: dashboardTotal, isLoading: dashboardLoading, isFetching: dashboardFetching } = useAttendanceList({}, currentPage, pageSize);
+  
+  // Calculate pagination info
+  const totalPages = Math.ceil((dashboardTotal || 0) / pageSize);
+  const hasNextPage = currentPage < totalPages;
+  const hasPrevPage = currentPage > 1;
 
   const { data: recentPunches = [], isLoading: recentPunchesLoading } = useQuery<AttendanceWithEmployee[]>({
     queryKey: ["/api/attendance/recent", 50],
@@ -649,12 +657,56 @@ export default function HrManagementDashboard() {
                 <div className="relative flex-1 min-h-0 flex flex-col z-10">
                   <ErrorBoundary>
                     <AttendanceTable
-                      records={recentFive || []}
-                      isLoading={recentLoading}
-                      isFetching={recentFetching}
+                      records={dashboardAttendance || []}
+                      isLoading={dashboardLoading}
+                      isFetching={dashboardFetching}
                       variant="dashboard"
                     />
                   </ErrorBoundary>
+                </div>
+                
+                {/* Pagination Controls */}
+                <div className="relative z-10 px-4 pb-4 pt-2 flex items-center justify-between border-t border-[rgba(255,255,255,0.1)]">
+                  <div className="flex items-center gap-2">
+                    <p className="text-[11px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      {dashboardTotal ? `Showing ${((currentPage - 1) * pageSize) + 1}-${Math.min(currentPage * pageSize, dashboardTotal)} of ${dashboardTotal}` : 'No records'}
+                    </p>
+                  </div>
+                  
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                      disabled={!hasPrevPage || dashboardFetching}
+                      className={`flex items-center gap-1 px-2 py-1 rounded transition-opacity ${
+                        hasPrevPage && !dashboardFetching ? 'hover:bg-[rgba(255,255,255,0.1)] cursor-pointer' : 'opacity-40 cursor-not-allowed'
+                      }`}
+                    >
+                      <ArrowLeft className="h-3 w-3 text-[#8a90a3]" />
+                      <span className="text-[11px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Prev</span>
+                    </button>
+                    
+                    <span className="text-[11px] text-[#c3c8d9] px-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      {currentPage} / {totalPages || 1}
+                    </span>
+                    
+                    <button
+                      onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                      disabled={!hasNextPage || dashboardFetching}
+                      className={`flex items-center gap-1 px-2 py-1 rounded transition-opacity ${
+                        hasNextPage && !dashboardFetching ? 'hover:bg-[rgba(255,255,255,0.1)] cursor-pointer' : 'opacity-40 cursor-not-allowed'
+                      }`}
+                    >
+                      <span className="text-[11px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Next</span>
+                      <ArrowRight className="h-3 w-3 text-[#c3c8d9]" />
+                    </button>
+                    
+                    <Link href="/attendance">
+                      <button className="flex items-center gap-1 px-2 py-1 ml-2 rounded bg-[rgba(47,140,255,0.2)] hover:bg-[rgba(47,140,255,0.3)] transition-colors cursor-pointer">
+                        <span className="text-[11px] text-[#76B4FF]" style={{ fontFamily: "'Aeonik', sans-serif" }}>View All</span>
+                        <ExternalLink className="h-3 w-3 text-[#76B4FF]" />
+                      </button>
+                    </Link>
+                  </div>
                 </div>
               </div>
             </div>

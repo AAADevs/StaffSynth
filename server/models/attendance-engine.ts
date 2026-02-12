@@ -29,12 +29,14 @@ export type AttendanceState = 'NONE' | 'IN' | 'OUT' | 'CLOSED';
  * Punch processing flags (can be combined)
  */
 export interface PunchFlags {
-  LATE?: boolean;           // Punch after grace period
-  EARLY_EXIT?: boolean;     // Left before shift end - grace period
-  DUPLICATE?: boolean;      // Within 2-minute debounce window
-  MISSING_OUT?: boolean;    // No corresponding OUT for IN
-  OT?: boolean;             // Overtime: beyond shift.end + graceOut
-  MANUAL?: boolean;         // HR/Admin manual entry
+  LATE?: boolean;             // Punch after grace period
+  EARLY_EXIT?: boolean;       // Left before shift end - grace period
+  DUPLICATE?: boolean;        // Within 2-minute debounce window
+  MISSING_OUT?: boolean;      // No corresponding OUT for IN
+  OT?: boolean;               // Overtime: beyond shift.end + graceOut
+  MANUAL?: boolean;           // HR/Admin manual entry
+  AUTO_CLOSED_STUCK?: boolean; // Session auto-closed due to being stuck >24h
+  SESSION_CONFLICT?: boolean;  // Invalid state transition attempted
 }
 
 /**

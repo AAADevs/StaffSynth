@@ -1,11 +1,14 @@
 import "dotenv/config";
 import express, { type Request, Response, NextFunction } from "express";
+import cors from "cors";
+import cookieParser from "cookie-parser";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
 import { connectDB } from "./db"; // Import MongoDB connection
 import net from "net";
 import { exec } from "child_process";
 import { storage } from "./storage";
+import { securityHeaders } from "./middleware/security-headers";
 // #region agent log
 fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/index.ts:9',message:'index module loaded',data:{nodeEnv:process.env.NODE_ENV ?? null},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
 fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/index.ts:10',message:'fetch availability',data:{hasFetch:typeof fetch === 'function'},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H5'})}).catch(()=>{});
@@ -26,6 +29,100 @@ const app = express();
 // Trust proxy for Cloudflare and other reverse proxies
 // This enables Express to correctly parse X-Forwarded-* headers
 app.set("trust proxy", true);
+
+// Production-safe CORS configuration
+const corsOrigins = (() => {
+  const origins: (string | RegExp)[] = [];
+  
+  // Add FRONTEND_URL if set
+  if (process.env.FRONTEND_URL) {
+    origins.push(process.env.FRONTEND_URL);
+    // Also allow with/without trailing slash
+    origins.push(process.env.FRONTEND_URL.replace(/\/$/, ''));
+  }
+  
+  // Add API_BASE_URL if different from FRONTEND_URL
+  if (process.env.API_BASE_URL && process.env.API_BASE_URL !== process.env.FRONTEND_URL) {
+    origins.push(process.env.API_BASE_URL);
+    origins.push(process.env.API_BASE_URL.replace(/\/$/, ''));
+  }
+  
+  // Add Vercel URLs
+  if (process.env.VERCEL_URL) {
+    origins.push(`https://${process.env.VERCEL_URL}`);
+  }
+  
+  // Production domain patterns
+  origins.push(/^https:\/\/.*\.staffsynth\.com$/);
+  origins.push(/^https:\/\/staffsynth\.com$/);
+  origins.push(/^https:\/\/.*\.vercel\.app$/);
+  
+  // Development origins (only in non-production)
+  if (process.env.NODE_ENV !== 'production') {
+    origins.push('http://localhost:3000');
+    origins.push('http://localhost:5000');
+    origins.push('http://127.0.0.1:3000');
+    origins.push('http://127.0.0.1:5000');
+    origins.push(/^http:\/\/localhost:\d+$/);
+    origins.push(/^http:\/\/127\.0\.0\.1:\d+$/);
+  }
+  
+  return origins;
+})();
+
+app.use(cors({
+  origin: (origin, callback) => {
+    // Allow requests with no origin (mobile apps, curl, postman, server-to-server)
+    if (!origin) {
+      return callback(null, true);
+    }
+    
+    // Check against allowed origins
+    const isAllowed = corsOrigins.some(allowed => {
+      if (typeof allowed === 'string') {
+        return allowed === origin;
+      }
+      return allowed.test(origin);
+    });
+    
+    if (isAllowed) {
+      return callback(null, true);
+    }
+    
+    // Log rejected origins in production for debugging
+    if (process.env.NODE_ENV === 'production') {
+      console.warn(`[CORS] Rejected origin: ${origin}`);
+    }
+    
+    // In development, allow all origins with a warning
+    if (process.env.NODE_ENV !== 'production') {
+      console.warn(`[CORS] Allowing unknown origin in dev: ${origin}`);
+      return callback(null, true);
+    }
+    
+    callback(new Error(`CORS policy: Origin ${origin} not allowed`));
+  },
+  credentials: true, // Required for cookies/sessions
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: [
+    'Content-Type', 
+    'Authorization', 
+    'X-Requested-With',
+    'X-DEVICE-TOKEN',
+    'X-COMPANY-ID',
+    'X-API-KEY',
+    'Accept',
+    'Origin'
+  ],
+  exposedHeaders: ['Set-Cookie'],
+  maxAge: 86400, // 24 hours preflight cache
+}));
+
+// Apply security headers
+app.use(securityHeaders);
+
+// Parse cookies
+app.use(cookieParser());
 
 declare module 'http' {
   interface IncomingMessage {
@@ -69,6 +166,95 @@ app.use((req, res, next) => {
 
   next();
 });
+
+// ========== PRODUCTION ENVIRONMENT VALIDATION ==========
+/**
+ * Validates critical environment variables for production
+ * Logs warnings for missing optional vars, errors for missing required vars
+ */
+function validateProductionEnvironment(): { valid: boolean; errors: string[]; warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  
+  // Required for all environments
+  if (!process.env.DATABASE_URL && !process.env.MONGODB_URI) {
+    errors.push("DATABASE_URL or MONGODB_URI is required");
+  }
+  
+  if (!process.env.SESSION_SECRET) {
+    errors.push("SESSION_SECRET is required for session encryption");
+  }
+  
+  // Production-only requirements
+  if (process.env.NODE_ENV === 'production') {
+    if (!process.env.FRONTEND_URL && !process.env.API_BASE_URL) {
+      warnings.push("FRONTEND_URL or API_BASE_URL should be set for CORS and OAuth callbacks");
+    }
+    
+    if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
+      warnings.push("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET not set - Google OAuth disabled");
+    }
+    
+    if (!process.env.SMTP_USER || !process.env.SMTP_PASSWORD) {
+      warnings.push("SMTP_USER and SMTP_PASSWORD not set - Email sending disabled");
+    }
+  }
+  
+  // Security checks
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length < 32) {
+    warnings.push("SESSION_SECRET should be at least 32 characters for security");
+  }
+  
+  return { 
+    valid: errors.length === 0, 
+    errors, 
+    warnings 
+  };
+}
+
+/**
+ * Log startup configuration status
+ */
+function logStartupConfig() {
+  const isProduction = process.env.NODE_ENV === 'production';
+  
+  log(`========================================`);
+  log(`StaffSynth Server Starting`);
+  log(`========================================`);
+  log(`Environment: ${process.env.NODE_ENV || 'development'}`);
+  log(`Node Version: ${process.version}`);
+  
+  // Validate environment
+  const validation = validateProductionEnvironment();
+  
+  if (validation.errors.length > 0) {
+    log(``, 'error');
+    log(`CRITICAL CONFIGURATION ERRORS:`, 'error');
+    validation.errors.forEach(err => log(`  - ${err}`, 'error'));
+  }
+  
+  if (validation.warnings.length > 0) {
+    log(``, 'warn');
+    log(`Configuration Warnings:`, 'warn');
+    validation.warnings.forEach(warn => log(`  - ${warn}`, 'warn'));
+  }
+  
+  // Feature status
+  log(``, 'info');
+  log(`Feature Status:`, 'info');
+  log(`  - Database: ${process.env.DATABASE_URL || process.env.MONGODB_URI ? 'configured' : 'NOT CONFIGURED'}`, 'info');
+  log(`  - Google OAuth: ${process.env.GOOGLE_CLIENT_ID ? 'enabled' : 'disabled'}`, 'info');
+  log(`  - SMTP Email: ${process.env.SMTP_USER ? 'enabled' : 'disabled'}`, 'info');
+  log(`  - CORS Origins: ${process.env.FRONTEND_URL || process.env.API_BASE_URL || 'auto-detect'}`, 'info');
+  log(`========================================`);
+  
+  // In production, fail startup if critical errors
+  if (isProduction && !validation.valid) {
+    log(``, 'error');
+    log(`Startup aborted due to configuration errors`, 'error');
+    process.exit(1);
+  }
+}
 
 // Helper function to check if port is in use
 async function isPortInUse(port: number): Promise<boolean> {
@@ -458,6 +644,254 @@ async function startDailyAttendanceJob(): Promise<void> {
   }, 60 * 1000); // Check every minute
   
   log("✓ Daily attendance finalization job scheduled (checks every minute for 11:59 PM in company timezones)");
+  
+  // ========== AUTO-ABSENT CRON SCHEDULER ==========
+  // Run every 15 minutes to check for employees who should be marked absent
+  // Uses delay window: shift start + 15min grace + 10min sync buffer = 25 min total
+  const autoAbsentIntervalMs = 15 * 60 * 1000; // 15 minutes
+  
+  setInterval(async () => {
+    try {
+      const { processAutoAbsent, closeExpiredOpenSessions } = await import('./services/auto-absent-cron');
+      const { storage } = await import('./storage');
+      
+      // Get all unique company IDs
+      const allEmployees = await storage.getEmployees();
+      const companyIds = new Set<string>();
+      allEmployees.forEach(emp => {
+        if (emp.companyId) companyIds.add(emp.companyId);
+      });
+      
+      for (const companyId of companyIds) {
+        try {
+          const companySettings = await storage.getCompanySettings(companyId);
+          const timezone = companySettings?.timezone || 'UTC';
+          const { toZonedTime, fromZonedTime } = await import('date-fns-tz');
+          
+          // Get today's date in company timezone
+          const now = new Date();
+          const zonedNow = toZonedTime(now, timezone);
+          const todayWorkDate = new Date(Date.UTC(
+            zonedNow.getFullYear(),
+            zonedNow.getMonth(),
+            zonedNow.getDate(),
+            0, 0, 0, 0
+          ));
+          
+          // Close expired open sessions first
+          await closeExpiredOpenSessions(companyId, timezone);
+          
+          // Get active employees with their shifts
+          const employees = await storage.getEmployees(companyId);
+          const shifts = await storage.getShifts(companyId);
+          const shiftMap = new Map(shifts.map(s => [s.id, s]));
+          
+          // Default shift times
+          const DEFAULT_SHIFT_START = '09:00';
+          const DEFAULT_SHIFT_END = '18:00';
+          
+          const employeeShifts = employees
+            .filter(emp => emp.status === 'active')
+            .map(emp => {
+              const shift = emp.shiftId ? shiftMap.get(emp.shiftId) : null;
+              const shiftStartTime = shift?.startTime || DEFAULT_SHIFT_START;
+              const shiftEndTime = shift?.endTime || DEFAULT_SHIFT_END;
+              
+              // Check if today is a working day (based on shift daysOfWeek)
+              const dayOfWeek = zonedNow.getDay(); // 0=Sunday, 6=Saturday
+              const isWorkingDay = shift?.daysOfWeek
+                ? shift.daysOfWeek.includes(String(dayOfWeek))
+                : dayOfWeek >= 1 && dayOfWeek <= 5; // Default: Mon-Fri
+              
+              return {
+                employeeId: emp.id,
+                shiftStartTime,
+                shiftEndTime,
+                isWorkingDay,
+              };
+            });
+          
+          // Process auto-absent for this company
+          await processAutoAbsent(
+            companyId,
+            todayWorkDate,
+            timezone,
+            employeeShifts
+          );
+        } catch (companyError) {
+          // Log error but continue with other companies
+          console.error(`[Auto-Absent] Error processing company ${companyId}:`, companyError);
+        }
+      }
+    } catch (error) {
+      console.error('[Auto-Absent] Scheduler error:', error);
+    }
+  }, autoAbsentIntervalMs);
+  
+  log(`✓ Auto-absent cron scheduler running (every ${autoAbsentIntervalMs / 60000} minutes)`);
+  
+  // ========== RE-EVALUATION JOB ==========
+  // Run every hour to fix wrong absents from last 48 hours
+  const reevalIntervalMs = 60 * 60 * 1000; // 1 hour
+  
+  setInterval(async () => {
+    try {
+      const { RawAttendanceLogModel } = await import('./storage');
+      const { AttendanceDayEngineModel } = await import('./models/attendance-engine');
+      const { processEmployeePunch } = await import('./services/attendance-punch-processor');
+      const { shiftWindowService } = await import('./services/shift-window-service');
+      const { logger } = await import('./lib/logger');
+      
+      const fortyEightHoursAgo = new Date(Date.now() - 48 * 60 * 60 * 1000);
+      
+      // Find absents in last 48h that aren't locked
+      const recentAbsents = await AttendanceDayEngineModel.find({
+        status: 'absent',
+        workDate: { $gte: fortyEightHoursAgo },
+        isLocked: { $ne: true },
+      }).lean();
+      
+      let fixed = 0;
+      
+      for (const absent of recentAbsents) {
+        try {
+          // Check if any valid punch exists for this employee/day
+          const validPunch = await RawAttendanceLogModel.findOne({
+            companyId: absent.companyId,
+            employeeId: absent.employeeId,
+            isValid: true,
+            isProcessed: true,
+            punchTimeUTC: {
+              $gte: new Date(absent.workDate.getTime() - 12 * 60 * 60 * 1000), // 12h before workDate
+              $lte: new Date(absent.workDate.getTime() + 36 * 60 * 60 * 1000), // 36h after workDate
+            },
+          }).lean();
+          
+          if (validPunch) {
+            // Found a valid punch - reprocess it to fix the absent
+            logger.attendanceSuccess('RECONCILIATION', 'FIXING_WRONG_ABSENT', {
+              companyId: absent.companyId,
+              employeeId: absent.employeeId,
+              data: { workDate: absent.workDate, foundPunchAt: validPunch.punchTimeUTC },
+            });
+            
+            // Delete the wrong absent record
+            await AttendanceDayEngineModel.deleteOne({ _id: (absent as any)._id });
+            
+            // Reprocess the punch
+            const companySettings = await storage.getCompanySettings(absent.companyId);
+            const timezone = companySettings?.timezone || 'UTC';
+            const shiftWindow = shiftWindowService.getDefaultShiftWindow(validPunch.punchTimeUTC, timezone);
+            
+            await processEmployeePunch(
+              absent.employeeId,
+              absent.companyId,
+              validPunch.punchTimeUTC,
+              validPunch.deviceId,
+              {
+                shiftWindow,
+                source: 'biometric',
+                employeeTimezone: timezone,
+              }
+            );
+            
+            fixed++;
+          }
+        } catch (err) {
+          // Log but continue
+          console.error(`[Re-Evaluation] Error fixing absent for employee ${absent.employeeId}:`, err);
+        }
+      }
+      
+      if (fixed > 0) {
+        log(`[Re-Evaluation] Fixed ${fixed} wrong absent records`);
+      }
+    } catch (error) {
+      console.error('[Re-Evaluation] Job error:', error);
+    }
+  }, reevalIntervalMs);
+  
+  log(`✓ Attendance re-evaluation job running (every ${reevalIntervalMs / 60000} minutes)`);
+  
+  // ========== NIGHTLY RECONCILIATION JOB ==========
+  // Run once per day at approximately 2 AM server time
+  // We use a 24-hour interval and check the hour to avoid timezone complexities
+  const reconciliationIntervalMs = 60 * 60 * 1000; // Check every hour
+  let lastReconciliationDate = '';
+  
+  setInterval(async () => {
+    try {
+      const now = new Date();
+      const currentHour = now.getHours();
+      const currentDate = now.toISOString().split('T')[0];
+      
+      // Run at 2 AM, only once per day
+      if (currentHour === 2 && lastReconciliationDate !== currentDate) {
+        lastReconciliationDate = currentDate;
+        
+        log('[Reconciliation] Starting nightly reconciliation job...');
+        
+        const { runNightlyReconciliation } = await import('./services/attendance-reconciliation');
+        await runNightlyReconciliation();
+        
+        log('[Reconciliation] Nightly job completed');
+      }
+    } catch (error) {
+      console.error('[Reconciliation] Nightly job error:', error);
+    }
+  }, reconciliationIntervalMs);
+  
+  log(`✓ Nightly reconciliation job scheduled (runs at 2 AM daily)`);
+  
+  // ========== ALERT CHECK SCHEDULER ==========
+  // Run every 5 minutes to check for alert conditions
+  const alertCheckIntervalMs = 5 * 60 * 1000; // 5 minutes
+  
+  setInterval(async () => {
+    try {
+      const { runAlertChecks } = await import('./services/punch-rejection-dashboard');
+      await runAlertChecks();
+    } catch (error) {
+      console.error('[Alerts] Alert check error:', error);
+    }
+  }, alertCheckIntervalMs);
+  
+  log(`✓ Alert check scheduler running (every 5 minutes)`);
+}
+
+// Verify critical indexes exist (non-blocking startup check)
+async function verifyIndexesOnStartup(): Promise<void> {
+  try {
+    const mongoose = await import('mongoose');
+    const db = mongoose.default.connection.db;
+    if (!db) {
+      log('Index verification skipped - database not ready');
+      return;
+    }
+    
+    // List of critical collections to verify
+    const criticalCollections = [
+      'raw_attendance_logs',
+      'attendancedayengines',
+      'employees',
+    ];
+    
+    for (const collName of criticalCollections) {
+      try {
+        const collections = await db.listCollections({ name: collName }).toArray();
+        if (collections.length > 0) {
+          const indexes = await db.collection(collName).indexes();
+          log(`✓ ${collName}: ${indexes.length} indexes`);
+        }
+      } catch {
+        // Collection might not exist yet - that's ok
+      }
+    }
+    
+    log('✓ Index verification complete');
+  } catch (error: any) {
+    log(`Index verification error: ${error.message}`, 'warn');
+  }
 }
 
 // Helper function to kill process on port
@@ -501,6 +935,9 @@ async function killProcessOnPort(port: number): Promise<void> {
 
 (async () => {
   try {
+    // Log startup configuration and validate environment
+    logStartupConfig();
+    
     // Connect to MongoDB first
     log("Connecting to MongoDB...");
     // #region agent log
@@ -679,6 +1116,11 @@ async function killProcessOnPort(port: number): Promise<void> {
       
       // Start device status change listener for backfill
       startDeviceStatusChangeListener();
+      
+      // Verify critical indexes exist (non-blocking)
+      verifyIndexesOnStartup().catch((err) => {
+        log(`Warning: Index verification failed: ${err?.message || err}`, 'warn');
+      });
     });
 
     // Handle server errors gracefully

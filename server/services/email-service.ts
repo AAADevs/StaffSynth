@@ -9,6 +9,13 @@ export interface EmailOptions {
   text?: string;
 }
 
+export interface EmailSendResult {
+  success: boolean;
+  messageId?: string;
+  error?: string;
+  mode: "smtp" | "development";
+}
+
 export class EmailService {
   private smtpHost: string;
   private smtpPort: number;
@@ -17,6 +24,7 @@ export class EmailService {
   private smtpFrom: string;
   private baseUrl: string;
   private transporter: nodemailer.Transporter | null = null;
+  private isConfigured: boolean = false;
 
   constructor() {
     this.smtpHost = process.env.SMTP_HOST || "smtp.gmail.com";
@@ -24,7 +32,7 @@ export class EmailService {
     this.smtpUser = process.env.SMTP_USER || "";
     this.smtpPassword = process.env.SMTP_PASSWORD || "";
     this.smtpFrom = process.env.SMTP_FROM || process.env.SMTP_USER || "noreply@staffsynth.com";
-    this.baseUrl = process.env.BASE_URL || process.env.APP_URL || "http://localhost:3000";
+    this.baseUrl = process.env.BASE_URL || process.env.APP_URL || process.env.FRONTEND_URL || "http://localhost:3000";
 
     // Initialize nodemailer transporter if SMTP credentials are provided
     if (this.smtpUser && this.smtpPassword) {
@@ -36,61 +44,138 @@ export class EmailService {
           user: this.smtpUser,
           pass: this.smtpPassword,
         },
+        // Connection pool for better performance
+        pool: true,
+        maxConnections: 5,
+        maxMessages: 100,
+        // Timeout settings
+        connectionTimeout: 10000, // 10 seconds
+        greetingTimeout: 10000,
+        socketTimeout: 30000, // 30 seconds for actual sending
       });
-      console.log(`Email service initialized with SMTP: ${this.smtpHost}:${this.smtpPort}`);
+      this.isConfigured = true;
+      console.log(`[EmailService] Initialized with SMTP: ${this.smtpHost}:${this.smtpPort} (from: ${this.smtpFrom})`);
+      
+      // Verify SMTP connection on startup
+      this.verifyConnection().catch(err => {
+        console.warn(`[EmailService] SMTP verification warning: ${err.message}`);
+      });
     } else {
-      console.log("Email service initialized in development mode (SMTP not configured - emails will be logged only)");
+      console.log("[EmailService] Running in development mode (SMTP not configured - emails will be logged only)");
+      console.log("[EmailService] To enable email sending, set SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASSWORD");
     }
   }
 
   /**
-   * Send email using SMTP via nodemailer
+   * Check if SMTP is properly configured
    */
-  async sendEmail(options: EmailOptions): Promise<void> {
-    // Always log the email for debugging
-    console.log("=".repeat(60));
-    console.log("EMAIL");
-    console.log("=".repeat(60));
-    console.log(`To: ${options.to}`);
-    console.log(`Subject: ${options.subject}`);
-    console.log(`From: ${this.smtpFrom}`);
-    console.log("-".repeat(60));
+  isSmtpConfigured(): boolean {
+    return this.isConfigured;
+  }
 
-    // If SMTP is not configured, just log and return
+  /**
+   * Get SMTP configuration status (safe for API)
+   */
+  getConfigStatus(): { configured: boolean; host: string; port: number; from: string } {
+    return {
+      configured: this.isConfigured,
+      host: this.smtpHost,
+      port: this.smtpPort,
+      from: this.smtpFrom,
+    };
+  }
+
+  /**
+   * Verify SMTP connection
+   */
+  async verifyConnection(): Promise<{ success: boolean; error?: string }> {
     if (!this.transporter) {
-      console.log("EMAIL (Development Mode - SMTP not configured - Not Actually Sent)");
-      console.log("HTML Content:");
-      console.log(options.html);
-      if (options.text) {
-        console.log("-".repeat(60));
-        console.log("Text Content:");
-        console.log(options.text);
-      }
-      console.log("=".repeat(60));
-      console.log("To enable email sending, configure SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASSWORD in your .env file");
-      return;
+      return { success: false, error: "SMTP not configured" };
     }
-
-    // Send email using nodemailer
+    
     try {
-      const mailOptions = {
-        from: this.smtpFrom,
-        to: options.to,
-        subject: options.subject,
-        html: options.html,
-        text: options.text || options.html.replace(/<[^>]*>/g, ""), // Strip HTML tags for text version
-      };
-
-      const info = await this.transporter.sendMail(mailOptions);
-      console.log(`✓ Email sent successfully to ${options.to}`);
-      console.log(`  Message ID: ${info.messageId}`);
-      console.log("=".repeat(60));
+      await this.transporter.verify();
+      console.log("[EmailService] SMTP connection verified successfully");
+      return { success: true };
     } catch (error: any) {
-      console.error("=".repeat(60));
-      console.error("✗ Error sending email:", error.message);
-      console.error("=".repeat(60));
-      throw new Error(`Failed to send email: ${error.message}`);
+      console.error("[EmailService] SMTP verification failed:", error.message);
+      return { success: false, error: error.message };
     }
+  }
+
+  /**
+   * Send email using SMTP via nodemailer with retry capability
+   */
+  async sendEmail(options: EmailOptions, retries: number = 2): Promise<EmailSendResult> {
+    const timestamp = new Date().toISOString();
+    
+    // Log email attempt
+    console.log(`[EmailService] [${timestamp}] Sending email to: ${options.to}, subject: "${options.subject}"`);
+
+    // If SMTP is not configured, log and return success (development mode)
+    if (!this.transporter) {
+      console.log("[EmailService] Development mode - email logged but not sent:");
+      console.log(`  To: ${options.to}`);
+      console.log(`  Subject: ${options.subject}`);
+      console.log(`  From: ${this.smtpFrom}`);
+      if (process.env.NODE_ENV === "development") {
+        console.log(`  HTML Preview: ${options.html.substring(0, 200)}...`);
+      }
+      console.log("[EmailService] To enable actual email sending, configure SMTP environment variables");
+      return { success: true, mode: "development" };
+    }
+
+    // Send email using nodemailer with retry logic
+    let lastError: Error | null = null;
+    
+    for (let attempt = 1; attempt <= retries + 1; attempt++) {
+      try {
+        const mailOptions = {
+          from: this.smtpFrom,
+          to: options.to,
+          subject: options.subject,
+          html: options.html,
+          text: options.text || options.html.replace(/<[^>]*>/g, ""), // Strip HTML tags for text version
+        };
+
+        const info = await this.transporter.sendMail(mailOptions);
+        
+        console.log(`[EmailService] ✓ Email sent successfully to ${options.to} (attempt ${attempt})`);
+        console.log(`[EmailService]   Message ID: ${info.messageId}`);
+        
+        return { 
+          success: true, 
+          messageId: info.messageId,
+          mode: "smtp" 
+        };
+      } catch (error: any) {
+        lastError = error;
+        console.error(`[EmailService] ✗ Email send failed (attempt ${attempt}/${retries + 1}):`, error.message);
+        
+        // Don't retry for certain errors
+        if (error.code === 'EAUTH' || error.code === 'EINVAL') {
+          console.error("[EmailService] Non-retryable error - check SMTP credentials");
+          break;
+        }
+        
+        // Wait before retry (exponential backoff)
+        if (attempt <= retries) {
+          const delay = Math.min(1000 * Math.pow(2, attempt - 1), 5000);
+          console.log(`[EmailService] Retrying in ${delay}ms...`);
+          await new Promise(resolve => setTimeout(resolve, delay));
+        }
+      }
+    }
+
+    // All retries exhausted
+    const errorMessage = lastError?.message || "Unknown email error";
+    console.error(`[EmailService] ✗ All email attempts failed for ${options.to}: ${errorMessage}`);
+    
+    return { 
+      success: false, 
+      error: errorMessage,
+      mode: "smtp" 
+    };
   }
 
   /**
@@ -102,8 +187,13 @@ export class EmailService {
     lastName: string,
     invitationToken: string,
     inviterName?: string
-  ): Promise<void> {
-    const invitationUrl = `${this.baseUrl}/?invite=${invitationToken}`;
+  ): Promise<EmailSendResult> {
+    // Ensure base URL is properly set for production
+    const baseUrl = this.baseUrl.replace(/\/$/, '');
+    const invitationUrl = `${baseUrl}/accept-invitation?token=${invitationToken}`;
+    
+    console.log(`[EmailService] Preparing invitation email for ${email}`);
+    console.log(`[EmailService] Invitation URL: ${invitationUrl}`);
     
     const html = `
       <!DOCTYPE html>
@@ -161,12 +251,20 @@ If you didn't expect this invitation, you can safely ignore this email.
 © ${new Date().getFullYear()} StaffSynth. All rights reserved.
     `;
 
-    await this.sendEmail({
+    const result = await this.sendEmail({
       to: email,
       subject: "Invitation to Join StaffSynth",
       html,
       text,
     });
+    
+    if (result.success) {
+      console.log(`[EmailService] Invitation email sent successfully to ${email}`);
+    } else {
+      console.error(`[EmailService] Failed to send invitation email to ${email}: ${result.error}`);
+    }
+    
+    return result;
   }
 
   /**

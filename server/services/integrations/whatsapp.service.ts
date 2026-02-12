@@ -29,6 +29,7 @@ function shouldNotify(eventType: string, config: any): boolean {
   if (eventType === "clock_in" && config.notifyClockIn === false) return false;
   if (eventType === "clock_out" && config.notifyClockOut === false) return false;
   if (eventType === "missed" && config.notifyMissed === false) return false;
+  if (eventType === "manual_edit" && config.notifyManualOverride === false) return false;
   return true;
 }
 
@@ -85,8 +86,6 @@ async function logWhatsAppMessage(params: {
     apiResponse: params.apiResponse ?? null,
     status: params.status,
     retries: params.retries ?? 0,
-    createdAt: new Date(),
-    updatedAt: new Date(),
   });
 }
 
@@ -141,6 +140,47 @@ export async function sendWhatsAppMessage(input: WhatsAppSendInput): Promise<Wha
     return { status: "failed", retries: 0, error: "companyId is required" };
   }
 
+  // Phase 4 - Billing Check (Enterprise Hardening)
+  try {
+    const { checkBillingAccess, recordMessageSent } = await import("../billing/whatsapp-usage.service");
+    const billingCheck = await checkBillingAccess(companyId);
+    
+    if (!billingCheck.canSend) {
+      await logWhatsAppMessage({
+        companyId,
+        eventType: input.eventType,
+        payload: { ...input.payload, reason: billingCheck.reason },
+        status: "skipped",
+        retries: 0,
+      });
+      return { status: "skipped", retries: 0, error: billingCheck.reason };
+    }
+  } catch (billingError) {
+    // Log but don't block - graceful degradation
+    console.warn("[WhatsApp] Billing check failed, proceeding:", billingError);
+  }
+
+  // Phase 3 - Rate Limiting Check (Enterprise Hardening)
+  try {
+    const { getRateLimiter } = await import("../infra/whatsapp-rate-limiter");
+    const rateLimiter = getRateLimiter();
+    const allowed = await rateLimiter.allow(companyId);
+    
+    if (!allowed) {
+      await logWhatsAppMessage({
+        companyId,
+        eventType: input.eventType,
+        payload: { ...input.payload, reason: "rate_limited" },
+        status: "queued",
+        retries: 0,
+      });
+      return { status: "queued", retries: 0, error: "Rate limit exceeded" };
+    }
+  } catch (rateLimitError) {
+    // Log but don't block - graceful degradation
+    console.warn("[WhatsApp] Rate limit check failed, proceeding:", rateLimitError);
+  }
+
   const config = await storage.getWhatsAppIntegration(companyId);
   const accessToken = config?.accessToken || process.env.WHATSAPP_ACCESS_TOKEN || "";
   const phoneNumberId = config?.phoneNumber || process.env.WHATSAPP_PHONE_NUMBER_ID || "";
@@ -193,14 +233,28 @@ export async function sendWhatsAppMessage(input: WhatsAppSendInput): Promise<Wha
     attempt++;
     const response = await sendToMeta(readyConfig, payload, accessToken);
     if (response.ok) {
-      await logWhatsAppMessage({
+      // Extract meta message ID from response
+      const metaMessageId = response.data?.messages?.[0]?.id || null;
+      await storage.createWhatsAppMessageLog({
         companyId,
+        employeeId: input.payload?.employeeId ?? null,
         eventType: input.eventType,
-        payload: metaPayloadForLog,
+        payload: sanitizePayload(metaPayloadForLog),
         apiResponse: response.data,
+        metaMessageId,
         status: "success",
+        error: null,
         retries: attempt - 1,
       });
+      
+      // Phase 4 - Record usage after successful send (Enterprise Hardening)
+      try {
+        const { recordMessageSent } = await import("../billing/whatsapp-usage.service");
+        await recordMessageSent(companyId, 1);
+      } catch (usageError) {
+        console.warn("[WhatsApp] Usage recording failed:", usageError);
+      }
+      
       return { status: "sent", retries: attempt - 1, response: response.data };
     }
 
@@ -209,12 +263,15 @@ export async function sendWhatsAppMessage(input: WhatsAppSendInput): Promise<Wha
     await new Promise((resolve) => setTimeout(resolve, backoffMs));
   }
 
-  await logWhatsAppMessage({
+  await storage.createWhatsAppMessageLog({
     companyId,
+    employeeId: input.payload?.employeeId ?? null,
     eventType: input.eventType,
-    payload: { ...metaPayloadForLog, error: lastError },
+    payload: sanitizePayload({ ...metaPayloadForLog, error: lastError }),
     apiResponse: { error: lastError },
+    metaMessageId: null,
     status: "queued",
+    error: lastError,
     retries: DEFAULT_MAX_RETRIES,
   });
 
@@ -363,4 +420,326 @@ export function formatManualEditMessage(params: {
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+// ============================================================================
+// TEST CONNECTION
+// ============================================================================
+
+export interface TestConnectionResult {
+  success: boolean;
+  message: string;
+  details?: {
+    phoneNumberId?: string;
+    businessAccountId?: string;
+    accessTokenValid?: boolean;
+    groupJidValid?: boolean;
+  };
+  error?: string;
+}
+
+export async function testWhatsAppConnection(
+  companyId: string,
+  overrideConfig?: {
+    accessToken?: string;
+    phoneNumber?: string;
+    businessAccountId?: string;
+    groupJid?: string;
+  }
+): Promise<TestConnectionResult> {
+  try {
+    const config = await storage.getWhatsAppIntegration(companyId);
+    
+    const accessToken = overrideConfig?.accessToken || config?.accessToken || "";
+    const phoneNumberId = overrideConfig?.phoneNumber || config?.phoneNumber || "";
+    const groupJid = overrideConfig?.groupJid || config?.groupJid || "";
+    const businessAccountId = overrideConfig?.businessAccountId || config?.businessAccountId || "";
+
+    // Check required fields
+    if (!accessToken) {
+      return {
+        success: false,
+        message: "Access token is required",
+        error: "MISSING_ACCESS_TOKEN",
+      };
+    }
+    if (!phoneNumberId) {
+      return {
+        success: false,
+        message: "Phone Number ID is required",
+        error: "MISSING_PHONE_NUMBER_ID",
+      };
+    }
+    if (!groupJid) {
+      return {
+        success: false,
+        message: "Group JID / Recipient number is required",
+        error: "MISSING_GROUP_JID",
+      };
+    }
+
+    // Test the access token by fetching phone number details
+    const phoneInfoUrl = `https://graph.facebook.com/v19.0/${phoneNumberId}`;
+    const phoneInfoRes = await fetch(phoneInfoUrl, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+
+    if (!phoneInfoRes.ok) {
+      const errorData = await phoneInfoRes.json().catch(() => ({}));
+      return {
+        success: false,
+        message: "Invalid access token or phone number ID",
+        error: errorData?.error?.message || `HTTP ${phoneInfoRes.status}`,
+        details: {
+          accessTokenValid: false,
+        },
+      };
+    }
+
+    // Send a test message
+    const testPayload = {
+      messaging_product: "whatsapp",
+      to: groupJid,
+      type: "text",
+      text: { body: "🔔 StaffSynth Test: WhatsApp integration is working!" },
+    };
+
+    const sendUrl = `https://graph.facebook.com/v19.0/${phoneNumberId}/messages`;
+    const sendRes = await fetch(sendUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify(testPayload),
+    });
+
+    const sendData = await sendRes.json().catch(() => ({}));
+
+    if (!sendRes.ok) {
+      return {
+        success: false,
+        message: "Failed to send test message",
+        error: sendData?.error?.message || `HTTP ${sendRes.status}`,
+        details: {
+          phoneNumberId,
+          businessAccountId: businessAccountId || undefined,
+          accessTokenValid: true,
+          groupJidValid: false,
+        },
+      };
+    }
+
+    return {
+      success: true,
+      message: "Connection successful! Test message sent.",
+      details: {
+        phoneNumberId,
+        businessAccountId: businessAccountId || undefined,
+        accessTokenValid: true,
+        groupJidValid: true,
+      },
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      message: "Connection test failed",
+      error: err?.message || "Unknown error",
+    };
+  }
+}
+
+// ============================================================================
+// WEBHOOK VERIFICATION
+// ============================================================================
+
+import crypto, { timingSafeEqual } from "crypto";
+
+/**
+ * Verify webhook signature using timing-safe comparison (Phase 7 - Security Hardening)
+ * Prevents timing attacks by using constant-time comparison
+ */
+export function verifyWebhookSignature(
+  payload: string,
+  signature: string,
+  appSecret: string
+): boolean {
+  if (!signature || !appSecret) {
+    return false;
+  }
+  try {
+    const expectedSignature = `sha256=${crypto
+      .createHmac("sha256", appSecret)
+      .update(payload)
+      .digest("hex")}`;
+    
+    // Ensure both strings are same length for timing-safe comparison
+    if (signature.length !== expectedSignature.length) {
+      return false;
+    }
+    
+    // Use timing-safe comparison to prevent timing attacks
+    const signatureBuffer = Buffer.from(signature, "utf8");
+    const expectedBuffer = Buffer.from(expectedSignature, "utf8");
+    
+    return timingSafeEqual(signatureBuffer, expectedBuffer);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validate webhook request IP against Meta's known IP ranges
+ * Phase 7 - Security Hardening
+ */
+export function validateWebhookIP(
+  clientIP: string,
+  allowedIps?: string[] | null
+): boolean {
+  // If no allowlist configured, allow all (graceful degradation)
+  if (!allowedIps || allowedIps.length === 0) {
+    return true;
+  }
+
+  // Normalize IP address
+  const normalizedIP = clientIP.replace(/^::ffff:/, "");
+
+  // Check exact match
+  if (allowedIps.includes(normalizedIP)) {
+    return true;
+  }
+
+  // Check CIDR ranges (basic implementation)
+  for (const allowed of allowedIps) {
+    if (allowed.includes("/")) {
+      // CIDR notation - basic check
+      const [network] = allowed.split("/");
+      if (normalizedIP.startsWith(network.replace(/\.\d+$/, ""))) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+// Meta's official IP ranges for WhatsApp webhooks (as of 2024)
+// These should be periodically updated from Meta's documentation
+export const META_WEBHOOK_IP_RANGES = [
+  "157.240.0.0/17",
+  "185.60.216.0/22",
+  "185.89.218.0/23",
+  "66.220.144.0/20",
+  "69.63.176.0/20",
+  "69.171.224.0/19",
+  "74.119.76.0/22",
+  "173.252.64.0/18",
+  "204.15.20.0/22",
+];
+
+// ============================================================================
+// WEBHOOK EVENT PROCESSING
+// ============================================================================
+
+export interface WebhookEventResult {
+  processed: boolean;
+  updates: number;
+  errors: string[];
+}
+
+export async function processWebhookEvent(
+  companyId: string,
+  webhookBody: any
+): Promise<WebhookEventResult> {
+  const result: WebhookEventResult = {
+    processed: false,
+    updates: 0,
+    errors: [],
+  };
+
+  try {
+    // Update last webhook event timestamp
+    await storage.updateWhatsAppIntegrationWebhookEvent(companyId);
+
+    // Process statuses from the webhook
+    const entry = webhookBody?.entry?.[0];
+    const changes = entry?.changes || [];
+
+    for (const change of changes) {
+      const value = change?.value;
+      if (!value) continue;
+
+      // Process message status updates
+      const statuses = value?.statuses || [];
+      for (const status of statuses) {
+        const metaMessageId = status?.id;
+        const deliveryStatus = status?.status; // sent, delivered, read, failed
+        const timestamp = status?.timestamp;
+        const errorInfo = status?.errors?.[0];
+
+        if (!metaMessageId) continue;
+
+        // Find the log entry by meta message ID
+        const logEntry = await storage.findWhatsAppLogByMetaMessageId(metaMessageId);
+        if (!logEntry) {
+          // Try to find by looking at apiResponse.messages[0].id
+          continue;
+        }
+
+        // Update the log entry with delivery status
+        const updateData: any = {
+          apiResponse: {
+            ...logEntry.apiResponse,
+            deliveryStatus,
+            deliveredAt: timestamp ? new Date(Number(timestamp) * 1000) : new Date(),
+          },
+        };
+
+        if (deliveryStatus === "failed" && errorInfo) {
+          updateData.status = "failed";
+          updateData.error = errorInfo.message || "Delivery failed";
+        }
+
+        await storage.updateWhatsAppMessageLog(logEntry.id, updateData);
+        result.updates++;
+      }
+    }
+
+    result.processed = true;
+  } catch (err: any) {
+    result.errors.push(err?.message || "Unknown error processing webhook");
+  }
+
+  return result;
+}
+
+// ============================================================================
+// ENHANCED LOG CREATION WITH META MESSAGE ID
+// ============================================================================
+
+export async function logWhatsAppMessageEnhanced(params: {
+  companyId: string;
+  employeeId?: number | null;
+  eventType: string;
+  payload?: any;
+  apiResponse?: any;
+  metaMessageId?: string | null;
+  status: "success" | "failed" | "queued" | "skipped";
+  error?: string | null;
+  retries?: number;
+}): Promise<void> {
+  await storage.createWhatsAppMessageLog({
+    companyId: params.companyId,
+    employeeId: params.employeeId ?? null,
+    eventType: params.eventType,
+    payload: sanitizePayload(params.payload),
+    apiResponse: params.apiResponse ?? null,
+    metaMessageId: params.metaMessageId ?? null,
+    status: params.status,
+    error: params.error ?? null,
+    retries: params.retries ?? 0,
+  });
 }

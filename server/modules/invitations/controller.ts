@@ -18,23 +18,35 @@ export class InvitationController {
       const invitation = await invitationService.create(data, invitedBy);
 
       // Send invitation email
+      let emailSent = false;
+      let emailError: string | undefined;
+      
       try {
         const inviterName = req.user
           ? `${req.user.firstName || ''} ${req.user.lastName || ''}`.trim()
           : undefined;
-        await emailService.sendInvitationEmail(
+        const emailResult = await emailService.sendInvitationEmail(
           invitation.email,
           "there",
           "",
           invitation.token,
           inviterName && inviterName.length > 0 ? inviterName : undefined
         );
-      } catch (emailError) {
-        console.error("Failed to send invitation email:", emailError);
-        // Don't fail the request if email fails
+        emailSent = emailResult.success;
+        if (!emailResult.success) {
+          emailError = emailResult.error;
+        }
+      } catch (err: any) {
+        console.error("[InvitationController] Failed to send invitation email:", err.message);
+        emailError = err.message;
       }
 
-      res.status(201).json(invitation);
+      // Return invitation with email status
+      res.status(201).json({
+        ...invitation,
+        emailSent,
+        emailError,
+      });
     } catch (error: any) {
       if (error.name === 'ZodError') {
         return res.status(400).json({ error: error.errors });

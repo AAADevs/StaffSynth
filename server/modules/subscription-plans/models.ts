@@ -12,6 +12,9 @@ export interface SubscriptionPlan {
   features: string[]; // Array of feature descriptions
   isActive: boolean;
   isDefault: boolean; // Default plan for new signups
+  // WhatsApp Enterprise features (Phase 1 - Enterprise Hardening)
+  whatsappEnabled: boolean; // Whether WhatsApp integration is available for this plan
+  whatsappMonthlyLimit: number; // Monthly message limit (-1 for unlimited)
   createdAt: Date;
   updatedAt: Date;
 }
@@ -26,6 +29,9 @@ export interface InsertSubscriptionPlan {
   features?: string[];
   isActive?: boolean;
   isDefault?: boolean;
+  // WhatsApp Enterprise features (Phase 1 - Enterprise Hardening)
+  whatsappEnabled?: boolean;
+  whatsappMonthlyLimit?: number;
 }
 
 const SubscriptionPlanSchema = new mongoose.Schema({
@@ -39,6 +45,9 @@ const SubscriptionPlanSchema = new mongoose.Schema({
   features: [String],
   isActive: { type: Boolean, default: true },
   isDefault: { type: Boolean, default: false },
+  // WhatsApp Enterprise features (Phase 1 - Enterprise Hardening)
+  whatsappEnabled: { type: Boolean, default: false },
+  whatsappMonthlyLimit: { type: Number, default: 1000 }, // Default 1000 messages/month
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now }
 });

@@ -1,4 +1,5 @@
 import type { Express } from "express";
+import express from "express";
 import { createServer, type Server } from "http";
 import * as crypto from "crypto";
 import { fromZonedTime, toZonedTime } from 'date-fns-tz';
@@ -192,11 +193,15 @@ const whatsappIntegrationInputSchema = z.object({
   enabled: z.boolean().optional(),
   provider: z.string().optional(),
   phoneNumber: z.string().trim().min(3).optional(),
+  businessAccountId: z.string().trim().optional(),
   groupJid: z.string().trim().min(3).optional(),
   notifyClockIn: z.boolean().optional(),
   notifyClockOut: z.boolean().optional(),
   notifyMissed: z.boolean().optional(),
+  notifyManualOverride: z.boolean().optional(),
   templateApproved: z.boolean().optional(),
+  templateStatus: z.enum(["pending", "approved", "rejected"]).optional(),
+  rateLimitPerMinute: z.number().int().min(1).max(100).optional(),
   accessToken: z.string().trim().min(10).optional(),
 });
 
@@ -710,6 +715,319 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
     
     next();
+  });
+
+  // ========== PRODUCTION STATUS/DIAGNOSTIC ENDPOINTS ==========
+  // These endpoints help diagnose production issues
+  
+  // Global health check - public, no auth required
+  app.get("/api/status/health", async (req, res) => {
+    try {
+      const { mongoose } = await import("./db");
+      const dbConnected = mongoose.connection.readyState === 1;
+      
+      res.json({
+        status: dbConnected ? "healthy" : "degraded",
+        timestamp: new Date().toISOString(),
+        environment: process.env.NODE_ENV || "development",
+        services: {
+          database: dbConnected ? "connected" : "disconnected",
+          server: "running",
+        },
+      });
+    } catch (error: any) {
+      res.status(500).json({
+        status: "unhealthy",
+        timestamp: new Date().toISOString(),
+        error: error.message,
+      });
+    }
+  });
+  
+  // Auth status check - validates session/cookie handling
+  app.get("/api/status/auth", async (req: any, res) => {
+    const sessionExists = !!req.session;
+    const isAuth = req.isAuthenticated?.() || false;
+    const hasUser = !!req.user;
+    
+    res.json({
+      status: "ok",
+      timestamp: new Date().toISOString(),
+      auth: {
+        sessionActive: sessionExists,
+        authenticated: isAuth,
+        hasUser: hasUser,
+        userId: hasUser ? (req.user.id || req.user.claims?.sub || null) : null,
+        companyId: hasUser ? req.user.companyId || null : null,
+        role: hasUser ? req.user.role || null : null,
+      },
+      cookies: {
+        present: Object.keys(req.cookies || {}).length > 0,
+        sessionCookie: !!req.cookies?.["connect.sid"],
+      },
+      headers: {
+        origin: req.headers.origin || null,
+        referer: req.headers.referer || null,
+        host: req.headers.host || null,
+      },
+    });
+  });
+  
+  // Device/biometric system status - requires auth
+  app.get("/api/status/devices", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "No company associated with user" });
+      }
+      
+      const devices = await storage.getBiometricDevices(companyId);
+      const activeDevices = devices.filter(d => d.isActive);
+      const onlineDevices = devices.filter(d => d.isOnline);
+      
+      // Calculate device health scores
+      const now = Date.now();
+      const deviceSummaries = devices.map((d: any) => {
+        let healthScore = 100;
+        const issues: string[] = [];
+        
+        // Check if device is active
+        if (!d.isActive) {
+          healthScore -= 50;
+          issues.push("Device is inactive");
+        }
+        
+        // Check online status
+        if (!d.isOnline) {
+          healthScore -= 30;
+          issues.push("Device is offline");
+        }
+        
+        // Check last sync time
+        const lastSyncAt = d.lastSyncAt ? new Date(d.lastSyncAt).getTime() : 0;
+        const timeSinceLastSync = now - lastSyncAt;
+        
+        if (timeSinceLastSync > 24 * 60 * 60 * 1000) { // More than 24 hours
+          healthScore -= 20;
+          issues.push("No sync in 24+ hours");
+        } else if (timeSinceLastSync > 6 * 60 * 60 * 1000) { // More than 6 hours
+          healthScore -= 10;
+          issues.push("No sync in 6+ hours");
+        }
+        
+        // Check last sync status
+        if (d.lastSyncStatus === "failed") {
+          healthScore -= 15;
+          issues.push(`Last sync failed: ${d.lastSyncError || "unknown error"}`);
+        }
+        
+        // Check connection status
+        if (d.connectionStatus === "error") {
+          healthScore -= 20;
+          issues.push("Connection error state");
+        }
+        
+        // Ensure health score is 0-100
+        healthScore = Math.max(0, Math.min(100, healthScore));
+        
+        return {
+          id: d.id,
+          name: d.deviceName || d.name,
+          ipAddress: d.ipAddress,
+          port: d.port,
+          isActive: d.isActive,
+          isOnline: d.isOnline,
+          lastSyncAt: d.lastSyncAt || null,
+          lastSyncStatus: d.lastSyncStatus || null,
+          lastSyncError: d.lastSyncStatus === "failed" ? d.lastSyncError : null,
+          connectionStatus: d.connectionStatus || null,
+          lastSeenAt: d.lastSeenAt || null,
+          healthScore,
+          healthStatus: healthScore >= 80 ? "healthy" : healthScore >= 50 ? "degraded" : "critical",
+          issues: issues.length > 0 ? issues : undefined,
+        };
+      });
+      
+      // Overall system health
+      const avgHealthScore = deviceSummaries.length > 0 
+        ? Math.round(deviceSummaries.reduce((sum: number, d: any) => sum + d.healthScore, 0) / deviceSummaries.length)
+        : 100;
+      
+      res.json({
+        status: avgHealthScore >= 80 ? "healthy" : avgHealthScore >= 50 ? "degraded" : "critical",
+        timestamp: new Date().toISOString(),
+        devices: {
+          total: devices.length,
+          active: activeDevices.length,
+          online: onlineDevices.length,
+          avgHealthScore,
+          summary: deviceSummaries,
+        },
+      });
+    } catch (error: any) {
+      res.status(500).json({
+        status: "error",
+        error: error.message,
+      });
+    }
+  });
+  
+  // Email/SMTP status check
+  app.get("/api/status/email", isAuthenticated, async (req: any, res) => {
+    try {
+      const smtpConfigured = !!(process.env.SMTP_USER && process.env.SMTP_PASSWORD);
+      
+      res.json({
+        status: "ok",
+        timestamp: new Date().toISOString(),
+        email: {
+          configured: smtpConfigured,
+          host: process.env.SMTP_HOST || "smtp.gmail.com",
+          port: process.env.SMTP_PORT || "587",
+          from: process.env.SMTP_FROM || process.env.SMTP_USER || "not configured",
+        },
+      });
+    } catch (error: any) {
+      res.status(500).json({
+        status: "error",
+        error: error.message,
+      });
+    }
+  });
+  
+  // OAuth status check
+  app.get("/api/status/oauth", async (req: any, res) => {
+    const googleConfigured = !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+    
+    // Construct callback URL the same way auth.ts does
+    const callbackUrl = process.env.GOOGLE_CALLBACK_URL || 
+      (process.env.FRONTEND_URL ? `${process.env.FRONTEND_URL.replace(/\/$/, '')}/api/auth/google/callback` : 
+       process.env.API_BASE_URL ? `${process.env.API_BASE_URL.replace(/\/$/, '')}/api/auth/google/callback` :
+       process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}/api/auth/google/callback` : 
+       '/api/auth/google/callback');
+    
+    res.json({
+      status: "ok",
+      timestamp: new Date().toISOString(),
+      oauth: {
+        google: {
+          configured: googleConfigured,
+          callbackUrl: callbackUrl,
+          clientIdSet: !!process.env.GOOGLE_CLIENT_ID,
+          clientSecretSet: !!process.env.GOOGLE_CLIENT_SECRET,
+        },
+      },
+    });
+  });
+  
+  // Environment check (safe - doesn't expose secrets)
+  app.get("/api/status/config", async (req, res) => {
+    res.json({
+      status: "ok",
+      timestamp: new Date().toISOString(),
+      environment: process.env.NODE_ENV || "development",
+      config: {
+        frontendUrl: process.env.FRONTEND_URL ? "set" : "not set",
+        apiBaseUrl: process.env.API_BASE_URL ? "set" : "not set",
+        databaseUrl: process.env.DATABASE_URL || process.env.MONGODB_URI ? "set" : "not set",
+        sessionSecret: process.env.SESSION_SECRET ? "set" : "not set",
+        smtpConfigured: !!(process.env.SMTP_USER && process.env.SMTP_PASSWORD),
+        googleOAuthConfigured: !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
+        vercelUrl: process.env.VERCEL_URL || null,
+      },
+    });
+  });
+  
+  // Device connectivity diagnostics
+  app.post("/api/status/devices/:id/diagnose", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "No company associated with user" });
+      }
+      
+      const deviceId = parseInt(req.params.id, 10);
+      if (isNaN(deviceId)) {
+        return res.status(400).json({ error: "Invalid device ID" });
+      }
+      
+      const device = await storage.getBiometricDevice(deviceId, companyId);
+      if (!device) {
+        return res.status(404).json({ error: "Device not found" });
+      }
+      
+      const { testBiometricConnection } = await import("./services/biometric-device-service");
+      const result = await testBiometricConnection(device);
+      
+      res.json({
+        status: result.success ? "ok" : "error",
+        timestamp: new Date().toISOString(),
+        device: {
+          id: device.id,
+          name: device.name || device.deviceName,
+          ip: device.ipAddress,
+          port: device.port,
+        },
+        connection: result,
+        recommendations: result.success ? [] : [
+          result.details?.errorType === 'TIMEOUT' 
+            ? "Check network connectivity and firewall rules"
+            : result.details?.errorType === 'CONNECTION_REFUSED'
+            ? "Device may be offline or port is blocked"
+            : result.details?.errorType === 'HOST_UNREACHABLE'
+            ? "Check if device IP is correct and device is on the network"
+            : result.details?.errorType === 'INVALID_IP_FORMAT'
+            ? "Update the device IP address to a valid format"
+            : "Verify device configuration and network connectivity",
+        ],
+      });
+    } catch (error: any) {
+      res.status(500).json({
+        status: "error",
+        error: error.message,
+      });
+    }
+  });
+  
+  // Test email sending (admin only)
+  app.post("/api/debug/send-test-email", isAuthenticated, async (req: any, res) => {
+    try {
+      // Only super_admin can send test emails
+      if (req.user?.role !== "super_admin") {
+        return res.status(403).json({ error: "Super Admin access required" });
+      }
+      
+      const { to } = req.body;
+      if (!to) {
+        return res.status(400).json({ error: "Email 'to' address is required" });
+      }
+      
+      const { emailService } = await import("./services/email-service");
+      
+      await emailService.sendEmail({
+        to,
+        subject: "StaffSynth Test Email",
+        html: `
+          <h1>Test Email from StaffSynth</h1>
+          <p>This is a test email to verify email delivery is working.</p>
+          <p>Sent at: ${new Date().toISOString()}</p>
+          <p>Environment: ${process.env.NODE_ENV || "development"}</p>
+        `,
+        text: `Test Email from StaffSynth\n\nThis is a test email to verify email delivery is working.\n\nSent at: ${new Date().toISOString()}\nEnvironment: ${process.env.NODE_ENV || "development"}`,
+      });
+      
+      res.json({ 
+        success: true, 
+        message: `Test email sent to ${to}`,
+        timestamp: new Date().toISOString(),
+      });
+    } catch (error: any) {
+      res.status(500).json({ 
+        success: false, 
+        error: error.message,
+        hint: "Check SMTP configuration in environment variables",
+      });
+    }
   });
 
   // Auth routes
@@ -2626,10 +2944,31 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         };
       });
 
+      // Add sync status for real-time UI indicators
+      let syncStatus: {
+        lastSyncAt: Date;
+        pendingPunches: number;
+        syncHealth: 'healthy' | 'delayed' | 'error';
+        connectedClients?: number;
+      } | undefined;
+      
+      try {
+        const { attendanceWebSocketService } = await import('./services/attendance-websocket');
+        syncStatus = attendanceWebSocketService.getSyncStatus(companyId);
+      } catch {
+        // WebSocket service not initialized
+        syncStatus = {
+          lastSyncAt: new Date(),
+          pendingPunches: 0,
+          syncHealth: 'healthy',
+        };
+      }
+
       const response: any = {
         records,
         nextCursor,
         hasMore,
+        syncStatus,
       };
 
       if (!cursor) {
@@ -3646,9 +3985,15 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
    *
    * IMPORTANT: This route is intentionally NOT authenticated with user sessions.
    * Authentication is done via per-device pushSecret token.
+   * 
+   * UNIFIED PIPELINE: This endpoint now uses the unified punch ingestion pipeline
+   * which writes to raw_attendance_logs first, then processes through the new engine.
    */
   app.post("/api/attendance/push/zkteco", async (req: any, res) => {
-    const { attendanceValidationService } = await import("./services/attendance-validation-service");
+    const { ingestPunchBatch } = await import("./services/unified-punch-ingestion");
+    const { logger } = await import("./lib/logger");
+    type IngestPunchInput = Parameters<typeof ingestPunchBatch>[0][number];
+    
     try {
       const deviceId = (req.query.deviceId as string) || (req.query.device_id as string);
       const token = (req.query.token as string) || (req.query.secret as string);
@@ -3669,11 +4014,8 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       // ========== STRICT COMPANY STATIC IP ENFORCEMENT ==========
       // Extract client IP from request (handles proxies/Cloudflare)
       const clientIP = extractClientIP(req);
-      // NOTE: Company-level STATIC_IP enforcement is handled by biometric-access-guard
-      // and the per-device + allowedStaticIps checks below.
 
       // Validate static IP for incoming connection (device-level validation)
-      // Get client IP from request (handle proxies)
       const normalizeIP = (ip: string): string => {
         const ipOnly = ip.split(':')[0]; // Remove port if present
         return ipOnly.replace(/^::ffff:/, ''); // Handle IPv6 mapped IPv4
@@ -3685,8 +4027,13 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         const incomingIP = clientIP ? normalizeIP(clientIP.trim()) : undefined;
 
         if (!incomingIP || deviceIP !== incomingIP) {
-          // Log the rejection
           const errorMsg = `STATIC_IP_MISMATCH: Incoming connection IP (${incomingIP || 'unknown'}) does not match device configured IP (${deviceIP})`;
+          
+          logger.attendanceRejection('INGESTION', 'INVALID_DEVICE', {
+            companyId: device.companyId,
+            deviceId: device.deviceId,
+            data: { error: errorMsg, clientIP: incomingIP, configuredIP: deviceIP },
+          });
           
           try {
             await storage.createDeviceSyncLog({
@@ -3704,10 +4051,8 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             });
           } catch (logError) {
             // Don't crash if logging fails
-            console.error('Failed to log IP mismatch:', logError);
           }
 
-          // Return error but don't crash - allow scheduler to continue
           return res.status(403).json({ 
             success: false,
             error: "Static IP mismatch: Connection rejected",
@@ -3724,12 +4069,16 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(400).json({ error: "No logs provided" });
       }
 
-      let created = 0;
-      let processed = 0;
-      const errors: string[] = [];
+      // Get company timezone for converting device time to UTC
+      const companySettings = await storage.getCompanySettings(device.companyId);
+      const companyTimezone = companySettings?.timezone || device.timezone || 'UTC';
 
-      for (const raw of logs) {
-        processed++;
+      // Convert logs to unified ingestion format
+      const punchInputs: IngestPunchInput[] = [];
+      const parseErrors: string[] = [];
+
+      for (let i = 0; i < logs.length; i++) {
+        const raw = logs[i];
         try {
           const biometricUserIdRaw =
             raw.UserID ??
@@ -3739,324 +4088,85 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             raw.biometricUserId ??
             raw.biometric_id;
 
-          const biometricUserId = biometricUserIdRaw != null ? String(biometricUserIdRaw) : "";
+          const deviceUserId = biometricUserIdRaw != null ? String(biometricUserIdRaw) : "";
           const logTimeRaw = raw.LogTime ?? raw.logTime ?? raw.timestamp ?? raw.time;
 
-          if (!biometricUserId || !logTimeRaw) {
-            errors.push(`Log ${processed}: missing UserID or LogTime`);
+          if (!deviceUserId || !logTimeRaw) {
+            parseErrors.push(`Log ${i + 1}: missing UserID or LogTime`);
             continue;
           }
 
-          // Parse device time
+          // Parse device time (in company timezone)
           const deviceTime = new Date(logTimeRaw);
           if (isNaN(deviceTime.getTime())) {
-            errors.push(`Log ${processed}: invalid LogTime '${logTimeRaw}'`);
+            parseErrors.push(`Log ${i + 1}: invalid LogTime '${logTimeRaw}'`);
             continue;
           }
 
-          // Look up employee by biometricId or employeeId
-          let employee = await storage.findEmployeeByBiometricId(biometricUserId);
-          if (!employee) {
-            employee = await storage.findEmployeeByEmployeeId(biometricUserId);
-          }
+          // Convert from company timezone to UTC
+          const punchTimeUTC = fromZonedTime(deviceTime, companyTimezone);
 
-          if (!employee) {
-            errors.push(
-              `Log ${processed}: no employee found for biometric/employee id '${biometricUserId}'`
-            );
-            continue;
-          }
-
-          const companyId = employee.companyId;
-          
-          // Get company timezone and convert device time from company timezone to UTC
-          const companySettings = await storage.getCompanySettings(companyId);
-          const companyTimezone = companySettings?.timezone || device.timezone || 'UTC';
-          const logTime = fromZonedTime(deviceTime, companyTimezone);
-          const logTimeMs = logTime.getTime();
-          
-          console.log(`Push log ${processed}: deviceTime=${logTimeRaw}, companyTZ=${companyTimezone}, UTC=${logTime.toISOString()}`);
-          
-          // Check if employee already has an active session
-          const activeSession = await storage.getActiveAttendance(employee.id, companyId);
-
-          // Real-time auto-close check: if active session exceeds max duration, close it first
-          if (activeSession && !activeSession.clockOut) {
-            try {
-              const companySettings = await storage.getCompanySettings(companyId);
-              let maxDurationHours = companySettings?.maxShiftDurationHours || 16;
-              
-              // Check if employee has a shift with custom max duration
-              if (employee.shiftId) {
-                const shift = await storage.getShift(employee.shiftId);
-                if (shift && (shift as any).maxDurationHours) {
-                  maxDurationHours = (shift as any).maxDurationHours;
-                }
-              }
-              
-              const clockInDate = new Date(activeSession.clockIn);
-              const hoursSinceClockIn = (logTimeMs - clockInDate.getTime()) / (1000 * 60 * 60);
-              
-              if (hoursSinceClockIn > maxDurationHours) {
-                // TODO: Attendance mutation temporarily disabled for stabilization
-                // Auto-close the exceeded session
-                const maxDurationMs = maxDurationHours * 60 * 60 * 1000;
-                const autoClockOut = new Date(clockInDate.getTime() + maxDurationMs);
-                const hoursWorked = maxDurationHours;
-                const attendanceStatus = hoursWorked >= 4.5 && hoursWorked <= 5.5 ? 'half_day' : 'present';
-                const existingNotes = activeSession.notes || '';
-                const autoCloseNote = `Auto-closed: Shift exceeded maximum duration of ${maxDurationHours} hours (system-adjusted)`;
-                const updatedNotes = existingNotes ? `${existingNotes}\n${autoCloseNote}` : autoCloseNote;
-                
-                // TODO: Attendance mutation temporarily disabled for stabilization
-                // DISABLED: Would have updated attendance record
-                // TENANT-SAFE: Include companyId for tenant isolation
-                // await storage.updateAttendanceRecord(activeSession.id, {
-                //   clockOut: autoClockOut,
-                //   attendanceStatus: attendanceStatus,
-                //   notes: updatedNotes,
-                // } as any, {
-                //   companyId, // TENANT-SAFE: Always provide companyId
-                // });
-                
-                // Log what would have been done
-                console.log(`[AutoClose] [STABILIZATION] Would have auto-closed session ${activeSession.id} for employee ${employee.id} before processing new event, but attendance mutations are disabled`);
-                console.log(`[AutoClose] [STABILIZATION] Would have set clockOut=${autoClockOut.toISOString()}, attendanceStatus=${attendanceStatus}, notes="${updatedNotes}"`);
-                // Continue to process new event below (will create new clock-in)
-              }
-            } catch (autoCloseError: any) {
-              console.error(`[AutoClose] Error auto-closing session for employee ${employee.id}:`, autoCloseError);
-              // Continue processing even if auto-close fails
-            }
-          }
-
-          if (activeSession && !activeSession.clockOut) {
-            // Intelligent clock out logic with shift window support for overnight shifts
-            const clockInTime = new Date(activeSession.clockIn).getTime();
-            const timeDiff = logTimeMs - clockInTime;
-            
-            // Get employee's shift for shift window calculation
-            const employeeShift = employee.shiftId ? ((await storage.getShift(employee.shiftId)) ?? null) : null;
-            const normalizedShift = employeeShift ? {
-              id: employeeShift.id,
-              name: employeeShift.name,
-              description: employeeShift.description ?? null,
-              createdAt: employeeShift.createdAt,
-              startTime: employeeShift.startTime,
-              endTime: employeeShift.endTime,
-              daysOfWeek: employeeShift.daysOfWeek,
-              clockInLateMargin: employeeShift.clockInLateMargin ?? null,
-              clockOutEarlyMargin: employeeShift.clockOutEarlyMargin ?? null,
-            } : null;
-            const { shiftWindowService } = await import("./services/shift-window-service");
-            
-            // Use shift window service to determine if clock-out is in same shift window
-            // This properly handles overnight shifts (e.g., 6 PM - 3 AM)
-            const isClockOutInSameWindow = await shiftWindowService.isClockOutInSameWindow(
-              activeSession.clockIn,
-              logTime,
-              normalizedShift,
-              companyId,
-              employee.id
-            );
-            
-            // Check if this is a duplicate scan (within 1 minute of clock in)
-            const isDuplicateScan = Math.abs(timeDiff) < 60000; // Within 1 minute = duplicate scan
-            
-            if (isDuplicateScan && timeDiff <= 0) {
-              // This is a duplicate scan at or before clock in time - skip it
-              console.log(`Skipping duplicate scan for employee ${employee.id} (within 1 minute of clock in, timeDiff: ${timeDiff}ms)`);
-              continue;
-            }
-            
-            // Use shift window logic: clock-out must be in same shift window as clock-in
-            // This prevents premature record creation for overnight shifts
-            if (timeDiff > 0 && isClockOutInSameWindow) {
-              // This is a clock out - update existing record with device timestamp
-              try {
-                // Use validation service to determine attendance status
-                const statusValidation: any = await attendanceValidationService.validateAttendanceStatus({
-                  clockIn: activeSession.clockIn,
-                  clockOut: logTime,
-                } as any, { allowDefaults: true });
-                
-                const hoursWorked = timeDiff / (1000 * 60 * 60);
-                const attendanceStatus = statusValidation.validatedData?.attendanceStatus || 
-                  (hoursWorked >= 4.5 && hoursWorked <= 5.5 ? "half_day" : "present");
-                
-                // TENANT-SAFE: Include companyId for tenant isolation
-                await storage.updateAttendanceRecord(activeSession.id, {
-                  clockOut: logTime,
-                  attendanceStatus: attendanceStatus,
-                } as any, {
-                  companyId, // TENANT-SAFE: Always provide companyId
-                });
-                
-                console.log(`✓ Clock OUT updated for employee ${employee.id}: Record ${activeSession.id}, ClockIn: ${new Date(activeSession.clockIn).toISOString()}, ClockOut: ${logTime.toISOString()}`);
-                created++;
-              } catch (updateError: any) {
-                errors.push(`Log ${processed}: Failed to update clock out: ${updateError.message}`);
-                console.error(`✗ Failed to update clock out for employee ${employee.id}: ${updateError.message}`);
-                console.error(`  Error stack: ${updateError.stack}`);
-              }
-            } else {
-              // Time difference is negative or zero - this shouldn't happen normally
-              // But if it does, close the old session and create a new one
-              console.log(`⚠ Active session exists but log time (${logTime.toISOString()}) is before clock in (${new Date(activeSession.clockIn).toISOString()}) - closing old session`);
-              try {
-                const clockInDate = activeSession.clockIn instanceof Date ? activeSession.clockIn : new Date(activeSession.clockIn);
-                // Use validation to determine proper clock-out time instead of hardcoded 8 hours
-                const clockOutTime = new Date(clockInDate.getTime() + 8 * 60 * 60 * 1000); // Default 8 hours if no clock out
-                
-                const statusValidation: any = await attendanceValidationService.validateAttendanceStatus({
-                  clockIn: activeSession.clockIn,
-                  clockOut: clockOutTime,
-                } as any, { allowDefaults: true });
-                
-                // TENANT-SAFE: Include companyId for tenant isolation
-                await storage.updateAttendanceRecord(activeSession.id, {
-                  clockOut: clockOutTime,
-                  attendanceStatus: statusValidation.validatedData?.attendanceStatus || "present",
-                } as any, {
-                  companyId, // TENANT-SAFE: Always provide companyId
-                });
-                console.log(`Closed old session for employee ${employee.id} and creating new one`);
-                
-                // Create new clock in with validation
-                const recordData: any = {
-                  employeeId: employee.id,
-                  clockIn: logTime,
-                  clockOut: null,
-                  biometricStatus: "success",
-                  companyId: companyId,
-                  deviceId: device.deviceId,
-                  notes: null,
-                };
-                
-                const validation = await attendanceValidationService.validateBiometricRecord(recordData, {
-                  checkDuplicates: true,
-                  allowDefaults: true,
-                });
-                
-                if (!validation.valid) {
-                  throw new Error(`Validation failed: ${validation.errors.join('; ')}`);
-                }
-                
-                const validatedRecord = validation.validatedData || recordData;
-                validatedRecord.attendanceStatus = validatedRecord.attendanceStatus || 'present';
-                
-                await storage.createAttendanceRecord(validatedRecord, {
-                  validationResult: validation,
-                });
-                created++;
-              } catch (e) {
-                console.error(`Error closing old session: ${e}`);
-                errors.push(`Log ${processed}: Error closing old session: ${e}`);
-              }
-            }
-          } else {
-            // No active session - create new clock in
-            // Check for duplicate clock-in within 1 minute to avoid duplicates
-            const allRecords = await storage.getAllAttendanceRecords(companyId);
-            const employeeRecords = allRecords.filter((rec: any) => rec.employeeId === employee.id);
-            
-            const isDuplicate = employeeRecords.some((rec: any) => {
-              if (!rec.clockIn) return false;
-              const recTime = new Date(rec.clockIn).getTime();
-              return Math.abs(recTime - logTimeMs) < 60000; // Within 1 minute
-            });
-            
-            if (!isDuplicate) {
-              // Get shift window for this clock-in to set workDate and shift boundaries
-              const employeeShift = employee.shiftId ? ((await storage.getShift(employee.shiftId)) ?? null) : null;
-              const { shiftWindowService } = await import("./services/shift-window-service");
-              const normalizedShift = employeeShift ? {
-                id: employeeShift.id,
-                name: employeeShift.name,
-                description: employeeShift.description ?? null,
-                createdAt: employeeShift.createdAt,
-                startTime: employeeShift.startTime,
-                endTime: employeeShift.endTime,
-                daysOfWeek: employeeShift.daysOfWeek,
-                clockInLateMargin: employeeShift.clockInLateMargin ?? null,
-                clockOutEarlyMargin: employeeShift.clockOutEarlyMargin ?? null,
-              } : null;
-              const shiftWindow = await shiftWindowService.getShiftWindow(
-                logTime,
-                normalizedShift,
-                companyId,
-                employee.id
-              );
-              
-              // Validate biometric record before creating
-              const recordData: any = {
-                employeeId: employee.id,
-                clockIn: logTime,
-                clockOut: null,
-                biometricStatus: "success",
-                companyId: companyId,
-                deviceId: device.deviceId,
-                notes: null,
-                // Set shift window fields for proper overnight shift handling
-                shiftStartDatetime: shiftWindow.shiftStartDatetime,
-                shiftEndDatetime: shiftWindow.shiftEndDatetime,
-                workDate: shiftWindow.workDate,
-              };
-              
-              const validation = await attendanceValidationService.validateBiometricRecord(recordData, {
-                checkDuplicates: true,
-                allowDefaults: true,
-              });
-              
-              if (!validation.valid) {
-                errors.push(`Log ${processed}: Validation failed: ${validation.errors.join('; ')}`);
-                continue;
-              }
-              
-              const validatedRecord = validation.validatedData || recordData;
-              validatedRecord.attendanceStatus = validatedRecord.attendanceStatus || 'present';
-              
-              // Ensure shift window fields are preserved
-              validatedRecord.shiftStartDatetime = shiftWindow.shiftStartDatetime;
-              validatedRecord.shiftEndDatetime = shiftWindow.shiftEndDatetime;
-              validatedRecord.workDate = shiftWindow.workDate;
-              
-              await storage.createAttendanceRecord(validatedRecord, {
-                validationResult: validation,
-              });
-              created++;
-            } else {
-              console.log(`Skipping duplicate clock in for employee ${employee.id} (within 1 minute of existing record)`);
-            }
-          }
+          punchInputs.push({
+            companyId: device.companyId,
+            deviceId: device.deviceId,
+            deviceUserId,
+            punchTimeUTC,
+            source: 'push' as const,
+            rawPayload: raw,
+          });
         } catch (e: any) {
-          const msg = e?.message || String(e);
-          errors.push(`Log ${processed}: ${msg}`);
+          parseErrors.push(`Log ${i + 1}: ${e.message}`);
         }
       }
+
+      // Process through unified ingestion pipeline
+      const result = await ingestPunchBatch(punchInputs);
+
+      // Collect processing errors
+      const processingErrors = result.results
+        .filter(r => !r.success && r.rejectionReason !== 'DUPLICATE')
+        .map((r, idx) => `Log: ${r.rejectionReason || 'UNKNOWN'} - ${r.error || 'Processing failed'}`);
+
+      const allErrors = [...parseErrors, ...processingErrors];
 
       // Update device heartbeat / last seen
       try {
         await storage.updateBiometricDevice(device.id, {
           pushLastSeenAt: new Date(),
-          pushLastError: errors.length > 0 ? errors.slice(0, 10).join("; ") : undefined,
+          pushLastError: allErrors.length > 0 ? allErrors.slice(0, 10).join("; ") : undefined,
           isOnline: true,
           connectionStatus: "push_online",
         });
       } catch (updateError) {
         // Don't fail the request if status update fails
-        console.error("Failed to update push device status:", updateError);
       }
+
+      logger.attendanceSuccess('SYNC', 'PUSH_BATCH_COMPLETE', {
+        companyId: device.companyId,
+        deviceId: device.deviceId,
+        data: {
+          total: result.total,
+          successful: result.successful,
+          failed: result.failed,
+          duplicates: result.duplicates,
+        },
+      });
 
       return res.json({
         success: true,
         received: logs.length,
-        processed,
-        created,
-        errors: errors.length > 0 ? errors : undefined,
+        processed: result.total,
+        created: result.successful,
+        duplicates: result.duplicates,
+        failed: result.failed,
+        errors: allErrors.length > 0 ? allErrors : undefined,
       });
     } catch (error: any) {
-      console.error("Error handling ZKTeco push payload:", error);
+      const { logger } = await import("./lib/logger");
+      logger.attendanceRejection('INGESTION', 'PROCESSING_ERROR', {
+        data: { error: error.message },
+      });
+      
       return res.status(500).json({
         error: "Failed to process pushed attendance logs",
         details: process.env.NODE_ENV === "development" ? error.message : undefined,
@@ -6598,12 +6708,17 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         enabled: config?.enabled ?? false,
         provider: config?.provider ?? "meta",
         phoneNumberMasked: maskValue(config?.phoneNumber || null),
+        businessAccountIdMasked: maskValue(config?.businessAccountId || null),
         groupJidMasked: maskGroupJid(config?.groupJid || null),
         notifyClockIn: config?.notifyClockIn ?? true,
         notifyClockOut: config?.notifyClockOut ?? true,
         notifyMissed: config?.notifyMissed ?? true,
+        notifyManualOverride: config?.notifyManualOverride ?? true,
         templateApproved: config?.templateApproved ?? false,
+        templateStatus: config?.templateStatus ?? "pending",
+        rateLimitPerMinute: config?.rateLimitPerMinute ?? 30,
         accessTokenConfigured: Boolean(config?.accessToken),
+        lastWebhookEvent: config?.lastWebhookEvent ?? null,
       };
 
       res.json(response);
@@ -6632,9 +6747,13 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         notifyClockIn: parsed.notifyClockIn,
         notifyClockOut: parsed.notifyClockOut,
         notifyMissed: parsed.notifyMissed,
+        notifyManualOverride: parsed.notifyManualOverride,
         templateApproved: parsed.templateApproved,
+        templateStatus: parsed.templateStatus,
+        rateLimitPerMinute: parsed.rateLimitPerMinute,
       };
       if (parsed.phoneNumber) cleaned.phoneNumber = parsed.phoneNumber;
+      if (parsed.businessAccountId) cleaned.businessAccountId = parsed.businessAccountId;
       if (parsed.groupJid) cleaned.groupJid = parsed.groupJid;
       if (parsed.accessToken) cleaned.accessToken = parsed.accessToken;
 
@@ -6643,11 +6762,15 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         enabled: updated.enabled ?? false,
         provider: updated.provider ?? "meta",
         phoneNumberMasked: maskValue(updated.phoneNumber || null),
+        businessAccountIdMasked: maskValue(updated.businessAccountId || null),
         groupJidMasked: maskGroupJid(updated.groupJid || null),
         notifyClockIn: updated.notifyClockIn ?? true,
         notifyClockOut: updated.notifyClockOut ?? true,
         notifyMissed: updated.notifyMissed ?? true,
+        notifyManualOverride: updated.notifyManualOverride ?? true,
         templateApproved: updated.templateApproved ?? false,
+        templateStatus: updated.templateStatus ?? "pending",
+        rateLimitPerMinute: updated.rateLimitPerMinute ?? 30,
         accessTokenConfigured: Boolean(updated.accessToken),
       });
     } catch (error: any) {
@@ -6675,9 +6798,13 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         notifyClockIn: parsed.notifyClockIn,
         notifyClockOut: parsed.notifyClockOut,
         notifyMissed: parsed.notifyMissed,
+        notifyManualOverride: parsed.notifyManualOverride,
         templateApproved: parsed.templateApproved,
+        templateStatus: parsed.templateStatus,
+        rateLimitPerMinute: parsed.rateLimitPerMinute,
       };
       if (parsed.phoneNumber) cleaned.phoneNumber = parsed.phoneNumber;
+      if (parsed.businessAccountId) cleaned.businessAccountId = parsed.businessAccountId;
       if (parsed.groupJid) cleaned.groupJid = parsed.groupJid;
       if (parsed.accessToken) cleaned.accessToken = parsed.accessToken;
 
@@ -6686,11 +6813,15 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         enabled: updated.enabled ?? false,
         provider: updated.provider ?? "meta",
         phoneNumberMasked: maskValue(updated.phoneNumber || null),
+        businessAccountIdMasked: maskValue(updated.businessAccountId || null),
         groupJidMasked: maskGroupJid(updated.groupJid || null),
         notifyClockIn: updated.notifyClockIn ?? true,
         notifyClockOut: updated.notifyClockOut ?? true,
         notifyMissed: updated.notifyMissed ?? true,
+        notifyManualOverride: updated.notifyManualOverride ?? true,
         templateApproved: updated.templateApproved ?? false,
+        templateStatus: updated.templateStatus ?? "pending",
+        rateLimitPerMinute: updated.rateLimitPerMinute ?? 30,
         accessTokenConfigured: Boolean(updated.accessToken),
       });
     } catch (error: any) {
@@ -6718,7 +6849,79 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
     }
   });
 
-  // WhatsApp webhook verification
+  // WhatsApp test connection endpoint
+  app.post("/api/integrations/whatsapp/test", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+
+      const clientIp = extractClientIP(req);
+      const rateKey = `whatsapp:test:${companyId}:${clientIp}`;
+      if (isRateLimited(rateKey, 5, 60_000)) {
+        return res.status(429).json({ error: "Too many test requests. Try again later." });
+      }
+
+      const { testWhatsAppConnection } = await import("./services/integrations/whatsapp.service");
+      const overrideConfig = req.body || {};
+      const result = await testWhatsAppConnection(companyId, {
+        accessToken: overrideConfig.accessToken,
+        phoneNumber: overrideConfig.phoneNumber,
+        businessAccountId: overrideConfig.businessAccountId,
+        groupJid: overrideConfig.groupJid,
+      });
+
+      res.json(result);
+    } catch (error: any) {
+      res.status(500).json({ success: false, message: "Test failed", error: error.message });
+    }
+  });
+
+  // WhatsApp message logs endpoint with pagination
+  app.get("/api/integrations/whatsapp/logs", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+
+      const page = parseInt(String(req.query.page || "1"), 10);
+      const limit = parseInt(String(req.query.limit || "20"), 10);
+      const status = req.query.status as string | undefined;
+      const eventType = req.query.eventType as string | undefined;
+      const startDateStr = req.query.startDate as string | undefined;
+      const endDateStr = req.query.endDate as string | undefined;
+
+      const params: any = { page, limit };
+      if (status) params.status = status;
+      if (eventType) params.eventType = eventType;
+      if (startDateStr) params.startDate = new Date(startDateStr);
+      if (endDateStr) params.endDate = new Date(endDateStr);
+
+      const result = await storage.listWhatsAppMessageLogs(companyId, params);
+      res.json(result);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // WhatsApp message stats endpoint
+  app.get("/api/integrations/whatsapp/stats", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+
+      const stats = await storage.getWhatsAppMessageStats(companyId);
+      res.json(stats);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // WhatsApp webhook verification (GET for Meta verification)
   app.get("/api/integrations/whatsapp/webhook", (req, res) => {
     const mode = req.query["hub.mode"];
     const token = req.query["hub.verify_token"];
@@ -6731,9 +6934,312 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
     return res.sendStatus(403);
   });
 
-  app.post("/api/integrations/whatsapp/webhook", async (_req, res) => {
-    // Basic webhook receiver - extend with signature validation if app secret is configured.
-    res.sendStatus(200);
+  // WhatsApp webhook receiver (POST for delivery status updates)
+  // Phase 7 - Enhanced with IP validation and audit logging
+  app.post("/api/integrations/whatsapp/webhook", express.raw({ type: "application/json" }), async (req, res) => {
+    const clientIP = extractClientIP(req) || "unknown";
+    
+    try {
+      const { verifyWebhookSignature, validateWebhookIP, processWebhookEvent, META_WEBHOOK_IP_RANGES } = await import("./services/integrations/whatsapp.service");
+      const { whatsappAlertService } = await import("./services/monitoring/whatsapp-alert.service");
+      
+      // Parse body first to extract phone number for company lookup
+      let body = req.body;
+      if (Buffer.isBuffer(body)) {
+        body = JSON.parse(body.toString());
+      }
+      
+      // Extract phone number ID to find company
+      const entry = body?.entry?.[0];
+      const phoneNumberId = entry?.changes?.[0]?.value?.metadata?.phone_number_id;
+      
+      // Find company by phone number ID
+      let companyId: string | null = null;
+      if (phoneNumberId) {
+        const integration = await storage.findWhatsAppIntegrationByPhoneNumber(phoneNumberId);
+        companyId = integration?.companyId || null;
+      }
+      
+      // IP Validation (Phase 7 - Security Hardening)
+      const ipAllowlistEnabled = process.env.WHATSAPP_META_IP_ALLOWLIST === "true";
+      if (ipAllowlistEnabled) {
+        // Use Meta's known IP ranges or company-specific allowlist
+        let allowedIps = META_WEBHOOK_IP_RANGES;
+        if (companyId) {
+          const integration = await storage.getWhatsAppIntegration(companyId);
+          if (integration?.webhookAllowedIps?.length) {
+            allowedIps = integration.webhookAllowedIps;
+          }
+        }
+        
+        if (!validateWebhookIP(clientIP, allowedIps)) {
+          console.warn(`[WhatsApp Webhook] Blocked request from unauthorized IP: ${clientIP}`);
+          
+          // Log the blocked attempt
+          if (companyId) {
+            await storage.createIntegrationAuditLog({
+              companyId,
+              action: "webhook_ip_blocked",
+              performedBy: "system",
+              details: { ip: clientIP },
+              ipAddress: clientIP,
+            });
+          }
+          
+          return res.sendStatus(403);
+        }
+      }
+      
+      // Verify webhook signature if app secret is configured
+      const appSecret = process.env.META_APP_SECRET;
+      const signature = req.headers["x-hub-signature-256"] as string;
+      
+      if (appSecret && signature) {
+        const rawBody = typeof req.body === "string" ? req.body : Buffer.isBuffer(req.body) ? req.body.toString() : JSON.stringify(req.body);
+        const isValid = verifyWebhookSignature(rawBody, signature, appSecret);
+        
+        if (!isValid) {
+          console.warn("[WhatsApp Webhook] Invalid signature from IP:", clientIP);
+          
+          // Alert on signature mismatch (potential security issue)
+          if (companyId) {
+            await whatsappAlertService.triggerAlert({
+              type: "webhook_signature_mismatch",
+              companyId,
+              details: { ip: clientIP },
+            });
+            
+            await storage.createIntegrationAuditLog({
+              companyId,
+              action: "webhook_signature_invalid",
+              performedBy: "system",
+              details: { ip: clientIP },
+              ipAddress: clientIP,
+            });
+          }
+          
+          return res.sendStatus(401);
+        }
+      }
+      
+      // Process the webhook event
+      if (companyId && phoneNumberId) {
+        console.log(`[WhatsApp Webhook] Processing event for company ${companyId}, phone: ${phoneNumberId}`);
+        
+        try {
+          const result = await processWebhookEvent(companyId, body);
+          
+          // Record successful webhook
+          await whatsappAlertService.recordWebhookSuccess(companyId);
+          
+          // Log the webhook event
+          await storage.createIntegrationAuditLog({
+            companyId,
+            action: "webhook_received",
+            performedBy: "system",
+            details: { 
+              phoneNumberId,
+              processed: result.processed,
+              updates: result.updates,
+            },
+            ipAddress: clientIP,
+          });
+        } catch (processError: any) {
+          // Record webhook failure
+          await whatsappAlertService.recordWebhookFailure(
+            companyId,
+            processError?.message || "Unknown processing error",
+            body
+          );
+        }
+      } else if (phoneNumberId) {
+        console.log(`[WhatsApp Webhook] Received event for unknown phone: ${phoneNumberId}`);
+      }
+
+      res.sendStatus(200);
+    } catch (error: any) {
+      console.error("[WhatsApp Webhook] Error:", error);
+      res.sendStatus(200); // Always respond 200 to prevent Meta from retrying
+    }
+  });
+
+  // WhatsApp Health Check API (Phase 6 - Enterprise Hardening)
+  app.get("/api/health/whatsapp", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+
+      const { getRateLimiter } = await import("./services/infra/whatsapp-rate-limiter");
+      const { tokenRotationService } = await import("./services/security/token-rotation.service");
+      const { whatsappUsageService } = await import("./services/billing/whatsapp-usage.service");
+      const { getConnectionStatus } = await import("./db");
+
+      // Get rate limiter status
+      const rateLimiter = getRateLimiter();
+      const rateLimiterStatus = rateLimiter.getStatus();
+
+      // Get token status
+      const tokenStatus = await tokenRotationService.getTokenStatus(companyId);
+
+      // Get usage stats
+      const usageStats = await whatsappUsageService.getUsageStats(companyId);
+
+      // Get MongoDB status
+      const mongoStatus = getConnectionStatus();
+
+      // Get WhatsApp integration config
+      const integration = await storage.getWhatsAppIntegration(companyId);
+
+      // Check Meta API (simple ping test)
+      let metaApiStatus = { reachable: false, latencyMs: 0 };
+      if (integration?.accessToken) {
+        const start = Date.now();
+        try {
+          const response = await fetch(
+            `https://graph.facebook.com/v19.0/${integration.phoneNumber}`,
+            {
+              method: "GET",
+              headers: { Authorization: `Bearer ${integration.accessToken}` },
+            }
+          );
+          metaApiStatus = {
+            reachable: response.ok,
+            latencyMs: Date.now() - start,
+          };
+        } catch {
+          metaApiStatus = { reachable: false, latencyMs: Date.now() - start };
+        }
+      }
+
+      // Check webhook status
+      const lastWebhook = integration?.lastWebhookEvent;
+      const webhookHealthy = lastWebhook
+        ? Date.now() - new Date(lastWebhook).getTime() < 24 * 60 * 60 * 1000
+        : false;
+
+      // Get queue status
+      const stats = await storage.getWhatsAppMessageStats(companyId);
+
+      res.json({
+        status: "ok",
+        timestamp: new Date().toISOString(),
+        redis: {
+          type: rateLimiterStatus.type,
+          connected: rateLimiterStatus.connected,
+          latencyMs: rateLimiterStatus.latencyMs,
+        },
+        mongodb: {
+          connected: mongoStatus.isConnected,
+          readyState: mongoStatus.readyState,
+        },
+        metaApi: metaApiStatus,
+        token: {
+          valid: tokenStatus.valid,
+          expiresAt: tokenStatus.expiresAt,
+          daysUntilExpiry: tokenStatus.daysUntilExpiry,
+          rotationEnabled: tokenStatus.rotationEnabled,
+          lastRotatedAt: tokenStatus.lastRotatedAt,
+        },
+        webhook: {
+          lastReceived: lastWebhook,
+          healthy: webhookHealthy,
+        },
+        queue: {
+          pending: stats.queuedCount,
+          failedThisMonth: stats.failedThisMonth,
+        },
+        usage: {
+          messagesThisMonth: usageStats.messagesSent,
+          monthlyLimit: usageStats.monthlyLimit,
+          usagePercent: usageStats.usagePercent,
+          daysUntilReset: usageStats.daysUntilReset,
+        },
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message, status: "error" });
+    }
+  });
+
+  // WhatsApp Usage Stats API (Phase 4 - Enterprise Hardening)
+  app.get("/api/integrations/whatsapp/usage", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+
+      const { whatsappUsageService } = await import("./services/billing/whatsapp-usage.service");
+      const usageStats = await whatsappUsageService.getUsageStats(companyId);
+
+      res.json(usageStats);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // WhatsApp Token Status API (Phase 5 - Enterprise Hardening)
+  app.get("/api/integrations/whatsapp/token-status", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+
+      const { tokenRotationService } = await import("./services/security/token-rotation.service");
+      const tokenStatus = await tokenRotationService.getTokenStatus(companyId);
+
+      res.json(tokenStatus);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // WhatsApp Token Rotation API (Phase 5 - Enterprise Hardening)
+  app.post("/api/integrations/whatsapp/rotate-token", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+
+      const { tokenRotationService } = await import("./services/security/token-rotation.service");
+      const result = await tokenRotationService.rotateToken(companyId);
+
+      // Log the manual rotation
+      await storage.createIntegrationAuditLog({
+        companyId,
+        action: "manual_token_rotation",
+        performedBy: req.user?.id || "unknown",
+        details: { success: result.success, error: result.error },
+        ipAddress: extractClientIP(req),
+      });
+
+      res.json(result);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // WhatsApp Audit Logs API (Phase 6 - Security Hardening)
+  app.get("/api/integrations/whatsapp/audit-logs", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(400).json({ error: "User must be associated with a company" });
+      }
+
+      const action = req.query.action as string | undefined;
+      const limit = parseInt(req.query.limit as string) || 50;
+      const offset = parseInt(req.query.offset as string) || 0;
+
+      const logs = await storage.getIntegrationAuditLogs(companyId, { action, limit, offset });
+
+      res.json({ logs, limit, offset });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
   });
 
   // Policy Endpoints
@@ -8220,6 +8726,350 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       if (!res.headersSent) {
         return res.sendStatus(500);
       }
+    }
+  });
+
+  // ========== ADMIN DEVICE MAPPING ENDPOINTS ==========
+  
+  // Get unmapped device users
+  app.get("/api/admin/device-mapping/unmapped", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      // Check admin role
+      const normalizedRole = req.user?.role?.toLowerCase().replace(/[\s-]/g, "_");
+      if (normalizedRole !== "admin" && normalizedRole !== "super_admin") {
+        return res.status(403).json({ error: "Admin access required" });
+      }
+
+      // Get unmapped logs from device_unmapped_logs
+      const mongoose = await import("mongoose");
+      const DeviceUnmappedLogModel = mongoose.model("DeviceUnmappedLog");
+      
+      // Aggregate unique unmapped biometricIds with their latest occurrence
+      const unmapped = await DeviceUnmappedLogModel.aggregate([
+        { $match: { companyId } },
+        {
+          $group: {
+            _id: "$biometricId",
+            deviceId: { $last: "$deviceId" },
+            deviceUserName: { $last: "$deviceUserName" },
+            lastSeen: { $max: "$logTime" },
+            occurrences: { $sum: 1 },
+            reason: { $last: "$reason" },
+          },
+        },
+        { $sort: { lastSeen: -1 } },
+        { $limit: 100 },
+      ]);
+
+      res.json({
+        unmapped: unmapped.map((u: any) => ({
+          biometricId: u._id,
+          deviceId: u.deviceId,
+          deviceUserName: u.deviceUserName,
+          lastSeen: u.lastSeen,
+          occurrences: u.occurrences,
+          reason: u.reason,
+        })),
+        total: unmapped.length,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Get mapping conflicts (duplicate biometricIds)
+  app.get("/api/admin/device-mapping/conflicts", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const normalizedRole = req.user?.role?.toLowerCase().replace(/[\s-]/g, "_");
+      if (normalizedRole !== "admin" && normalizedRole !== "super_admin") {
+        return res.status(403).json({ error: "Admin access required" });
+      }
+
+      // Find employees with the same biometricId (should be unique)
+      const mongoose = await import("mongoose");
+      const EmployeeModel = mongoose.model("Employee");
+      
+      const conflicts = await EmployeeModel.aggregate([
+        { $match: { companyId, biometricId: { $nin: [null, ""] } } },
+        {
+          $group: {
+            _id: "$biometricId",
+            employees: {
+              $push: {
+                id: "$id",
+                firstName: "$firstName",
+                lastName: "$lastName",
+                employeeId: "$employeeId",
+              },
+            },
+            count: { $sum: 1 },
+          },
+        },
+        { $match: { count: { $gt: 1 } } },
+        { $sort: { count: -1 } },
+      ]);
+
+      res.json({
+        conflicts: conflicts.map((c: any) => ({
+          biometricId: c._id,
+          employees: c.employees,
+          count: c.count,
+        })),
+        total: conflicts.length,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Update employee biometricId mapping
+  app.post("/api/admin/device-mapping/:employeeId", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const normalizedRole = req.user?.role?.toLowerCase().replace(/[\s-]/g, "_");
+      if (normalizedRole !== "admin" && normalizedRole !== "super_admin") {
+        return res.status(403).json({ error: "Admin access required" });
+      }
+
+      const employeeId = parseInt(req.params.employeeId, 10);
+      if (isNaN(employeeId)) {
+        return res.status(400).json({ error: "Invalid employeeId" });
+      }
+
+      const { biometricId } = req.body;
+      if (typeof biometricId !== "string") {
+        return res.status(400).json({ error: "biometricId must be a string" });
+      }
+
+      // Check if this biometricId is already used by another employee
+      if (biometricId.trim()) {
+        const existing = await storage.findEmployeeByBiometricId(biometricId.trim());
+        if (existing && existing.id !== employeeId) {
+          return res.status(409).json({
+            error: "biometricId already assigned to another employee",
+            conflictingEmployee: {
+              id: existing.id,
+              name: `${existing.firstName || ""} ${existing.lastName || ""}`.trim(),
+            },
+          });
+        }
+      }
+
+      // Update the employee's biometricId
+      await storage.updateEmployee(employeeId, { biometricId: biometricId.trim() });
+
+      // Remove from unmapped logs if exists
+      if (biometricId.trim()) {
+        const mongoose = await import("mongoose");
+        const DeviceUnmappedLogModel = mongoose.model("DeviceUnmappedLog");
+        await DeviceUnmappedLogModel.deleteMany({ companyId, biometricId: biometricId.trim() });
+      }
+
+      res.json({ success: true, employeeId, biometricId: biometricId.trim() });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Get mapping statistics
+  app.get("/api/admin/device-mapping/stats", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const employees = await storage.getEmployees(companyId);
+      
+      const totalEmployees = employees.length;
+      const mappedEmployees = employees.filter((e: any) => e.biometricId && e.biometricId.trim()).length;
+      const unmappedEmployees = totalEmployees - mappedEmployees;
+
+      // Get raw log stats
+      const { getRawLogStats } = await import("./services/unified-punch-ingestion");
+      const rawLogStats = await getRawLogStats(companyId);
+
+      res.json({
+        mapping: {
+          totalEmployees,
+          mappedEmployees,
+          unmappedEmployees,
+          mappingPercentage: totalEmployees > 0 ? Math.round((mappedEmployees / totalEmployees) * 100) : 0,
+        },
+        rawLogs: rawLogStats,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // ============================================================================
+  // RECONCILIATION ENDPOINTS
+  // ============================================================================
+
+  // Get recent reconciliation reports
+  app.get("/api/admin/reconciliation/reports", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const { getRecentReconciliationReports } = await import("./services/attendance-reconciliation");
+      const limit = parseInt(req.query.limit as string) || 10;
+      const reports = await getRecentReconciliationReports(companyId, limit);
+      
+      res.json({ reports });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Get mismatch summary for dashboard
+  app.get("/api/admin/reconciliation/summary", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const { getMismatchSummary } = await import("./services/attendance-reconciliation");
+      const summary = await getMismatchSummary(companyId);
+      
+      res.json(summary);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Manually trigger reconciliation (admin only)
+  app.post("/api/admin/reconciliation/run", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      const userId = req.user?.id;
+      
+      if (!companyId || !userId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      // Check admin access
+      const isAdmin = await hasAdminAccess(userId);
+      if (!isAdmin) {
+        return res.status(403).json({ error: "Admin access required" });
+      }
+
+      const { daysBack = 7, autoFix = false } = req.body;
+      
+      const { runReconciliation } = await import("./services/attendance-reconciliation");
+      const report = await runReconciliation(companyId, daysBack, autoFix);
+      
+      res.json({ 
+        message: "Reconciliation completed",
+        report 
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // ============================================================================
+  // REJECTION DASHBOARD & ALERTS ENDPOINTS
+  // ============================================================================
+
+  // Get rejected punches
+  app.get("/api/admin/rejections", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const { getRejectedPunches } = await import("./services/punch-rejection-dashboard");
+      
+      const hoursBack = parseInt(req.query.hoursBack as string) || 24;
+      const limit = parseInt(req.query.limit as string) || 100;
+      const reason = req.query.reason as string | undefined;
+      
+      const rejections = await getRejectedPunches(companyId, { hoursBack, limit, reason });
+      
+      res.json({ rejections });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Get rejection statistics
+  app.get("/api/admin/rejections/stats", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const { getRejectionStats } = await import("./services/punch-rejection-dashboard");
+      
+      const hoursBack = parseInt(req.query.hoursBack as string) || 24;
+      const stats = await getRejectionStats(companyId, hoursBack);
+      
+      res.json(stats);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Get recent alerts
+  app.get("/api/admin/alerts", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const { getRecentAlerts } = await import("./services/punch-rejection-dashboard");
+      
+      const limit = parseInt(req.query.limit as string) || 50;
+      const alerts = await getRecentAlerts(companyId, limit);
+      
+      res.json({ alerts });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Acknowledge an alert
+  app.post("/api/admin/alerts/:alertId/acknowledge", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const { alertId } = req.params;
+      const { acknowledgeAlert } = await import("./services/punch-rejection-dashboard");
+      
+      const success = await acknowledgeAlert(alertId);
+      
+      if (success) {
+        res.json({ success: true, message: "Alert acknowledged" });
+      } else {
+        res.status(404).json({ error: "Alert not found" });
+      }
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
     }
   });
 

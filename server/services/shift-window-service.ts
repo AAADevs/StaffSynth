@@ -157,6 +157,47 @@ class ShiftWindowService {
     const dateKey = clockIn.toISOString().split('T')[0];
     return `${employeeId}-${dateKey}`;
   }
+
+  /**
+   * Get a default shift window for a punch time when no shift is assigned.
+   * Uses standard 9 AM to 6 PM window in the company timezone.
+   * This is used by the unified ingestion pipeline as a fallback.
+   * 
+   * @param punchTimeUTC Punch timestamp in UTC
+   * @param companyTimezone Company timezone (e.g., 'Asia/Karachi')
+   * @returns ProcessPunchOptions-compatible shift window
+   */
+  getDefaultShiftWindow(
+    punchTimeUTC: Date,
+    companyTimezone: string = 'UTC'
+  ): { startUTC: Date; endUTC: Date; graceInMinutes: number; graceOutMinutes: number } {
+    // Convert punch time to company timezone to determine the work day
+    const zonedPunchTime = toZonedTime(punchTimeUTC, companyTimezone);
+    
+    // Default shift: 9:00 AM to 6:00 PM in company timezone
+    const DEFAULT_START_HOUR = 9;
+    const DEFAULT_END_HOUR = 18;
+    const DEFAULT_GRACE_MINUTES = 15;
+    
+    // Create shift start at 9 AM on the punch day
+    const shiftStart = new Date(zonedPunchTime);
+    shiftStart.setHours(DEFAULT_START_HOUR, 0, 0, 0);
+    
+    // Create shift end at 6 PM on the punch day
+    const shiftEnd = new Date(zonedPunchTime);
+    shiftEnd.setHours(DEFAULT_END_HOUR, 0, 0, 0);
+    
+    // If punch is before shift start, it might be for previous day's shift
+    // If punch is after shift end + grace, it might be early clock-in for next day
+    // For simplicity, we use the same day boundaries
+    
+    return {
+      startUTC: shiftStart,
+      endUTC: shiftEnd,
+      graceInMinutes: DEFAULT_GRACE_MINUTES,
+      graceOutMinutes: DEFAULT_GRACE_MINUTES,
+    };
+  }
 }
 
 export const shiftWindowService = new ShiftWindowService();

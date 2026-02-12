@@ -246,12 +246,25 @@ interface WhatsAppIntegration {
   enabled?: boolean;
   provider?: string | null;
   phoneNumber?: string | null;
+  businessAccountId?: string | null;
   groupJid?: string | null;
   notifyClockIn?: boolean;
   notifyClockOut?: boolean;
   notifyMissed?: boolean;
+  notifyManualOverride?: boolean;
   templateApproved?: boolean;
+  templateStatus?: string | null; // 'pending' | 'approved' | 'rejected'
+  rateLimitPerMinute?: number;
+  webhookVerifyToken?: string | null;
+  lastWebhookEvent?: Date | null;
   accessToken?: string | null;
+  // Token rotation fields (Phase 1 - Enterprise Hardening)
+  tokenExpiresAt?: Date | null;
+  refreshTokenEncrypted?: string | null;
+  lastRotatedAt?: Date | null;
+  tokenRotationEnabled?: boolean;
+  // Webhook IP allowlist (Phase 6 - Security Hardening)
+  webhookAllowedIps?: string[] | null;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -259,14 +272,57 @@ interface WhatsAppIntegration {
 interface WhatsAppMessageLog {
   id: number;
   companyId: string;
+  employeeId?: number | null;
   eventType: string;
   payload?: any;
   apiResponse?: any;
+  metaMessageId?: string | null;
   status: "success" | "failed" | "queued" | "skipped";
+  error?: string | null;
   retries?: number;
   createdAt?: Date;
   updatedAt?: Date;
 }
+
+// WhatsApp Usage Tracking (Phase 1 - Enterprise Hardening)
+interface WhatsAppUsage {
+  id: number;
+  companyId: string;
+  month: string; // Format: "2026-02"
+  messagesSent: number;
+  conversationsUsed: number;
+  lastResetAt: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// Webhook Failure Tracking (Phase 4 - Enterprise Hardening)
+interface WebhookFailure {
+  id: number;
+  companyId: string;
+  error: string;
+  payload?: any;
+  retryCount: number;
+  lastAttemptAt: Date;
+  resolved: boolean;
+  resolvedAt?: Date | null;
+  createdAt: Date;
+}
+
+// Integration Audit Logs (Phase 6 - Security Hardening)
+interface IntegrationAuditLog {
+  id: number;
+  companyId: string;
+  action: string; // 'token_rotated', 'config_updated', 'rate_limit_exceeded', etc.
+  performedBy?: string | null; // userId or 'system'
+  details?: any;
+  ipAddress?: string | null;
+  createdAt: Date;
+}
+
+type InsertWhatsAppUsage = Omit<WhatsAppUsage, 'id' | 'createdAt' | 'updatedAt'>;
+type InsertWebhookFailure = Omit<WebhookFailure, 'id' | 'createdAt'>;
+type InsertIntegrationAuditLog = Omit<IntegrationAuditLog, 'id' | 'createdAt'>;
 
 // Legacy Subscription interface - deprecated, use modules/subscriptions/models.ts instead
 // Keeping for backward compatibility with old routes that will be migrated
@@ -1445,6 +1501,95 @@ const BiometricLogSchema = new mongoose.Schema({
 BiometricLogSchema.index({ companyId: 1, deviceId: 1, punchTimeUTC: 1 });
 BiometricLogSchema.index({ companyId: 1, biometricId: 1, punchTimeUTC: 1 });
 
+// COLLECTION: raw_attendance_logs (UNIFIED AUDIT TRAIL - ALL PUNCHES)
+// This is the single source of truth for all incoming punches from both PUSH and PULL modes.
+// Every punch is written here FIRST before processing, enabling:
+// - Complete audit trail with rejection reasons
+// - Idempotent processing (no duplicate handling)
+// - Late punch recovery and re-evaluation
+// - Admin visibility into all punch activity
+const RawAttendanceLogSchema = new mongoose.Schema({
+  // Company isolation
+  companyId: { type: String, required: true },
+  
+  // Device identification
+  deviceId: { type: String, required: true },
+  deviceUserId: { type: String, required: true }, // biometricId from device
+  
+  // Punch data
+  punchTimeUTC: { type: Date, required: true },
+  receivedAt: { type: Date, required: true, default: Date.now }, // When server received it
+  
+  // Ingestion source
+  source: { 
+    type: String, 
+    enum: ["push", "pull"], 
+    required: true 
+  },
+  
+  // Processing status
+  isValid: { type: Boolean, required: true, default: true },
+  isProcessed: { type: Boolean, required: true, default: false },
+  rejectedReason: { 
+    type: String, 
+    enum: [
+      null,
+      "NO_EMPLOYEE_MAPPING",      // deviceUserId not mapped to any employee
+      "DUPLICATE",                // Already processed this exact punch
+      "FUTURE_TIMESTAMP",         // Punch time is too far in the future
+      "PAST_TIMESTAMP",           // Punch time is too old to process
+      "INVALID_DEVICE",           // Device not found or inactive
+      "COMPANY_MISMATCH",         // Device belongs to different company
+      "SESSION_CONFLICT",         // Invalid state transition (e.g., OUT without IN)
+      "PROCESSING_ERROR",         // Unexpected error during processing
+      "MANUAL_REJECTION"          // Admin manually rejected
+    ],
+    default: null 
+  },
+  processedAt: { type: Date, default: null },
+  
+  // Resolved employee (filled after successful mapping)
+  employeeId: { type: Number, default: null },
+  
+  // Original payload for debugging
+  rawPayload: { type: mongoose.Schema.Types.Mixed, default: null },
+  
+  // Processing metadata
+  processingAttempts: { type: Number, default: 0 },
+  lastProcessingError: { type: String, default: null },
+  
+  // Timestamps
+  createdAt: { type: Date, default: Date.now, immutable: true },
+  updatedAt: { type: Date, default: Date.now }
+}, {
+  collection: "raw_attendance_logs",
+  strict: true,
+  minimize: false
+});
+
+// Indexes for raw_attendance_logs
+// Unique constraint: prevent duplicate punches from same device
+RawAttendanceLogSchema.index(
+  { companyId: 1, deviceId: 1, deviceUserId: 1, punchTimeUTC: 1 }, 
+  { unique: true }
+);
+// Unprocessed punches query (for retry processing)
+RawAttendanceLogSchema.index({ companyId: 1, isProcessed: 1, receivedAt: 1 });
+// Rejection analysis
+RawAttendanceLogSchema.index({ companyId: 1, rejectedReason: 1, receivedAt: -1 });
+// Employee punch lookup
+RawAttendanceLogSchema.index({ companyId: 1, employeeId: 1, punchTimeUTC: 1 });
+// Recent punches for a device
+RawAttendanceLogSchema.index({ companyId: 1, deviceId: 1, receivedAt: -1 });
+// Validity filter
+RawAttendanceLogSchema.index({ companyId: 1, isValid: 1, punchTimeUTC: 1 });
+
+RawAttendanceLogSchema.pre("save", function(next) {
+  // @ts-ignore - mongoose document typing
+  this.updatedAt = new Date();
+  next();
+});
+
 // COLLECTION 2: attendance_sessions (ACTIVE ONLY)
 const AttendanceSessionSchema = new mongoose.Schema({
   // Optional numeric ID for UI compatibility (backfilled by repair script)
@@ -1531,6 +1676,7 @@ const DepartmentModel = mongoose.model('Department', DepartmentSchema);
 const ShiftModel = mongoose.model('Shift', ShiftSchema);
 const AttendanceRecordModel = mongoose.model('AttendanceRecord', AttendanceRecordSchema);
 const BiometricLogModel = mongoose.model('BiometricLog', BiometricLogSchema);
+const RawAttendanceLogModel = mongoose.model('RawAttendanceLog', RawAttendanceLogSchema);
 const AttendanceSessionModel = mongoose.model('AttendanceSession', AttendanceSessionSchema);
 const AttendanceDayNewModel = mongoose.model('AttendanceDayNew', AttendanceDayNewSchema);
 // Legacy subscription model - renamed to avoid conflict
@@ -2097,12 +2243,25 @@ const WhatsAppIntegrationSchema = new mongoose.Schema({
   enabled: { type: Boolean, default: false },
   provider: { type: String, default: "meta" },
   phoneNumber: { type: String, default: null },
+  businessAccountId: { type: String, default: null },
   groupJid: { type: String, default: null },
   notifyClockIn: { type: Boolean, default: true },
   notifyClockOut: { type: Boolean, default: true },
   notifyMissed: { type: Boolean, default: true },
+  notifyManualOverride: { type: Boolean, default: true },
   templateApproved: { type: Boolean, default: false },
+  templateStatus: { type: String, default: "pending" }, // 'pending' | 'approved' | 'rejected'
+  rateLimitPerMinute: { type: Number, default: 30 },
+  webhookVerifyToken: { type: String, default: null },
+  lastWebhookEvent: { type: Date, default: null },
   accessToken: { type: String, default: null }, // Encrypted at rest
+  // Token rotation fields (Phase 1 - Enterprise Hardening)
+  tokenExpiresAt: { type: Date, default: null },
+  refreshTokenEncrypted: { type: String, default: null },
+  lastRotatedAt: { type: Date, default: null },
+  tokenRotationEnabled: { type: Boolean, default: false },
+  // Webhook IP allowlist (Phase 6 - Security Hardening)
+  webhookAllowedIps: { type: [String], default: null },
   createdAt: { type: Date, default: Date.now, immutable: true },
   updatedAt: { type: Date, default: Date.now },
 }, {
@@ -2138,10 +2297,13 @@ WhatsAppIntegrationSchema.pre(["updateOne", "findOneAndUpdate", "updateMany"], f
 const WhatsAppMessageLogSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true },
   companyId: { type: String, required: true }, // Multi-tenant isolation
+  employeeId: { type: Number, default: null },
   eventType: { type: String, required: true },
   payload: { type: mongoose.Schema.Types.Mixed, default: null },
   apiResponse: { type: mongoose.Schema.Types.Mixed, default: null },
+  metaMessageId: { type: String, default: null },
   status: { type: String, enum: ["success", "failed", "queued", "skipped"], required: true },
+  error: { type: String, default: null },
   retries: { type: Number, default: 0 },
   createdAt: { type: Date, default: Date.now, immutable: true },
   updatedAt: { type: Date, default: Date.now },
@@ -2153,6 +2315,76 @@ const WhatsAppMessageLogSchema = new mongoose.Schema({
 
 WhatsAppMessageLogSchema.index({ companyId: 1, createdAt: -1 });
 WhatsAppMessageLogSchema.index({ companyId: 1, status: 1, createdAt: -1 });
+WhatsAppMessageLogSchema.index({ companyId: 1, eventType: 1, createdAt: -1 });
+WhatsAppMessageLogSchema.index({ metaMessageId: 1 }, { sparse: true });
+
+// WhatsApp Usage Tracking Schema (Phase 1 - Enterprise Hardening)
+const WhatsAppUsageSchema = new mongoose.Schema({
+  id: { type: Number, required: true, unique: true },
+  companyId: { type: String, required: true },
+  month: { type: String, required: true }, // Format: "2026-02"
+  messagesSent: { type: Number, default: 0 },
+  conversationsUsed: { type: Number, default: 0 },
+  lastResetAt: { type: Date, default: Date.now },
+  createdAt: { type: Date, default: Date.now, immutable: true },
+  updatedAt: { type: Date, default: Date.now },
+}, {
+  strict: true,
+  minimize: false,
+  validateBeforeSave: true,
+});
+
+WhatsAppUsageSchema.index({ companyId: 1, month: 1 }, { unique: true });
+WhatsAppUsageSchema.index({ month: 1 }); // For monthly cleanup/reset
+
+WhatsAppUsageSchema.pre(["updateOne", "findOneAndUpdate", "updateMany"], function(next) {
+  const update = this.getUpdate() as any;
+  if (!update) return next();
+  if (!update.$set) update.$set = {};
+  update.$set.updatedAt = new Date();
+  next();
+});
+
+// Webhook Failure Tracking Schema (Phase 4 - Enterprise Hardening)
+const WebhookFailureSchema = new mongoose.Schema({
+  id: { type: Number, required: true, unique: true },
+  companyId: { type: String, required: true },
+  error: { type: String, required: true },
+  payload: { type: mongoose.Schema.Types.Mixed, default: null },
+  retryCount: { type: Number, default: 0 },
+  lastAttemptAt: { type: Date, default: Date.now },
+  resolved: { type: Boolean, default: false },
+  resolvedAt: { type: Date, default: null },
+  createdAt: { type: Date, default: Date.now, immutable: true },
+}, {
+  strict: true,
+  minimize: false,
+  validateBeforeSave: true,
+});
+
+WebhookFailureSchema.index({ companyId: 1, resolved: 1, createdAt: -1 });
+WebhookFailureSchema.index({ resolved: 1, createdAt: -1 });
+WebhookFailureSchema.index({ companyId: 1, lastAttemptAt: -1 });
+
+// Integration Audit Log Schema (Phase 6 - Security Hardening)
+const IntegrationAuditLogSchema = new mongoose.Schema({
+  id: { type: Number, required: true, unique: true },
+  companyId: { type: String, required: true },
+  action: { type: String, required: true }, // 'token_rotated', 'config_updated', etc.
+  performedBy: { type: String, default: null }, // userId or 'system'
+  details: { type: mongoose.Schema.Types.Mixed, default: null },
+  ipAddress: { type: String, default: null },
+  createdAt: { type: Date, default: Date.now, immutable: true },
+}, {
+  strict: true,
+  minimize: false,
+  validateBeforeSave: true,
+});
+
+IntegrationAuditLogSchema.index({ companyId: 1, createdAt: -1 });
+IntegrationAuditLogSchema.index({ action: 1, createdAt: -1 });
+IntegrationAuditLogSchema.index({ companyId: 1, action: 1, createdAt: -1 });
+IntegrationAuditLogSchema.index({ performedBy: 1, createdAt: -1 });
 
 // AttendanceDay Schema - Single clean data model per (companyId, employeeId, workDate)
 // CRITICAL: Only ONE AttendanceDay may exist per (companyId, employeeId, workDate)
@@ -2246,6 +2478,9 @@ const DeviceSyncLogModel = mongoose.model('DeviceSyncLog', DeviceSyncLogSchema);
 const DeviceUnmappedLogModel = mongoose.model('DeviceUnmappedLog', DeviceUnmappedLogSchema);
 const WhatsAppIntegrationModel = mongoose.model('WhatsAppIntegration', WhatsAppIntegrationSchema);
 const WhatsAppMessageLogModel = mongoose.model('WhatsAppMessageLog', WhatsAppMessageLogSchema);
+const WhatsAppUsageModel = mongoose.model('WhatsAppUsage', WhatsAppUsageSchema);
+const WebhookFailureModel = mongoose.model('WebhookFailure', WebhookFailureSchema);
+const IntegrationAuditLogModel = mongoose.model('IntegrationAuditLog', IntegrationAuditLogSchema);
 const AttendanceDayModel = mongoose.model('AttendanceDay', AttendanceDaySchema);
 const AdminDeviceAuditLogModel = mongoose.model('AdminDeviceAuditLog', AdminDeviceAuditLogSchema);
 
@@ -2428,7 +2663,40 @@ export interface IStorage {
   deleteWhatsAppIntegration(companyId: string): Promise<{ deleted: number }>;
   createWhatsAppMessageLog(log: InsertWhatsAppMessageLog): Promise<WhatsAppMessageLog>;
   updateWhatsAppMessageLog(id: number, updates: Partial<WhatsAppMessageLog>): Promise<WhatsAppMessageLog | null>;
-  listWhatsAppMessageLogs(companyId: string, params?: { status?: string; limit?: number }): Promise<WhatsAppMessageLog[]>;
+  listWhatsAppMessageLogs(companyId: string, params?: { 
+    status?: string; 
+    eventType?: string;
+    startDate?: Date;
+    endDate?: Date;
+    page?: number;
+    limit?: number;
+  }): Promise<{ logs: WhatsAppMessageLog[]; total: number; page: number; pages: number }>;
+  getWhatsAppMessageStats(companyId: string): Promise<{
+    sentThisMonth: number;
+    failedThisMonth: number;
+    queuedCount: number;
+    lastWebhookEvent: Date | null;
+  }>;
+  updateWhatsAppIntegrationWebhookEvent(companyId: string): Promise<void>;
+  findWhatsAppLogByMetaMessageId(metaMessageId: string): Promise<WhatsAppMessageLog | null>;
+
+  // Find WhatsApp integration by phone number ID (for webhook routing)
+  findWhatsAppIntegrationByPhoneNumber(phoneNumberId: string): Promise<WhatsAppIntegration | null>;
+
+  // WhatsApp Usage Tracking (Phase 1 - Enterprise Hardening)
+  getWhatsAppUsage(companyId: string, month: string): Promise<WhatsAppUsage | null>;
+  incrementWhatsAppUsage(companyId: string, count?: number): Promise<WhatsAppUsage>;
+  resetWhatsAppUsage(companyId: string, month: string): Promise<void>;
+  
+  // Webhook Failure Tracking (Phase 4 - Enterprise Hardening)
+  createWebhookFailure(failure: InsertWebhookFailure): Promise<WebhookFailure>;
+  getUnresolvedWebhookFailures(companyId: string): Promise<WebhookFailure[]>;
+  resolveWebhookFailure(id: number): Promise<WebhookFailure | null>;
+  getConsecutiveWebhookFailures(companyId: string, limit?: number): Promise<number>;
+  
+  // Integration Audit Logs (Phase 6 - Security Hardening)
+  createIntegrationAuditLog(log: InsertIntegrationAuditLog): Promise<IntegrationAuditLog>;
+  getIntegrationAuditLogs(companyId: string, params?: { action?: string; limit?: number; offset?: number }): Promise<IntegrationAuditLog[]>;
 
   // Users
   getUser(id: string): Promise<User | undefined>;
@@ -3921,11 +4189,16 @@ export class DatabaseStorage implements IStorage {
         enabled: config.enabled ?? existing.enabled,
         provider: config.provider ?? existing.provider,
         phoneNumber: config.phoneNumber ?? existing.phoneNumber,
+        businessAccountId: config.businessAccountId ?? existing.businessAccountId,
         groupJid: config.groupJid ?? existing.groupJid,
         notifyClockIn: config.notifyClockIn ?? existing.notifyClockIn,
         notifyClockOut: config.notifyClockOut ?? existing.notifyClockOut,
         notifyMissed: config.notifyMissed ?? existing.notifyMissed,
+        notifyManualOverride: config.notifyManualOverride ?? existing.notifyManualOverride,
         templateApproved: config.templateApproved ?? existing.templateApproved,
+        templateStatus: config.templateStatus ?? existing.templateStatus,
+        rateLimitPerMinute: config.rateLimitPerMinute ?? existing.rateLimitPerMinute,
+        webhookVerifyToken: config.webhookVerifyToken ?? existing.webhookVerifyToken,
       };
       if (accessToken !== undefined) {
         update.accessToken = accessToken;
@@ -3952,11 +4225,16 @@ export class DatabaseStorage implements IStorage {
       enabled: config.enabled ?? false,
       provider: config.provider ?? "meta",
       phoneNumber: config.phoneNumber ?? null,
+      businessAccountId: config.businessAccountId ?? null,
       groupJid: config.groupJid ?? null,
       notifyClockIn: config.notifyClockIn ?? true,
       notifyClockOut: config.notifyClockOut ?? true,
       notifyMissed: config.notifyMissed ?? true,
+      notifyManualOverride: config.notifyManualOverride ?? true,
       templateApproved: config.templateApproved ?? false,
+      templateStatus: config.templateStatus ?? "pending",
+      rateLimitPerMinute: config.rateLimitPerMinute ?? 30,
+      webhookVerifyToken: config.webhookVerifyToken ?? null,
       accessToken: accessToken ?? null,
     });
     const plain = toPlainObject<WhatsAppIntegration>(doc as any);
@@ -3999,15 +4277,229 @@ export class DatabaseStorage implements IStorage {
 
   async listWhatsAppMessageLogs(
     companyId: string,
-    params?: { status?: string; limit?: number }
-  ): Promise<WhatsAppMessageLog[]> {
+    params?: { 
+      status?: string; 
+      eventType?: string;
+      startDate?: Date;
+      endDate?: Date;
+      page?: number;
+      limit?: number;
+    }
+  ): Promise<{ logs: WhatsAppMessageLog[]; total: number; page: number; pages: number }> {
     const query: any = { companyId };
     if (params?.status) {
       query.status = params.status;
     }
-    const limit = Math.max(1, Math.min(200, Number(params?.limit ?? 50)));
-    const docs = await WhatsAppMessageLogModel.find(query).sort({ createdAt: -1 }).limit(limit).lean();
-    return docs.map((doc: any) => toPlainObject<WhatsAppMessageLog>(doc));
+    if (params?.eventType) {
+      query.eventType = params.eventType;
+    }
+    if (params?.startDate || params?.endDate) {
+      query.createdAt = {};
+      if (params.startDate) query.createdAt.$gte = params.startDate;
+      if (params.endDate) query.createdAt.$lte = params.endDate;
+    }
+    
+    const page = Math.max(1, Number(params?.page ?? 1));
+    const limit = Math.max(1, Math.min(100, Number(params?.limit ?? 20)));
+    const skip = (page - 1) * limit;
+    
+    const [docs, total] = await Promise.all([
+      WhatsAppMessageLogModel.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+      WhatsAppMessageLogModel.countDocuments(query),
+    ]);
+    
+    return {
+      logs: docs.map((doc: any) => toPlainObject<WhatsAppMessageLog>(doc)),
+      total,
+      page,
+      pages: Math.ceil(total / limit),
+    };
+  }
+
+  async getWhatsAppMessageStats(companyId: string): Promise<{
+    sentThisMonth: number;
+    failedThisMonth: number;
+    queuedCount: number;
+    lastWebhookEvent: Date | null;
+  }> {
+    const startOfMonth = new Date();
+    startOfMonth.setDate(1);
+    startOfMonth.setHours(0, 0, 0, 0);
+
+    const [sentThisMonth, failedThisMonth, queuedCount, integration] = await Promise.all([
+      WhatsAppMessageLogModel.countDocuments({
+        companyId,
+        status: "success",
+        createdAt: { $gte: startOfMonth },
+      }),
+      WhatsAppMessageLogModel.countDocuments({
+        companyId,
+        status: "failed",
+        createdAt: { $gte: startOfMonth },
+      }),
+      WhatsAppMessageLogModel.countDocuments({
+        companyId,
+        status: "queued",
+      }),
+      WhatsAppIntegrationModel.findOne({ companyId }).select("lastWebhookEvent").lean(),
+    ]);
+
+    return {
+      sentThisMonth,
+      failedThisMonth,
+      queuedCount,
+      lastWebhookEvent: (integration as any)?.lastWebhookEvent || null,
+    };
+  }
+
+  async updateWhatsAppIntegrationWebhookEvent(companyId: string): Promise<void> {
+    await WhatsAppIntegrationModel.updateOne(
+      { companyId },
+      { $set: { lastWebhookEvent: new Date() } }
+    );
+  }
+
+  async findWhatsAppLogByMetaMessageId(metaMessageId: string): Promise<WhatsAppMessageLog | null> {
+    const doc = await WhatsAppMessageLogModel.findOne({ metaMessageId }).lean();
+    return doc ? toPlainObject<WhatsAppMessageLog>(doc as any) : null;
+  }
+
+  // Find WhatsApp integration by phone number ID (for webhook routing)
+  async findWhatsAppIntegrationByPhoneNumber(phoneNumberId: string): Promise<WhatsAppIntegration | null> {
+    if (!phoneNumberId) return null;
+    const { decryptField } = await import("./utils/mongodb-encryption");
+    const doc = await WhatsAppIntegrationModel.findOne({ phoneNumber: phoneNumberId }).lean();
+    if (!doc) return null;
+    const plain = toPlainObject<WhatsAppIntegration>(doc as any);
+    if (plain.accessToken) {
+      plain.accessToken = decryptField(String(plain.accessToken));
+    }
+    return plain;
+  }
+
+  // ============================================================================
+  // WhatsApp Usage Tracking (Phase 1 - Enterprise Hardening)
+  // ============================================================================
+
+  async getWhatsAppUsage(companyId: string, month: string): Promise<WhatsAppUsage | null> {
+    const doc = await WhatsAppUsageModel.findOne({ companyId, month }).lean();
+    return doc ? toPlainObject<WhatsAppUsage>(doc as any) : null;
+  }
+
+  async incrementWhatsAppUsage(companyId: string, count: number = 1): Promise<WhatsAppUsage> {
+    const now = new Date();
+    const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    
+    const doc = await WhatsAppUsageModel.findOneAndUpdate(
+      { companyId, month },
+      {
+        $inc: { messagesSent: count },
+        $setOnInsert: {
+          id: await this.getNextId(WhatsAppUsageModel),
+          companyId,
+          month,
+          conversationsUsed: 0,
+          lastResetAt: now,
+          createdAt: now,
+        },
+        $set: { updatedAt: now },
+      },
+      { new: true, upsert: true }
+    ).lean();
+    
+    return toPlainObject<WhatsAppUsage>(doc as any);
+  }
+
+  async resetWhatsAppUsage(companyId: string, month: string): Promise<void> {
+    await WhatsAppUsageModel.updateOne(
+      { companyId, month },
+      { $set: { messagesSent: 0, conversationsUsed: 0, lastResetAt: new Date() } }
+    );
+  }
+
+  // ============================================================================
+  // Webhook Failure Tracking (Phase 4 - Enterprise Hardening)
+  // ============================================================================
+
+  async createWebhookFailure(failure: InsertWebhookFailure): Promise<WebhookFailure> {
+    const id = await this.getNextId(WebhookFailureModel);
+    const doc = await WebhookFailureModel.create({
+      id,
+      ...failure,
+      retryCount: failure.retryCount ?? 0,
+      resolved: failure.resolved ?? false,
+      lastAttemptAt: failure.lastAttemptAt ?? new Date(),
+    });
+    return toPlainObject<WebhookFailure>(doc as any);
+  }
+
+  async getUnresolvedWebhookFailures(companyId: string): Promise<WebhookFailure[]> {
+    const docs = await WebhookFailureModel.find({ companyId, resolved: false })
+      .sort({ lastAttemptAt: -1 })
+      .lean();
+    return docs.map((doc: any) => toPlainObject<WebhookFailure>(doc));
+  }
+
+  async resolveWebhookFailure(id: number): Promise<WebhookFailure | null> {
+    const doc = await WebhookFailureModel.findOneAndUpdate(
+      { id },
+      { $set: { resolved: true, resolvedAt: new Date() } },
+      { new: true }
+    ).lean();
+    return doc ? toPlainObject<WebhookFailure>(doc as any) : null;
+  }
+
+  async getConsecutiveWebhookFailures(companyId: string, limit: number = 10): Promise<number> {
+    // Get recent webhook failures for this company, sorted by most recent first
+    const docs = await WebhookFailureModel.find({ companyId })
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .lean();
+    
+    // Count consecutive unresolved failures from the most recent
+    let count = 0;
+    for (const doc of docs) {
+      if ((doc as any).resolved === false) {
+        count++;
+      } else {
+        break; // Stop at first resolved failure
+      }
+    }
+    return count;
+  }
+
+  // ============================================================================
+  // Integration Audit Logs (Phase 6 - Security Hardening)
+  // ============================================================================
+
+  async createIntegrationAuditLog(log: InsertIntegrationAuditLog): Promise<IntegrationAuditLog> {
+    const id = await this.getNextId(IntegrationAuditLogModel);
+    const doc = await IntegrationAuditLogModel.create({
+      id,
+      ...log,
+    });
+    return toPlainObject<IntegrationAuditLog>(doc as any);
+  }
+
+  async getIntegrationAuditLogs(
+    companyId: string,
+    params?: { action?: string; limit?: number; offset?: number }
+  ): Promise<IntegrationAuditLog[]> {
+    const query: any = { companyId };
+    if (params?.action) {
+      query.action = params.action;
+    }
+    
+    const limit = params?.limit ?? 50;
+    const offset = params?.offset ?? 0;
+    
+    const docs = await IntegrationAuditLogModel.find(query)
+      .sort({ createdAt: -1 })
+      .skip(offset)
+      .limit(limit)
+      .lean();
+    
+    return docs.map((doc: any) => toPlainObject<IntegrationAuditLog>(doc));
   }
 
   // Stats
@@ -7178,3 +7670,6 @@ export class DatabaseStorage implements IStorage {
 }
 
 export const storage = new DatabaseStorage();
+
+// Export models for direct access in services
+export { RawAttendanceLogModel };
