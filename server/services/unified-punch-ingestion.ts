@@ -759,6 +759,75 @@ export async function reprocessRawLogs(
 }
 
 /**
+ * Reprocess raw logs from the last N days (optionally scoped to a device).
+ * Useful for recovering from cursor issues without a full rebuild.
+ */
+export async function reprocessLastNDays(
+  companyId: string,
+  daysBack: number = 7,
+  options?: {
+    deviceId?: string;
+    batchSize?: number;
+  }
+): Promise<BatchIngestResult> {
+  const batchSize = options?.batchSize ?? 500;
+  const deviceId = options?.deviceId;
+  const since = new Date(Date.now() - daysBack * 24 * 60 * 60 * 1000);
+
+  const query: any = { companyId, punchTimeUTC: { $gte: since } };
+  if (deviceId) query.deviceId = deviceId;
+
+  await RawAttendanceLogModel.updateMany(
+    query,
+    { $set: { isProcessed: false, isValid: true, rejectedReason: null, lastProcessingError: null } }
+  );
+
+  let total = 0;
+  let successful = 0;
+  let failed = 0;
+  let duplicates = 0;
+  let results: IngestPunchResult[] = [];
+
+  const cursor = RawAttendanceLogModel.find(query)
+    .sort({ punchTimeUTC: 1 })
+    .lean()
+    .cursor({ batchSize });
+
+  let batch: IngestPunchInput[] = [];
+  for await (const log of cursor) {
+    batch.push({
+      companyId: log.companyId,
+      deviceId: log.deviceId,
+      deviceUserId: log.deviceUserId,
+      punchTimeUTC: log.punchTimeUTC,
+      source: log.source,
+      rawPayload: log.rawPayload ?? undefined,
+    });
+
+    if (batch.length >= batchSize) {
+      const result = await ingestPunchBatch(batch);
+      total += result.total;
+      successful += result.successful;
+      failed += result.failed;
+      duplicates += result.duplicates;
+      results = results.concat(result.results);
+      batch = [];
+    }
+  }
+
+  if (batch.length > 0) {
+    const result = await ingestPunchBatch(batch);
+    total += result.total;
+    successful += result.successful;
+    failed += result.failed;
+    duplicates += result.duplicates;
+    results = results.concat(result.results);
+  }
+
+  return { total, successful, failed, duplicates, results };
+}
+
+/**
  * Full rebuild of attendance views from raw_attendance_logs.
  * Clears attendance_days/attendance_sessions and replays raw logs in time order.
  */

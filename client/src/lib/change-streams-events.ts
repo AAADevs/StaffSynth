@@ -50,6 +50,10 @@ export function startChangeStreamEventSource(queryClient: QueryClient): void {
         ) {
           invalidateAttendanceQueries(queryClient, { refetch: true });
         }
+
+        if (data.type === "EMPLOYEE_SYNC_UPDATED") {
+          queryClient.invalidateQueries({ queryKey: ["/api/device/employee-sync-status"] });
+        }
       };
 
       eventSource.onerror = () => {

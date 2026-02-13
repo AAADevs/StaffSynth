@@ -812,7 +812,7 @@ async function startDailyAttendanceJob(): Promise<void> {
   }, reevalIntervalMs);
   
   log(`✓ Attendance re-evaluation job running (every ${reevalIntervalMs / 60000} minutes)`);
-  
+
   // ========== NIGHTLY RECONCILIATION JOB ==========
   // Run once per day at approximately 2 AM server time
   // We use a 24-hour interval and check the hour to avoid timezone complexities
@@ -839,10 +839,53 @@ async function startDailyAttendanceJob(): Promise<void> {
     } catch (error) {
       console.error('[Reconciliation] Nightly job error:', error);
     }
-  }, reconciliationIntervalMs);
-  
+    }, reconciliationIntervalMs);
+    
   log(`✓ Nightly reconciliation job scheduled (runs at 2 AM daily)`);
-  
+
+  // ========== SELF-HEAL ATTENDANCE REPROCESS ==========
+  // Reprocess last 72 hours once per day to avoid silent pipeline freezes
+  const selfHealIntervalMs = 60 * 60 * 1000; // Check every hour
+  let lastSelfHealDate = '';
+
+  setInterval(async () => {
+    try {
+      const now = new Date();
+      const currentHour = now.getHours();
+      const currentDate = now.toISOString().split('T')[0];
+
+      // Run at 3 AM, only once per day
+      if (currentHour === 3 && lastSelfHealDate !== currentDate) {
+        lastSelfHealDate = currentDate;
+        log('[Self-Heal] Starting attendance reprocess for last 72 hours...');
+
+        const { reprocessLastNDays } = await import('./services/unified-punch-ingestion');
+        const { storage } = await import('./storage');
+        const allEmployees = await storage.getEmployees();
+        const companyIds = new Set<string>();
+        allEmployees.forEach(emp => {
+          if (emp.companyId) companyIds.add(emp.companyId);
+        });
+
+        for (const companyId of companyIds) {
+          try {
+            const result = await reprocessLastNDays(companyId, 3);
+            log(`[Self-Heal] Company ${companyId}: total=${result.total} ok=${result.successful} dup=${result.duplicates} fail=${result.failed}`);
+          } catch (companyError) {
+            const errorObj = companyError as Error;
+            log(`[Self-Heal] Error reprocessing company ${companyId}: ${errorObj.message}`, 'warn');
+          }
+        }
+
+        log('[Self-Heal] Attendance reprocess completed');
+      }
+    } catch (error) {
+      console.error('[Self-Heal] Scheduler error:', error);
+    }
+  }, selfHealIntervalMs);
+
+  log('✓ Self-heal attendance reprocess job scheduled (runs at 3 AM daily)');
+
   // ========== ALERT CHECK SCHEDULER ==========
   // Run every 5 minutes to check for alert conditions
   const alertCheckIntervalMs = 5 * 60 * 1000; // 5 minutes

@@ -24,14 +24,13 @@ import {
   getCompanyTimezone,
   getWorkDate,
   getTodayWorkDate,
-  getWorkDateRangeUTC,
 } from "./timezone-service";
+import { getDailyAttendance } from "./attendance-daily-canonical";
 
 // ============================================================================
 // MODELS & TYPES
 // ============================================================================
 
-const AttendanceSessionModel = mongoose.model("AttendanceSession");
 const AttendanceDayNewModel = mongoose.model("AttendanceDayNew");
 
 export interface AttendanceStats {
@@ -63,77 +62,36 @@ export interface EmployeeAttendanceStatus {
 /**
  * Compute attendance statistics for a specific date
  * 
- * CRITICAL: Reads ONLY from attendance_days and attendance_sessions
- * NEVER scans biometric_logs or infers from timestamps
+ * CRITICAL: Reads ONLY from canonical daily evaluator
+ * NEVER scans biometric_logs or attendance_sessions for stats
  */
 export async function computeAttendanceStats(
   companyId: string,
   workDate: string
 ): Promise<AttendanceStats> {
   const timezone = getCompanyTimezone(companyId);
+  const dateParts = workDate.split("-").map((v) => parseInt(v, 10));
+  const [year, month, day] = dateParts;
+  const targetDate = new Date(year, month - 1, day, 0, 0, 0, 0);
+  const { fromZonedTime } = await import("date-fns-tz");
+  const dateInCompanyTz = fromZonedTime(targetDate, timezone);
 
-  // Get total active employees
-  const totalActiveEmployees = await getActiveEmployeeCount(companyId);
-
-  // Get attendance_days records for this date (completed attendance)
-  const attendanceDays = await AttendanceDayNewModel.find({
-    companyId,
-    workDate,
-  }).lean();
-
-  // Count by status
-  const statusCounts = {
-    PRESENT: 0,
-    HALF_DAY: 0,
-    PAID_LEAVE: 0,
-    ABSENT: 0,
-  };
-
-  for (const day of attendanceDays) {
-    const status = day.status as keyof typeof statusCounts;
-    if (status in statusCounts) {
-      statusCounts[status]++;
-    }
-  }
-
-  // Get open sessions for this date (active employees)
-  const openSessions = await AttendanceSessionModel.countDocuments({
-    companyId,
-    status: "OPEN",
-    workDate,
-  });
-
-  // Calculate absent: employees with NO attendance record and NO open session
-  const employeeIdsWithAttendance = new Set([
-    ...attendanceDays.map((d: any) => d.employeeId),
-  ]);
-
-  // Get employees with open sessions
-  const employeesWithSessions = await AttendanceSessionModel.distinct(
-    "employeeId",
-    {
-      companyId,
-      status: "OPEN",
-      workDate,
-    }
-  );
-
-  for (const empId of employeesWithSessions) {
-    employeeIdsWithAttendance.add(empId);
-  }
-
-  const presentCount = employeeIdsWithAttendance.size;
-  const absentCount = Math.max(0, totalActiveEmployees - presentCount);
+  const daily = await getDailyAttendance(companyId, dateInCompanyTz);
+  const totalActiveEmployees = daily.length;
+  const presentCount = daily.filter((d) => d.status === "PRESENT").length +
+    daily.filter((d) => d.status === "HALF_DAY").length;
+  const absentCount = daily.filter((d) => d.status === "ABSENT").length;
+  const halfdayCount = daily.filter((d) => d.status === "HALF_DAY").length;
 
   return {
     companyId,
     date: workDate,
     presentCount,
     absentCount,
-    halfdayCount: statusCounts.HALF_DAY,
-    paidLeaveCount: statusCounts.PAID_LEAVE,
+    halfdayCount,
+    paidLeaveCount: 0,
     totalActiveEmployees,
-    openSessions,
+    openSessions: 0,
     computedAt: new Date(),
   };
 }
@@ -183,60 +141,25 @@ export async function getEmployeeStatusesForDate(
   workDate: string
 ): Promise<EmployeeAttendanceStatus[]> {
   const timezone = getCompanyTimezone(companyId);
+  const dateParts = workDate.split("-").map((v) => parseInt(v, 10));
+  const [year, month, day] = dateParts;
+  const targetDate = new Date(year, month - 1, day, 0, 0, 0, 0);
+  const { fromZonedTime } = await import("date-fns-tz");
+  const dateInCompanyTz = fromZonedTime(targetDate, getCompanyTimezone(companyId));
+
+  const daily = await getDailyAttendance(companyId, dateInCompanyTz);
   const employees = await getActiveEmployees(companyId);
+  const nameMap = new Map(employees.map((emp) => [emp.id, emp.name || `Employee ${emp.id}`]));
 
-  const statuses: EmployeeAttendanceStatus[] = [];
-
-  for (const emp of employees) {
-    // Check attendance_days for completed attendance
-    const attendanceDay = await AttendanceDayNewModel.findOne({
-      companyId,
-      employeeId: emp.id,
-      workDate,
-    }).lean() as any;
-
-    if (attendanceDay) {
-      statuses.push({
-        employeeId: emp.id,
-        name: emp.name || `Employee ${emp.id}`,
-        status: attendanceDay.status as any,
-        clockInTime: attendanceDay.clockInUTC,
-        clockOutTime: attendanceDay.clockOutUTC,
-        workMinutes: attendanceDay.workMinutes,
-        source: attendanceDay.source as any,
-      });
-      continue;
-    }
-
-    // Check for open session (active)
-    const openSession = await AttendanceSessionModel.findOne({
-      companyId,
-      employeeId: emp.id,
-      status: "OPEN",
-      workDate,
-    }).lean() as any;
-
-    if (openSession) {
-      statuses.push({
-        employeeId: emp.id,
-        name: emp.name || `Employee ${emp.id}`,
-        status: "ACTIVE",
-        clockInTime: openSession.clockInUTC,
-        source: "ACTIVE_SESSION",
-      });
-      continue;
-    }
-
-    // No record = absent
-    statuses.push({
-      employeeId: emp.id,
-      name: emp.name || `Employee ${emp.id}`,
-      status: "ABSENT",
-      source: "SYSTEM",
-    });
-  }
-
-  return statuses;
+  return daily.map((row) => ({
+    employeeId: row.employeeId,
+    name: nameMap.get(row.employeeId) || `Employee ${row.employeeId}`,
+    status: row.status,
+    clockInTime: row.clockIn ?? undefined,
+    clockOutTime: row.clockOut ?? undefined,
+    workMinutes: row.minutes,
+    source: "SYSTEM",
+  }));
 }
 
 /**
@@ -247,48 +170,31 @@ export async function getEmployeeCurrentStatus(
   employeeId: number,
   workDate: string
 ): Promise<EmployeeAttendanceStatus | null> {
-  // Check attendance_days
-  const attendanceDay = await AttendanceDayNewModel.findOne({
-    companyId,
-    employeeId,
-    workDate,
-  }).lean() as any;
+  const dateParts = workDate.split("-").map((v) => parseInt(v, 10));
+  const [year, month, day] = dateParts;
+  const targetDate = new Date(year, month - 1, day, 0, 0, 0, 0);
+  const { fromZonedTime } = await import("date-fns-tz");
+  const dateInCompanyTz = fromZonedTime(targetDate, getCompanyTimezone(companyId));
 
-  if (attendanceDay) {
+  const daily = await getDailyAttendance(companyId, dateInCompanyTz);
+  const row = daily.find((d) => d.employeeId === employeeId);
+
+  if (!row) {
     return {
       employeeId,
       name: `Employee ${employeeId}`,
-      status: attendanceDay.status as any,
-      clockInTime: attendanceDay.clockInUTC,
-      clockOutTime: attendanceDay.clockOutUTC,
-      workMinutes: attendanceDay.workMinutes,
-      source: attendanceDay.source as any,
+      status: "ABSENT",
+      source: "SYSTEM",
     };
   }
 
-  // Check open session
-  const openSession = await AttendanceSessionModel.findOne({
-    companyId,
-    employeeId,
-    status: "OPEN",
-    workDate,
-  }).lean() as any;
-
-  if (openSession) {
-    return {
-      employeeId,
-      name: `Employee ${employeeId}`,
-      status: "ACTIVE",
-      clockInTime: openSession.clockInUTC,
-      source: "ACTIVE_SESSION",
-    };
-  }
-
-  // No record
   return {
     employeeId,
     name: `Employee ${employeeId}`,
-    status: "ABSENT",
+    status: row.status,
+    clockInTime: row.clockIn ?? undefined,
+    clockOutTime: row.clockOut ?? undefined,
+    workMinutes: row.minutes,
     source: "SYSTEM",
   };
 }
@@ -381,20 +287,22 @@ export async function getEmployeesWithoutClockOut(
 ): Promise<EmployeeAttendanceStatus[]> {
   const timezone = getCompanyTimezone(companyId);
   const todayWorkDate = getTodayWorkDate(timezone);
+  const dateParts = todayWorkDate.split("-").map((v) => parseInt(v, 10));
+  const [year, month, day] = dateParts;
+  const targetDate = new Date(year, month - 1, day, 0, 0, 0, 0);
+  const { fromZonedTime } = await import("date-fns-tz");
+  const dateInCompanyTz = fromZonedTime(targetDate, timezone);
 
-  const openSessions = await AttendanceSessionModel.find({
-    companyId,
-    status: "OPEN",
-    workDate: todayWorkDate,
-  }).lean();
-
-  return openSessions.map((session: any) => ({
-    employeeId: session.employeeId,
-    name: `Employee ${session.employeeId}`,
-    status: "ACTIVE",
-    clockInTime: session.clockInUTC,
-    source: "ACTIVE_SESSION",
-  }));
+  const daily = await getDailyAttendance(companyId, dateInCompanyTz);
+  return daily
+    .filter((row) => row.clockIn && !row.clockOut)
+    .map((row) => ({
+      employeeId: row.employeeId,
+      name: `Employee ${row.employeeId}`,
+      status: row.status,
+      clockInTime: row.clockIn ?? undefined,
+      source: "SYSTEM",
+    }));
 }
 
 /**

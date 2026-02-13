@@ -12,11 +12,7 @@
  * 🚫 NEVER infer from timestamps
  */
 
-import { storage } from '../storage';
-import mongoose from 'mongoose';
-
-const AttendanceSessionModel = mongoose.model('AttendanceSession');
-const AttendanceDayNewModel = mongoose.model('AttendanceDayNew');
+import { getDailyAttendance } from './attendance-daily-canonical';
 
 export interface AttendanceState {
   presentToday: number;
@@ -27,13 +23,6 @@ export interface AttendanceState {
 export interface AttendanceStateOptions {
   companyId: string;
   targetDate?: Date;
-}
-
-/**
- * Get today's workDate as YYYY-MM-DD string
- */
-function getTodayWorkDate(): string {
-  return new Date().toISOString().slice(0, 10);
 }
 
 /**
@@ -49,46 +38,12 @@ export async function computeAttendanceState(
 ): Promise<AttendanceState> {
   const { companyId, targetDate } = options;
   
-  // Get target date (defaults to today)
-  const workDate = targetDate 
-    ? targetDate.toISOString().slice(0, 10)
-    : getTodayWorkDate();
-  
-  // Get total active employees
-  const employees = await storage.getEmployees(companyId);
-  const totalEmployees = employees.filter((emp: any) => emp.status === 'active').length;
-  
-  // Count OPEN sessions for the target workDate (today)
-  const activeSessions = await AttendanceSessionModel.countDocuments({
-    companyId,
-    status: "OPEN",
-    workDate
-  });
-  
-  // Get unique employee IDs with attendance_days record for today
-  const attendanceDaysToday = await AttendanceDayNewModel.distinct('employeeId', {
-    companyId,
-    workDate,
-    status: { $ne: "ABSENT" } // Present-ish: PRESENT, HALF_DAY, PAID_LEAVE
-  });
-  
-  // Get unique employee IDs with OPEN sessions today
-  const activeSessionEmployeeIds = await AttendanceSessionModel.distinct('employeeId', {
-    companyId,
-    status: "OPEN",
-    workDate
-  });
-  
-  // Present Today: Employees with ACTIVE session OR attendance_days record today
-  const presentEmployeeIds = new Set([
-    ...attendanceDaysToday,
-    ...activeSessionEmployeeIds
-  ]);
-  
-  const presentToday = presentEmployeeIds.size;
-  
-  // Absent Today: Total Employees - Present Today
-  const absentToday = Math.max(0, totalEmployees - presentToday);
+  const daily = await getDailyAttendance(companyId, targetDate || new Date());
+  const presentCount = daily.filter((d) => d.status === "PRESENT").length;
+  const halfCount = daily.filter((d) => d.status === "HALF_DAY").length;
+  const presentToday = presentCount + halfCount;
+  const absentToday = daily.filter((d) => d.status === "ABSENT").length;
+  const activeSessions = 0;
   
   return {
     presentToday,

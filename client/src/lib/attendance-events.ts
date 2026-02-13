@@ -43,6 +43,10 @@ export function startAttendanceEventSource(queryClient: QueryClient): void {
             console.error("[AttendanceEvents] Error invalidating queries:", error);
           });
         }
+
+        if (data.type === "EMPLOYEE_SYNC_UPDATED") {
+          queryClient.invalidateQueries({ queryKey: ["/api/device/employee-sync-status"] });
+        }
       } catch (error) {
         console.error("[AttendanceEvents] Error parsing event data:", error);
       }

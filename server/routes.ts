@@ -2661,6 +2661,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       unifiedEventsService.on("device.status.changed", eventHandler);
       unifiedEventsService.on("device.sync.completed", eventHandler);
       unifiedEventsService.on("device.sync.status.changed", eventHandler);
+      unifiedEventsService.on("EMPLOYEE_SYNC_UPDATED", eventHandler);
 
       // Clean up on client disconnect
       req.on("close", () => {
@@ -2679,6 +2680,46 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       } else {
         res.end();
       }
+    }
+  });
+
+  // Canonical daily attendance list
+  app.get("/api/attendance/list", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const companySettings = await storage.getCompanySettings(companyId);
+      const timezone = companySettings?.timezone || "UTC";
+      const { fromZonedTime } = await import("date-fns-tz");
+
+      const dateParam = req.query?.date;
+      let targetDate = new Date();
+
+      if (dateParam) {
+        const dateStr = String(dateParam);
+        const parts = dateStr.split("-").map((v) => parseInt(v, 10));
+        if (parts.length === 3 && parts.every((v) => Number.isFinite(v))) {
+          const [year, month, day] = parts;
+          const local = new Date(year, month - 1, day, 0, 0, 0, 0);
+          targetDate = fromZonedTime(local, timezone);
+        } else {
+          const parsed = new Date(dateStr);
+          if (isNaN(parsed.getTime())) {
+            return res.status(400).json({ error: "Invalid date format (expected YYYY-MM-DD)" });
+          }
+          targetDate = parsed;
+        }
+      }
+
+      const { getDailyAttendance } = await import("./services/attendance-daily-canonical");
+      const data = await getDailyAttendance(companyId, targetDate);
+
+      res.json(data);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
     }
   });
 
@@ -3169,29 +3210,19 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const companyId = req.user?.companyId;
       if (!companyId) return res.status(400).json({ error: "User must be associated with a company" });
 
-      const companySettings = await storage.getCompanySettings(companyId);
-      const timezone = companySettings?.timezone || "UTC";
-      const { toZonedTime } = await import("date-fns-tz");
       const now = new Date();
-      const zonedNow = toZonedTime(now, timezone);
-      const todayWorkDateStr = `${zonedNow.getFullYear()}-${String(zonedNow.getMonth() + 1).padStart(2, "0")}-${String(zonedNow.getDate()).padStart(2, "0")}`;
 
-      const mongoose = await import("mongoose");
-      const AttendanceDayNewModel = mongoose.model("AttendanceDayNew");
-      const AttendanceSessionModel = mongoose.model("AttendanceSession");
+      const { getDailyAttendance } = await import("./services/attendance-daily-canonical");
 
-      // Total employees (fast): use storage.getEmployees
-      const employees = await storage.getEmployees(companyId);
-      const totalEmployees = Array.isArray(employees) ? employees.length : 0;
+      const todayStats = await getDailyAttendance(companyId, now);
+      const totalEmployees = todayStats.length;
+      const presentCount = todayStats.filter((s) => s.status === "PRESENT").length;
+      const halfCount = todayStats.filter((s) => s.status === "HALF_DAY").length;
+      const presentToday = presentCount + halfCount;
+      const absentToday = todayStats.filter((s) => s.status === "ABSENT").length;
 
-      // Present today: days with status PRESENT or HALF_DAY
-      const presentToday = await AttendanceDayNewModel.countDocuments({ companyId, workDate: todayWorkDateStr, status: { $in: ["PRESENT", "HALF_DAY"] } });
-
-      // Absent today: status ABSENT
-      const absentToday = await AttendanceDayNewModel.countDocuments({ companyId, workDate: todayWorkDateStr, status: "ABSENT" });
-
-      // Active sessions (open)
-      const activeSessions = await AttendanceSessionModel.countDocuments({ companyId, status: "OPEN" });
+      // Active sessions are operational, not reporting
+      const activeSessions = 0;
 
       res.json({ totalEmployees, presentToday, absentToday, activeSessions });
     } catch (error: any) {
@@ -4160,9 +4191,31 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       // Process through unified ingestion pipeline
       const result = await ingestPunchBatch(punchInputs);
 
-      const latestPunchTime = punchInputs.length > 0
-        ? new Date(Math.max(...punchInputs.map(p => p.punchTimeUTC.getTime())))
-        : null;
+        const nowMs = Date.now();
+        const cursorEligibleReasons = new Set([
+          "DUPLICATE",
+          "NO_EMPLOYEE_MAPPING",
+          "COMPANY_MISMATCH",
+          "SESSION_CONFLICT",
+          "MANUAL_REJECTION",
+          "INVALID_DEVICE",
+        ]);
+        const MAX_FUTURE_DRIFT_MS = 24 * 60 * 60 * 1000;
+        const eligibleTimes: number[] = [];
+        for (let i = 0; i < punchInputs.length; i++) {
+          const input = punchInputs[i];
+          const res = result.results[i];
+          if (!input || !res) continue;
+          if (res.success || (res.rejectionReason && cursorEligibleReasons.has(res.rejectionReason))) {
+            const ts = input.punchTimeUTC.getTime();
+            if (ts <= nowMs + MAX_FUTURE_DRIFT_MS) {
+              eligibleTimes.push(ts);
+            }
+          }
+        }
+        const latestPunchTime = eligibleTimes.length > 0
+          ? new Date(Math.max(...eligibleTimes))
+          : null;
 
       // Collect processing errors
       const processingErrors = result.results
@@ -4451,78 +4504,29 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
 
       const companySettings = await storage.getCompanySettings(companyId);
       const timezone = companySettings?.timezone || "UTC";
-      const { toZonedTime } = await import("date-fns-tz");
 
       const now = new Date();
       const zonedNow = toZonedTime(now, timezone);
-      const todayWorkDateStr = `${zonedNow.getFullYear()}-${String(zonedNow.getMonth() + 1).padStart(2, "0")}-${String(zonedNow.getDate()).padStart(2, "0")}`;
+      const yesterdayZoned = new Date(zonedNow);
+      yesterdayZoned.setDate(yesterdayZoned.getDate() - 1);
+      const yesterday = fromZonedTime(yesterdayZoned, timezone);
 
-      const yesterday = new Date(zonedNow);
-      yesterday.setDate(yesterday.getDate() - 1);
-      const yesterdayWorkDateStr = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, "0")}-${String(yesterday.getDate()).padStart(2, "0")}`;
+      const { getDailyAttendance } = await import("./services/attendance-daily-canonical");
+      const todayStats = await getDailyAttendance(companyId, now);
+      const yesterdayStats = await getDailyAttendance(companyId, yesterday);
 
-      const mongoose = await import("mongoose");
-      const AttendanceSessionModel = mongoose.model("AttendanceSession");
-      const AttendanceDayNewModel = mongoose.model("AttendanceDayNew");
+      const totalEmployees = todayStats.length;
+      const presentCount = todayStats.filter((s) => s.status === "PRESENT").length;
+      const halfCount = todayStats.filter((s) => s.status === "HALF_DAY").length;
+      const presentToday = presentCount + halfCount;
+      const absentToday = todayStats.filter((s) => s.status === "ABSENT").length;
 
-      const employees = await storage.getEmployees(companyId);
-      const totalEmployees = employees.filter((e: any) => e.status === "active").length;
+      const activeSessions = 0;
 
-      const openSessionsTodayRaw = await AttendanceSessionModel.distinct("employeeId", {
-        companyId,
-        status: "OPEN",
-        workDate: todayWorkDateStr,
-      });
-      const openSessionsToday = (openSessionsTodayRaw as Array<string | number>).map((id) => String(id));
-
-      const daysToday = await AttendanceDayNewModel.find({
-        companyId,
-        workDate: todayWorkDateStr,
-      }).select({ employeeId: 1, status: 1, clockOutUTC: 1 }).lean();
-
-      const presentDaysToday = daysToday
-        .filter((d: any) => ["PRESENT", "HALF_DAY", "URGENCY"].includes(String(d.status || "").toUpperCase()))
-        .map((d: any) => String(d.employeeId));
-
-      const activeDaysToday = daysToday
-        .filter((d: any) => (d.clockOutUTC === null || d.clockOutUTC === undefined) &&
-          ["PRESENT", "HALF_DAY", "URGENCY"].includes(String(d.status || "").toUpperCase()))
-        .map((d: any) => String(d.employeeId));
-
-      const paidLeaveToday = daysToday
-        .filter((d: any) => String(d.status || "").toUpperCase() === "PAID_LEAVE")
-        .map((d: any) => String(d.employeeId));
-
-      const absentDaysToday = daysToday
-        .filter((d: any) => String(d.status || "").toUpperCase() === "ABSENT")
-        .map((d: any) => String(d.employeeId));
-
-      const presentTodaySet = new Set<string>([
-        ...presentDaysToday,
-        ...activeDaysToday,
-        ...openSessionsToday,
-      ]);
-
-      const presentToday = presentTodaySet.size;
-      const activeSessionsSet = new Set<string>([
-        ...activeDaysToday,
-        ...openSessionsToday,
-      ]);
-      const activeSessions = activeSessionsSet.size;
-
-      const paidLeaveSet = new Set<string>(paidLeaveToday);
-      const absentSet = new Set<string>(absentDaysToday);
-      const absentToday = absentSet.size;
-
-      // Comparison (yesterday): attendance_days only (sessions should be zero after repair)
-      const presentDaysYesterday = await AttendanceDayNewModel.distinct("employeeId", {
-        companyId,
-        workDate: yesterdayWorkDateStr,
-        status: { $ne: "ABSENT" },
-      });
-
-      const presentYesterday = (presentDaysYesterday as number[]).length;
-      const absentYesterday = Math.max(0, totalEmployees - presentYesterday);
+      const presentYesterdayCount = yesterdayStats.filter((s) => s.status === "PRESENT").length;
+      const halfYesterdayCount = yesterdayStats.filter((s) => s.status === "HALF_DAY").length;
+      const presentYesterday = presentYesterdayCount + halfYesterdayCount;
+      const absentYesterday = yesterdayStats.filter((s) => s.status === "ABSENT").length;
 
       const stats = {
         totalEmployees,
@@ -5005,26 +5009,19 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(400).json({ error: "User must be associated with a company" });
       }
       
-      // Filter employees and attendance records by company
+      // Filter employees by company
       const employees = await storage.getEmployees(companyId);
-      const attendanceRecordsResult = await storage.getAttendanceRecords(companyId);
-      const attendanceRecords = Array.isArray(attendanceRecordsResult) ? attendanceRecordsResult : attendanceRecordsResult.records;
-      
+
       // Check if there's an active device configured for this company
       const devices = await storage.getBiometricDevices(companyId);
       const hasActiveDevice = devices.some(d => d.isActive && d.ipAddress);
-      
-      // Extract unique biometric IDs from attendance records (these have been used on device)
-      // Only employees with attendance records are actually synced to the device
-      const biometricIdsOnDevice = new Set(
-        attendanceRecords
-          .filter(record => record.deviceId) // Only records from actual devices
-          .map((record: any) => {
-            // Find employee by ID to get their biometricId
-            const emp = employees.find(e => e.id === record.employeeId);
-            return emp?.biometricId;
-          })
-          .filter(Boolean)
+
+      const lastPunches = await RawAttendanceLogModel.aggregate<{ _id: number; lastPunch: Date }>([
+        { $match: { companyId, employeeId: { $ne: null } } },
+        { $group: { _id: "$employeeId", lastPunch: { $max: "$punchTimeUTC" } } },
+      ]);
+      const lastPunchByEmployee = new Map(
+        lastPunches.map((row) => [Number(row._id), row.lastPunch])
       );
 
       // Map employees with sync status
@@ -5032,24 +5029,22 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       // 1. Employee has biometricId set AND
       // 2. There's an active device configured
       // Note: We show "Synced" when employee is added to device, not only after they clock in/out
-      const employeeSyncStatus = employees.map(emp => {
-        const hasAttendanceFromDevice = emp.biometricId ? biometricIdsOnDevice.has(emp.biometricId) : false;
-        const isSynced = hasActiveDevice && !!emp.biometricId;
-        
-        return {
-          id: emp.id,
-          employeeId: emp.employeeId,
+        const employeeSyncStatus = employees.map(emp => {
+          const hasAttendanceFromDevice = lastPunchByEmployee.has(emp.id);
+          const isSynced = hasActiveDevice && !!emp.biometricId;
+          const lastPunch = lastPunchByEmployee.get(emp.id) || null;
+          
+          return {
+            id: emp.id,
+            employeeId: emp.employeeId,
           firstName: emp.firstName,
           lastName: emp.lastName,
           biometricId: emp.biometricId,
           isSynced: isSynced, // Only synced if they're actually on the device (have attendance records)
           hasUsedDevice: hasAttendanceFromDevice,
-          lastAttendanceDate: attendanceRecords
-            .filter((rec: any) => rec.employeeId === emp.id)
-            .sort((a: any, b: any) => new Date(b.clockIn).getTime() - new Date(a.clockIn).getTime())[0]
-            ?.clockIn || null,
-        };
-      });
+            lastAttendanceDate: lastPunch,
+          };
+        });
 
       res.json(employeeSyncStatus);
     } catch (error: any) {
@@ -9168,6 +9163,41 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       res.json({
         success: true,
         deviceId: deviceId || null,
+        total: result.total,
+        successful: result.successful,
+        failed: result.failed,
+        duplicates: result.duplicates,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Reprocess recent raw logs (admin only)
+  app.post("/api/admin/attendance/reprocess", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      const userId = req.user?.id;
+      if (!companyId || !userId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const isAdmin = await hasAdminAccess(userId);
+      if (!isAdmin) {
+        return res.status(403).json({ error: "Admin access required" });
+      }
+
+      const daysBackRaw = req.body?.daysBack;
+      const deviceId = req.body?.deviceId ? String(req.body.deviceId) : undefined;
+      const daysBack = Number.isFinite(daysBackRaw) ? Math.max(1, Math.min(90, Number(daysBackRaw))) : 7;
+
+      const { reprocessLastNDays } = await import("./services/unified-punch-ingestion");
+      const result = await reprocessLastNDays(companyId, daysBack, { deviceId });
+
+      res.json({
+        success: true,
+        deviceId: deviceId || null,
+        daysBack,
         total: result.total,
         successful: result.successful,
         failed: result.failed,

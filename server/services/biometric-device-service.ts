@@ -11,6 +11,7 @@ import type { ProcessPunchOptions } from '../models/attendance-engine';
 import { processEmployeePunch } from './attendance-punch-processor';
 import { shiftWindowService } from './shift-window-service';
 import { recordSync } from './punch-rejection-dashboard';
+import { logger } from '../lib/logger';
 
 // ============================================================================
 // CONSTANTS
@@ -19,6 +20,7 @@ const DEVICE_CONNECTION_TIMEOUT_MS = 15000; // 15 seconds for initial connection
 const DEVICE_OPERATION_TIMEOUT_MS = 30000; // 30 seconds for fetching logs
 const MIN_LOG_TIMESTAMP_MS = new Date('2020-01-01').getTime(); // Ignore logs before this
 const MAX_FUTURE_DRIFT_MS = 24 * 60 * 60 * 1000; // 24 hours max future drift
+const SAFE_CURSOR_WINDOW_MS = 24 * 60 * 60 * 1000; // 24 hours buffer to avoid hard-stop skips
 
 export interface SyncAttendanceLogsResult {
   success: boolean;
@@ -441,6 +443,18 @@ export async function syncAttendanceLogs(
     const companyTimezone = company?.timezone || 'Asia/Karachi';
     const normalizedDeviceId = String(device.deviceId || deviceId);
     const deviceName = device.deviceName || `Device ${deviceId}`;
+    const lastSuccessfulLogTime = device.lastSuccessfulLogTime ? new Date(device.lastSuccessfulLogTime) : null;
+    let cursorTime: Date | null = lastSuccessfulLogTime && !isNaN(lastSuccessfulLogTime.getTime())
+      ? lastSuccessfulLogTime
+      : null;
+    if (cursorTime && cursorTime.getTime() > Date.now() + MAX_FUTURE_DRIFT_MS) {
+      logger.warn("PROCESS_SKIP", {
+        reason: "Cursor in future; ignoring cursor",
+        deviceId: normalizedDeviceId,
+        lastCursor: cursorTime.toISOString(),
+      });
+      cursorTime = null;
+    }
 
     // Step 1: Fetch logs from device (with timeout handling)
     console.log(`[BIOMETRIC SYNC] Starting sync for device ${deviceName} (source: ${source})`);
@@ -480,10 +494,12 @@ export async function syncAttendanceLogs(
     // Step 3: Convert raw logs to unified ingestion format and process through unified pipeline
     // This ensures consistent handling between PUSH and PULL modes
     const { ingestPunchBatch } = await import('./unified-punch-ingestion');
-    const { logger } = await import('../lib/logger');
     type IngestPunchInput = Parameters<typeof ingestPunchBatch>[0][number];
     
     const punchInputs: IngestPunchInput[] = [];
+    const parsedPunches: IngestPunchInput[] = [];
+    let skippedByCursor = 0;
+    let maxParsedLogMs: number | null = null;
     
     for (const raw of rawLogs) {
       // Extract biometric ID
@@ -514,22 +530,68 @@ export async function syncAttendanceLogs(
 
       // Normalize to UTC
       const punchTimeUTC = normalizeToUTC(deviceTimestamp, companyTimezone);
+      const punchTimeMs = punchTimeUTC.getTime();
+      if (!Number.isFinite(punchTimeMs)) {
+        skipped += 1;
+        continue;
+      }
 
-      // Add to batch for unified processing
-      punchInputs.push({
+      const punchInput: IngestPunchInput = {
         companyId,
         deviceId: normalizedDeviceId,
         deviceUserId,
         punchTimeUTC,
         source: 'pull' as const,
         rawPayload: raw,
-      });
+      };
+
+      parsedPunches.push(punchInput);
+      if (maxParsedLogMs === null || punchTimeMs > maxParsedLogMs) {
+        maxParsedLogMs = punchTimeMs;
+      }
+
+      if (cursorTime) {
+        const safeThreshold = cursorTime.getTime() - SAFE_CURSOR_WINDOW_MS;
+        if (punchTimeMs < safeThreshold) {
+          skippedByCursor += 1;
+          logger.warn("PROCESS_SKIP", {
+            logTime: punchTimeUTC.toISOString(),
+            lastCursor: cursorTime.toISOString(),
+            deviceId: normalizedDeviceId,
+          });
+          continue;
+        }
+      }
+
+      // Add to batch for unified processing
+      punchInputs.push(punchInput);
+    }
+
+    if (cursorTime && punchInputs.length === 0 && parsedPunches.length > 0 && maxParsedLogMs !== null) {
+      const safeThreshold = cursorTime.getTime() - SAFE_CURSOR_WINDOW_MS;
+      if (maxParsedLogMs < safeThreshold) {
+        logger.warn("PROCESS_SKIP", {
+          reason: "Cursor ahead of latest log; reprocessing without cursor",
+          deviceId: normalizedDeviceId,
+          lastCursor: cursorTime.toISOString(),
+          latestLogTime: new Date(maxParsedLogMs).toISOString(),
+        });
+        cursorTime = null;
+        punchInputs.push(...parsedPunches);
+        skipped = Math.max(0, skipped - skippedByCursor);
+        skippedByCursor = 0;
+      }
+    }
+    if (skippedByCursor > 0) {
+      skipped += skippedByCursor;
     }
 
     // Step 4: Process through unified ingestion pipeline
     // This handles: raw_attendance_logs write, mapping, validation, processEmployeePunch
+    let batchResult: { results: Array<{ success: boolean; rejectionReason?: string | null }> } | null = null;
     if (punchInputs.length > 0) {
       const result = await ingestPunchBatch(punchInputs);
+      batchResult = result;
       
       created = result.successful;
       skipped += result.failed + result.duplicates;
@@ -546,17 +608,39 @@ export async function syncAttendanceLogs(
       });
     }
 
-    // Update device pointer to most recent successful log time
-    if (punchInputs.length > 0) {
-      const latestLogTime = new Date(
-        Math.max(...punchInputs.map((p) => p.punchTimeUTC.getTime()))
-      );
+    // Update device pointer to most recent eligible log time
+    if (punchInputs.length > 0 && batchResult) {
+      const nowMs = Date.now();
+      const eligibleTimes: number[] = [];
+      const cursorEligibleReasons = new Set([
+        "DUPLICATE",
+        "NO_EMPLOYEE_MAPPING",
+        "COMPANY_MISMATCH",
+        "SESSION_CONFLICT",
+        "MANUAL_REJECTION",
+        "INVALID_DEVICE",
+      ]);
+      for (let i = 0; i < punchInputs.length; i++) {
+        const punch = punchInputs[i];
+        const res = batchResult.results[i];
+        if (!res) continue;
+        if (res.success || (res.rejectionReason && cursorEligibleReasons.has(res.rejectionReason))) {
+          const ts = punch.punchTimeUTC.getTime();
+          if (ts <= nowMs + MAX_FUTURE_DRIFT_MS) {
+            eligibleTimes.push(ts);
+          }
+        }
+      }
+
+      const latestLogTime = eligibleTimes.length > 0 ? new Date(Math.max(...eligibleTimes)) : null;
       try {
         const BiometricDeviceModel = mongoose.model('BiometricDevice');
-        await BiometricDeviceModel.updateOne(
-          { id: deviceId },
-          { $set: { lastSuccessfulLogTime: latestLogTime } }
-        );
+        if (latestLogTime) {
+          await BiometricDeviceModel.updateOne(
+            { id: deviceId },
+            { $set: { lastSuccessfulLogTime: latestLogTime } }
+          );
+        }
       } catch (updateError: any) {
         console.warn(`[BIOMETRIC SYNC] Failed to update lastSuccessfulLogTime:`, updateError.message);
       }
@@ -590,10 +674,36 @@ export async function syncAttendanceLogs(
     // CRITICAL: Always update lastSyncAt on successful sync
     await updateDeviceSyncStatus(true);
     
-    // Track sync for alert health monitoring
-    recordSync(companyId);
+      // Track sync for alert health monitoring
+      recordSync(companyId);
 
-    return { success: true, created, skipped, logsReceived, syncDurationMs };
+      // Emit sync update event for realtime UI refresh
+      try {
+        const { unifiedEventsService } = await import('./unified-events-service');
+        unifiedEventsService.emitManual("EMPLOYEE_SYNC_UPDATED", {
+          type: "EMPLOYEE_SYNC_UPDATED",
+          companyId,
+          deviceId: normalizedDeviceId,
+        });
+      } catch {
+        // Unified events service not initialized - ignore
+      }
+
+      // Notify clients to refresh employee sync status
+      try {
+        const { attendanceWebSocketService } = await import('./attendance-websocket');
+        attendanceWebSocketService.emitEmployeeSyncUpdated(companyId, {
+          deviceId: normalizedDeviceId,
+          created,
+          skipped,
+          logsReceived,
+          syncedAt: new Date().toISOString(),
+        });
+      } catch {
+        // WebSocket not initialized - ignore
+      }
+
+      return { success: true, created, skipped, logsReceived, syncDurationMs };
   } catch (error: any) {
     const errorMessage = error.message || "Device sync failed";
     console.error(`[BIOMETRIC SYNC] Fatal error for device ${deviceId}:`, errorMessage);

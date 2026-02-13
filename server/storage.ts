@@ -2646,6 +2646,7 @@ function toPlainObject<T>(doc: any): T {
 export interface IStorage {
   // Employees
   getEmployees(companyId?: string): Promise<EmployeeWithDepartment[]>;
+  listActiveEmployees(companyId: string): Promise<EmployeeWithDepartment[]>;
   getEmployee(id: number, companyId?: string): Promise<EmployeeWithDepartment | null>;
   createEmployee(employee: InsertEmployee): Promise<Employee>;
   updateEmployee(id: number, employee: Partial<InsertEmployee>): Promise<Employee>;
@@ -2871,6 +2872,9 @@ export interface IStorage {
   // Reports
   getReportData(period: string, companyId?: string, employeeId?: number): Promise<any>;
   getEmployeeAnalytics(employeeId: number, period: string, companyId?: string, customStartDate?: Date, customEndDate?: Date): Promise<any>;
+
+  // Attendance daily evaluation
+  getDailyAttendance(companyId: string, date: Date): Promise<any[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -2963,12 +2967,30 @@ export class DatabaseStorage implements IStorage {
     const shiftMap = new Map();
     shifts.forEach(shift => shiftMap.set(shift.id, toPlainObject<Shift>(shift)));
 
-    return employees.map(emp => ({
-      ...toPlainObject<Employee>(emp),
-      department: departmentMap.get(emp.departmentId) || null,
-      shift: shiftMap.get(emp.shiftId) || null
-    }));
-  }
+      return employees.map(emp => ({
+        ...toPlainObject<Employee>(emp),
+        department: departmentMap.get(emp.departmentId) || null,
+        shift: shiftMap.get(emp.shiftId) || null
+      }));
+    }
+
+    async listActiveEmployees(companyId: string): Promise<EmployeeWithDepartment[]> {
+      const employees = await this.getEmployees(companyId);
+      return employees.filter((emp) => String((emp as any).status || "").toLowerCase() === "active");
+    }
+
+    async getDailyAttendance(companyId: string, date: Date): Promise<any[]> {
+      const settings = await this.getCompanySettings(companyId);
+      const timezone = settings?.timezone || "UTC";
+      const { toZonedTime } = await import("date-fns-tz");
+      const zoned = toZonedTime(date, timezone);
+      const workDateStr = `${zoned.getFullYear()}-${String(zoned.getMonth() + 1).padStart(2, "0")}-${String(zoned.getDate()).padStart(2, "0")}`;
+
+      return AttendanceDayNewModel.find({
+        companyId,
+        workDate: workDateStr,
+      }).lean();
+    }
 
   async getEmployee(id: number, companyId?: string): Promise<EmployeeWithDepartment | null> {
     const filter: any = { id };
@@ -4583,8 +4605,7 @@ export class DatabaseStorage implements IStorage {
       const comparisonPeriod = settings?.dashboardComparisonPeriod || "yesterday";
 
       // Build employee filter for multi-tenancy
-      let employeeFilter: any = { status: "active" };
-      let attendanceEmployeeFilter: any = {};
+      let employeeFilter: any = { status: { $in: ["active", "ACTIVE"] } };
       
       if (companyId) {
         // Filter employees directly by companyId field
@@ -4618,97 +4639,28 @@ export class DatabaseStorage implements IStorage {
             }
           };
         }
-        attendanceEmployeeFilter.employeeId = { $in: allCompanyEmployeeIds };
       }
 
       const totalEmployees = await EmployeeModel.countDocuments(employeeFilter);
-      
-      // DIRECT DB QUERIES - NO SERVICE LAYER
+
       let presentToday = 0;
       let absentToday = 0;
       let activeSessions = 0;
-      
+
       if (companyId) {
-        // Present Today: count attendanceRecords where workDate == today
-        const presentQuery: any = {
-          companyId,
-          workDate: new Date(todayWorkDate),
-          clockIn: { $ne: null, $exists: true }
-        };
-        if (attendanceEmployeeFilter.employeeId) {
-          presentQuery.employeeId = attendanceEmployeeFilter.employeeId;
-        }
-        presentToday = await AttendanceRecordModel.countDocuments(presentQuery);
-        
-        // Active Sessions: count attendanceRecords where workDate == today AND clockOut == null
-        const activeQuery: any = {
-          companyId,
-          workDate: new Date(todayWorkDate),
-          clockIn: { $ne: null, $exists: true },
-          $or: [{ clockOut: null }, { clockOut: { $exists: false } }]
-        };
-        if (attendanceEmployeeFilter.employeeId) {
-          activeQuery.employeeId = attendanceEmployeeFilter.employeeId;
-        }
-        activeSessions = await AttendanceRecordModel.countDocuments(activeQuery);
-        
-        // Absent Today: totalEmployees - presentToday
-        absentToday = Math.max(0, totalEmployees - presentToday);
+        const { getDailyAttendance } = await import("./services/attendance-daily-canonical");
+        const todayStats = await getDailyAttendance(companyId, now);
+
+        const presentCount = todayStats.filter((s) => s.status === "PRESENT").length;
+        const halfCount = todayStats.filter((s) => s.status === "HALF_DAY").length;
+        presentToday = presentCount + halfCount;
+        absentToday = todayStats.filter((s) => s.status === "ABSENT").length;
+
+        activeSessions = 0;
       } else {
-        // Fallback for legacy: calculate from database (should not happen in production)
-        const presentTodayRecords = await AttendanceRecordModel.find({
-          ...attendanceEmployeeFilter,
-          $or: [
-            { clockOut: null },
-            { clockOut: { $exists: false } }
-          ],
-          source: "biometric"
-        }).select('employeeId');
-        
-        const presentTodayEmployeeIds = new Set(presentTodayRecords.map(r => r.employeeId));
-        presentToday = presentTodayEmployeeIds.size;
-        
-        // For legacy, absent is calculated as employees without records
-        absentToday = Math.max(0, totalEmployees - presentToday);
-        
-        // Count active sessions with same strict criteria (legacy fallback)
-        const todayStartLegacy = new Date(todayWorkDate);
-        const todayEndLegacy = new Date(tomorrowWorkDate);
-        todayEndLegacy.setMilliseconds(todayEndLegacy.getMilliseconds() - 1);
-        
-        const activeSessionsQueryForCount: any = {
-          ...attendanceEmployeeFilter,
-          clockIn: { $ne: null, $exists: true },
-          $or: [
-            { clockOut: null },
-            { clockOut: { $exists: false } }
-          ],
-          workDate: new Date(todayWorkDate),
-          $and: [
-            // payrollLocked != true
-            {
-              $or: [
-                { payrollLocked: { $ne: true } },
-                { payrollLocked: { $exists: false } }
-              ]
-            },
-            // Manual entries without clockOut: only include if created today
-            {
-              $or: [
-                { source: { $ne: 'manual' } },
-                { clockOut: { $ne: null, $exists: true } },
-                {
-                  source: 'manual',
-                  clockOut: { $in: [null] },
-                  createdAt: { $gte: todayStartLegacy, $lte: todayEndLegacy }
-                }
-              ]
-            }
-          ]
-        };
-        
-        const activeSessionsRecordsForCount = await AttendanceRecordModel.find(activeSessionsQueryForCount).select('employeeId');
-        activeSessions = activeSessionsRecordsForCount.length;
+        presentToday = 0;
+        absentToday = totalEmployees;
+        activeSessions = 0;
       }
 
       // Calculate comparison period dates
@@ -4747,34 +4699,21 @@ export class DatabaseStorage implements IStorage {
           comparisonLabel = "yesterday";
       }
 
-      // Calculate comparison stats using centralized attendance state service
-      // For comparison period, compute for the start date of the comparison period
+      // Calculate comparison stats using centralized daily evaluator
       let comparisonPresent = 0;
       let comparisonAbsent = 0;
       const comparisonTotalEmployees = await EmployeeModel.countDocuments(employeeFilter);
-      
+
       if (companyId) {
-        // Use centralized attendance state service for comparison period
-        const { computeAttendanceState } = await import('./services/attendance-state-service');
-        const comparisonState = await computeAttendanceState({
-          companyId,
-          targetDate: comparisonStart
-        });
-        comparisonPresent = comparisonState.presentToday;
-        comparisonAbsent = comparisonState.absentToday;
+        const { getDailyAttendance } = await import("./services/attendance-daily-canonical");
+        const comparisonStats = await getDailyAttendance(companyId, comparisonStart);
+        const comparisonPresentCount = comparisonStats.filter((s) => s.status === "PRESENT").length;
+        const comparisonHalfCount = comparisonStats.filter((s) => s.status === "HALF_DAY").length;
+        comparisonPresent = comparisonPresentCount + comparisonHalfCount;
+        comparisonAbsent = comparisonStats.filter((s) => s.status === "ABSENT").length;
       } else {
-        // Fallback for legacy: calculate from database (should not happen in production)
-        const comparisonPresentRecords = await AttendanceRecordModel.distinct('employeeId', {
-          ...attendanceEmployeeFilter,
-          workDate: { $gte: comparisonStart, $lt: comparisonEnd },
-        });
-        comparisonPresent = comparisonPresentRecords.length;
-        
-        const comparisonEmployeesWithRecords = await AttendanceRecordModel.distinct('employeeId', {
-          ...attendanceEmployeeFilter,
-          workDate: { $gte: comparisonStart, $lt: comparisonEnd }
-        });
-        comparisonAbsent = Math.max(0, comparisonTotalEmployees - comparisonEmployeesWithRecords.length);
+        comparisonPresent = 0;
+        comparisonAbsent = comparisonTotalEmployees;
       }
 
       return {

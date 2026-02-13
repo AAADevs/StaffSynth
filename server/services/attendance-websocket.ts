@@ -16,7 +16,7 @@ import { logger } from '../lib/logger';
 // ============================================================================
 
 export interface AttendanceEvent {
-  type: 'PUNCH_PROCESSED' | 'ATTENDANCE_UPDATED' | 'SYNC_STATUS' | 'ALERT';
+  type: 'PUNCH_PROCESSED' | 'ATTENDANCE_UPDATED' | 'SYNC_STATUS' | 'ALERT' | 'EMPLOYEE_SYNC_UPDATED';
   companyId: string;
   timestamp: string;
   payload: Record<string, unknown>;
@@ -317,6 +317,20 @@ class AttendanceWebSocketService {
         message,
         severity,
       },
+    });
+  }
+
+  /**
+   * Emit employee sync update event
+   */
+  emitEmployeeSyncUpdated(
+    companyId: string,
+    payload?: Record<string, unknown>
+  ): void {
+    this.broadcastToCompany(companyId, {
+      type: 'EMPLOYEE_SYNC_UPDATED',
+      companyId,
+      payload: payload || {},
     });
   }
 
