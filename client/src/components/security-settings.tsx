@@ -1,28 +1,18 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Shield, Lock, Key, CheckCircle2, XCircle, User, Upload, AlertTriangle } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { useMutation } from "@tanstack/react-query";
+import { Shield, Lock, Key, CheckCircle2, XCircle } from "lucide-react";
 import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
-import { useState, useEffect } from "react";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { EmployeePhotoUploader } from "@/components/employee-photo-uploader";
-import { useAuth } from "@/hooks/useAuth";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { apiRequest } from "@/lib/queryClient";
+import { useState } from "react";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import { SubscriptionManagement } from "@/components/subscription-management";
 
 export function SecuritySettings({ isBasicUser = false }: { isBasicUser?: boolean }) {
   const { toast } = useToast();
-  const queryClient = useQueryClient();
-  const { user } = useAuth();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordStrength, setPasswordStrength] = useState(0);
-  const [profileImageUrl, setProfileImageUrl] = useState<string>(user?.profileImageUrl || "");
 
   const passwordResetMutation = useMutation({
     mutationFn: async (data: { currentPassword: string; newPassword: string }) => {
@@ -119,63 +109,8 @@ export function SecuritySettings({ isBasicUser = false }: { isBasicUser?: boolea
     return "Strong";
   };
 
-  const profileImageMutation = useMutation({
-    mutationFn: async (imageUrl: string) => {
-      const response = await fetch("/api/users/me", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ profileImageUrl: imageUrl }),
-      });
-      if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error || "Failed to update profile image");
-      }
-      return response.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/auth/user"] });
-      toast({
-        title: "Success",
-        description: "Profile image updated successfully",
-      });
-    },
-    onError: (error: Error) => {
-      toast({
-        title: "Error",
-        description: error.message,
-        variant: "destructive",
-      });
-    },
-  });
-
-  const handleProfileImageChange = (imageUrl: string) => {
-    setProfileImageUrl(imageUrl);
-    profileImageMutation.mutate(imageUrl);
-  };
-
   return (
     <>
-      {!isBasicUser && (
-        <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6 mb-6">
-          <div className="flex items-center gap-2 mb-2">
-            <User className="w-5 h-5 text-[#b24cff]" />
-            <h3 className="text-[14px] leading-[20px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
-              Profile Photo
-            </h3>
-          </div>
-          <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-            Update your profile photo displayed in the header and across the application
-          </p>
-          <div className="pt-4">
-            <EmployeePhotoUploader
-              value={profileImageUrl}
-              onChange={handleProfileImageChange}
-              fallbackLabel={`${user?.firstName?.[0]?.toUpperCase() || ""}${user?.lastName?.[0]?.toUpperCase() || ""}`}
-            />
-          </div>
-        </div>
-      )}
-
       <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
         <div className="flex items-center gap-2 mb-2">
           <Lock className="w-5 h-5 text-[#b24cff]" />

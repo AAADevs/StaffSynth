@@ -546,6 +546,22 @@ export async function syncAttendanceLogs(
       });
     }
 
+    // Update device pointer to most recent successful log time
+    if (punchInputs.length > 0) {
+      const latestLogTime = new Date(
+        Math.max(...punchInputs.map((p) => p.punchTimeUTC.getTime()))
+      );
+      try {
+        const BiometricDeviceModel = mongoose.model('BiometricDevice');
+        await BiometricDeviceModel.updateOne(
+          { id: deviceId },
+          { $set: { lastSuccessfulLogTime: latestLogTime } }
+        );
+      } catch (updateError: any) {
+        console.warn(`[BIOMETRIC SYNC] Failed to update lastSuccessfulLogTime:`, updateError.message);
+      }
+    }
+
     // Step 5: Also save to legacy biometric_logs for backward compatibility
     // Build processed logs from successful results
     const processedLogs: Array<{ biometricId: string; punchTimeUTC: Date; punchType: "IN" | "OUT"; workDate: string; }> = [];

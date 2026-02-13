@@ -22,6 +22,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import type { Employee } from "@shared/schema";
+import { invalidateAttendanceQueries } from "@/lib/attendance-sync";
 import {
   UserPlus,
   UserMinus,
@@ -230,7 +231,7 @@ export function UnifiedBiometricManager() {
     },
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
+      void invalidateAttendanceQueries(queryClient, { refetch: true });
       queryClient.invalidateQueries({ queryKey: ["/api/device/employee-sync-status"] });
       
       // Check if no new logs detected (success but no records created/updated)
@@ -243,7 +244,7 @@ export function UnifiedBiometricManager() {
           variant: "default",
         });
         setTimeout(() => {
-          queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
+          void invalidateAttendanceQueries(queryClient, { refetch: true });
           queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] });
         }, 15000);
       } else if (result.success && !hasNewRecords && (result.recordsProcessed || 0) === 0) {

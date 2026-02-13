@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Upload, X, Crop } from "lucide-react";
+import { Upload, Crop } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   Dialog,
   DialogContent,
@@ -19,6 +18,8 @@ import {
   type ImageDimensions,
 } from "@/lib/image";
 import { cn } from "@/lib/utils";
+import { useToast } from "@/hooks/use-toast";
+import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 
 const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024; // 5MB
 const MIN_DIMENSION = 256;
@@ -44,6 +45,7 @@ export function EmployeePhotoUploader({
   fallbackLabel,
   onChange,
 }: EmployeePhotoUploaderProps) {
+  const { toast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [isCropping, setIsCropping] = useState(false);
@@ -142,7 +144,13 @@ export function EmployeePhotoUploader({
       setError(null);
     } catch (err) {
       console.error(err);
-      setError(err instanceof Error ? err.message : "Failed to load image");
+      const message = err instanceof Error ? err.message : "Failed to load image";
+      setError(message);
+      toast({
+        title: "Failed to save profile image",
+        description: message,
+        variant: "destructive",
+      });
     }
   };
 
@@ -320,7 +328,13 @@ export function EmployeePhotoUploader({
       setIsCropping(false);
     } catch (error) {
       console.error("Crop/upload error:", error);
-      setError(error instanceof Error ? error.message : "Failed to crop and upload image. Please try again.");
+      const message = error instanceof Error ? error.message : "Failed to crop and upload image. Please try again.";
+      setError(message);
+      toast({
+        title: "Failed to save profile image",
+        description: message,
+        variant: "destructive",
+      });
     }
   };
 
@@ -367,17 +381,17 @@ export function EmployeePhotoUploader({
       />
 
       <Dialog open={isCropping} onOpenChange={setIsCropping}>
-        <DialogContent className="sm:max-w-[420px]">
+        <DialogContent className="sm:max-w-[460px] bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.6)] text-[#f9faff]">
           <DialogHeader>
-            <DialogTitle>Crop Photo</DialogTitle>
-            <DialogDescription>
+            <DialogTitle className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Crop Photo</DialogTitle>
+            <DialogDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               Drag the image to re-center and use the zoom slider to adjust framing.
             </DialogDescription>
           </DialogHeader>
 
           <div
             className={cn(
-              "mx-auto relative h-[320px] w-[320px] overflow-hidden rounded-2xl border bg-muted",
+              "mx-auto relative h-[320px] w-[320px] overflow-hidden rounded-2xl border border-[rgba(38,52,83,0.6)] bg-[rgba(5,8,20,0.8)]",
               !cropSession && "animate-pulse",
             )}
           >
@@ -399,13 +413,13 @@ export function EmployeePhotoUploader({
                     willChange: 'transform',
                   }}
                 />
-                <div className="pointer-events-none absolute inset-0 rounded-2xl border-2 border-white/60 shadow-[inset_0_0_0_999px_rgba(0,0,0,0.3)]" />
+                <div className="pointer-events-none absolute inset-0 rounded-2xl border-2 border-[rgba(178,76,255,0.7)] shadow-[inset_0_0_0_999px_rgba(0,0,0,0.35)]" />
               </div>
             )}
           </div>
 
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
+            <div className="flex items-center justify-between text-xs font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               <span>Zoom</span>
               <span>{zoom.toFixed(2)}x</span>
             </div>
@@ -419,16 +433,28 @@ export function EmployeePhotoUploader({
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => setIsCropping(false)}>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setIsCropping(false)} className="text-[#c3c8d9] hover:text-[#f9faff]">
               Cancel
             </Button>
-            <Button type="button" size="sm" onClick={handleCropConfirm}>
-              <Crop className="mr-2 h-4 w-4" />
+            <PurpleLiquidButton
+              type="button"
+              height={32}
+              borderRadius={10}
+              onClick={handleCropConfirm}
+              icon={Crop}
+              iconSize={14}
+            >
               Save Crop
-            </Button>
+            </PurpleLiquidButton>
           </div>
         </DialogContent>
       </Dialog>
+
+      {error && (
+        <p className="mt-2 text-xs text-[#ff3e7a]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+          {error}
+        </p>
+      )}
     </>
   );
 }

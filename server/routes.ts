@@ -3,7 +3,7 @@ import express from "express";
 import { createServer, type Server } from "http";
 import * as crypto from "crypto";
 import { fromZonedTime, toZonedTime } from 'date-fns-tz';
-import { storage } from "./storage";
+import { storage, RawAttendanceLogModel, type RawAttendanceLogDoc } from "./storage";
 import { zktecoService } from "./services/zkteco-service";
 import { setupAuth, isAuthenticated } from "./auth";
 import { z } from "zod";
@@ -785,11 +785,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const activeDevices = devices.filter(d => d.isActive);
       const onlineDevices = devices.filter(d => d.isOnline);
       
+      // Lookup latest log per device for staleness checks
+      let lastLogByDevice = new Map<string, Date>();
+      try {
+        const deviceIds = devices
+          .map(d => String(d.deviceId || d.id))
+          .filter(Boolean);
+        if (deviceIds.length > 0) {
+          const aggregates = await RawAttendanceLogModel.aggregate<{ _id: string; lastLogAt: Date }>([
+            { $match: { companyId, deviceId: { $in: deviceIds } } },
+            { $group: { _id: "$deviceId", lastLogAt: { $max: "$punchTimeUTC" } } },
+          ]);
+          lastLogByDevice = new Map(
+            aggregates.map((row) => [String(row._id), row.lastLogAt])
+          );
+        }
+      } catch (logError: unknown) {
+        const message = logError instanceof Error ? logError.message : String(logError);
+        console.warn("[STATUS] Failed to load last log timestamps:", message);
+      }
+      
       // Calculate device health scores
       const now = Date.now();
       const deviceSummaries = devices.map((d: any) => {
         let healthScore = 100;
         const issues: string[] = [];
+        const deviceKey = String(d.deviceId || d.id);
+        const lastLogAt = lastLogByDevice.get(deviceKey) || null;
         
         // Check if device is active
         if (!d.isActive) {
@@ -826,6 +848,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
           healthScore -= 20;
           issues.push("Connection error state");
         }
+
+        // Check last ingested log time (device logging health)
+        if (!lastLogAt) {
+          healthScore -= 10;
+          issues.push("No logs ingested yet");
+        } else {
+          const timeSinceLastLog = now - new Date(lastLogAt).getTime();
+          if (timeSinceLastLog > 24 * 60 * 60 * 1000) {
+            healthScore -= 20;
+            issues.push("No logs in 24+ hours");
+          } else if (timeSinceLastLog > 6 * 60 * 60 * 1000) {
+            healthScore -= 10;
+            issues.push("No logs in 6+ hours");
+          }
+        }
         
         // Ensure health score is 0-100
         healthScore = Math.max(0, Math.min(100, healthScore));
@@ -842,6 +879,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           lastSyncError: d.lastSyncStatus === "failed" ? d.lastSyncError : null,
           connectionStatus: d.connectionStatus || null,
           lastSeenAt: d.lastSeenAt || null,
+          lastLogAt: lastLogAt || null,
           healthScore,
           healthStatus: healthScore >= 80 ? "healthy" : healthScore >= 50 ? "degraded" : "critical",
           issues: issues.length > 0 ? issues : undefined,
@@ -4122,6 +4160,10 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       // Process through unified ingestion pipeline
       const result = await ingestPunchBatch(punchInputs);
 
+      const latestPunchTime = punchInputs.length > 0
+        ? new Date(Math.max(...punchInputs.map(p => p.punchTimeUTC.getTime())))
+        : null;
+
       // Collect processing errors
       const processingErrors = result.results
         .filter(r => !r.success && r.rejectionReason !== 'DUPLICATE')
@@ -4136,6 +4178,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           pushLastError: allErrors.length > 0 ? allErrors.slice(0, 10).join("; ") : undefined,
           isOnline: true,
           connectionStatus: "push_online",
+          ...(latestPunchTime ? { lastSuccessfulLogTime: latestPunchTime } : {}),
         });
       } catch (updateError) {
         // Don't fail the request if status update fails
@@ -4755,6 +4798,44 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         realtimeIntervalSeconds: 30,
         scheduledCheckIntervalSeconds: 60,
       };
+
+      // ========== DEVICE LOG HEALTH ==========
+      const deviceIdKey = String(activeDevice.deviceId || activeDevice.id);
+      let lastLogAt: Date | null = null;
+      let lastLogReceivedAt: Date | null = null;
+      let logsLast24h = 0;
+      let logsLast7d = 0;
+      let logStalenessHours: number | null = null;
+      try {
+        type RawAttendanceLogTimestamp = Pick<RawAttendanceLogDoc, "punchTimeUTC" | "receivedAt">;
+        const nowMs = Date.now();
+        const [latestLog, count24h, count7d] = await Promise.all([
+          RawAttendanceLogModel.findOne({ companyId, deviceId: deviceIdKey })
+            .sort({ punchTimeUTC: -1 })
+            .select({ punchTimeUTC: 1, receivedAt: 1 })
+            .lean<RawAttendanceLogTimestamp>(),
+          RawAttendanceLogModel.countDocuments({
+            companyId,
+            deviceId: deviceIdKey,
+            punchTimeUTC: { $gte: new Date(nowMs - 24 * 60 * 60 * 1000) },
+          }),
+          RawAttendanceLogModel.countDocuments({
+            companyId,
+            deviceId: deviceIdKey,
+            punchTimeUTC: { $gte: new Date(nowMs - 7 * 24 * 60 * 60 * 1000) },
+          }),
+        ]);
+        lastLogAt = latestLog?.punchTimeUTC ? new Date(latestLog.punchTimeUTC) : null;
+        lastLogReceivedAt = latestLog?.receivedAt ? new Date(latestLog.receivedAt) : null;
+        logsLast24h = count24h;
+        logsLast7d = count7d;
+        if (lastLogAt) {
+          logStalenessHours = Math.round((nowMs - lastLogAt.getTime()) / (1000 * 60 * 60));
+        }
+      } catch (logError: unknown) {
+        const message = logError instanceof Error ? logError.message : String(logError);
+        console.warn("[DIAGNOSTICS] Failed to load device log health:", message);
+      }
       
       // Build enhanced diagnostics response
       const enhancedDiagnostics = {
@@ -4785,6 +4866,13 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         lastSuccessfulTcpHandshake,
         employeeMapping,
         schedulerHealth,
+        deviceLogHealth: {
+          lastLogAt,
+          lastLogReceivedAt,
+          logsLast24h,
+          logsLast7d,
+          logStalenessHours,
+        },
         
         // Recommendations
         recommendations: [
@@ -4806,6 +4894,12 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           ] : []),
           ...(schedulerHealth.devicesInRealtimeMode === 0 && schedulerHealth.devicesInScheduledMode === 0 ? [
             "No devices configured for automatic syncing. All devices are in manual mode."
+          ] : []),
+          ...(!lastLogAt ? [
+            "No biometric logs ingested yet for this device. If the device is online but logs remain empty, check on-device storage, attendance mode, and perform a reboot."
+          ] : []),
+          ...(lastLogAt && logStalenessHours !== null && logStalenessHours >= 24 ? [
+            `No new device logs since ${new Date(lastLogAt).toISOString()}. If syncs are running but logs are stale, check device storage usage, attendance mode, and consider a factory reset/firmware update.`
           ] : []),
         ].filter(Boolean),
       };
@@ -8267,16 +8361,16 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       
       // Generate CSV
       const csvRows = [
-        ["Biometric ID", "Punch Time (UTC)", "Work Date", "Punch Type", "Device ID", "Created At"].join(",")
+        ["Biometric ID", "Punch Time (UTC)", "Type", "Device ID", "Work Date", "Created At"].join(",")
       ];
       
       for (const log of logs) {
         csvRows.push([
           log.biometricId || "",
           log.punchTimeUTC ? new Date(log.punchTimeUTC).toISOString() : "",
-          log.workDate || "",
           log.punchType || "",
           log.deviceId || "",
+          log.workDate || "",
           log.createdAt ? new Date(log.createdAt).toISOString() : ""
         ].map(val => `"${String(val).replace(/"/g, '""')}"`).join(","));
       }
@@ -8390,74 +8484,96 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       if (!Array.isArray(logs) || logs.length === 0) {
         return res.status(400).json({ error: "No logs provided. Expected array of log objects." });
       }
-      
-      // Validate and insert logs
-      const mongoose = await import("mongoose");
-      const db = mongoose.default.connection.db;
-      if (!db) {
-        return res.status(500).json({ error: "Database not connected" });
-      }
-      
-      const validLogs: any[] = [];
+
+      // Validate and ingest logs through unified pipeline
+      const { ingestPunchBatch } = await import("./services/unified-punch-ingestion");
+      const { runReconciliation } = await import("./services/attendance-reconciliation");
+      type IngestPunchInput = Parameters<typeof ingestPunchBatch>[0][number];
+
       const errors: string[] = [];
-      
+      const punchInputs: IngestPunchInput[] = [];
+
       for (let i = 0; i < logs.length; i++) {
         const log = logs[i];
-        
-        // Validate required fields
-        if (!log.biometricId) {
-          errors.push(`Row ${i + 1}: Missing biometricId`);
+        const deviceUserIdRaw =
+          log.deviceUserId ??
+          log.biometricId ??
+          log.biometric_id ??
+          log.userId ??
+          log.UserID ??
+          log.pin ??
+          log.uid;
+        const punchTimeRaw =
+          log.punchTimeUTC ??
+          log.punchTime ??
+          log.timestamp ??
+          log.time ??
+          log.LogTime;
+        const directionRaw =
+          log.direction ??
+          log.punchType ??
+          log.type ??
+          log.Type;
+
+        if (!deviceUserIdRaw) {
+          errors.push(`Row ${i + 1}: Missing deviceUserId/biometricId`);
           continue;
         }
-        if (!log.punchTimeUTC) {
-          errors.push(`Row ${i + 1}: Missing punchTimeUTC`);
+        if (!punchTimeRaw) {
+          errors.push(`Row ${i + 1}: Missing punch time`);
           continue;
         }
-        if (!log.workDate) {
-          errors.push(`Row ${i + 1}: Missing workDate`);
+        const direction = String(directionRaw || "").toUpperCase();
+        if (!direction || (direction !== "IN" && direction !== "OUT")) {
+          errors.push(`Row ${i + 1}: Invalid direction (must be IN or OUT)`);
           continue;
         }
-        if (!log.punchType || !["IN", "OUT"].includes(log.punchType.toUpperCase())) {
-          errors.push(`Row ${i + 1}: Invalid punchType (must be IN or OUT)`);
+
+        const punchTimeUTC = new Date(punchTimeRaw);
+        if (isNaN(punchTimeUTC.getTime())) {
+          errors.push(`Row ${i + 1}: Invalid punch time '${punchTimeRaw}'`);
           continue;
         }
-        
-        validLogs.push({
+
+        const deviceId = String(log.deviceId || device.deviceId);
+        const deviceUserId = String(deviceUserIdRaw);
+
+        punchInputs.push({
           companyId,
-          deviceId: device.deviceId,
-          biometricId: String(log.biometricId),
-          punchTimeUTC: new Date(log.punchTimeUTC),
-          workDate: log.workDate,
-          punchType: log.punchType.toUpperCase(),
-          createdAt: new Date()
+          deviceId,
+          deviceUserId,
+          punchTimeUTC,
+          source: "pull",
+          rawPayload: log,
         });
       }
-      
-      if (validLogs.length === 0) {
-        return res.status(400).json({ 
+
+      if (punchInputs.length === 0) {
+        return res.status(400).json({
           error: "No valid logs to import",
-          errors: errors.slice(0, 10)
+          errors: errors.slice(0, 10),
         });
       }
-      
-      // Insert logs (allow duplicates to be handled by app logic)
-      const result = await db.collection("biometric_logs").insertMany(validLogs, { ordered: false });
-      
+
+      const result = await ingestPunchBatch(punchInputs);
+
+      // Optional reconciliation after import
+      await runReconciliation(companyId, 7, true).catch((reconcileError: any) => {
+        console.warn("[CSV IMPORT] Reconciliation failed:", reconcileError?.message || reconcileError);
+      });
+
       res.json({
         success: true,
-        imported: result.insertedCount,
-        total: logs.length,
-        skipped: logs.length - validLogs.length,
-        errors: errors.length > 0 ? errors.slice(0, 10) : undefined
+        imported: result.successful,
+        duplicates: result.duplicates,
+        failed: result.failed,
+        total: result.total,
+        skipped: logs.length - punchInputs.length,
+        errors: errors.length > 0 ? errors.slice(0, 10) : undefined,
       });
     } catch (error: any) {
       console.error("Error uploading logs:", error);
-      // Handle duplicate key errors gracefully
-      if (error.code === 11000) {
-        res.status(400).json({ error: "Some logs already exist (duplicate entries)" });
-      } else {
-        res.status(500).json({ error: error.message });
-      }
+      res.status(500).json({ error: error.message });
     }
   });
 
@@ -8980,6 +9096,82 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       res.json({ 
         message: "Reconciliation completed",
         report 
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Reprocess raw logs for a specific device (admin only)
+  app.post("/api/admin/reprocess/device/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      const userId = req.user?.id;
+      if (!companyId || !userId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const isAdmin = await hasAdminAccess(userId);
+      if (!isAdmin) {
+        return res.status(403).json({ error: "Admin access required" });
+      }
+
+      const deviceId = parseInt(req.params.id, 10);
+      if (Number.isNaN(deviceId)) {
+        return res.status(400).json({ error: "Invalid device id" });
+      }
+
+      const device = await storage.getBiometricDevice(deviceId, companyId);
+      if (!device) {
+        return res.status(404).json({ error: "Device not found" });
+      }
+
+      const { reprocessRawLogs } = await import("./services/unified-punch-ingestion");
+      const result = await reprocessRawLogs(companyId, {
+        deviceId: String(device.deviceId || deviceId),
+      });
+
+      res.json({
+        success: true,
+        deviceId,
+        total: result.total,
+        successful: result.successful,
+        failed: result.failed,
+        duplicates: result.duplicates,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Rebuild attendance views from raw logs (admin only)
+  app.post("/api/admin/attendance/rebuild", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      const userId = req.user?.id;
+      if (!companyId || !userId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const isAdmin = await hasAdminAccess(userId);
+      if (!isAdmin) {
+        return res.status(403).json({ error: "Admin access required" });
+      }
+
+      const deviceId = req.body?.deviceId ? String(req.body.deviceId) : undefined;
+      const { rebuildAttendanceFromRawLogs } = await import("./services/unified-punch-ingestion");
+
+      const result = await rebuildAttendanceFromRawLogs(companyId, {
+        deviceId,
+      });
+
+      res.json({
+        success: true,
+        deviceId: deviceId || null,
+        total: result.total,
+        successful: result.successful,
+        failed: result.failed,
+        duplicates: result.duplicates,
       });
     } catch (error: any) {
       res.status(500).json({ error: error.message });

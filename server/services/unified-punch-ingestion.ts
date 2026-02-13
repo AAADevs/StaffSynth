@@ -19,9 +19,10 @@ import { storage, RawAttendanceLogModel } from '../storage';
 import { processEmployeePunch } from './attendance-punch-processor';
 import { shiftWindowService } from './shift-window-service';
 import { logger } from '../lib/logger';
-import { fromZonedTime } from 'date-fns-tz';
+import { fromZonedTime, toZonedTime } from 'date-fns-tz';
 import type { ProcessPunchOptions } from '../models/attendance-engine';
 import { recordProcessing } from './punch-rejection-dashboard';
+import mongoose from 'mongoose';
 
 // ============================================================================
 // TYPES
@@ -410,6 +411,21 @@ export async function ingestPunch(input: IngestPunchInput): Promise<IngestPunchR
     
     // Track processing for alert health monitoring
     recordProcessing(input.companyId);
+
+    // Mirror attendance into legacy views (attendance_days + attendance_sessions)
+    await syncLegacyAttendanceViews({
+      companyId: input.companyId,
+      employeeId: employee.id,
+      deviceId: input.deviceId,
+      deviceUserId: input.deviceUserId,
+      punchTimeUTC: input.punchTimeUTC,
+      action: result.action,
+      status: result.status,
+      clockIn: result.clockIn,
+      clockOut: result.clockOut,
+      workMinutes: result.workMinutes,
+      companyTimezone,
+    });
     
     return {
       success: true,
@@ -436,6 +452,98 @@ export async function ingestPunch(input: IngestPunchInput): Promise<IngestPunchR
       rejectionReason: 'PROCESSING_ERROR',
       error: processingError.message,
     };
+  }
+}
+
+type LegacySyncInput = {
+  companyId: string;
+  employeeId: number;
+  deviceId: string;
+  deviceUserId: string;
+  punchTimeUTC: Date;
+  action: 'CLOCK_IN' | 'CLOCK_OUT' | 'IGNORED';
+  status: 'present' | 'absent' | 'halfday' | 'paid_leave';
+  clockIn: Date | null;
+  clockOut: Date | null;
+  workMinutes: number;
+  companyTimezone: string;
+};
+
+function formatWorkDateString(punchTimeUTC: Date, timezone: string): string {
+  const zoned = toZonedTime(punchTimeUTC, timezone);
+  const year = zoned.getFullYear();
+  const month = String(zoned.getMonth() + 1).padStart(2, '0');
+  const day = String(zoned.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function mapLegacyStatus(status: LegacySyncInput["status"]): string {
+  if (status === 'present') return 'PRESENT';
+  if (status === 'halfday') return 'HALF_DAY';
+  if (status === 'paid_leave') return 'PAID_LEAVE';
+  return 'ABSENT';
+}
+
+async function syncLegacyAttendanceViews(input: LegacySyncInput): Promise<void> {
+  if (input.action === 'IGNORED') return;
+
+  const AttendanceDayNewModel = mongoose.model("AttendanceDayNew");
+  const AttendanceSessionModel = mongoose.model("AttendanceSession");
+
+  const workDateAnchor = input.clockIn ?? input.punchTimeUTC;
+  const workDate = formatWorkDateString(workDateAnchor, input.companyTimezone);
+  const status = mapLegacyStatus(input.status);
+
+  const existingDay = await AttendanceDayNewModel.findOne({
+    companyId: input.companyId,
+    employeeId: input.employeeId,
+    workDate,
+  }).select({ isOverridden: 1 }).lean<{ isOverridden?: boolean }>();
+
+  if (existingDay?.isOverridden) {
+    return;
+  }
+
+  await AttendanceDayNewModel.updateOne(
+    { companyId: input.companyId, employeeId: input.employeeId, workDate },
+    {
+      $set: {
+        clockInUTC: input.clockIn ?? null,
+        clockOutUTC: input.clockOut ?? null,
+        workMinutes: input.workMinutes ?? 0,
+        source: "BIOMETRIC",
+        deviceId: input.deviceId,
+        status,
+        isOverridden: false,
+      },
+    },
+    { upsert: true }
+  );
+
+  if (input.action === 'CLOCK_IN') {
+    await AttendanceSessionModel.updateOne(
+      { companyId: input.companyId, employeeId: input.employeeId },
+      {
+        $set: {
+          companyId: input.companyId,
+          employeeId: input.employeeId,
+          biometricId: input.deviceUserId,
+          clockInUTC: input.clockIn ?? input.punchTimeUTC,
+          deviceId: input.deviceId,
+          workDate,
+          status: "OPEN",
+          source: "BIOMETRIC",
+          createdAt: new Date(),
+        },
+      },
+      { upsert: true }
+    );
+  } else if (input.action === 'CLOCK_OUT') {
+    await AttendanceSessionModel.deleteOne({
+      companyId: input.companyId,
+      employeeId: input.employeeId,
+      status: "OPEN",
+    });
   }
 }
 
@@ -597,4 +705,134 @@ export async function retryFailedPunches(
   );
   
   return ingestPunchBatch(punches);
+}
+
+/**
+ * Reprocess raw logs for a company (optionally scoped to a device).
+ * Resets failed/unprocessed logs and replays them through unified ingestion.
+ */
+export async function reprocessRawLogs(
+  companyId: string,
+  options?: {
+    deviceId?: string;
+    limit?: number;
+  }
+): Promise<BatchIngestResult> {
+  const limit = options?.limit ?? 500;
+
+  const query: any = {
+    companyId,
+    $or: [
+      { isProcessed: false },
+      { isProcessed: true, isValid: false, rejectedReason: { $ne: 'NO_EMPLOYEE_MAPPING' } },
+    ],
+  };
+
+  if (options?.deviceId) {
+    query.deviceId = options.deviceId;
+  }
+
+  const logs = await RawAttendanceLogModel.find(query)
+    .sort({ receivedAt: 1 })
+    .limit(limit)
+    .lean();
+
+  if (logs.length === 0) {
+    return { total: 0, successful: 0, failed: 0, duplicates: 0, results: [] };
+  }
+
+  await RawAttendanceLogModel.updateMany(
+    { _id: { $in: logs.map((l: any) => l._id) } },
+    { $set: { isProcessed: false, isValid: true, rejectedReason: null, lastProcessingError: null } }
+  );
+
+  const punches: IngestPunchInput[] = logs.map((log: any) => ({
+    companyId: log.companyId,
+    deviceId: log.deviceId,
+    deviceUserId: log.deviceUserId,
+    punchTimeUTC: log.punchTimeUTC,
+    source: log.source,
+    rawPayload: log.rawPayload ?? undefined,
+  }));
+
+  return ingestPunchBatch(punches);
+}
+
+/**
+ * Full rebuild of attendance views from raw_attendance_logs.
+ * Clears attendance_days/attendance_sessions and replays raw logs in time order.
+ */
+export async function rebuildAttendanceFromRawLogs(
+  companyId: string,
+  options?: {
+    deviceId?: string;
+    batchSize?: number;
+  }
+): Promise<{
+  total: number;
+  successful: number;
+  failed: number;
+  duplicates: number;
+}> {
+  const batchSize = options?.batchSize ?? 500;
+  const deviceId = options?.deviceId;
+
+  const AttendanceDayNewModel = mongoose.model("AttendanceDayNew");
+  const AttendanceSessionModel = mongoose.model("AttendanceSession");
+  const AttendanceDayEngineModel = mongoose.model("AttendanceDayEngine");
+
+  const deleteQuery = deviceId ? { companyId, deviceId } : { companyId };
+
+  await AttendanceSessionModel.deleteMany(deleteQuery);
+  await AttendanceDayNewModel.deleteMany(deleteQuery);
+  await AttendanceDayEngineModel.deleteMany(deleteQuery);
+
+  const resetQuery: any = { companyId };
+  if (deviceId) resetQuery.deviceId = deviceId;
+
+  await RawAttendanceLogModel.updateMany(
+    resetQuery,
+    { $set: { isProcessed: false, isValid: true, rejectedReason: null, lastProcessingError: null } }
+  );
+
+  let total = 0;
+  let successful = 0;
+  let failed = 0;
+  let duplicates = 0;
+
+  const cursor = RawAttendanceLogModel.find(resetQuery)
+    .sort({ punchTimeUTC: 1 })
+    .lean()
+    .cursor({ batchSize });
+
+  let batch: IngestPunchInput[] = [];
+  for await (const log of cursor) {
+    batch.push({
+      companyId: log.companyId,
+      deviceId: log.deviceId,
+      deviceUserId: log.deviceUserId,
+      punchTimeUTC: log.punchTimeUTC,
+      source: log.source,
+      rawPayload: log.rawPayload ?? undefined,
+    });
+
+    if (batch.length >= batchSize) {
+      const result = await ingestPunchBatch(batch);
+      total += result.total;
+      successful += result.successful;
+      failed += result.failed;
+      duplicates += result.duplicates;
+      batch = [];
+    }
+  }
+
+  if (batch.length > 0) {
+    const result = await ingestPunchBatch(batch);
+    total += result.total;
+    successful += result.successful;
+    failed += result.failed;
+    duplicates += result.duplicates;
+  }
+
+  return { total, successful, failed, duplicates };
 }

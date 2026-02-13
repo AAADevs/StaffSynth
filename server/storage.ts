@@ -1508,7 +1508,39 @@ BiometricLogSchema.index({ companyId: 1, biometricId: 1, punchTimeUTC: 1 });
 // - Idempotent processing (no duplicate handling)
 // - Late punch recovery and re-evaluation
 // - Admin visibility into all punch activity
-const RawAttendanceLogSchema = new mongoose.Schema({
+export type RawAttendanceRejectionReason =
+  | "NO_EMPLOYEE_MAPPING"
+  | "DUPLICATE"
+  | "FUTURE_TIMESTAMP"
+  | "PAST_TIMESTAMP"
+  | "INVALID_DEVICE"
+  | "COMPANY_MISMATCH"
+  | "SESSION_CONFLICT"
+  | "PROCESSING_ERROR"
+  | "MANUAL_REJECTION"
+  | null;
+
+export interface RawAttendanceLogDoc {
+  _id: mongoose.Types.ObjectId;
+  companyId: string;
+  deviceId: string;
+  deviceUserId: string;
+  punchTimeUTC: Date;
+  receivedAt: Date;
+  source: "push" | "pull";
+  isValid: boolean;
+  isProcessed: boolean;
+  rejectedReason: RawAttendanceRejectionReason;
+  processedAt: Date | null;
+  employeeId: number | null;
+  rawPayload: Record<string, unknown> | null;
+  processingAttempts: number;
+  lastProcessingError: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const RawAttendanceLogSchema = new mongoose.Schema<RawAttendanceLogDoc>({
   // Company isolation
   companyId: { type: String, required: true },
   
@@ -1676,7 +1708,7 @@ const DepartmentModel = mongoose.model('Department', DepartmentSchema);
 const ShiftModel = mongoose.model('Shift', ShiftSchema);
 const AttendanceRecordModel = mongoose.model('AttendanceRecord', AttendanceRecordSchema);
 const BiometricLogModel = mongoose.model('BiometricLog', BiometricLogSchema);
-const RawAttendanceLogModel = mongoose.model('RawAttendanceLog', RawAttendanceLogSchema);
+const RawAttendanceLogModel = mongoose.model<RawAttendanceLogDoc>('RawAttendanceLog', RawAttendanceLogSchema);
 const AttendanceSessionModel = mongoose.model('AttendanceSession', AttendanceSessionSchema);
 const AttendanceDayNewModel = mongoose.model('AttendanceDayNew', AttendanceDayNewSchema);
 // Legacy subscription model - renamed to avoid conflict
@@ -1980,6 +2012,7 @@ const BiometricDeviceSchema = new mongoose.Schema({
     default: null
   },
   lastSyncError: { type: String, default: null },
+  lastSuccessfulLogTime: { type: Date, default: null },
   lastSyncSource: { type: String, default: null }, // 'scheduler', 'manual', 'device_online', etc.
   conflictResolution: { 
     type: String, 

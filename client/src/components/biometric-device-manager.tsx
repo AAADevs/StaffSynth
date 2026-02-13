@@ -36,6 +36,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { invalidateAttendanceQueries } from "@/lib/attendance-sync";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DeviceAccessOverrideModal } from "@/components/biometric-device-override-modal";
 import {
@@ -406,7 +407,7 @@ export function BiometricDeviceManager() {
     },
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
+      void invalidateAttendanceQueries(queryClient, { refetch: true });
       
       // Check if no new logs detected (success but no records created/updated)
       const hasNewRecords = (result.recordsCreated || 0) > 0 || (result.recordsUpdated || 0) > 0;
@@ -418,7 +419,7 @@ export function BiometricDeviceManager() {
           variant: "default",
         });
         setTimeout(() => {
-          queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
+          void invalidateAttendanceQueries(queryClient, { refetch: true });
           queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] });
         }, 15000);
       } else if (result.success && !hasNewRecords && (result.recordsProcessed || 0) === 0) {
@@ -1085,11 +1086,17 @@ function UploadLogsModal({
       // Parse header
       const header = lines[0].split(",").map(h => h.replace(/"/g, "").trim().toLowerCase());
       
-      // Find column indices
-      const biometricIdIdx = header.findIndex(h => h.includes("biometric") && h.includes("id"));
-      const punchTimeIdx = header.findIndex(h => h.includes("punch") && h.includes("time"));
-      const workDateIdx = header.findIndex(h => h.includes("work") && h.includes("date"));
-      const punchTypeIdx = header.findIndex(h => h.includes("punch") && h.includes("type") || h === "type");
+      // Find column indices (flexible aliases)
+      const biometricIdIdx = header.findIndex(
+        h => (h.includes("biometric") && h.includes("id")) || h.includes("device user") || h === "user id" || h === "userid"
+      );
+      const punchTimeIdx = header.findIndex(
+        h => (h.includes("punch") && h.includes("time")) || h.includes("log time") || h.includes("timestamp")
+      );
+      const directionIdx = header.findIndex(
+        h => (h.includes("punch") && h.includes("type")) || h === "type" || h.includes("direction")
+      );
+      const deviceIdIdx = header.findIndex(h => h.includes("device") && h.includes("id"));
 
       if (biometricIdIdx === -1) {
         setParseError("CSV must have a 'Biometric ID' column");
@@ -1101,13 +1108,8 @@ function UploadLogsModal({
         setParsedLogs([]);
         return;
       }
-      if (workDateIdx === -1) {
-        setParseError("CSV must have a 'Work Date' column");
-        setParsedLogs([]);
-        return;
-      }
-      if (punchTypeIdx === -1) {
-        setParseError("CSV must have a 'Punch Type' or 'Type' column");
+      if (directionIdx === -1) {
+        setParseError("CSV must have a 'Punch Type', 'Type', or 'Direction' column");
         setParsedLogs([]);
         return;
       }
@@ -1116,21 +1118,22 @@ function UploadLogsModal({
       const logs: any[] = [];
       for (let i = 1; i < lines.length; i++) {
         const values = lines[i].split(",").map(v => v.replace(/"/g, "").trim());
-        if (values.length < Math.max(biometricIdIdx, punchTimeIdx, workDateIdx, punchTypeIdx) + 1) {
+        if (values.length < Math.max(biometricIdIdx, punchTimeIdx, directionIdx) + 1) {
           continue; // Skip malformed rows
         }
 
-        const biometricId = values[biometricIdIdx];
+        const deviceUserId = values[biometricIdIdx];
         const punchTimeUTC = values[punchTimeIdx];
-        const workDate = values[workDateIdx];
-        const punchType = values[punchTypeIdx]?.toUpperCase();
+        const direction = values[directionIdx]?.toUpperCase();
+        const deviceIdFromCsv = deviceIdIdx >= 0 ? values[deviceIdIdx] : "";
 
-        if (biometricId && punchTimeUTC && workDate && (punchType === "IN" || punchType === "OUT")) {
+        if (deviceUserId && punchTimeUTC && (direction === "IN" || direction === "OUT")) {
           logs.push({
-            biometricId,
+            deviceUserId,
             punchTimeUTC,
-            workDate,
-            punchType,
+            direction,
+            deviceId: deviceIdFromCsv || undefined,
+            biometricId: deviceUserId,
           });
         }
       }
@@ -1177,6 +1180,7 @@ function UploadLogsModal({
       });
 
       queryClient.invalidateQueries({ queryKey: [`/api/biometric-devices/${deviceId}/sync-logs`] });
+      void invalidateAttendanceQueries(queryClient, { refetch: true });
       onOpenChange(false);
     } catch (error: any) {
       toast({
@@ -1225,10 +1229,10 @@ function UploadLogsModal({
               Your CSV should have the following columns:
             </p>
             <code className="text-xs text-[#22c55e] bg-[rgba(0,0,0,0.3)] p-2 rounded block overflow-x-auto">
-              Biometric ID, Punch Time (UTC), Work Date, Punch Type
+              Biometric ID, Punch Time, Type, Device ID
             </code>
             <p className="text-xs text-[#8b8fa3] mt-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Example: "EMP001", "2026-02-03T09:00:00.000Z", "2026-02-03", "IN"
+              Example: "EMP001", "2026-02-03T09:00:00.000Z", "IN", "DEVICE_1"
             </p>
           </div>
 
@@ -1916,4 +1920,3 @@ function DeviceFormDialog({
     </Dialog>
   );
 }
-

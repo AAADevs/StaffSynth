@@ -216,6 +216,28 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
     },
   });
 
+  const photoMutation = useMutation({
+    mutationFn: async (photoUrl: string) => {
+      if (!employee) return null;
+      const res = await apiRequest("PATCH", `/api/employees/${employee.id}`, { photoUrl });
+      if (!res.ok) {
+        const errorText = await res.text();
+        throw new Error(errorText || "Failed to update employee photo");
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Failed to save profile image",
+        description: error.message || "Failed to update employee photo",
+        variant: "destructive",
+      });
+    },
+  });
+
   const onSubmit = (data: FormValues) => {
     // Clean up data for backend - ensure proper numeric values
     const cleanedData = {
@@ -318,7 +340,12 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
               <EmployeePhotoUploader
                 value={field.value}
                 fallbackLabel={initials}
-                onChange={(val) => field.onChange(val)}
+                onChange={(val) => {
+                  field.onChange(val);
+                  if (isEditing) {
+                    photoMutation.mutate(val);
+                  }
+                }}
               />
             </FormItem>
           )}
