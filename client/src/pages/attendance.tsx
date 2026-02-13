@@ -38,11 +38,9 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { format } from "date-fns";
-import { formatInCompanyTimezone, toCompanyTimezone, fromCompanyTimezone } from "@/lib/timezone";
+import { toCompanyTimezone, fromCompanyTimezone } from "@/lib/timezone";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import type { AttendanceWithEmployee, Employee } from "@shared/schema";
-import jsPDF from "jspdf";
-import { autoTable } from "jspdf-autotable";
 import { AttendanceHeatmap } from "@/components/attendance-heatmap";
 import { AttendanceOverrideModal } from "@/components/attendance-override-modal";
 import { StatusBadge } from "@/components/attendance/StatusBadge";
@@ -520,22 +518,6 @@ export default function Attendance() {
     };
   }, [filteredAttendance]);
   
-  const loadImageAsDataUrl = async (url: string): Promise<string | null> => {
-    try {
-      const response = await fetch(url);
-      if (!response.ok) return null;
-      const blob = await response.blob();
-      return await new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(typeof reader.result === "string" ? reader.result : null);
-        reader.readAsDataURL(blob);
-      });
-    } catch (error) {
-      console.warn("Failed to load logo for PDF:", error);
-      return null;
-    }
-  };
-
   const getExportRangeDefaults = () => {
     if (dateRange.startDate && dateRange.endDate) {
       return {
@@ -558,20 +540,8 @@ export default function Attendance() {
 
   // Export to PDF function
   const handleExportPDF = async (range?: { startDate: Date; endDate: Date }) => {
-    if (filteredAttendance.length === 0) {
-      toast({
-        title: "No Data to Export",
-        description: "There are no attendance records matching the current filters.",
-        variant: "destructive",
-      });
-      return;
-    }
-
     try {
       setIsExporting(true);
-      const themeColor: [number, number, number] = [47, 140, 255];
-      const mutedText: [number, number, number] = [120, 120, 120];
-      const lightRow: [number, number, number] = [245, 248, 255];
 
       const exportRange = range ?? (() => {
         const defaults = getExportRangeDefaults();
@@ -579,231 +549,49 @@ export default function Attendance() {
       })();
 
       const rangeStart = new Date(exportRange.startDate);
-      rangeStart.setHours(0, 0, 0, 0);
       const rangeEnd = new Date(exportRange.endDate);
-      rangeEnd.setHours(23, 59, 59, 999);
 
-      const exportRecords = filteredAttendance.filter((record) => {
-        const baseDate = record.clockIn || (record as any).workDate || record.clockOut;
-        if (!baseDate) return false;
-        const date = baseDate instanceof Date ? baseDate : new Date(baseDate);
-        if (isNaN(date.getTime())) return false;
-        const zoned = toCompanyTimezone(date, companyTimezone);
-        return zoned >= rangeStart && zoned <= rangeEnd;
-      });
-
-      if (exportRecords.length === 0) {
+      if (rangeStart > rangeEnd) {
         toast({
-          title: "No Data in Range",
-          description: "No attendance records found for the selected date range.",
+          title: "Invalid Range",
+          description: "Start date must be before end date.",
           variant: "destructive",
         });
         return;
       }
 
-      const doc = new jsPDF({ unit: "pt", format: "a4" });
-      const pageWidth = doc.internal.pageSize.getWidth();
-      const pageHeight = doc.internal.pageSize.getHeight();
-      const headerHeight = 56;
-      const logoDataUrl = companyLogoUrl ? await loadImageAsDataUrl(companyLogoUrl) : null;
-      const reportTitle = companySettings?.companyName
-        ? `${companySettings.companyName} Attendance Log`
-        : "Attendance Log Report";
-      const formatDateLabel = (date: Date) => formatInCompanyTimezone(date, "MMM dd, yyyy", companyTimezone);
-      const rangeLabel = `${formatDateLabel(rangeStart)} - ${formatDateLabel(rangeEnd)}`;
-      
-      const getImageFormat = (dataUrl: string) => (dataUrl.includes("image/jpeg") ? "JPEG" : "PNG");
+      const startParam = format(rangeStart, "yyyy-MM-dd");
+      const endParam = format(rangeEnd, "yyyy-MM-dd");
 
-      const drawHeader = (pageNumber: number) => {
-        doc.setFillColor(8, 13, 31);
-        doc.rect(0, 0, pageWidth, headerHeight, "F");
-        doc.setFontSize(16);
-        doc.setTextColor(...themeColor);
+      const response = await apiRequest(
+        "GET",
+        `/api/attendance/report/pdf?start=${encodeURIComponent(startParam)}&end=${encodeURIComponent(endParam)}`
+      );
 
-        if (logoDataUrl) {
-          const logoSize = 24;
-          doc.addImage(logoDataUrl, getImageFormat(logoDataUrl), 24, 16, logoSize, logoSize);
-          doc.text(reportTitle, 24 + logoSize + 10, 32);
-        } else {
-          doc.text(reportTitle, 24, 32);
-        }
-
-        doc.setFontSize(9);
-        doc.setTextColor(...mutedText);
-        doc.text(`Date Range: ${rangeLabel}`, pageWidth - 24, 26, { align: "right" });
-        doc.text(`Page ${pageNumber}`, pageWidth - 24, 40, { align: "right" });
-      };
-
-      const drawFooter = () => {
-        doc.setFontSize(8);
-        doc.setTextColor(150, 150, 150);
-        doc.text(
-          `Generated on ${format(new Date(), "MMM dd, yyyy 'at' hh:mm a")}`,
-          pageWidth / 2,
-          pageHeight - 16,
-          { align: "center" }
-        );
-      };
-
-      // Filter information
-      doc.setFontSize(9);
-      doc.setTextColor(...mutedText);
-      const filterInfo: string[] = [];
-      if (filterPeriod !== "all") {
-        const periodLabels: Record<string, string> = {
-          today: "Today",
-          week: "This Week",
-          month: "This Month",
-        };
-        filterInfo.push(`Period: ${periodLabels[filterPeriod] || filterPeriod}`);
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || "Failed to export attendance report");
       }
-      if (filterStatus !== "all") {
-        const statusLabels: Record<string, string> = {
-          success: "Clocked In",
-          clockedOut: "Clocked Out",
-          failed: "Absent",
-          manual: "Manual",
-        };
-        filterInfo.push(`Status: ${statusLabels[filterStatus] || filterStatus}`);
-      }
-      if (filterEmployeeId) {
-        const employee = exportRecords[0]?.employee;
-        if (employee) {
-          filterInfo.push(`Employee: ${employee.firstName} ${employee.lastName}`);
-        }
-      }
-      
-      // Prepare table data
-      const tableData = exportRecords.map((record) => {
-        const employeeName = record.employee
-          ? `${record.employee.firstName} ${record.employee.lastName}`
-          : `Employee #${record.employeeId}`;
-        
-        // Helper function to safely format dates
-        const safeFormatDate = (dateInput: Date | string | null | undefined, formatStr: string): string => {
-          if (!dateInput) return "-";
-          try {
-            const date = dateInput instanceof Date ? dateInput : new Date(dateInput);
-            if (isNaN(date.getTime())) return "Invalid Date";
-            // formatInCompanyTimezone signature: (date, formatStr, timezone)
-            return formatInCompanyTimezone(date, formatStr, companyTimezone);
-          } catch (error) {
-            console.error("Error formatting date:", dateInput, error);
-            return "Invalid Date";
-          }
-        };
-        
-        const clockInDate = safeFormatDate(record.clockIn, "MMM dd, yyyy");
-        const clockInTime = safeFormatDate(record.clockIn, "hh:mm a");
-        const clockOutDate = safeFormatDate(record.clockOut, "MMM dd, yyyy");
-        const clockOutTime = safeFormatDate(record.clockOut, "hh:mm a");
-        
-        // Calculate duration
-        let duration = "-";
-        try {
-          if (record.clockIn) {
-            const start = new Date(record.clockIn);
-            if (!isNaN(start.getTime())) {
-              if (record.clockOut) {
-                const end = new Date(record.clockOut);
-                if (!isNaN(end.getTime())) {
-                  const diff = end.getTime() - start.getTime();
-                  const hours = Math.floor(diff / (1000 * 60 * 60));
-                  const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-                  duration = `${hours}h ${minutes}m`;
-                }
-              } else {
-                const end = new Date();
-                const diff = end.getTime() - start.getTime();
-                const hours = Math.floor(diff / (1000 * 60 * 60));
-                const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-                duration = `${hours}h ${minutes}m (Active)`;
-              }
-            }
-          }
-        } catch (error) {
-          console.error("Error calculating duration:", error);
-          duration = "-";
-        }
-        
-        // Status
-        let status = "Manual";
-        if ((record as any).biometricStatus === "success" && !record.clockOut) {
-          status = "Clocked In";
-        } else if (record.clockOut) {
-          status = "Clocked Out";
-        } else if ((record as any).biometricStatus === "failed") {
-          status = "Absent";
-        } else if ((record as any).biometricStatus === "success") {
-          status = "Clocked In";
-        }
-        
-        const deviceName = record.deviceId ? deviceMap.get(record.deviceId) || record.deviceId : "N/A";
-        
-        return [
-          employeeName,
-          `${clockInDate}\n${clockInTime}`,
-          `${clockOutDate}\n${clockOutTime}`,
-          duration,
-          status,
-          deviceName,
-        ];
-      });
-      
-      // Generate table
-      autoTable(doc, {
-        head: [["Employee", "Clock In", "Clock Out", "Duration", "Status", "Device"]],
-        body: tableData,
-        startY: headerHeight + 18,
-        styles: {
-          fontSize: 8.5,
-          cellPadding: 4,
-          textColor: [12, 18, 36],
-          valign: "middle",
-        },
-        headStyles: {
-          fillColor: themeColor,
-          textColor: [255, 255, 255],
-          fontStyle: "bold",
-          fontSize: 9.5,
-        },
-        alternateRowStyles: {
-          fillColor: lightRow,
-        },
-        columnStyles: {
-          0: { cellWidth: 120 },
-          1: { cellWidth: 80, halign: "center" },
-          2: { cellWidth: 80, halign: "center" },
-          3: { cellWidth: 70, halign: "center" },
-          4: { cellWidth: 70, halign: "center" },
-          5: { cellWidth: 90, halign: "center" },
-        },
-        margin: { left: 24, right: 24, top: headerHeight + 18, bottom: 32 },
-        didDrawPage: (data) => {
-          drawHeader(data.pageNumber);
-          drawFooter();
-          if (filterInfo.length > 0 && data.pageNumber === 1) {
-            doc.setFontSize(9);
-            doc.setTextColor(...mutedText);
-            doc.text(filterInfo.join(" | "), pageWidth / 2, headerHeight + 10, { align: "center" });
-            doc.text(`Total Records: ${exportRecords.length}`, pageWidth / 2, headerHeight + 22, { align: "center" });
-          }
-        },
-      });
-      
-      // Generate filename
-      const filename = `attendance-log-${format(rangeStart, "yyyy-MM-dd")}-to-${format(rangeEnd, "yyyy-MM-dd")}.pdf`;
-      doc.save(filename);
-      
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `attendance-report-${startParam}-to-${endParam}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+
       toast({
         title: "Export Successful",
-        description: `PDF exported with ${exportRecords.length} records.`,
+        description: "Attendance report downloaded.",
       });
     } catch (error: any) {
       console.error("Error exporting PDF:", error);
       toast({
         title: "Export Failed",
-        description: error.message || "Failed to export attendance log to PDF.",
+        description: error.message || "Failed to export attendance report.",
         variant: "destructive",
       });
     } finally {

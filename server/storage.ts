@@ -2875,6 +2875,7 @@ export interface IStorage {
 
   // Attendance daily evaluation
   getDailyAttendance(companyId: string, date: Date): Promise<any[]>;
+  getDailyRange(companyId: string, start: Date, end: Date): Promise<any[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -2989,6 +2990,23 @@ export class DatabaseStorage implements IStorage {
       return AttendanceDayNewModel.find({
         companyId,
         workDate: workDateStr,
+      }).lean();
+    }
+
+    async getDailyRange(companyId: string, start: Date, end: Date): Promise<any[]> {
+      const settings = await this.getCompanySettings(companyId);
+      const timezone = settings?.timezone || "UTC";
+      const { toZonedTime } = await import("date-fns-tz");
+
+      const startZoned = toZonedTime(start, timezone);
+      const endZoned = toZonedTime(end, timezone);
+
+      const startStr = `${startZoned.getFullYear()}-${String(startZoned.getMonth() + 1).padStart(2, "0")}-${String(startZoned.getDate()).padStart(2, "0")}`;
+      const endStr = `${endZoned.getFullYear()}-${String(endZoned.getMonth() + 1).padStart(2, "0")}-${String(endZoned.getDate()).padStart(2, "0")}`;
+
+      return AttendanceDayNewModel.find({
+        companyId,
+        workDate: { $gte: startStr, $lte: endStr },
       }).lean();
     }
 

@@ -24,6 +24,7 @@ import { getUserPermissions, formatPermission } from "./permissions";
 import { emailService, EmailService } from "./services/email-service";
 import * as path from "path";
 import * as fs from "fs";
+import puppeteer from "puppeteer";
 
 // ============================================================================
 // SHARED HELPERS (defined once at top level in namespace)
@@ -2723,6 +2724,172 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
     }
   });
 
+  // Attendance range (canonical)
+  app.get("/api/attendance/range", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const startParam = req.query?.start;
+      const endParam = req.query?.end;
+      if (!startParam || !endParam) {
+        return res.status(400).json({ error: "start and end are required (YYYY-MM-DD)" });
+      }
+
+      const companySettings = await storage.getCompanySettings(companyId);
+      const timezone = companySettings?.timezone || "UTC";
+
+      const parseDateParam = (value: string): Date | null => {
+        const parts = value.split("-").map((v) => parseInt(v, 10));
+        if (parts.length === 3 && parts.every((v) => Number.isFinite(v))) {
+          const [year, month, day] = parts;
+          const local = new Date(year, month - 1, day, 0, 0, 0, 0);
+          return fromZonedTime(local, timezone);
+        }
+        const parsed = new Date(value);
+        if (isNaN(parsed.getTime())) return null;
+        return parsed;
+      };
+
+      const startDate = parseDateParam(String(startParam));
+      const endDate = parseDateParam(String(endParam));
+      if (!startDate || !endDate) {
+        return res.status(400).json({ error: "Invalid start/end date format" });
+      }
+
+      const { getDailyAttendanceRange } = await import("./services/attendance-range-evaluator");
+      const data = await getDailyAttendanceRange(companyId, startDate, endDate);
+
+      res.json(data);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Attendance PDF report (canonical range)
+  app.get("/api/attendance/report/pdf", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const startParam = req.query?.start;
+      const endParam = req.query?.end;
+      if (!startParam || !endParam) {
+        return res.status(400).json({ error: "start and end are required (YYYY-MM-DD)" });
+      }
+
+      const companySettings = await storage.getCompanySettings(companyId);
+      const timezone = companySettings?.timezone || "UTC";
+
+      const parseDateParam = (value: string): Date | null => {
+        const parts = value.split("-").map((v) => parseInt(v, 10));
+        if (parts.length === 3 && parts.every((v) => Number.isFinite(v))) {
+          const [year, month, day] = parts;
+          const local = new Date(year, month - 1, day, 0, 0, 0, 0);
+          return fromZonedTime(local, timezone);
+        }
+        const parsed = new Date(value);
+        if (isNaN(parsed.getTime())) return null;
+        return parsed;
+      };
+
+      const startDate = parseDateParam(String(startParam));
+      const endDate = parseDateParam(String(endParam));
+      if (!startDate || !endDate) {
+        return res.status(400).json({ error: "Invalid start/end date format" });
+      }
+
+      const { getDailyAttendanceRange } = await import("./services/attendance-range-evaluator");
+      const data = await getDailyAttendanceRange(companyId, startDate, endDate);
+
+      const templatePath = path.join(process.cwd(), "server", "templates", "attendance-report.html");
+      const template = fs.readFileSync(templatePath, "utf8");
+
+      const escapeHtml = (value: string) =>
+        value
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/\"/g, "&quot;")
+          .replace(/'/g, "&#039;");
+
+      const formatDate = (value: Date | null) => {
+        if (!value) return "-";
+        const zoned = toZonedTime(value, timezone);
+        return `${zoned.getFullYear()}-${String(zoned.getMonth() + 1).padStart(2, "0")}-${String(zoned.getDate()).padStart(2, "0")}`;
+      };
+
+      const formatTime = (value: Date | null) => {
+        if (!value) return "-";
+        const zoned = toZonedTime(value, timezone);
+        return `${String(zoned.getHours()).padStart(2, "0")}:${String(zoned.getMinutes()).padStart(2, "0")}`;
+      };
+
+      const formatDuration = (minutes: number) => {
+        if (!Number.isFinite(minutes) || minutes <= 0) return "-";
+        const hours = Math.floor(minutes / 60);
+        const mins = Math.floor(minutes % 60);
+        return `${hours}h ${mins}m`;
+      };
+
+      const rows = data.map((r) => `
+        <tr>
+          <td>${escapeHtml(r.employee || "")}</td>
+          <td>${escapeHtml(formatDate(r.date))}</td>
+          <td>${escapeHtml(formatTime(r.clockIn))}</td>
+          <td>${escapeHtml(formatTime(r.clockOut))}</td>
+          <td>${escapeHtml(formatDuration(r.duration))}</td>
+          <td>${escapeHtml(r.status || "")}</td>
+          <td>${escapeHtml(r.device || "-")}</td>
+        </tr>
+      `).join("");
+
+      const html = template
+        .replace("{{company}}", escapeHtml(companySettings?.companyName || "StaffSynth"))
+        .replace("{{from}}", escapeHtml(formatDate(startDate)))
+        .replace("{{to}}", escapeHtml(formatDate(endDate)))
+        .replace("{{rows}}", rows)
+        .replace("{{generated}}", escapeHtml(new Date().toISOString()));
+
+      const browser = await puppeteer.launch({
+        headless: true,
+        args: [
+          "--no-sandbox",
+          "--disable-setuid-sandbox",
+          "--disable-dev-shm-usage",
+          "--disable-gpu",
+        ],
+      });
+      try {
+        const page = await browser.newPage();
+        await page.setContent(html, { waitUntil: "networkidle0" });
+        const pdfBuffer = await page.pdf({
+          printBackground: true,
+          format: "A4",
+          margin: {
+            top: "40px",
+            bottom: "40px",
+            left: "40px",
+            right: "40px",
+          },
+        });
+
+        const filename = `attendance-report-${formatDate(startDate)}-to-${formatDate(endDate)}.pdf`;
+        res.setHeader("Content-Type", "application/pdf");
+        res.setHeader("Content-Disposition", `attachment; filename=\"${filename}\"`);
+        res.send(pdfBuffer);
+      } finally {
+        await browser.close();
+      }
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   // Attendance routes
   app.get("/api/attendance/active", isAuthenticated, async (req: any, res) => {
     try {
@@ -3212,9 +3379,9 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
 
       const now = new Date();
 
-      const { getDailyAttendance } = await import("./services/attendance-daily-canonical");
+      const { getDailyAttendanceRange } = await import("./services/attendance-range-evaluator");
 
-      const todayStats = await getDailyAttendance(companyId, now);
+      const todayStats = await getDailyAttendanceRange(companyId, now, now);
       const totalEmployees = todayStats.length;
       const presentCount = todayStats.filter((s) => s.status === "PRESENT").length;
       const halfCount = todayStats.filter((s) => s.status === "HALF_DAY").length;
@@ -4511,9 +4678,9 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       yesterdayZoned.setDate(yesterdayZoned.getDate() - 1);
       const yesterday = fromZonedTime(yesterdayZoned, timezone);
 
-      const { getDailyAttendance } = await import("./services/attendance-daily-canonical");
-      const todayStats = await getDailyAttendance(companyId, now);
-      const yesterdayStats = await getDailyAttendance(companyId, yesterday);
+      const { getDailyAttendanceRange } = await import("./services/attendance-range-evaluator");
+      const todayStats = await getDailyAttendanceRange(companyId, now, now);
+      const yesterdayStats = await getDailyAttendanceRange(companyId, yesterday, yesterday);
 
       const totalEmployees = todayStats.length;
       const presentCount = todayStats.filter((s) => s.status === "PRESENT").length;
