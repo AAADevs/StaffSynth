@@ -19,6 +19,7 @@
     "attendance:migrate:days-v2": "tsx server/scripts/attendance/migrate-attendance-days-v2.ts",
     "attendance:migrate:sessions-to-days": "tsx server/scripts/attendance/migrate-attendance-sessions-to-days.ts",
     "attendance:drop:legacy-raw-punches": "tsx server/scripts/attendance/drop-legacy-raw-punches.ts",
+    "attendance:archive:legacy-collections": "tsx server/scripts/attendance/archive-legacy-attendance-collections.ts",
     "attendance:repair:no-mapping": "tsx server/scripts/attendance/repair-no-employee-mapping.ts",
     "cleanup:biometric": "tsx server/scripts/cleanupBiometricData.ts",
     "cleanup:biometric:dry": "tsx server/scripts/cleanupBiometricData.ts --dry-run",

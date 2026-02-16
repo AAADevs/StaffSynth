@@ -17,7 +17,6 @@ export interface InvariantCheckResult {
 }
 
 const LEGACY_ATTENDANCE_COLLECTIONS = new Set([
-  'attendance_sessions',
   'attendance_days_v2',
   'attendance_sessions_v2',
   'raw_punches',
@@ -25,6 +24,7 @@ const LEGACY_ATTENDANCE_COLLECTIONS = new Set([
 
 const CANONICAL_ATTENDANCE_COLLECTIONS = new Set([
   'attendance_days',
+  'attendance_sessions',
   'raw_attendance_logs',
   'biometric_logs',
   'attendance_employee_locks',

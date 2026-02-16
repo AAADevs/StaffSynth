@@ -13,15 +13,13 @@ import { securityHeaders } from "./middleware/security-headers";
 // #region agent log
 fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/index.ts:9',message:'index module loaded',data:{nodeEnv:process.env.NODE_ENV ?? null},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
 fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/index.ts:10',message:'fetch availability',data:{hasFetch:typeof fetch === 'function'},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H5'})}).catch(()=>{});
-process.on('unhandledRejection',(reason:any)=>{
-  // #region agent log
-  fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/index.ts:12',message:'unhandledRejection',data:{reason:reason?.message||String(reason)},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
-  // #endregion
+process.on("unhandledRejection", (e: unknown) => {
+  console.error("UNHANDLED", e);
 });
-process.on('uncaughtException',(err:any)=>{
-  // #region agent log
-  fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/index.ts:18',message:'uncaughtException',data:{error:err?.message||String(err)},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
-  // #endregion
+
+process.on("uncaughtException", (e: unknown) => {
+  console.error("FATAL", e);
+  process.exit(1);
 });
 // #endregion
 

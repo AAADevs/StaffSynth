@@ -75,12 +75,21 @@ export async function setupVite(app: Express, server: Server) {
 
 export function serveStatic(app: Express) {
   const distPath = path.resolve(import.meta.dirname, "..", "dist", "public");
+  const assetsPath = path.resolve(distPath, "assets");
 
   if (!fs.existsSync(distPath)) {
     throw new Error(
       `Could not find the build directory: ${distPath}, make sure to build the client first`,
     );
   }
+
+  // Serve hashed assets explicitly
+  app.use("/assets", express.static(assetsPath, {
+    maxAge: "1y",
+    immutable: true,
+    etag: true,
+    lastModified: true,
+  }));
 
   // Serve static files with appropriate cache headers
   // Hashed assets (JS/CSS) can be cached for 1 year since they have unique hashes
@@ -105,6 +114,14 @@ export function serveStatic(app: Express) {
     if (req.originalUrl.startsWith("/api/") || req.originalUrl.startsWith("/objects/")) {
       return next();
     }
+
+    // If the path looks like a file request (has an extension), return 404.
+    // This prevents missing asset requests from receiving index.html.
+    const pathname = (req.originalUrl || req.path || "").split("?")[0];
+    if (path.extname(pathname)) {
+      return res.status(404).send("Not Found");
+    }
+
     // Set no-cache headers for index.html
     res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
     res.setHeader("Pragma", "no-cache");

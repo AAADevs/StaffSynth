@@ -15,7 +15,8 @@ export default {
     autorestart: true,
     watch: false,
     max_memory_restart: '1G',
-    node_args: '--max-old-space-size=1024'
+    node_args: '--max-old-space-size=1024',
+    wait_ready: false
   }]
 };
 
