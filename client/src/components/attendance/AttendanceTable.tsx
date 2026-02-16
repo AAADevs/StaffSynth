@@ -59,22 +59,6 @@ function formatWorkDateDisplay(
   }
 }
 
-// STEP 1: Normalize attendance rows - remove empty/fake rows
-function normalizeAttendanceRows(data: unknown): AttendanceWithEmployee[] {
-  if (!Array.isArray(data)) return [];
-  return data.filter((r): r is AttendanceWithEmployee =>
-    r !== null &&
-    r !== undefined &&
-    typeof r === 'object' &&
-    'employeeId' in r &&
-    r.employeeId !== null &&
-    r.employeeId !== undefined &&
-    'workDate' in r &&
-    r.workDate !== null &&
-    r.workDate !== undefined
-  );
-}
-
 interface AttendanceTableProps {
   records: AttendanceWithEmployee[];
   isLoading?: boolean;
@@ -100,11 +84,6 @@ export function AttendanceTable({
   const { user } = useAuth();
   const normalizedRole = user?.role?.toLowerCase().replace(/[\s-]/g, "_");
   const isAdmin = normalizedRole === "admin" || normalizedRole === "super_admin" || normalizedRole === "super admin";
-
-  // STEP 1: Normalize records - remove empty/fake rows
-  const normalizedRecords = useMemo(() => {
-    return normalizeAttendanceRows(records);
-  }, [records]);
 
   // Calculate duration helper (safe parsing)
   const calculateDuration = (clockIn: Date | string, clockOut: Date | string | null) => {
@@ -139,7 +118,7 @@ export function AttendanceTable({
   // STEP 4: Sort by workDate desc, clockIn asc, createdAt asc
   // Safe date parsing to prevent crashes
   const sortedRecords = useMemo(() => {
-    const sorted = [...normalizedRecords].sort((a, b) => {
+    const sorted = [...records].sort((a, b) => {
       // Primary: workDate (safe parsing)
       let workDateA = 0;
       let workDateB = 0;
@@ -246,7 +225,7 @@ export function AttendanceTable({
       return 0;
     });
     return sorted;
-  }, [normalizedRecords]);
+  }, [records]);
 
   // STEP 2: Fixed table layout with percentage widths
   // Dashboard: Avatar (32px) + Employee (26%) + Date (14%) + Clock In (12%) + Work Hours (14%) + Clock Out (12%) + Status (12%)
@@ -380,10 +359,14 @@ export function AttendanceTable({
               // Allow edit/delete for admins (override modal handles biometric cases)
               const canEdit = isAttendanceVariant && isAdmin && !!onEdit;
               const canDelete = isAttendanceVariant && isAdmin && !!onDelete;
+              const workDateKey = String((record as any).workDate ?? "");
+              const rowKey =
+                (record as any)._id
+                ?? `${String(record.id ?? "")}-${workDateKey}`;
 
               return (
                 <div
-                  key={(record as any)._id || record.id}
+                  key={rowKey}
                   className={`h-[44px] grid gap-0 px-4 items-center ${
                     isEven ? "bg-[rgba(38,52,83,0.7)]" : "bg-[rgba(20,27,43,0.7)]"
                   }`}

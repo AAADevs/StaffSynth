@@ -1,6 +1,8 @@
 import { storage } from "../../storage";
 import { notificationService } from "./notification.service";
 import { fromZonedTime } from "date-fns-tz";
+import { getDateKey } from "../../utils/date-key";
+import { getDerivedOpenSessions } from "../attendance-derived-sessions";
 
 export interface MissingClockOutResult {
   checked: number;
@@ -32,10 +34,20 @@ export async function checkMissingClockOuts(): Promise<MissingClockOutResult> {
   const result: MissingClockOutResult = { checked: 0, notified: 0, errors: [] };
 
   try {
-    const mongoose = await import("mongoose");
-    const AttendanceSessionModel = mongoose.model("AttendanceSession");
+    const employees = await storage.getEmployees().catch(() => [] as any[]);
+    const companyIds = Array.from(
+      new Set(
+        employees
+          .map((employee: any) => String(employee?.companyId || "").trim())
+          .filter((companyId: string) => companyId.length > 0)
+      )
+    );
+    const openSessions: any[] = [];
+    for (const companyId of companyIds) {
+      const derived = await getDerivedOpenSessions(companyId, { limit: 2000 });
+      openSessions.push(...derived);
+    }
 
-    const openSessions = (await AttendanceSessionModel.find({ status: "OPEN" }).lean()) as any[];
     if (!openSessions.length) return result;
 
     const now = new Date();
@@ -79,7 +91,7 @@ export async function checkMissingClockOuts(): Promise<MissingClockOutResult> {
           const { formatMissedPunchMessage } = await import("../integrations/whatsapp.service");
           const settingsTimezone = settings?.timezone || "UTC";
           const shiftEndTime = employee?.shift?.endTime || settings?.defaultShiftEndTime || "17:00";
-          const workDateStr = session.workDate || clockIn.toISOString().slice(0, 10);
+          const workDateStr = session.workDate || getDateKey(clockIn);
           const shiftEndLocal = new Date(`${workDateStr}T${shiftEndTime}:00`);
           const shiftEndUTC = fromZonedTime(shiftEndLocal, settingsTimezone);
           const shiftEndDisplay = new Intl.DateTimeFormat("en-US", {

@@ -2,7 +2,7 @@
  * Biometric Attendance Engine - MongoDB Schema Definitions
  * 
  * CORE PRINCIPLES:
- * 1. raw_punches are append-only audit logs - NEVER delete or modify
+ * 1. raw_attendance_logs are append-only audit logs - NEVER delete or modify
  * 2. attendance_days is the SINGLE SOURCE OF TRUTH for attendance status
  * 3. Manual edits (isLocked=true) ALWAYS override biometric/system logic
  * 4. Device sync NEVER creates duplicate attendance records
@@ -62,77 +62,6 @@ export type AttendanceStatus = 'present' | 'absent' | 'halfday' | 'paid_leave';
  * manual: HR/Admin manual override
  */
 export type AttendanceSource = 'biometric' | 'system' | 'manual';
-
-// ============================================================================
-// RAW PUNCHES COLLECTION (Append-Only Audit Log)
-// ============================================================================
-
-export interface IRawPunch {
-  companyId: string;
-  employeeId: number;
-  punchAtUTC: Date;           // Always stored in UTC
-  source: PunchSource;
-  deviceId: string | null;
-  processed: boolean;          // Whether punch has been processed into attendance_days
-  ignoredReason: string | null; // Reason if punch was ignored (duplicate, locked day, etc.)
-  createdAt: Date;
-}
-
-export interface IRawPunchDocument extends IRawPunch, Document {}
-
-const RawPunchSchema = new Schema<IRawPunchDocument>({
-  companyId: { 
-    type: String, 
-    required: true, 
-    index: true 
-  },
-  employeeId: { 
-    type: Number, 
-    required: true, 
-    index: true 
-  },
-  punchAtUTC: { 
-    type: Date, 
-    required: true 
-  },
-  source: { 
-    type: String, 
-    enum: ['biometric', 'manual'], 
-    required: true 
-  },
-  deviceId: { 
-    type: String, 
-    default: null 
-  },
-  processed: { 
-    type: Boolean, 
-    default: false, 
-    index: true 
-  },
-  ignoredReason: { 
-    type: String, 
-    default: null 
-  },
-  createdAt: { 
-    type: Date, 
-    default: Date.now, 
-    immutable: true  // Append-only: creation time is immutable
-  }
-}, {
-  collection: 'raw_punches',
-  strict: true,
-  timestamps: false  // We manage createdAt manually for immutability
-});
-
-// INDEXES for raw_punches
-// Primary lookup: Find all punches for an employee on a given day
-RawPunchSchema.index({ companyId: 1, employeeId: 1, punchAtUTC: 1 });
-// Unprocessed punches queue
-RawPunchSchema.index({ companyId: 1, processed: 1, punchAtUTC: 1 });
-// Device-based queries for sync reconciliation
-RawPunchSchema.index({ companyId: 1, deviceId: 1, punchAtUTC: 1 });
-// Duplicate detection: same employee, same timestamp (within tolerance)
-RawPunchSchema.index({ companyId: 1, employeeId: 1, punchAtUTC: 1, source: 1 });
 
 // ============================================================================
 // ATTENDANCE DAYS COLLECTION (Authoritative Source of Truth)
@@ -229,7 +158,7 @@ const AttendanceDayEngineSchema = new Schema<IAttendanceDayDocument>({
     immutable: true
   }
 }, {
-  collection: 'attendance_days_v2',  // Versioned collection name
+  collection: 'attendance_days',  // Unified collection name
   strict: true,
   timestamps: false  // We manage timestamps manually
 });
@@ -548,12 +477,9 @@ export function computeAttendanceStatus(workMinutes: number): AttendanceStatus {
 // MODEL EXPORTS
 // ============================================================================
 
-// Use existing model if already registered, otherwise create new
-export const RawPunchModel: Model<IRawPunchDocument> = 
-  mongoose.models.RawPunch || mongoose.model<IRawPunchDocument>('RawPunch', RawPunchSchema);
-
-export const AttendanceDayEngineModel: Model<IAttendanceDayDocument> = 
-  mongoose.models.AttendanceDayEngine || mongoose.model<IAttendanceDayDocument>('AttendanceDayEngine', AttendanceDayEngineSchema);
+// Canonical AttendanceDay model export
+export const AttendanceDayModel: Model<IAttendanceDayDocument> =
+  mongoose.models.AttendanceDay || mongoose.model<IAttendanceDayDocument>('AttendanceDay', AttendanceDayEngineSchema);
 
 // ============================================================================
 // HELPER TYPES FOR SERVICE LAYER

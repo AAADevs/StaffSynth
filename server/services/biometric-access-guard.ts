@@ -83,7 +83,6 @@ export async function validateBiometricAccess(
     // Apply full user-based validation
     // Runtime environment check - log and warn if NODE_ENV is undefined
     const nodeEnv = process.env.NODE_ENV;
-    const devDisableStaticIP = process.env.DEV_DISABLE_STATIC_IP;
     
     if (!nodeEnv) {
       console.warn("[BiometricAccessGuard] WARNING: NODE_ENV is undefined. Production security may be compromised.");
@@ -119,7 +118,6 @@ export async function validateBiometricAccess(
     // Log environment and IP resolution at the TOP for debugging
     console.log("[BiometricAccessGuard] Environment and IP resolution:", {
       NODE_ENV: nodeEnv || "UNDEFINED",
-      DEV_DISABLE_STATIC_IP: devDisableStaticIP || "not set",
       resolvedClientIP: clientIP,
       deviceIP: deviceIP,
       cfConnectingIP: req.headers['cf-connecting-ip'],
@@ -287,9 +285,7 @@ export async function validateBiometricAccess(
 
   // Check if we're in local development mode
   // STATIC_IP validation is disabled in development to allow local testing
-  const isLocalDevelopment = 
-    process.env.NODE_ENV === "development" || 
-    process.env.DEV_DISABLE_STATIC_IP === "true";
+  const isLocalDevelopment = process.env.NODE_ENV === "development";
   
   // In local development, skip static IP validation but still enforce role checks
   if (isLocalDevelopment) {

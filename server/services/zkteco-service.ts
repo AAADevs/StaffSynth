@@ -26,20 +26,12 @@ export class ZKTecoService {
 
   constructor() {
     // These will be updated from settings
-    // Prefer generic BIOMETRIC_* env vars, fall back to legacy ZKTECO_* names
-    this.deviceIp =
-      process.env.BIOMETRIC_DEVICE_IP ||
-      process.env.ZKTECO_DEVICE_IP ||
-      "192.168.1.201";
+    this.deviceIp = process.env.BIOMETRIC_DEVICE_IP || "192.168.1.201";
     this.devicePort = parseInt(
-      process.env.BIOMETRIC_DEVICE_PORT ||
-        process.env.ZKTECO_DEVICE_PORT ||
-        "4370"
+      process.env.BIOMETRIC_DEVICE_PORT || "4370"
     );
     this.deviceType =
-      process.env.BIOMETRIC_DEVICE_TYPE ||
-      process.env.ZKTECO_DEVICE_TYPE ||
-      "GENERIC";
+      process.env.BIOMETRIC_DEVICE_TYPE || "GENERIC";
     this.deviceId = `${this.deviceType}_MAIN`;
   }
 
@@ -351,7 +343,7 @@ export class ZKTecoService {
     if (!this.deviceIp || this.deviceIp === "192.168.1.201") {
       diagnostics.configured = false;
         diagnostics.recommendations.push(
-          "Biometric device IP environment variable not set or using default value. Please configure BIOMETRIC_DEVICE_IP (or legacy ZKTECO_DEVICE_IP) with the actual device IP address."
+          "Biometric device IP environment variable not set or using default value. Please configure BIOMETRIC_DEVICE_IP with the actual device IP address."
         );
     }
 

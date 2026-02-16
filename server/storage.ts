@@ -3,6 +3,10 @@ import { mongoose } from "./db";
 import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
 import { validateImmutableFields } from "./utils/immutable-fields";
+import { upsertAttendanceDay } from "./services/attendance-writer";
+import { getAttendanceView } from "./repositories/attendance-view";
+import { getDateKey, type DateKey } from "./utils/date-key";
+import { AttendanceDayModel as CanonicalAttendanceDayModel } from "./models/attendance-engine";
 
 // Storage profile abstraction for Hybrid Storage (enterprise-lite)
 export type StorageProfile = 'atlasFree' | 'atlasM2' | 'vpsArchive';
@@ -1647,60 +1651,6 @@ AttendanceSessionSchema.index({ companyId: 1, status: 1 });
 AttendanceSessionSchema.index({ companyId: 1, clockInUTC: 1 });
 AttendanceSessionSchema.index({ id: 1 }, { unique: true, sparse: true });
 
-// COLLECTION 3: attendance_days (FINAL RECORD)
-const AttendanceDayNewSchema = new mongoose.Schema({
-  // Optional numeric ID for UI compatibility (backfilled by repair script)
-  id: { type: Number, required: false },
-  companyId: { type: String, required: true },
-  employeeId: { type: Number, required: true },
-  workDate: { type: String, required: true }, // YYYY-MM-DD
-  
-  // Time tracking (nullable for ABSENT / PAID_LEAVE)
-  clockInUTC: { type: Date, required: false, default: null },
-  clockOutUTC: { type: Date, required: false, default: null },
-  workMinutes: { type: Number, required: true, default: 0 },
-  
-  // Source of truth for final day record
-  source: { type: String, enum: ["BIOMETRIC", "MANUAL", "SYSTEM"], default: "BIOMETRIC", required: true },
-  
-  // Optional device tracking (not present for manual/system absents)
-  deviceId: { type: String, required: false, default: null },
-  
-  status: {
-    type: String,
-    enum: ["PRESENT", "HALF_DAY", "URGENCY", "PAID_LEAVE", "ABSENT"],
-    default: "PRESENT",
-    required: true
-  },
-  
-  // Manual override metadata (admin edits)
-  isOverridden: { type: Boolean, default: false, required: true },
-  overriddenBy: { type: String, default: null },
-  overriddenAt: { type: Date, default: null },
-  overrideReason: { type: String, default: null },
-  overrideMetadata: { type: mongoose.Schema.Types.Mixed, default: null },
-  
-  createdAt: { type: Date, default: Date.now, immutable: true },
-  updatedAt: { type: Date, default: Date.now }
-}, {
-  collection: "attendance_days",
-  strict: true,
-  minimize: false
-});
-
-AttendanceDayNewSchema.index({ companyId: 1, employeeId: 1, workDate: 1 }, { unique: true });
-AttendanceDayNewSchema.index({ companyId: 1, workDate: 1 });
-AttendanceDayNewSchema.index({ companyId: 1, workDate: -1, _id: -1 });
-AttendanceDayNewSchema.index({ companyId: 1, employeeId: 1 });
-AttendanceDayNewSchema.index({ id: 1 }, { unique: true, sparse: true });
-AttendanceDayNewSchema.index({ companyId: 1, status: 1 });
-
-AttendanceDayNewSchema.pre("save", function(next) {
-  // @ts-ignore - mongoose document typing
-  this.updatedAt = new Date();
-  next();
-});
-
 // Create models
 const UserModel = mongoose.model('User', UserSchema);
 const EmployeeModel = mongoose.model('Employee', EmployeeSchema);
@@ -1710,7 +1660,8 @@ const AttendanceRecordModel = mongoose.model('AttendanceRecord', AttendanceRecor
 const BiometricLogModel = mongoose.model('BiometricLog', BiometricLogSchema);
 const RawAttendanceLogModel = mongoose.model<RawAttendanceLogDoc>('RawAttendanceLog', RawAttendanceLogSchema);
 const AttendanceSessionModel = mongoose.model('AttendanceSession', AttendanceSessionSchema);
-const AttendanceDayNewModel = mongoose.model('AttendanceDayNew', AttendanceDayNewSchema);
+// Use the unified AttendanceDay model if already registered, otherwise fall back
+const AttendanceDayNewModel = CanonicalAttendanceDayModel;
 // Legacy subscription model - renamed to avoid conflict
 const LegacySubscriptionModel = mongoose.model('LegacySubscription', LegacySubscriptionSchema);
 const CompanySettingsModel = mongoose.model('CompanySettings', CompanySettingsSchema);
@@ -2303,8 +2254,6 @@ const WhatsAppIntegrationSchema = new mongoose.Schema({
   validateBeforeSave: true,
 });
 
-WhatsAppIntegrationSchema.index({ companyId: 1 }, { unique: true });
-
 WhatsAppIntegrationSchema.pre("save", function(next) {
   // @ts-ignore - mongoose document typing
   this.updatedAt = new Date();
@@ -2419,56 +2368,6 @@ IntegrationAuditLogSchema.index({ action: 1, createdAt: -1 });
 IntegrationAuditLogSchema.index({ companyId: 1, action: 1, createdAt: -1 });
 IntegrationAuditLogSchema.index({ performedBy: 1, createdAt: -1 });
 
-// AttendanceDay Schema - Single clean data model per (companyId, employeeId, workDate)
-// CRITICAL: Only ONE AttendanceDay may exist per (companyId, employeeId, workDate)
-const AttendanceDaySchema = new mongoose.Schema({
-  // Primary Identifiers
-  id: { type: Number, required: true, unique: true },
-  companyId: { type: String, required: true },
-  employeeId: { type: Number, required: true },
-  workDate: { type: Date, required: true }, // Date-only, start of day
-  
-  // Time tracking
-  clockIn: { type: Date, default: null },
-  clockOut: { type: Date, default: null },
-  workMinutes: { type: Number, default: 0 },
-  
-  // Status
-  status: { 
-    type: String, 
-    required: true,
-    enum: ["present", "absent", "halfday", "leave"],
-    default: "absent"
-  },
-  
-  // Source
-  source: { 
-    type: String, 
-    required: true,
-    enum: ["biometric", "manual"],
-    default: "manual"
-  },
-  
-  // Optional device tracking
-  deviceId: { type: String, default: null },
-  
-  // Locking
-  isLocked: { type: Boolean, default: false },
-  
-  // Timestamps
-  updatedAt: { type: Date, default: Date.now }
-}, {
-  strict: true,
-  minimize: false,
-  validateBeforeSave: true
-});
-
-// CRITICAL: Unique index ensures one AttendanceDay per (companyId, employeeId, workDate)
-AttendanceDaySchema.index({ companyId: 1, employeeId: 1, workDate: 1 }, { unique: true });
-AttendanceDaySchema.index({ companyId: 1, workDate: 1 }); // Daily reports
-AttendanceDaySchema.index({ companyId: 1, employeeId: 1 }); // Employee history
-AttendanceDaySchema.index({ companyId: 1, status: 1, workDate: 1 }); // Status-based queries
-
 // Admin Device Audit Log Schema - Tracks all remote device access
 const AdminDeviceAuditLogSchema = new mongoose.Schema({
   // Primary Identifiers (IMMUTABLE)
@@ -2514,7 +2413,7 @@ const WhatsAppMessageLogModel = mongoose.model('WhatsAppMessageLog', WhatsAppMes
 const WhatsAppUsageModel = mongoose.model('WhatsAppUsage', WhatsAppUsageSchema);
 const WebhookFailureModel = mongoose.model('WebhookFailure', WebhookFailureSchema);
 const IntegrationAuditLogModel = mongoose.model('IntegrationAuditLog', IntegrationAuditLogSchema);
-const AttendanceDayModel = mongoose.model('AttendanceDay', AttendanceDaySchema);
+const AttendanceDayModel = CanonicalAttendanceDayModel;
 const AdminDeviceAuditLogModel = mongoose.model('AdminDeviceAuditLog', AdminDeviceAuditLogSchema);
 
 // Biometric Access Override Schema - Tracks IP override access
@@ -2837,6 +2736,8 @@ export interface IStorage {
   getBiometricAccessOverridesByRequestId(requestId: string): Promise<any[]>;
   findEmployeeByBiometricId(biometricId: string): Promise<Employee | undefined>;
   findEmployeeByEmployeeId(employeeId: string): Promise<Employee | undefined>;
+  findEmployeeByDeviceIdentifier(identifier: string): Promise<Employee | undefined>;
+  findEmployeeByDeviceIdentifierForCompany(companyId: string, identifier: string): Promise<Employee | undefined>;
   
   // Device Sync Logs
   getDeviceSyncLogs(deviceId?: number, limit?: number, companyId?: string): Promise<DeviceSyncLog[]>;
@@ -2987,10 +2888,13 @@ export class DatabaseStorage implements IStorage {
       const zoned = toZonedTime(date, timezone);
       const workDateStr = `${zoned.getFullYear()}-${String(zoned.getMonth() + 1).padStart(2, "0")}-${String(zoned.getDate()).padStart(2, "0")}`;
 
-      return AttendanceDayNewModel.find({
-        companyId,
-        workDate: workDateStr,
-      }).lean();
+      return await getAttendanceView({
+        op: "find",
+        filters: {
+          companyId,
+          workDate: workDateStr,
+        },
+      }) as any[];
     }
 
     async getDailyRange(companyId: string, start: Date, end: Date): Promise<any[]> {
@@ -3004,10 +2908,13 @@ export class DatabaseStorage implements IStorage {
       const startStr = `${startZoned.getFullYear()}-${String(startZoned.getMonth() + 1).padStart(2, "0")}-${String(startZoned.getDate()).padStart(2, "0")}`;
       const endStr = `${endZoned.getFullYear()}-${String(endZoned.getMonth() + 1).padStart(2, "0")}-${String(endZoned.getDate()).padStart(2, "0")}`;
 
-      return AttendanceDayNewModel.find({
-        companyId,
-        workDate: { $gte: startStr, $lte: endStr },
-      }).lean();
+      return await getAttendanceView({
+        op: "find",
+        filters: {
+          companyId,
+          workDate: { $gte: startStr, $lte: endStr },
+        },
+      }) as any[];
     }
 
   async getEmployee(id: number, companyId?: string): Promise<EmployeeWithDepartment | null> {
@@ -3647,7 +3554,7 @@ export class DatabaseStorage implements IStorage {
     const needsHash = !recordData.deviceLogHash || recordData.deviceLogHash === null || recordData.deviceLogHash === undefined;
     
     if (isManualRecord && needsHash && recordData.employeeId && recordData.clockIn && recordData.companyId) {
-      const dateKey = new Date(recordData.clockIn).toISOString().split('T')[0]; // YYYY-MM-DD
+      const dateKey: DateKey = getDateKey(new Date(recordData.clockIn));
       // Include employeeId, date, companyId, and timestamp to ensure uniqueness
       const hashInput = `manual-${recordData.employeeId}-${recordData.companyId}-${dateKey}-${Date.now()}-${Math.random()}`;
       recordData.deviceLogHash = crypto.createHash('sha256').update(hashInput).digest('hex');
@@ -3788,7 +3695,7 @@ export class DatabaseStorage implements IStorage {
           
           if (normalizedWorkDate.getTime() === otherNormalized.getTime()) {
             violations.push(
-              `Duplicate workDate violation: Employee ${employeeId} already has attendance record (ID: ${(otherRecord as any).id}) for workDate ${normalizedWorkDate.toISOString().split('T')[0]}`
+              `Duplicate workDate violation: Employee ${employeeId} already has attendance record (ID: ${(otherRecord as any).id}) for workDate ${getDateKey(normalizedWorkDate)}`
             );
           }
         }
@@ -4613,7 +4520,7 @@ export class DatabaseStorage implements IStorage {
     try {
       // Today Date: YYYY-MM-DD string from device time (NO timezone conversion)
       const now = new Date();
-      const todayWorkDate = now.toISOString().slice(0, 10);
+      const todayWorkDate: DateKey = getDateKey(now);
       
       // Calculate tomorrow's workDate for range queries (convert inline)
       const tomorrowWorkDate = new Date(new Date(todayWorkDate).getTime() + 24 * 60 * 60 * 1000);
@@ -4843,14 +4750,6 @@ export class DatabaseStorage implements IStorage {
       endDate.setHours(23, 59, 59, 999);
     }
 
-    const formatWorkDate = (date: Date): string => {
-      const zoned = toZonedTime(date, timezone);
-      const year = zoned.getFullYear();
-      const month = String(zoned.getMonth() + 1).padStart(2, "0");
-      const day = String(zoned.getDate()).padStart(2, "0");
-      return `${year}-${month}-${day}`;
-    };
-
     let companyEmployeeIds: number[] = [];
     if (companyId) {
       companyEmployeeIds = await this.getCompanyEmployeeIds(companyId);
@@ -4866,8 +4765,8 @@ export class DatabaseStorage implements IStorage {
       }
     }
 
-    const startWorkDateStr = formatWorkDate(startDate);
-    const endWorkDateStr = formatWorkDate(endDate);
+    const startWorkDateStr = getDateKey(toZonedTime(startDate, timezone));
+    const endWorkDateStr = getDateKey(toZonedTime(endDate, timezone));
 
     const daysQuery: any = {
       workDate: { $gte: startWorkDateStr, $lte: endWorkDateStr }
@@ -4890,7 +4789,7 @@ export class DatabaseStorage implements IStorage {
       daysQuery.employeeId = employeeId;
     }
 
-    let attendanceDays = (await AttendanceDayNewModel.find(daysQuery).lean()) as any[];
+    let attendanceDays = (await getAttendanceView({ op: "find", filters: daysQuery })) as any[];
 
     // Fallback: derive day summaries from attendance records if no AttendanceDay data exists
     if (!attendanceDays || attendanceDays.length === 0) {
@@ -4903,7 +4802,7 @@ export class DatabaseStorage implements IStorage {
       for (const record of records) {
         const recordDate = (record as any).workDate || record.clockIn || record.clockOut;
         if (!recordDate) continue;
-        const dateKey = formatWorkDate(new Date(recordDate));
+        const dateKey = getDateKey(toZonedTime(new Date(recordDate), timezone));
         const key = `${record.employeeId}-${dateKey}`;
         const existing = derivedMap.get(key) || {
           employeeId: record.employeeId,
@@ -4972,7 +4871,7 @@ export class DatabaseStorage implements IStorage {
     let cursor = new Date(`${startWorkDateStr}T00:00:00.000Z`);
     const endCursor = new Date(`${endWorkDateStr}T00:00:00.000Z`);
     while (cursor <= endCursor) {
-      dateKeys.push(cursor.toISOString().slice(0, 10));
+      dateKeys.push(getDateKey(cursor));
       cursor.setUTCDate(cursor.getUTCDate() + 1);
     }
 
@@ -5175,16 +5074,8 @@ export class DatabaseStorage implements IStorage {
       throw new Error("Employee not found");
     }
 
-    const formatWorkDate = (date: Date): string => {
-      const zoned = toZonedTime(date, timezone);
-      const year = zoned.getFullYear();
-      const month = String(zoned.getMonth() + 1).padStart(2, "0");
-      const day = String(zoned.getDate()).padStart(2, "0");
-      return `${year}-${month}-${day}`;
-    };
-
-    const startWorkDateStr = formatWorkDate(startDate);
-    const endWorkDateStr = formatWorkDate(endDate);
+    const startWorkDateStr = getDateKey(toZonedTime(startDate, timezone));
+    const endWorkDateStr = getDateKey(toZonedTime(endDate, timezone));
 
     const daysQuery: any = {
       companyId,
@@ -5192,7 +5083,7 @@ export class DatabaseStorage implements IStorage {
       workDate: { $gte: startWorkDateStr, $lte: endWorkDateStr }
     };
 
-    let attendanceDays = (await AttendanceDayNewModel.find(daysQuery).lean()) as any[];
+    let attendanceDays = (await getAttendanceView({ op: "find", filters: daysQuery })) as any[];
 
     if (!attendanceDays || attendanceDays.length === 0) {
       const recordQuery: any = { employeeId, clockIn: { $gte: startDate, $lte: endDate } };
@@ -5203,7 +5094,7 @@ export class DatabaseStorage implements IStorage {
       for (const record of records) {
         const recordDate = (record as any).workDate || record.clockIn || record.clockOut;
         if (!recordDate) continue;
-        const dateKey = formatWorkDate(new Date(recordDate));
+        const dateKey = getDateKey(toZonedTime(new Date(recordDate), timezone));
         const key = `${record.employeeId}-${dateKey}`;
         const existing = derivedMap.get(key) || {
           employeeId: record.employeeId,
@@ -5266,7 +5157,7 @@ export class DatabaseStorage implements IStorage {
     let cursor = new Date(`${startWorkDateStr}T00:00:00.000Z`);
     const endCursor = new Date(`${endWorkDateStr}T00:00:00.000Z`);
     while (cursor <= endCursor) {
-      dateKeys.push(cursor.toISOString().slice(0, 10));
+      dateKeys.push(getDateKey(cursor));
       cursor.setUTCDate(cursor.getUTCDate() + 1);
     }
 
@@ -5334,7 +5225,7 @@ export class DatabaseStorage implements IStorage {
           const dayDate = new Date(`${dateKey}T00:00:00.000Z`);
           const weekStart = new Date(dayDate);
           weekStart.setUTCDate(dayDate.getUTCDate() - dayDate.getUTCDay());
-          const weekKey = weekStart.toISOString().split('T')[0];
+          const weekKey = getDateKey(weekStart);
           weeklyMap.set(weekKey, (weeklyMap.get(weekKey) || 0) + dayHours);
         }
       }
@@ -6948,6 +6839,27 @@ export class DatabaseStorage implements IStorage {
     return toPlainObject<Employee>(employee);
   }
 
+  async findEmployeeByDeviceIdentifier(identifier: string): Promise<Employee | undefined> {
+    if (!identifier) return undefined;
+    const employee = await EmployeeModel.findOne({
+      $or: [{ biometricId: identifier }, { employeeId: identifier }],
+    });
+    if (!employee) return undefined;
+    return toPlainObject<Employee>(employee);
+  }
+
+  async findEmployeeByDeviceIdentifierForCompany(companyId: string, identifier: string): Promise<Employee | undefined> {
+    if (!companyId || !identifier) return undefined;
+    const trimmedIdentifier = String(identifier).trim();
+    const employee = await EmployeeModel.findOne({
+      companyId,
+      status: 'active',
+      $or: [{ biometricId: trimmedIdentifier }, { employeeId: trimmedIdentifier }],
+    });
+    if (!employee) return undefined;
+    return toPlainObject<Employee>(employee);
+  }
+
   async createAdminDeviceAuditLog(log: {
     deviceId: number;
     companyId: string;
@@ -7094,11 +7006,14 @@ export class DatabaseStorage implements IStorage {
     const normalizedDate = new Date(workDate);
     normalizedDate.setHours(0, 0, 0, 0);
     
-    const day = await AttendanceDayModel.findOne({
-      companyId,
-      employeeId,
-      workDate: normalizedDate
-    });
+    const day = await getAttendanceView({
+      op: "findOne",
+      filters: {
+        companyId,
+        employeeId,
+        workDate: normalizedDate
+      }
+    }) as any;
     
     return day ? toPlainObject<AttendanceDay>(day) : undefined;
   }
@@ -7133,7 +7048,7 @@ export class DatabaseStorage implements IStorage {
       }
     }
     
-    const days = await AttendanceDayModel.find(query).sort({ workDate: -1 });
+    const days = await getAttendanceView({ op: "find", filters: query, sort: { workDate: -1 } }) as any[];
     return days.map(day => toPlainObject<AttendanceDay>(day));
   }
   
@@ -7267,11 +7182,14 @@ export class DatabaseStorage implements IStorage {
     normalizedWorkDate.setHours(0, 0, 0, 0);
     
     // Upsert: find existing or create new
-    const existing = await AttendanceDayModel.findOne({
-      companyId: day.companyId,
-      employeeId: day.employeeId,
-      workDate: normalizedWorkDate
-    });
+    const existing = await getAttendanceView({
+      op: "findOne",
+      filters: {
+        companyId: day.companyId,
+        employeeId: day.employeeId,
+        workDate: normalizedWorkDate
+      }
+    }) as any;
     
     // CRITICAL: Never overwrite manual edits with biometric data
     // If existing day is manual (source='manual'), preserve it completely

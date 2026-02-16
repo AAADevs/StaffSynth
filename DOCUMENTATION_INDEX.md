@@ -54,6 +54,7 @@ Pick your entry point based on your needs:
 | Document | Purpose | Read Time | Best For |
 |----------|---------|-----------|----------|
 | COMPLETION_SUMMARY.md | Project overview & quick start | 5 min | Getting started |
+| ENVIRONMENT_VARIABLES.md | Canonical env vars & removed toggles | 5 min | Runtime configuration |
 | QUICK_REFERENCE.md | Quick lookup card & operations | 5 min | During migration |
 | SYSTEM_REMEDIATION_COMPLETE.md | Full technical reference | 30 min | Complete understanding |
 | MASTER_DELIVERABLES.md | File inventory & status | 10 min | File location lookup |

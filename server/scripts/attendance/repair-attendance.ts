@@ -3,7 +3,7 @@
  *
  * PURPOSE:
  * - Delete existing attendance records (with explicit confirmation)
- * - Rebuild attendance deterministically from immutable `biometric_logs`
+ * - Rebuild attendance deterministically from immutable `raw_attendance_logs`
  * - Uses `rebuildAttendanceFromLogs()` which calls the centralized `processPunch()` engine
  *
  * SAFETY:
@@ -19,27 +19,28 @@
 import "dotenv/config";
 import fs from "fs";
 import path from "path";
-import mongoose from "mongoose";
 import { connectDB } from "../../db";
-import { storage } from "../../storage";
+import { storage, RawAttendanceLogModel } from "../../storage";
+import { AttendanceDayModel } from "../../models/attendance-engine";
 import { rebuildAttendanceFromLogs } from "../../services/attendance-punch-processor";
 import { shiftWindowService } from "../../services/shift-window-service";
 import type { ProcessPunchOptions } from "../../models/attendance-engine";
+import { getDateKey } from "../../utils/date-key";
 
 function parseArgs(argv: string[]) {
   const args = new Map<string, string>();
   for (const raw of argv.slice(2)) {
     const [k, v] = raw.includes("=") ? raw.split("=", 2) : [raw, "true"];
-    const key = k.replace(/^--?/, "").replace(/-/g, "");  // Remove hyphens for camelCase matching
+    const key = k.replace(/^--?/, "").replace(/-/g, "");
     args.set(key, v);
   }
   return {
     companyId: args.get("companyId") || args.get("c") || undefined,
     startDate: args.get("startDate") ? new Date(args.get("startDate") as string) : undefined,
     endDate: args.get("endDate") ? new Date(args.get("endDate") as string) : undefined,
-    dryRun: (args.get("dryrun") || "false") === "true",  // dryrun without hyphen
-    confirmRebuild: (args.get("confirmrebuild") || "false") === "true",  // confirmrebuild without hyphen
-    backupDir: args.get("backupdir") || process.env.ARCHIVE_ROOT || path.join(process.cwd(), "archives"),  // backupdir
+    dryRun: (args.get("dryrun") || "false") === "true",
+    confirmRebuild: (args.get("confirmrebuild") || "false") === "true",
+    backupDir: args.get("backupdir") || process.env.ARCHIVE_ROOT || path.join(process.cwd(), "archives"),
   };
 }
 
@@ -48,7 +49,6 @@ async function ensureDir(dir: string) {
 }
 
 async function backupAttendanceDays(companyId: string, backupDir: string): Promise<{ file: string; count: number }> {
-  const AttendanceDayModel = mongoose.model("AttendanceDayNew");
   const cursor = AttendanceDayModel.find({ companyId }).lean().cursor();
   await ensureDir(backupDir);
   const ts = new Date().toISOString().replace(/[:.]/g, "-");
@@ -73,13 +73,12 @@ export async function rebuildCompanyAttendance(
 ): Promise<{ deleted: number; rebuilt: number; backupFile?: string; errors: string[] }> {
   const result = { deleted: 0, rebuilt: 0, backupFile: undefined as string | undefined, errors: [] as string[] };
 
-  const AttendanceDayModel = mongoose.model("AttendanceDayNew");
-
   try {
     const totalExisting = await AttendanceDayModel.countDocuments({ companyId });
 
     if (dryRun) {
-      console.log(`[REBUILD][DRY RUN] Company=${companyId} attendance_days existing=${totalExisting}`);
+      const rawLogCount = await RawAttendanceLogModel.countDocuments({ companyId });
+      console.log(`[REBUILD][DRY RUN] Company=${companyId} attendance_days existing=${totalExisting} raw_attendance_logs=${rawLogCount}`);
     }
 
     if (!dryRun) {
@@ -87,19 +86,15 @@ export async function rebuildCompanyAttendance(
         throw new Error("Destructive operation refused: missing --confirm-rebuild flag");
       }
 
-      // Backup existing attendance_days first (NDJSON)
       const backupResult = await backupAttendanceDays(companyId, backupDir);
       result.backupFile = backupResult.file;
       console.log(`[REBUILD] Backup completed company=${companyId} file=${backupResult.file} count=${backupResult.count}`);
 
-      // Now delete existing attendance records for this company
       const del = await AttendanceDayModel.deleteMany({ companyId });
-      // @ts-ignore - mongoose DeleteResult typing differences
       result.deleted = (del.deletedCount as number) || 0;
       console.log(`[REBUILD] Deleted ${result.deleted} attendance_days for company=${companyId}`);
     }
 
-    // Build getShiftWindowFn closure using storage + shiftWindowService
     const companySettings = await storage.getCompanySettings(companyId);
     const employeeTimezone = companySettings?.timezone || "UTC";
 
@@ -109,7 +104,6 @@ export async function rebuildCompanyAttendance(
         const shift = employee?.shift ?? null;
         const window = await shiftWindowService.getShiftWindow(date, shift as any, companyId, empId);
 
-        // Map shift-window-service window to ProcessPunchOptions.shiftWindow shape
         const shiftWindow = {
           startUTC: window.shiftStart,
           endUTC: window.shiftEnd,
@@ -120,15 +114,14 @@ export async function rebuildCompanyAttendance(
         const opts: ProcessPunchOptions = {
           shiftWindow,
           employeeTimezone,
-          source: 'biometric',
+          source: "biometric",
         };
         return opts;
-      } catch (e) {
+      } catch {
         return null;
       }
     };
 
-    // Invoke rebuild from logs (rebuildAttendanceFromLogs will call processEmployeePunch/processPunch)
     const rebuildStart = startDate || new Date(0);
     const rebuildEnd = endDate || new Date();
 
@@ -160,9 +153,8 @@ export async function repairCompany(companyId: string, daysBack: number, dryRun:
   const settings = await storage.getCompanySettings(companyId);
   const timezone = settings?.timezone || "UTC";
   const today = new Date();
-  const todayWorkDate = today.toISOString().slice(0, 10);
+  const todayWorkDate = getDateKey(today);
 
-  // determine range: from (today - daysBack) midnight UTC .. now
   const start = new Date();
   start.setUTCDate(start.getUTCDate() - daysBack);
   start.setUTCHours(0, 0, 0, 0);

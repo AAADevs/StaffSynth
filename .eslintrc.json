@@ -1,0 +1,87 @@
+{
+  "root": true,
+  "env": {
+    "node": true,
+    "es2021": true
+  },
+  "parserOptions": {
+    "ecmaVersion": 2021,
+    "sourceType": "module"
+  },
+  "rules": {
+    "no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          {
+            "name": "../models",
+            "message": "Import attendance models from repositories (server/repositories/attendance-view.ts) or services; do not import models directly in controllers."
+          }
+        ],
+        "patterns": [
+          "server/models/*",
+          "../models/*",
+          "./models/*",
+          "../models/*"
+        ]
+      }
+    ]
+  },
+  "overrides": [
+    {
+      "files": ["server/**/*.ts", "server/**/*.js"],
+      "excludedFiles": [
+        "server/services/attendance-writer.ts",
+        "server/repositories/**/*.ts",
+        "server/repositories/**/*.js",
+        "server/models/**/*.ts",
+        "server/models/**/*.js"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "../models/attendance-engine",
+                "message": "Import attendance models only inside writer/repository layers."
+              },
+              {
+                "name": "./models/attendance-engine",
+                "message": "Import attendance models only inside writer/repository layers."
+              },
+              {
+                "name": "server/models/attendance-engine",
+                "message": "Import attendance models only inside writer/repository layers."
+              }
+            ],
+            "patterns": [
+              "**/models/attendance-engine",
+              "**/models/attendance-engine.*"
+            ]
+          }
+        ]
+      }
+    }
+    ,
+    {
+      "files": ["server/routes.ts", "server/services/**/*.ts", "server/services/**/*.js"],
+      "excludedFiles": [
+        "server/services/attendance-writer.ts",
+        "server/repositories/**/*.ts",
+        "server/repositories/**/*.js"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              "**/models/attendance-engine",
+              "**/models/attendance-engine.*"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -86,6 +86,15 @@ mongoose.connect(MONGODB_URI, {
     }
     console.log('');
     
+    // Check for attendance_days collection
+    if (collections.find(c => c.name === 'attendance_days')) {
+      const attendanceCount = await conn.db.collection('attendance_days').countDocuments();
+      console.log(`✅ Found attendance_days collection with ${attendanceCount} record(s)`);
+    } else {
+      console.log('⚠️  attendance_days collection not found (ensure migration script is run)');
+    }
+    console.log('');
+    
     console.log('=========================================');
     console.log('✅ Verification Complete!');
     console.log('   Your app is using MongoDB Atlas');

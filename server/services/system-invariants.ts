@@ -6,13 +6,31 @@
  */
 
 import mongoose from 'mongoose';
+import { getAttendanceView } from '../repositories/attendance-view';
 import { storage } from '../storage';
+import { getDateKey } from '../utils/date-key';
 
 export interface InvariantCheckResult {
   valid: boolean;
   errors: string[];
   warnings: string[];
 }
+
+const LEGACY_ATTENDANCE_COLLECTIONS = new Set([
+  'attendance_sessions',
+  'attendance_days_v2',
+  'attendance_sessions_v2',
+  'raw_punches',
+]);
+
+const CANONICAL_ATTENDANCE_COLLECTIONS = new Set([
+  'attendance_days',
+  'raw_attendance_logs',
+  'biometric_logs',
+  'attendance_employee_locks',
+  'attendance_alerts',
+  'attendance_manual_audits',
+]);
 
 /**
  * Runtime invariant: Check for overlapping open sessions
@@ -86,22 +104,23 @@ export async function checkOneAttendanceDayPerDate(
   const warnings: string[] = [];
   
   try {
-    const AttendanceDayModel = mongoose.model('AttendanceDay');
-    
     // Normalize workDate to start of day
     const normalizedDate = new Date(workDate);
     normalizedDate.setHours(0, 0, 0, 0);
     
     // Find all AttendanceDay records for this (companyId, employeeId, workDate)
-    const existingDays = await AttendanceDayModel.find({
-      companyId,
-      employeeId,
-      workDate: normalizedDate
-    });
+    const existingDays = await getAttendanceView({
+      op: 'find',
+      filters: {
+        companyId,
+        employeeId,
+        workDate: normalizedDate
+      }
+    }) as any[];
     
     if (existingDays.length > 1) {
       const dayIds = existingDays.map((d: any) => d.id).join(', ');
-      const errorMsg = `[INVARIANT VIOLATION] Multiple AttendanceDay records found for employee ${employeeId} on ${normalizedDate.toISOString().split('T')[0]} ` +
+      const errorMsg = `[INVARIANT VIOLATION] Multiple AttendanceDay records found for employee ${employeeId} on ${getDateKey(normalizedDate)} ` +
         `(IDs: ${dayIds}). Only one AttendanceDay per employee per date is allowed.`;
       errors.push(errorMsg);
       console.error(errorMsg);
@@ -113,7 +132,7 @@ export async function checkOneAttendanceDayPerDate(
       warnings
     };
   } catch (error: any) {
-    const errorMsg = `[INVARIANT CHECK FAILED] Error checking AttendanceDay uniqueness for employee ${employeeId} on ${workDate.toISOString().split('T')[0]}: ${error.message}`;
+    const errorMsg = `[INVARIANT CHECK FAILED] Error checking AttendanceDay uniqueness for employee ${employeeId} on ${getDateKey(workDate)}: ${error.message}`;
     console.error(errorMsg);
     return {
       valid: false,
@@ -184,7 +203,7 @@ export async function validateDatabaseIndexes(): Promise<InvariantCheckResult> {
     }
     
     // Check AttendanceDay indexes
-    const attendanceDayCollection = db.collection('attendancedays');
+    const attendanceDayCollection = db.collection('attendance_days');
     const attendanceDayIndexes = await attendanceDayCollection.indexes();
     
     // Required indexes for AttendanceDay (by key pattern, not name)
@@ -205,21 +224,21 @@ export async function validateDatabaseIndexes(): Promise<InvariantCheckResult> {
       });
       
       if (!found) {
-        const errorMsg = `[STARTUP VALIDATION] Missing required index on attendancedays with key pattern: ${requiredKeyPattern}`;
+          const errorMsg = `[STARTUP VALIDATION] Missing required index on attendance_days with key pattern: ${requiredKeyPattern}`;
         errors.push(errorMsg);
         console.error(errorMsg);
       } else {
         // Validate uniqueness if required
         if (requiredIndex.unique && !found.unique) {
-          const errorMsg = `[STARTUP VALIDATION] Index on attendancedays with key pattern ${requiredKeyPattern} exists (name: ${found.name}) but is not unique (should be unique)`;
+          const errorMsg = `[STARTUP VALIDATION] Index on attendance_days with key pattern ${requiredKeyPattern} exists (name: ${found.name}) but is not unique (should be unique)`;
           errors.push(errorMsg);
           console.error(errorMsg);
         } else if (requiredIndex.unique && found.unique) {
           // Index exists with correct uniqueness
-          console.log(`[STARTUP VALIDATION] ✓ Index on attendancedays with key pattern ${requiredKeyPattern} exists and is unique (name: ${found.name}, may differ)`);
+          console.log(`[STARTUP VALIDATION] ✓ Index on attendance_days with key pattern ${requiredKeyPattern} exists and is unique (name: ${found.name}, may differ)`);
         } else {
           // Index exists (non-unique, as expected)
-          console.log(`[STARTUP VALIDATION] ✓ Index on attendancedays with key pattern ${requiredKeyPattern} exists (name: ${found.name}, may differ)`);
+          console.log(`[STARTUP VALIDATION] ✓ Index on attendance_days with key pattern ${requiredKeyPattern} exists (name: ${found.name}, may differ)`);
         }
       }
     }
@@ -256,7 +275,7 @@ export async function validateUniqueConstraints(): Promise<InvariantCheckResult>
     }
     
     // Check for duplicate AttendanceDay records (should be prevented by unique index)
-    const attendanceDayCollection = db.collection('attendancedays');
+    const attendanceDayCollection = db.collection('attendance_days');
     
     // Sample check: Find any duplicates
     const duplicates = await attendanceDayCollection.aggregate([
@@ -341,6 +360,66 @@ export async function validateUniqueConstraints(): Promise<InvariantCheckResult>
 }
 
 /**
+ * Startup validation: Detect unexpected attendance collections
+ * Fails fast on known legacy collections and warns on unknown attendance_* names.
+ */
+export async function validateAttendanceCollections(): Promise<InvariantCheckResult> {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  try {
+    const db = mongoose.connection.db;
+    if (!db) {
+      errors.push('[STARTUP VALIDATION] MongoDB connection not available');
+      return { valid: false, errors, warnings };
+    }
+
+    const collections = await db.listCollections().toArray();
+    const names = collections.map((c) => c.name);
+
+    const legacyFound = names.filter((name) => LEGACY_ATTENDANCE_COLLECTIONS.has(name));
+    if (legacyFound.length > 0) {
+      errors.push(
+        `[STARTUP VALIDATION] Unexpected legacy attendance collections detected: ${legacyFound.join(', ')}. ` +
+        `Run attendance migration/cleanup before continuing.`
+      );
+    }
+
+    const unknownAttendanceCollections = names.filter((name) => {
+      if (!name.startsWith('attendance_')) {
+        return false;
+      }
+
+      if (CANONICAL_ATTENDANCE_COLLECTIONS.has(name)) {
+        return false;
+      }
+
+      return !name.endsWith('_history');
+    });
+
+    if (unknownAttendanceCollections.length > 0) {
+      warnings.push(
+        `[STARTUP VALIDATION] Unrecognized attendance collections found: ${unknownAttendanceCollections.join(', ')}. ` +
+        `Confirm these are intentional.`
+      );
+    }
+
+    return {
+      valid: errors.length === 0,
+      errors,
+      warnings,
+    };
+  } catch (error: any) {
+    const errorMsg = `[STARTUP VALIDATION] Error validating attendance collections: ${error.message}`;
+    return {
+      valid: false,
+      errors: [errorMsg],
+      warnings,
+    };
+  }
+}
+
+/**
  * Run all startup validations
  * Called during server startup to ensure database integrity
  */
@@ -361,6 +440,12 @@ export async function runStartupValidations(): Promise<InvariantCheckResult> {
   const constraintCheck = await validateUniqueConstraints();
   allErrors.push(...constraintCheck.errors);
   allWarnings.push(...constraintCheck.warnings);
+
+  // Validate attendance collection names and detect legacy leftovers
+  console.log('[STARTUP VALIDATION] Checking attendance collections...');
+  const collectionCheck = await validateAttendanceCollections();
+  allErrors.push(...collectionCheck.errors);
+  allWarnings.push(...collectionCheck.warnings);
   
   if (allErrors.length > 0) {
     console.error(`[STARTUP VALIDATION] FAILED: ${allErrors.length} error(s) found:`);

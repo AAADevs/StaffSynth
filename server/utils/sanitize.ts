@@ -1,5 +1,4 @@
 // Input sanitization utilities
-import * as crypto from "crypto";
 
 /**
  * Sanitize string input - removes HTML tags, trims whitespace, and escapes special characters
@@ -133,34 +132,4 @@ export function escapeHtml(text: string | undefined | null): string {
   return text.replace(/[&<>"']/g, (m) => map[m]);
 }
 
-/**
- * Generate UUID v4
- */
-export function generateUUID(): string {
-  return crypto.randomUUID();
-}
-
-/**
- * Sanitize MongoDB ObjectId or UUID
- */
-export function sanitizeId(input: string | undefined | null): string | null {
-  if (!input || typeof input !== 'string') return null;
-  
-  const id = input.trim();
-  
-  // UUID format: 8-4-4-4-12 hex characters
-  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  
-  // MongoDB ObjectId format: 24 hex characters
-  const objectIdRegex = /^[0-9a-f]{24}$/i;
-  
-  // Numeric ID (for legacy support)
-  const numericRegex = /^\d+$/;
-  
-  if (uuidRegex.test(id) || objectIdRegex.test(id) || numericRegex.test(id)) {
-    return id;
-  }
-  
-  return null;
-}
 

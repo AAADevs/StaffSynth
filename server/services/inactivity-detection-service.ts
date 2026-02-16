@@ -9,6 +9,7 @@ import { storage } from '../storage';
 import { policyResolverService } from './policy-resolver-service';
 import { leaveService } from './leave-service';
 import { addDays, startOfDay, isSameDay } from 'date-fns';
+import { getDateKey } from '../utils/date-key';
 
 export interface InactivityCheckResult {
   checked: number;
@@ -171,11 +172,11 @@ class InactivityDetectionService {
               isHoliday = await storage.isCompanyHoliday(employeeCompanyId, nextWorkingDay);
             } catch (error: any) {
               // If holiday check fails, log warning but continue (fail-safe)
-              console.warn(`[Inactivity] Holiday check failed for company ${employeeCompanyId} on ${nextWorkingDay.toISOString().split('T')[0]}: ${error.message}. Treating as NOT a holiday.`);
+              console.warn(`[Inactivity] Holiday check failed for company ${employeeCompanyId} on ${getDateKey(nextWorkingDay)}: ${error.message}. Treating as NOT a holiday.`);
               isHoliday = false;
             }
             if (isHoliday) {
-              console.log(`[Inactivity] Skipping absence for employee ${employee.id} - ${nextWorkingDay.toISOString().split('T')[0]} is a company holiday`);
+              console.log(`[Inactivity] Skipping absence for employee ${employee.id} - ${getDateKey(nextWorkingDay)} is a company holiday`);
               continue;
             }
             
@@ -200,7 +201,7 @@ class InactivityDetectionService {
             if (existingRecord) {
               // Record already exists for this workDate - skip (idempotent)
               // This prevents duplicate absent records if job runs multiple times
-              console.log(`[Inactivity] Employee ${employee.id} already has attendance record for workDate ${workDateForNextWorkingDay.toISOString().split('T')[0]} (record ID: ${existingRecord.id}), skipping auto-absent (idempotent)`);
+              console.log(`[Inactivity] Employee ${employee.id} already has attendance record for workDate ${getDateKey(workDateForNextWorkingDay)} (record ID: ${existingRecord.id}), skipping auto-absent (idempotent)`);
               continue;
             }
             
@@ -210,7 +211,7 @@ class InactivityDetectionService {
             // Employees without attendance records for a workDate are considered absent when queried.
             // No attendance record is created for absent employees - absence is calculated in stats/reports.
             console.log(`[Inactivity] Employee ${employee.id} has been inactive but no absent record created (absence is derived, not persisted)`);
-            console.log(`[Inactivity] [STABILIZATION] Would have marked employee ${employee.id} as absent for workDate ${workDateForNextWorkingDay.toISOString().split('T')[0]}, but attendance mutations are disabled`);
+            console.log(`[Inactivity] [STABILIZATION] Would have marked employee ${employee.id} as absent for workDate ${getDateKey(workDateForNextWorkingDay)}, but attendance mutations are disabled`);
             // Note: result.marked is intentionally not incremented as we're no longer creating records
           }
         } catch (employeeError: any) {

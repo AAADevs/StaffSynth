@@ -1,17 +1,10 @@
 /**
  * Authentication middleware with role normalization
  * 
- * DEV_FORCE_ROLE:
- * Optional local development override for role-based access.
- * Example:
- *   DEV_FORCE_ROLE=super_admin
- * Never used in production.
- * 
  * This module handles:
  * - Passport.js authentication (Local & Google OAuth)
  * - Session management
  * - Role normalization and propagation to req.user
- * - DEV_FORCE_ROLE fallback for local development
  */
 import passport from "passport";
 import session from "express-session";
@@ -307,13 +300,6 @@ export async function setupAuth(app: Express) {
   });
 }
 
-/**
- * DEV_FORCE_ROLE:
- * Optional local development override for role-based access.
- * Example:
- *   DEV_FORCE_ROLE=super_admin
- * Never used in production.
- */
 export const isAuthenticated: RequestHandler = async (req: any, res, next) => {
   if (!req.isAuthenticated()) {
     return res.status(401).json({ message: "Unauthorized" });
@@ -349,22 +335,6 @@ export const isAuthenticated: RequestHandler = async (req: any, res, next) => {
           resolvedRole = resolvedRole
             .toLowerCase()
             .replace(/[\s-]/g, "_");
-        }
-
-        // DEV FALLBACK (LOCAL ONLY)
-        if (
-          !resolvedRole &&
-          process.env.NODE_ENV !== "production" &&
-          process.env.DEV_FORCE_ROLE
-        ) {
-          resolvedRole = process.env.DEV_FORCE_ROLE
-            .toLowerCase()
-            .replace(/[\s-]/g, "_");
-
-          console.warn(
-            "[AUTH][DEV] DEV_FORCE_ROLE applied:",
-            resolvedRole
-          );
         }
 
         // Merge full user data with session user, ensuring role is set

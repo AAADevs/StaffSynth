@@ -3,6 +3,7 @@ import express from "express";
 import { createServer, type Server } from "http";
 import * as crypto from "crypto";
 import { fromZonedTime, toZonedTime } from 'date-fns-tz';
+import { getDateKey, type DateKey } from './utils/date-key';
 import { storage, RawAttendanceLogModel, type RawAttendanceLogDoc } from "./storage";
 import { zktecoService } from "./services/zkteco-service";
 import { setupAuth, isAuthenticated } from "./auth";
@@ -29,24 +30,6 @@ import puppeteer from "puppeteer";
 // ============================================================================
 // SHARED HELPERS (defined once at top level in namespace)
 // ============================================================================
-
-namespace DevDbGuard {
-  export const DEV_DB_TOLERANT =
-    process.env.NODE_ENV === "development" &&
-    process.env.DEV_DB_TOLERANT !== "false";
-
-  export function isMongoError(err: unknown): boolean {
-    return (
-      err instanceof Error &&
-      (
-        err.name === "MongoServerSelectionError" ||
-        err.name === "MongoNetworkError" ||
-        err.message.includes("ETIMEDOUT") ||
-        err.message.includes("ECONNREFUSED")
-      )
-    );
-  }
-}
 
 // Helper function to check if user has admin access (legacy role or custom roles)
 async function hasAdminAccess(userId: string): Promise<boolean> {
@@ -251,11 +234,6 @@ function statusToLower(status: string | undefined): "present" | "half_day" | "ab
   return "present";
 }
 
-function formatWorkDate(date: Date, timezone: string): string {
-  const zoned = toZonedTime(date, timezone);
-  return `${zoned.getFullYear()}-${String(zoned.getMonth() + 1).padStart(2, "0")}-${String(zoned.getDate()).padStart(2, "0")}`;
-}
-
 function parseWorkDateToUTC(workDateStr: string, timezone: string): Date {
   const parts = String(workDateStr).split("-").map((v) => parseInt(v, 10));
   if (parts.length !== 3 || parts.some((v) => isNaN(v))) {
@@ -316,16 +294,34 @@ async function applyManualAttendanceOverride(
   const anchorTime = clockInInput ?? workDateAnchor;
   const window = await shiftWindowService.getShiftWindow(anchorTime, shift as any, companyId, employeeId);
 
-  const mongoose = await import("mongoose");
-  const AttendanceDayNewModel = mongoose.model("AttendanceDayNew");
-  const { AttendanceDayEngineModel, isValidTransition, computeAttendanceStatus } = await import("./models/attendance-engine");
+  // Attendance day reads go through attendance-view repository
+  const { getAttendanceView } = await import("./repositories/attendance-view");
 
-  const workDateStr = formatWorkDate(workDateAnchor, timezone);
-  const existingDay = await AttendanceDayNewModel.findOne({ companyId, employeeId, workDate: workDateStr }).lean() as any;
-  const existingEngine = await AttendanceDayEngineModel.findOne({ companyId, employeeId, workDate: window.shiftStart }).lean() as any;
+    const mongoose = await import("mongoose");
+    const { withTransaction } = await import("./lib/with-transaction");
+    const computeAttendanceStatus = (workMinutes: number): 'present' | 'halfday' | 'absent' => {
+      if (workMinutes >= 420) return 'present';
+      if (workMinutes >= 300) return 'halfday';
+      return 'absent';
+    };
+    const isValidTransition = (from: string, to: string): boolean => {
+      const valid: Record<string, string[]> = {
+        NONE: ['IN', 'OUT'],
+        IN: ['OUT', 'CLOSED'],
+        OUT: ['IN', 'CLOSED'],
+        CLOSED: [],
+      };
+      return (valid[from] || []).includes(to);
+    };
 
-  let clockInUTC = clockInInput !== undefined ? clockInInput : (existingDay?.clockInUTC ?? existingEngine?.clockIn ?? null);
-  let clockOutUTC = clockOutInput !== undefined ? clockOutInput : (existingDay?.clockOutUTC ?? existingEngine?.clockOut ?? null);
+    const workDateStr: DateKey = getDateKey(toZonedTime(workDateAnchor, timezone));
+    const filters = { companyId, employeeId, workDate: workDateStr };
+    const results = await getAttendanceView(filters) as any[];
+    const existingDay = results && results.length > 0 ? results[0] : undefined; // Fetch first matching record
+    const existingEngine = await getAttendanceView({ op: "findOne", filters: { companyId, employeeId, workDate: window.shiftStart } }) as any;
+
+  let clockInUTC = clockInInput !== undefined ? clockInInput : (existingDay?.clockIn ?? existingEngine?.clockIn ?? null);
+  let clockOutUTC = clockOutInput !== undefined ? clockOutInput : (existingDay?.clockOut ?? existingEngine?.clockOut ?? null);
 
   if (clockInUTC && clockOutUTC && clockOutUTC.getTime() < clockInUTC.getTime()) {
     throw new Error("clockOut must be after clockIn");
@@ -386,15 +382,15 @@ async function applyManualAttendanceOverride(
   const beforeSnapshot = {
     day: existingDay ? {
       status: existingDay.status,
-      clockInUTC: existingDay.clockInUTC ?? null,
-      clockOutUTC: existingDay.clockOutUTC ?? null,
+      clockIn: existingDay.clockIn ?? null,
+      clockOut: existingDay.clockOut ?? null,
       workMinutes: existingDay.workMinutes ?? 0,
       source: existingDay.source,
       deviceId: existingDay.deviceId ?? null,
-      isOverridden: existingDay.isOverridden === true,
-      overriddenBy: existingDay.overriddenBy ?? null,
-      overriddenAt: existingDay.overriddenAt ?? null,
-      overrideReason: existingDay.overrideReason ?? null,
+      isLocked: existingDay.isLocked === true,
+      overriddenBy: null,
+      overriddenAt: null,
+      overrideReason: null,
     } : null,
     state: existingEngine ? {
       state: existingEngine.state,
@@ -426,11 +422,10 @@ async function applyManualAttendanceOverride(
     createdAt: existingEngine?.createdAt ?? now,
   };
 
-  await AttendanceDayEngineModel.updateOne(
-    { companyId, employeeId, workDate: window.shiftStart },
-    { $set: engineUpdate },
-    { upsert: true }
-  );
+  await withTransaction(async (session) => {
+    const { upsertAttendanceDay } = await import("./services/attendance-writer");
+    await upsertAttendanceDay(engineUpdate as any, session);
+  });
 
   const statusUpper = statusToUpper(status);
   const dayUpdate: any = {
@@ -464,39 +459,7 @@ async function applyManualAttendanceOverride(
     return typeof idValue === "number" && Number.isFinite(idValue) ? idValue : null;
   };
 
-  const getNextNumericId = async (): Promise<number> => {
-    const max = await AttendanceDayNewModel.findOne({ id: { $exists: true, $ne: null } })
-      .sort({ id: -1 })
-      .select({ id: 1 })
-      .lean();
-    const maxId = getNumericId(max);
-    return maxId !== null ? (maxId + 1) : 1;
-  };
-
-  let dayDoc: any = null;
-  const existingDayId = getNumericId(existingDay);
-  let nextDayId = existingDayId !== null ? existingDayId : await getNextNumericId();
-  for (let i = 0; i < 5; i++) {
-    try {
-      dayDoc = (await AttendanceDayNewModel.findOneAndUpdate(
-        { companyId, employeeId, workDate: workDateStr },
-        {
-          $set: {
-            ...(existingDayId !== null ? {} : { id: nextDayId }),
-            ...dayUpdate,
-          },
-        },
-        { upsert: true, new: true }
-      ).lean()) as any;
-      break;
-    } catch (e: any) {
-      if (e?.code === 11000) {
-        nextDayId = await getNextNumericId();
-        continue;
-      }
-      throw e;
-    }
-  }
+  const dayDoc = await getAttendanceView({ op: "findOne", filters: { companyId, employeeId, workDate: window.shiftStart } }) as any;
 
   const afterSnapshot = {
     day: dayDoc ? {
@@ -523,42 +486,8 @@ async function applyManualAttendanceOverride(
     },
   };
 
-  const mongooseModule: any = mongoose;
-  const mongooseInstance = mongooseModule?.default ?? mongooseModule;
-  const models = mongooseInstance?.models ?? {};
-  let AttendanceManualAuditModel = models.AttendanceManualAudit;
-
-  if (!AttendanceManualAuditModel) {
-    try {
-      const auditSchema = new mongooseInstance.Schema({
-        companyId: { type: String, required: true, index: true },
-        employeeId: { type: Number, required: true, index: true },
-        workDate: { type: String, required: true, index: true },
-        before: { type: mongooseInstance.Schema.Types.Mixed, required: true },
-        after: { type: mongooseInstance.Schema.Types.Mixed, required: true },
-        adminId: { type: String, required: true },
-        reason: { type: String, required: true },
-        timestamp: { type: Date, required: true },
-        requestId: { type: String, default: null },
-      }, {
-        collection: "attendance_manual_audits",
-        strict: true,
-        minimize: false,
-      });
-
-      AttendanceManualAuditModel = mongooseInstance.model("AttendanceManualAudit", auditSchema);
-    } catch (error: any) {
-      console.error("[AttendanceManualAudit] Failed to initialize model:", error?.message || error);
-      throw new Error("AttendanceManualAudit model is not available");
-    }
-  }
-
-  if (!AttendanceManualAuditModel) {
-    console.error("[AttendanceManualAudit] Model unavailable after initialization attempt");
-    throw new Error("AttendanceManualAudit model is not available");
-  }
-
-  const auditDoc = await AttendanceManualAuditModel.create({
+  const { appendAttendanceManualAudit } = await import("./services/attendance-manual-audit-writer");
+  const auditId = await appendAttendanceManualAudit({
     companyId,
     employeeId,
     workDate: workDateStr,
@@ -632,7 +561,7 @@ async function applyManualAttendanceOverride(
     apiRecord,
     dayRecord: dayDoc,
     engineRecord: engineUpdate,
-    auditId: auditDoc?._id ? String(auditDoc._id) : null,
+    auditId,
   };
 }
 
@@ -1223,7 +1152,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // Helper to decorate user objects with invitation metadata for API responses
   function decorateUserWithInvitation(user: any) {
-    const baseUrl = process.env.BASE_URL || process.env.APP_URL || "http://localhost:3000";
+    const baseUrl = process.env.BASE_URL || "http://localhost:3000";
     let invitationStatus: "requested" | "accepted" | "declined" | null = null;
     let invitationLink: string | null = null;
 
@@ -1415,7 +1344,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json({
         ...decorateUserWithInvitation(user),
         invitationSent: true,
-        invitationUrl: `${process.env.BASE_URL || process.env.APP_URL || "http://localhost:3000"}/accept-invitation?token=${invitationToken}`,
+        invitationUrl: `${process.env.BASE_URL || "http://localhost:3000"}/accept-invitation?token=${invitationToken}`,
       });
     } catch (error: any) {
       console.error("Error creating user:", error);
@@ -1512,7 +1441,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json({
         ...decorateUserWithInvitation(updatedUser),
         invitationSent: true,
-        invitationUrl: `${process.env.BASE_URL || process.env.APP_URL || "http://localhost:3000"}/accept-invitation?token=${invitationToken}`,
+        invitationUrl: `${process.env.BASE_URL || "http://localhost:3000"}/accept-invitation?token=${invitationToken}`,
       });
     } catch (error: any) {
       console.error("Error generating invitation:", error);
@@ -2907,16 +2836,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const limitRaw = req.query.limit ? parseInt(String(req.query.limit), 10) : 500;
       const limitNum = Number.isFinite(limitRaw) ? Math.max(1, Math.min(limitRaw, 10000)) : 500;
 
-      const mongoose = await import("mongoose");
-      const AttendanceSessionModel = mongoose.model("AttendanceSession");
-
-      const sessionsQuery: any = {
-        companyId,
-        status: "OPEN",
-      };
-      if (employeeId !== undefined) {
-        sessionsQuery.employeeId = employeeId;
-      }
+      const { getDerivedOpenSessions } = await import("./services/attendance-derived-sessions");
 
       const toLowerSource = (source: string | undefined) => {
         const s = String(source || "").toUpperCase();
@@ -2926,10 +2846,10 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return "system";
       };
 
-      const sessions = (await AttendanceSessionModel.find(sessionsQuery)
-        .sort({ clockInUTC: -1, _id: -1 })
-        .limit(limitNum)
-        .lean()) as any[];
+      const sessions = await getDerivedOpenSessions(companyId, {
+        employeeId,
+        limit: limitNum,
+      });
 
       const employees = await storage.getEmployees(companyId);
       const employeeMap = new Map(employees.map((emp: any) => [emp.id, emp]));
@@ -2950,31 +2870,18 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
 
       res.json({ records });
     } catch (error: any) {
-      if (DevDbGuard.isMongoError(error) && DevDbGuard.DEV_DB_TOLERANT) {
-        console.warn(`[/api/attendance/active] Mongo reconnect error (tolerated in dev):`, error.message);
-        res.status(200).json({ records: [] });
-        return;
-      }
       res.status(500).json({ error: error.message });
     }
   });
 
   app.get("/api/attendance", isAuthenticated, async (req: any, res) => {
     try {
-      const requestId = `attendance-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-      const isDev = process.env.NODE_ENV === "development";
-      const isVerbose = process.env.DEBUG_VERBOSE === "true";
-
       const companyId = req.user?.companyId;
       if (!companyId) {
         return res.status(403).json({ error: "User not associated with a company" });
       }
 
-      if (isDev && isVerbose) {
-        console.log(`[${requestId}] /api/attendance - companyId=${companyId} query=`, req.query);
-      }
-
-      const { employeeId, page, limit, activeOnly, startDate, endDate, month, year, cursor, lastRecordId } = req.query;
+      const { employeeId, page, limit, activeOnly, startDate, endDate, month, year } = req.query;
       const pageNum = page ? parseInt(page as string, 10) : 1;
       const limitRaw = limit ? parseInt(limit as string, 10) : 50;
       const limitNum = Number.isFinite(limitRaw) ? Math.max(1, Math.min(limitRaw, 500)) : 50;
@@ -2982,17 +2889,6 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       if (activeOnly === "true") {
         return res.status(400).json({ error: "Use /api/attendance/active for open sessions" });
       }
-
-      const companySettings = await storage.getCompanySettings(companyId);
-      const timezone = companySettings?.timezone || "UTC";
-      const { toZonedTime } = await import("date-fns-tz");
-
-      const now = new Date();
-      const zonedNow = toZonedTime(now, timezone);
-      const todayWorkDateStr = `${zonedNow.getFullYear()}-${String(zonedNow.getMonth() + 1).padStart(2, "0")}-${String(zonedNow.getDate()).padStart(2, "0")}`;
-
-      const normalizedRole = req.user?.role?.toLowerCase().replace(/[\s-]/g, "_");
-      const isSuperAdmin = normalizedRole === "super_admin";
 
       // WorkDate range uses string YYYY-MM-DD in company timezone
       let startWorkDateStr: string | undefined = undefined;
@@ -3010,16 +2906,10 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           startWorkDateStr = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-${String(start.getDate()).padStart(2, "0")}`;
           endWorkDateStr = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, "0")}-${String(end.getDate()).padStart(2, "0")}`;
         }
-      } else if (!isSuperAdmin) {
-        // Default to last 30 workDates for non-super-admin
-        const start = new Date(zonedNow);
-        start.setDate(start.getDate() - 30);
-        startWorkDateStr = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-${String(start.getDate()).padStart(2, "0")}`;
-        endWorkDateStr = todayWorkDateStr;
       }
 
       const mongoose = await import("mongoose");
-      const AttendanceDayNewModel = mongoose.model("AttendanceDayNew");
+      const { getAttendanceView } = await import("./repositories/attendance-view");
 
       const query: any = { companyId };
       if (employeeId) {
@@ -3034,69 +2924,8 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         ? { workDate: { $gte: startWorkDateStr, $lte: endWorkDateStr } }
         : null;
 
-      const encodeCursor = (doc: any): string => {
-        const workDateValue = typeof doc.workDate === "string"
-          ? doc.workDate
-          : new Date(doc.workDate).toISOString().slice(0, 10);
-        const payload = {
-          workDate: workDateValue,
-          id: String(doc._id),
-        };
-        return Buffer.from(JSON.stringify(payload)).toString("base64");
-      };
-
-      const decodeCursor = (raw: string): { workDate: string; id: string } | null => {
-        try {
-          const decoded = JSON.parse(Buffer.from(String(raw), "base64").toString("utf8"));
-          if (!decoded || !decoded.workDate || !decoded.id) return null;
-          return { workDate: String(decoded.workDate), id: String(decoded.id) };
-        } catch {
-          return null;
-        }
-      };
-
-      if (page) {
-        console.warn(`[${requestId}] /api/attendance - deprecated 'page' query param used; prefer 'cursor' or 'lastRecordId' for cursor-pagination`);
-      }
-
-      let cursorFilter: any = null;
-      // Accept either `cursor` (encoded workDate+id) or `lastRecordId` (raw ObjectId of last record)
-      const cursorRaw = cursor ?? lastRecordId ?? null;
-      if (cursorRaw) {
-        // Try decode as encoded cursor first
-        let decoded = decodeCursor(String(cursorRaw));
-        // If not an encoded cursor but a plain lastRecordId was provided, resolve workDate from DB
-        if (!decoded && lastRecordId) {
-          try {
-            const lastDoc = await AttendanceDayNewModel.findById(String(lastRecordId)).select({ workDate: 1 }).lean();
-            if (!lastDoc) {
-              return res.status(400).json({ error: "Invalid lastRecordId" });
-            }
-            decoded = { workDate: String((lastDoc as any).workDate), id: String(lastRecordId) };
-          } catch (err) {
-            return res.status(400).json({ error: "Invalid lastRecordId" });
-          }
-        }
-
-        if (!decoded) {
-          return res.status(400).json({ error: "Invalid cursor" });
-        }
-
-        const cursorId = new mongoose.Types.ObjectId(decoded.id);
-        cursorFilter = {
-          $or: [
-            { workDate: { $lt: decoded.workDate } },
-            { workDate: decoded.workDate, _id: { $lt: cursorId } },
-          ],
-        };
-      }
-
-      if (rangeFilter && cursorFilter) {
-        query.$and = [rangeFilter, cursorFilter];
-      } else if (rangeFilter) {
+      if (rangeFilter) {
         Object.assign(query, rangeFilter);
-      } else if (cursorFilter) {
-        Object.assign(query, cursorFilter);
       }
 
       const selectFields = {
@@ -3120,35 +2949,28 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       let total = 0;
       let totalPages = 0;
       let hasMore = false;
-      let nextCursor: string | null = null;
 
-      if (cursor) {
-        const results = (await AttendanceDayNewModel.find(query)
-          .select(selectFields)
-          .sort(sort as any)
-          .limit(limitNum + 1)
-          .lean()) as any[];
+      const employeesPromise = storage.getEmployees(companyId);
+      const effectivePageNum = Math.max(1, pageNum);
+      const skip = (effectivePageNum - 1) * limitNum;
+      const [foundDays, count] = await Promise.all([
+        getAttendanceView({
+          op: "find",
+          filters: query,
+          select: selectFields,
+          sort: sort as any,
+          skip,
+          limit: limitNum,
+        }),
+        getAttendanceView({ op: "count", filters: query }),
+      ]);
 
-        hasMore = results.length > limitNum;
-        days = hasMore ? results.slice(0, limitNum) : results;
-        nextCursor = hasMore && days.length > 0 ? encodeCursor(days[days.length - 1]) : null;
-      } else {
-        const effectivePageNum = Math.max(1, pageNum);
-        const skip = (effectivePageNum - 1) * limitNum;
-        days = (await AttendanceDayNewModel.find(query)
-          .select(selectFields)
-          .sort(sort as any)
-          .skip(skip)
-          .limit(limitNum)
-          .lean()) as any[];
+      days = foundDays as any[];
+      total = count as number;
+      totalPages = limitNum > 0 ? Math.ceil(total / limitNum) : 0;
+      hasMore = effectivePageNum < totalPages;
 
-        total = await AttendanceDayNewModel.countDocuments(query);
-        totalPages = limitNum > 0 ? Math.ceil(total / limitNum) : 0;
-        hasMore = effectivePageNum < totalPages;
-        nextCursor = hasMore && days.length > 0 ? encodeCursor(days[days.length - 1]) : null;
-      }
-
-      const employees = await storage.getEmployees(companyId);
+      const employees = await employeesPromise;
       const employeeMap = new Map(employees.map((emp: any) => [emp.id, emp]));
 
       const toLowerStatus = (status: string | undefined) => {
@@ -3212,35 +3034,16 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
 
       const response: any = {
         records,
-        nextCursor,
         hasMore,
         syncStatus,
+        total,
+        page: effectivePageNum,
+        limit: limitNum,
+        totalPages,
       };
-
-      if (!cursor) {
-        response.total = total;
-        response.page = Math.max(1, pageNum);
-        response.limit = limitNum;
-        response.totalPages = totalPages;
-      }
 
       res.json(response);
     } catch (error: any) {
-      // STEP 4: Handle Mongo reconnect errors gracefully
-      if (DevDbGuard.isMongoError(error) && DevDbGuard.DEV_DB_TOLERANT) {
-        console.warn(`[/api/attendance] Mongo reconnect error (tolerated in dev):`, error.message);
-        // Return HTTP 200 with fallback payload
-        res.status(200).json({
-          records: [],
-          nextCursor: null,
-          hasMore: false,
-          total: 0,
-          page: 1,
-          limit: 50,
-          totalPages: 0,
-        });
-        return;
-      }
       res.status(500).json({ error: error.message });
     }
   });
@@ -3276,11 +3079,21 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const companyId = req.user?.companyId;
       const limit = parseInt(req.query.limit as string, 10) || 10;
 
-      const mongoose = await import("mongoose");
-      const AttendanceSessionModel = mongoose.model("AttendanceSession");
-      const AttendanceDayNewModel = mongoose.model("AttendanceDayNew");
+      const { getAttendanceView } = await import("./repositories/attendance-view");
+      const fetchLimit = Math.max(limit * 10, 50);
 
-      const employees = await storage.getEmployees(companyId);
+      const [employees, daysRaw] = await Promise.all([
+        storage.getEmployees(companyId),
+        getAttendanceView({
+          op: "find",
+          filters: { companyId },
+          sort: { workDate: -1, _id: -1 },
+          limit: fetchLimit,
+        }),
+      ]);
+
+      const days = (daysRaw || []) as any[];
+
       const employeeMap = new Map(employees.map((emp: any) => [emp.id, emp]));
 
       const toLowerStatus = (status: string | undefined) => {
@@ -3301,12 +3114,6 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return "system";
       };
 
-      const openSessions = (await AttendanceSessionModel.find({ companyId, status: "OPEN" }).lean()) as any[];
-      const days = (await AttendanceDayNewModel.find({ companyId })
-        .sort({ workDate: -1 })
-        .limit(limit * 10)
-        .lean()) as any[];
-
       const dayRecords = days
         .filter((d: any) => d.clockInUTC || d.clockOutUTC)
         .map((d: any) => ({
@@ -3316,7 +3123,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           workDate: new Date(`${d.workDate}T00:00:00.000Z`),
           clockIn: d.clockInUTC ?? null,
           clockOut: d.clockOutUTC ?? null,
-          attendanceStatus: toLowerStatus(d.status),
+          attendanceStatus: d.clockInUTC && !d.clockOutUTC ? "active" : toLowerStatus(d.status),
           source: toLowerSource(d.source),
           deviceId: d.deviceId ?? null,
           isOverridden: d.isOverridden === true,
@@ -3326,19 +3133,6 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           employee: employeeMap.get(d.employeeId) || null,
         }));
 
-      const sessionRecords = openSessions.map((s: any) => ({
-        id: typeof s.id === "number" ? s.id : undefined,
-        employeeId: s.employeeId,
-        companyId: s.companyId,
-        workDate: new Date(`${s.workDate}T00:00:00.000Z`),
-        clockIn: s.clockInUTC,
-        clockOut: null,
-        attendanceStatus: "active",
-        source: toLowerSource(s.source),
-        deviceId: s.deviceId || null,
-        employee: employeeMap.get(s.employeeId) || null,
-      }));
-
       const recency = (rec: any) => {
         const clockOut = rec.clockOut ? new Date(rec.clockOut).getTime() : 0;
         const clockIn = rec.clockIn ? new Date(rec.clockIn).getTime() : 0;
@@ -3347,7 +3141,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       };
 
       const byEmployee = new Map<number, any>();
-      for (const rec of [...sessionRecords, ...dayRecords]) {
+      for (const rec of dayRecords) {
         const existing = byEmployee.get(rec.employeeId);
         if (!existing || recency(rec) > recency(existing)) {
           byEmployee.set(rec.employeeId, rec);
@@ -3360,13 +3154,6 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
 
       res.json(recentRecords);
     } catch (error: any) {
-      // STEP 4: Handle Mongo reconnect errors gracefully
-      if (DevDbGuard.isMongoError(error) && DevDbGuard.DEV_DB_TOLERANT) {
-        console.warn(`[/api/attendance/recent] Mongo reconnect error (tolerated in dev):`, error.message);
-        // Return HTTP 200 with fallback payload
-        res.status(200).json([]);
-        return;
-      }
       res.status(500).json({ error: error.message });
     }
   });
@@ -3393,11 +3180,6 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
 
       res.json({ totalEmployees, presentToday, absentToday, activeSessions });
     } catch (error: any) {
-      if (DevDbGuard.isMongoError(error) && DevDbGuard.DEV_DB_TOLERANT) {
-        console.warn(`[/api/attendance/summary] Mongo reconnect error (tolerated in dev):`, error.message);
-        res.status(200).json({ totalEmployees: 0, presentToday: 0, absentToday: 0, activeSessions: 0 });
-        return;
-      }
       res.status(500).json({ error: error.message });
     }
   });
@@ -3434,14 +3216,6 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const timezone = companySettings?.timezone || 'UTC';
       const { toZonedTime } = await import('date-fns-tz');
 
-      const formatWorkDate = (date: Date): string => {
-        const zoned = toZonedTime(date, timezone);
-        const year = zoned.getFullYear();
-        const month = String(zoned.getMonth() + 1).padStart(2, '0');
-        const day = String(zoned.getDate()).padStart(2, '0');
-        return `${year}-${month}-${day}`;
-      };
-
       let startWorkDateStr: string;
       let endWorkDateStr: string;
 
@@ -3450,16 +3224,15 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         endWorkDateStr = endDateParam;
       } else {
         const now = new Date();
-        endWorkDateStr = formatWorkDate(now);
+        endWorkDateStr = getDateKey(toZonedTime(now, timezone));
         const startDate = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
-        startWorkDateStr = formatWorkDate(startDate);
+        startWorkDateStr = getDateKey(toZonedTime(startDate, timezone));
       }
       // #region agent log
       fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/routes.ts:2126',message:'heatmap range',data:{startWorkDateStr,endWorkDateStr,timezone},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H3'})}).catch(()=>{});
       // #endregion
 
       const mongoose = await import("mongoose");
-      const db = mongoose.connection?.db;
 
       const stringRange = { workDate: { $gte: startWorkDateStr, $lte: endWorkDateStr } };
       const dateRange = {
@@ -3477,35 +3250,18 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         daysQuery.employeeId = employeeIdFilter;
       }
 
-      // Source of truth: attendance_days (raw collection to handle mixed workDate types)
-      let attendanceDays: any[] = [];
-      if (db) {
-        const collection = db.collection("attendance_days");
-        const rawDays = await collection.find(daysQuery).toArray();
-        attendanceDays = rawDays.map((day: any) => ({
-          employeeId: normalizeEmployeeId(day.employeeId) ?? day.employeeId,
-          workDate: day.workDate instanceof Date
-            ? formatWorkDate(day.workDate)
-            : String(day.workDate || ""),
-          clockInUTC: day.clockInUTC ?? day.clockIn ?? null,
-          clockOutUTC: day.clockOutUTC ?? day.clockOut ?? null,
-          workMinutes: day.workMinutes ?? 0,
-          status: day.status ?? null,
-        }));
-      } else {
-        const AttendanceDayNewModel = mongoose.model("AttendanceDayNew");
-        const rawDays = await AttendanceDayNewModel.find(daysQuery).lean();
-        attendanceDays = rawDays.map((day: any) => ({
-          employeeId: normalizeEmployeeId(day.employeeId) ?? day.employeeId,
-          workDate: day.workDate instanceof Date
-            ? formatWorkDate(day.workDate)
-            : String(day.workDate || ""),
-          clockInUTC: day.clockInUTC ?? day.clockIn ?? null,
-          clockOutUTC: day.clockOutUTC ?? day.clockOut ?? null,
-          workMinutes: day.workMinutes ?? 0,
-          status: day.status ?? null,
-        }));
-      }
+      const { getAttendanceView } = await import("./repositories/attendance-view");
+      const rawDays = await getAttendanceView({ op: "find", filters: daysQuery }) as any[];
+      let attendanceDays = rawDays.map((day: any) => ({
+        employeeId: normalizeEmployeeId(day.employeeId) ?? day.employeeId,
+        workDate: day.workDate instanceof Date
+          ? getDateKey(toZonedTime(day.workDate, timezone))
+          : String(day.workDate || ""),
+        clockInUTC: day.clockInUTC ?? day.clockIn ?? null,
+        clockOutUTC: day.clockOutUTC ?? day.clockOut ?? null,
+        workMinutes: day.workMinutes ?? 0,
+        status: day.status ?? null,
+      }));
       // #region agent log
       fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/routes.ts:2163',message:'attendanceDays fetched',data:{count:attendanceDays.length},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H3'})}).catch(()=>{});
       // #endregion
@@ -3547,7 +3303,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         const recordDate = new Date(recordDateRaw);
         if (isNaN(recordDate.getTime())) continue;
 
-        const dateKey = formatWorkDate(recordDate);
+        const dateKey = getDateKey(toZonedTime(recordDate, timezone));
         if (dateKey < startWorkDateStr || dateKey > endWorkDateStr) continue;
 
         const recordEmployeeId = normalizeEmployeeId(record.employeeId) ?? record.employeeId;
@@ -3587,10 +3343,10 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         const mergedMap = new Map<string, any>();
         for (const day of attendanceDays) {
           const dayEmployeeId = normalizeEmployeeId(day.employeeId) ?? day.employeeId;
-          const dayKey = `${dayEmployeeId}-${typeof day.workDate === "string" ? day.workDate : formatWorkDate(new Date(day.workDate))}`;
+          const dayKey = `${dayEmployeeId}-${typeof day.workDate === "string" ? day.workDate : getDateKey(toZonedTime(new Date(day.workDate), timezone))}`;
           mergedMap.set(dayKey, {
             employeeId: dayEmployeeId,
-            workDate: typeof day.workDate === "string" ? day.workDate : formatWorkDate(new Date(day.workDate)),
+            workDate: typeof day.workDate === "string" ? day.workDate : getDateKey(toZonedTime(new Date(day.workDate), timezone)),
             clockInUTC: day.clockInUTC ?? null,
             clockOutUTC: day.clockOutUTC ?? null,
             workMinutes: Number(day.workMinutes || 0),
@@ -3636,7 +3392,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         // Format date as YYYY-MM-DD from workDate
         const dateKey = typeof day.workDate === "string"
           ? day.workDate
-          : formatWorkDate(new Date(day.workDate));
+          : getDateKey(toZonedTime(new Date(day.workDate), timezone));
 
         const shift = employee.shift || null;
         const expectedStartHour = shift ? parseInt(shift.startTime.split(':')[0]) : 9;
@@ -3817,9 +3573,8 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(400).json({ error: "overrideReason (or reason) is required (min 5 chars) for audit compliance" });
       }
 
-      const mongoose = await import("mongoose");
-      const AttendanceDayNewModel = mongoose.model("AttendanceDayNew");
-      const day = await AttendanceDayNewModel.findOne({ companyId, id }).lean() as any;
+      const { getAttendanceView } = await import("./repositories/attendance-view");
+      const day = await getAttendanceView({ op: "findOne", filters: { companyId, id } }) as any;
 
       const bodyEmployeeId = req.body?.employeeId ? parseInt(String(req.body.employeeId), 10) : undefined;
       const bodyWorkDate = req.body?.workDate ? String(req.body.workDate) : undefined;
@@ -3863,20 +3618,14 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       
       const recordType = String(req.query?.recordType || "");
       if (recordType === "session") {
-        const mongoose = await import("mongoose");
-        const AttendanceSessionModel = mongoose.model("AttendanceSession");
-        const deleted = await AttendanceSessionModel.findOneAndDelete({ companyId, id }).lean();
-        if (!deleted) {
-          return res.status(404).json({ error: "Attendance session not found" });
-        }
-        const { attendanceEventsService } = await import("./services/attendance-events-service");
-        attendanceEventsService.emitDeleted(id, companyId);
-        return res.json({ success: true, message: "Attendance session deleted successfully" });
+        return res.status(410).json({
+          error: "attendance sessions are derived from attendance_days and are not persisted",
+        });
       }
 
       if (recordType === "day") {
-        const mongoose = await import("mongoose");
-        const AttendanceDayNewModel = mongoose.model("AttendanceDayNew");
+        const { withTransaction } = await import("./lib/with-transaction");
+        const { deleteAttendanceDay } = await import("./services/attendance-writer");
         const employeeId = req.body?.employeeId ? parseInt(String(req.body.employeeId), 10) : undefined;
         const workDate = req.body?.workDate ? String(req.body.workDate) : undefined;
         const query: any = { companyId };
@@ -3886,7 +3635,10 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         } else {
           query.id = id;
         }
-        const deleted = await AttendanceDayNewModel.findOneAndDelete(query).lean();
+        let deleted: any = null;
+        await withTransaction(async (session) => {
+          deleted = await deleteAttendanceDay(query, session);
+        });
         if (!deleted) {
           return res.status(404).json({ error: "Attendance day not found" });
         }
@@ -4002,9 +3754,8 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(400).json({ error: "overrideReason (or reason) is required (min 5 chars) for audit compliance" });
       }
 
-      const mongoose = await import("mongoose");
-      const AttendanceDayNewModel = mongoose.model("AttendanceDayNew");
-      const day = await AttendanceDayNewModel.findOne({ companyId, id: originalRecordId }).lean() as any;
+      const { getAttendanceView } = await import("./repositories/attendance-view");
+      const day = await getAttendanceView({ op: "findOne", filters: { companyId, id: originalRecordId } }) as any;
       if (!day) {
         return res.status(404).json({ error: "Attendance record not found" });
       }
@@ -4050,9 +3801,8 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(400).json({ error: "overrideReason (or reason) is required (min 5 chars) for audit compliance" });
       }
 
-      const mongoose = await import("mongoose");
-      const AttendanceDayNewModel = mongoose.model("AttendanceDayNew");
-      const day = await AttendanceDayNewModel.findOne({ companyId, id }).lean() as any;
+      const { getAttendanceView } = await import("./repositories/attendance-view");
+      const day = await getAttendanceView({ op: "findOne", filters: { companyId, id } }) as any;
       if (!day) {
         return res.status(404).json({ error: "Attendance record not found" });
       }
@@ -4634,9 +4384,9 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       
       res.json({
         success: true,
-        message: `Attendance finalized for company ${finalCompanyId} on ${dateToFinalize.toISOString().split('T')[0]}`,
+        message: `Attendance finalized for company ${finalCompanyId} on ${getDateKey(dateToFinalize)}`,
         companyId: finalCompanyId,
-        date: dateToFinalize.toISOString().split('T')[0]
+        date: getDateKey(dateToFinalize)
       });
     } catch (error: any) {
       console.error("Error in manual attendance finalization:", error);
@@ -4647,11 +4397,6 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   // Stats route
   app.get("/api/stats", isAuthenticated, async (req: any, res) => {
     try {
-      // TASK 2: Add debug logging (once per request)
-      const requestId = `stats-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-      const isDev = process.env.NODE_ENV === "development";
-      const isVerbose = process.env.DEBUG_VERBOSE === "true";
-      
       // Get companyId from session first, then fallback to database
       let companyId = req.user.companyId;
       
@@ -4661,10 +4406,6 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         companyId = currentUser?.companyId || undefined;
       }
       
-      if (isDev && isVerbose) {
-        console.log(`[${requestId}] /api/stats - companyId: ${companyId}`);
-      }
-
       if (!companyId) {
         return res.status(403).json({ error: "User not associated with a company" });
       }
@@ -4710,32 +4451,8 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         },
       };
 
-      if (isDev && isVerbose) {
-        console.log(`[${requestId}] /api/stats - result:`, JSON.stringify(stats, null, 2));
-      }
-
       res.json(stats);
     } catch (error: any) {
-      // STEP 4: Handle Mongo reconnect errors gracefully
-      if (DevDbGuard.isMongoError(error) && DevDbGuard.DEV_DB_TOLERANT) {
-        console.warn(`[/api/stats] Mongo reconnect error (tolerated in dev):`, error.message);
-        // Return HTTP 200 with fallback payload
-        res.status(200).json({
-          totalEmployees: 0,
-          presentToday: 0,
-          absentToday: 0,
-          activeSessions: 0,
-          comparison: {
-            period: 'yesterday',
-            label: 'yesterday',
-            presentToday: 0,
-            absentToday: 0,
-            totalEmployees: 0,
-            activeSessions: 0,
-          }
-        });
-        return;
-      }
       console.error(`[/api/stats] Error:`, error);
       res.status(500).json({ error: error.message });
     }
@@ -4907,12 +4624,13 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const employees = await storage.getEmployees(companyId);
       const activeEmployees = employees.filter(emp => emp.status === 'active');
       const employeesWithBiometricId = activeEmployees.filter(emp => emp.biometricId && emp.biometricId.trim() !== '');
-      const unmappedLogs = await storage.getDeviceUnmappedLogs(activeDevice.id, companyId, 100);
-      const recentUnmappedCount = unmappedLogs.filter(log => {
-        const logTime = new Date((log as any).logTime || (log as any).createdAt);
-        const daysAgo = (Date.now() - logTime.getTime()) / (1000 * 60 * 60 * 24);
-        return daysAgo <= 7; // Last 7 days
-      }).length;
+      const last7dDate = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+      const recentUnmappedCount = await RawAttendanceLogModel.countDocuments({
+        companyId,
+        deviceId: String(activeDevice.deviceId || activeDevice.id),
+        rejectedReason: 'NO_EMPLOYEE_MAPPING',
+        punchTimeUTC: { $gte: last7dDate },
+      });
       
       const employeeMapping = {
         completeness: activeEmployees.length > 0 
@@ -5222,8 +4940,13 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   // Sync device users to employees - creates new employees and updates existing ones
   app.post("/api/employees/sync-from-device", isAuthenticated, async (req: any, res) => {
     try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
       // Get the first active device
-      const devices = await storage.getBiometricDevices();
+      const devices = await storage.getBiometricDevices(companyId);
       const activeDevice = devices.find(d => d.isActive);
       
       if (!activeDevice || !activeDevice.ipAddress) {
@@ -5239,7 +4962,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
 
       // Fetch attendance records from device to extract unique biometric IDs and names
       const records = await zktecoService.fetchAttendanceRecords();
-      const employees = await storage.getEmployees();
+      const employees = await storage.getEmployees(companyId);
       
       // Create a map of biometric IDs to names from device logs
       const deviceUserMap = new Map<string, string>();
@@ -5260,21 +4983,22 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const errors: string[] = [];
 
       // Get company settings for default currency
-      const companySettings = await storage.getCompanySettings();
+      const companySettings = await storage.getCompanySettings(companyId);
       const defaultCurrency = companySettings?.defaultCurrency || "PKR";
 
       // Process each device user
       for (const biometricId of deviceBiometricIds) {
         try {
           const deviceUserName = deviceUserMap.get(biometricId) || '';
-          
-          // Skip if employee already has a biometricId (different from this one)
-          const existingWithBioId = employees.find(emp => emp.biometricId && emp.biometricId !== biometricId);
-          if (existingWithBioId) {
-            skipped++;
+
+          // Auto-link: active employeeId matching device user ID
+          const employeeByEmployeeId = employees.find(emp => emp.status === 'active' && emp.employeeId === biometricId);
+          if (employeeByEmployeeId && employeeByEmployeeId.biometricId !== biometricId) {
+            await storage.updateEmployee(employeeByEmployeeId.id, { biometricId });
+            updated++;
             continue;
           }
-
+          
           // Try to find existing employee by biometricId
           let employee = employees.find(emp => emp.biometricId === biometricId);
           
@@ -5317,6 +5041,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
               email: '', // Empty - not available from device
               status: "active",
               biometricId: biometricId,
+              companyId,
             };
             // Add currency if it's a valid field
             if (defaultCurrency) {
@@ -5347,8 +5072,13 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   // Sync users from device - extract biometric IDs from attendance logs and match with employees
   app.post("/api/device/sync-users-from-logs", isAuthenticated, async (req: any, res) => {
     try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
       // Get the first active device
-      const devices = await storage.getBiometricDevices();
+      const devices = await storage.getBiometricDevices(companyId);
       const activeDevice = devices.find(d => d.isActive) || devices[0];
       
       if (!activeDevice || !activeDevice.ipAddress) {
@@ -5364,7 +5094,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
 
       // Fetch attendance records from device to extract unique biometric IDs and names
       const records = await zktecoService.fetchAttendanceRecords();
-      const employees = await storage.getEmployees();
+      const employees = await storage.getEmployees(companyId);
       
       // Create a map of biometric IDs to names from device logs
       const deviceUserMap = new Map<string, string>();
@@ -5394,7 +5124,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           
           // 2. By employeeId
           if (!employee) {
-            employee = employees.find(emp => emp.employeeId === biometricId);
+            employee = employees.find(emp => emp.status === 'active' && emp.employeeId === biometricId);
           }
           
           // 3. By first name only (device has single name field)
@@ -9023,37 +8753,31 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(403).json({ error: "Admin access required" });
       }
 
-      // Get unmapped logs from device_unmapped_logs
-      const mongoose = await import("mongoose");
-      const DeviceUnmappedLogModel = mongoose.model("DeviceUnmappedLog");
-      
-      // Aggregate unique unmapped biometricIds with their latest occurrence
-      const unmapped = await DeviceUnmappedLogModel.aggregate([
-        { $match: { companyId } },
-        {
-          $group: {
-            _id: "$biometricId",
-            deviceId: { $last: "$deviceId" },
-            deviceUserName: { $last: "$deviceUserName" },
-            lastSeen: { $max: "$logTime" },
-            occurrences: { $sum: 1 },
-            reason: { $last: "$reason" },
-          },
-        },
-        { $sort: { lastSeen: -1 } },
-        { $limit: 100 },
-      ]);
+      const { getUnmappedDeviceUsersFromRawLogs } = await import("./services/unified-punch-ingestion");
+      const employees = await storage.getEmployees(companyId);
+      const mappedIdentifiers = new Set(
+        employees
+          .filter((e: any) => e.status === "active")
+          .flatMap((e: any) => [String(e.employeeId || "").trim(), String(e.biometricId || "").trim()])
+          .filter(Boolean)
+      );
+
+      const rawUnmapped = await getUnmappedDeviceUsersFromRawLogs(companyId, { limit: 200 });
+      const unresolved = rawUnmapped.filter((row) => !mappedIdentifiers.has(String(row.deviceUserId).trim()));
 
       res.json({
-        unmapped: unmapped.map((u: any) => ({
-          biometricId: u._id,
-          deviceId: u.deviceId,
-          deviceUserName: u.deviceUserName,
+        unmapped: unresolved.map((u: any) => ({
+          biometricId: u.deviceUserId,
+          deviceIds: u.deviceIds,
+          firstSeen: u.firstSeen,
           lastSeen: u.lastSeen,
           occurrences: u.occurrences,
-          reason: u.reason,
+          reason: "NO_EMPLOYEE_MAPPING",
         })),
-        total: unmapped.length,
+        total: unresolved.length,
+        warning: unresolved.length > 0
+          ? `${unresolved.length} device users are still unmapped. Ingestion will reject their punches.`
+          : null,
       });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -9180,6 +8904,8 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       // Get raw log stats
       const { getRawLogStats } = await import("./services/unified-punch-ingestion");
       const rawLogStats = await getRawLogStats(companyId);
+      const { getUnmappedDeviceUsersFromRawLogs } = await import("./services/unified-punch-ingestion");
+      const unresolvedUnmapped = await getUnmappedDeviceUsersFromRawLogs(companyId, { limit: 20 });
 
       res.json({
         mapping: {
@@ -9189,6 +8915,66 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           mappingPercentage: totalEmployees > 0 ? Math.round((mappedEmployees / totalEmployees) * 100) : 0,
         },
         rawLogs: rawLogStats,
+        warnings: {
+          unmappedDeviceUsers: unresolvedUnmapped.length,
+          topUnmappedDeviceUsers: unresolvedUnmapped,
+        },
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/admin/device-mapping/reprocess", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const normalizedRole = req.user?.role?.toLowerCase().replace(/[\s-]/g, "_");
+      if (normalizedRole !== "admin" && normalizedRole !== "super_admin") {
+        return res.status(403).json({ error: "Admin access required" });
+      }
+
+      const { startDate, endDate, deviceId } = req.body || {};
+      const start = startDate ? new Date(`${String(startDate)}T00:00:00.000Z`) : new Date("2026-02-14T00:00:00.000Z");
+      const end = endDate ? new Date(`${String(endDate)}T23:59:59.999Z`) : new Date("2026-02-16T23:59:59.999Z");
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) {
+        return res.status(400).json({ error: "Invalid date range" });
+      }
+
+      const {
+        reprocessNoEmployeeMappingRange,
+        getUnmappedDeviceUsersFromRawLogs,
+        getRawLogStats,
+      } = await import("./services/unified-punch-ingestion");
+
+      const result = await reprocessNoEmployeeMappingRange(companyId, start, end, {
+        deviceId: deviceId ? String(deviceId) : undefined,
+      });
+
+      const remaining = await getUnmappedDeviceUsersFromRawLogs(companyId, {
+        startDate: start,
+        endDate: end,
+        limit: 200,
+      });
+      const rawLogStats = await getRawLogStats(companyId);
+
+      res.json({
+        success: true,
+        range: {
+          startDate: start.toISOString(),
+          endDate: end.toISOString(),
+        },
+        reprocess: {
+          total: result.total,
+          successful: result.successful,
+          failed: result.failed,
+          duplicates: result.duplicates,
+        },
+        remainingNoEmployeeMappingInRange: remaining.length,
+        rawLogStats,
       });
     } catch (error: any) {
       res.status(500).json({ error: error.message });

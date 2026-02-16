@@ -92,22 +92,6 @@ export const IMMUTABLE_AFTER_SET_FIELDS = {
 };
 
 /**
- * Check if a field is immutable for a given collection
- */
-export function isImmutableField(collectionName: string, fieldName: string): boolean {
-  const fields = IMMUTABLE_FIELDS[collectionName as keyof typeof IMMUTABLE_FIELDS];
-  return fields ? fields.includes(fieldName) : false;
-}
-
-/**
- * Check if a field is immutable after initial set
- */
-export function isImmutableAfterSet(collectionName: string, fieldName: string): boolean {
-  const fields = IMMUTABLE_AFTER_SET_FIELDS[collectionName as keyof typeof IMMUTABLE_AFTER_SET_FIELDS];
-  return fields ? fields.includes(fieldName) : false;
-}
-
-/**
  * Validate update operation - prevent modification of immutable fields
  */
 export function validateImmutableFields(

@@ -10,22 +10,7 @@
 
 import { storage } from '../storage';
 import { attendanceDayService } from './attendance-day-service';
-
-/**
- * Compute daily attendance for a specific company and date
- * @deprecated Use finalizeAttendanceForCompany instead
- * This function is kept for backward compatibility but delegates to finalizeAttendanceForCompany
- * 
- * @param companyId Company ID
- * @param date Date to compute attendance for
- */
-export async function computeDailyAttendance(
-  companyId: string,
-  date: Date
-): Promise<void> {
-  // Delegate to finalizeAttendanceForCompany
-  return finalizeAttendanceForCompany(companyId, date);
-}
+import { getDateKey } from '../utils/date-key';
 
 // STEP 2: Restore Daily Finalization - Prevent duplicate execution
 const finalizationLocks = new Map<string, Promise<void>>(); // key: `${companyId}:${date}`
@@ -47,7 +32,7 @@ export async function finalizeAttendanceForCompany(
   companyId: string,
   targetDate: Date
 ): Promise<void> {
-  const lockKey = `${companyId}:${targetDate.toISOString().split('T')[0]}`;
+  const lockKey = `${companyId}:${getDateKey(targetDate)}`;
   
   // STEP 2: Prevent duplicate execution - if already running, wait for it
   if (finalizationLocks.has(lockKey)) {
@@ -60,7 +45,7 @@ export async function finalizeAttendanceForCompany(
     try {
       // STEP 5: Stop log flooding - log once per company per day
       const { devLog, devError } = await import('../utils/dev-log');
-      devLog(`[DailyAttendanceJob] Finalizing attendance for company ${companyId} on ${targetDate.toISOString().split('T')[0]}`);
+      devLog(`[DailyAttendanceJob] Finalizing attendance for company ${companyId} on ${getDateKey(targetDate)}`);
       
       // Get all active employees for this company
       const employees = await storage.getEmployees(companyId);
@@ -86,7 +71,7 @@ export async function finalizeAttendanceForCompany(
       }
       
       // STEP 5: Stop log flooding - log summary only
-      devLog(`[DailyAttendanceJob] Completed: ${successCount} employees finalized, ${errorCount} errors for company ${companyId} on ${targetDate.toISOString().split('T')[0]}`);
+      devLog(`[DailyAttendanceJob] Completed: ${successCount} employees finalized, ${errorCount} errors for company ${companyId} on ${getDateKey(targetDate)}`);
     } catch (error: any) {
       const { devError } = await import('../utils/dev-log');
       devError(`[DailyAttendanceJob] Error finalizing attendance for company ${companyId}:`, error);

@@ -12,9 +12,13 @@
  */
 
 import mongoose from 'mongoose';
-import { startOfDay, subDays, format, parseISO } from 'date-fns';
+import { startOfDay, subDays, parseISO } from 'date-fns';
 import { toZonedTime } from 'date-fns-tz';
 import { logger } from '../lib/logger';
+import { getAttendanceView } from '../repositories/attendance-view';
+import { getDateKey } from '../utils/date-key';
+import { withTransaction } from '../lib/with-transaction';
+import { getDerivedOpenSessions } from './attendance-derived-sessions';
 
 // ============================================================================
 // TYPES
@@ -65,8 +69,8 @@ export async function runReconciliation(
   const report: ReconciliationReport = {
     companyId,
     runAt,
-    dateRangeStart: format(startDate, 'yyyy-MM-dd'),
-    dateRangeEnd: format(endDate, 'yyyy-MM-dd'),
+    dateRangeStart: getDateKey(startDate),
+    dateRangeEnd: getDateKey(endDate),
     stats: {
       rawLogsChecked: 0,
       sessionsChecked: 0,
@@ -147,7 +151,7 @@ async function checkRawLogsNotProcessed(
       type: 'RAW_NOT_PROCESSED',
       employeeId: log.employeeId || 0,
       companyId,
-      date: format(log.punchTimeUTC, 'yyyy-MM-dd'),
+      date: getDateKey(log.punchTimeUTC),
       details: {
         rawLogId: log._id.toString(),
         deviceId: log.deviceId,
@@ -167,10 +171,13 @@ async function checkRawLogsNotProcessed(
     // Queue these for reprocessing (would need to integrate with punch processor)
     // For now, just increment processing attempts so they're picked up
     const ids = unprocessedLogs.map((l) => l._id);
-    await rawLogsCollection.updateMany(
-      { _id: { $in: ids } },
-      { $set: { isProcessed: false }, $inc: { processingAttempts: 0 } }
-    );
+    await withTransaction(async (session) => {
+      await rawLogsCollection.updateMany(
+        { _id: { $in: ids } },
+        { $set: { isProcessed: false }, $inc: { processingAttempts: 0 } },
+        { session }
+      );
+    });
     report.autoFixesApplied += unprocessedLogs.length;
   }
 }
@@ -179,34 +186,33 @@ async function checkRawLogsNotProcessed(
  * Check 2: Find attendance sessions without corresponding daily records
  */
 async function checkSessionsWithoutDaily(
-  db: mongoose.mongo.Db,
+  _db: mongoose.mongo.Db,
   companyId: string,
   startDate: Date,
   endDate: Date,
   report: ReconciliationReport,
   autoFix: boolean
 ) {
-  const sessionsCollection = db.collection('attendance_sessions_v2');
-  const dailyCollection = db.collection('attendance_days_v2');
-
-  // Get all closed sessions in the date range
-  const sessions = await sessionsCollection.find({
-    companyId,
-    punchInTime: { $gte: startDate, $lte: endDate },
-    sessionState: 'CLOSED',
-  }).toArray();
+  const sessions = await getDerivedOpenSessions(companyId, { limit: 5000 });
 
   report.stats.sessionsChecked = sessions.length;
 
   for (const session of sessions) {
-    const workDate = format(session.workDate || session.punchInTime, 'yyyy-MM-dd');
+    const workDate = String(session.workDate || getDateKey(session.clockInUTC));
+    const punchAt = session.clockInUTC;
+    if (punchAt < startDate || punchAt > endDate) {
+      continue;
+    }
     
     // Check if daily record exists
-    const daily = await dailyCollection.findOne({
+    const daily = await getAttendanceView({
+      op: 'findOne',
+      filters: {
       companyId,
       employeeId: session.employeeId,
-      date: workDate,
-    });
+      workDate,
+      },
+    }) as any;
 
     if (!daily) {
       report.mismatches.push({
@@ -215,10 +221,10 @@ async function checkSessionsWithoutDaily(
         companyId,
         date: workDate,
         details: {
-          sessionId: session._id.toString(),
-          punchInTime: session.punchInTime,
-          punchOutTime: session.punchOutTime,
-          workedMinutes: session.workedMinutes,
+          sessionId: `${session.companyId}:${session.employeeId}:${workDate}`,
+          clockInUTC: session.clockInUTC,
+          clockOutUTC: null,
+          workMinutes: 0,
         },
         severity: 'ERROR',
         autoFixable: true,
@@ -234,62 +240,50 @@ async function checkSessionsWithoutDaily(
  * Check 3: Find daily records (PRESENT) without sessions
  */
 async function checkDailyWithoutSessions(
-  db: mongoose.mongo.Db,
+  _db: mongoose.mongo.Db,
   companyId: string,
   startDate: Date,
   endDate: Date,
   report: ReconciliationReport
 ) {
-  const sessionsCollection = db.collection('attendance_sessions_v2');
-  const dailyCollection = db.collection('attendance_days_v2');
+  const openSessions = await getDerivedOpenSessions(companyId, { limit: 5000 });
 
   // Get all daily records marked as PRESENT
-  const dailyRecords = await dailyCollection.find({
-    companyId,
-    date: {
-      $gte: format(startDate, 'yyyy-MM-dd'),
-      $lte: format(endDate, 'yyyy-MM-dd'),
+  const dailyRecords = await getAttendanceView({
+    op: 'find',
+    filters: {
+      companyId,
+      workDate: {
+        $gte: getDateKey(startDate),
+        $lte: getDateKey(endDate),
+      },
+      status: 'PRESENT',
     },
-    status: 'PRESENT',
-  }).toArray();
+  }) as any[];
 
   report.stats.dailyRecordsChecked = dailyRecords.length;
 
+  const sessionDayKeySet = new Set(
+    openSessions.map((session) => `${session.companyId}:${session.employeeId}:${session.workDate}`)
+  );
+
   for (const daily of dailyRecords) {
-    // Check if any session exists for this employee on this date
-    const session = await sessionsCollection.findOne({
-      companyId,
-      employeeId: daily.employeeId,
-      workDate: parseISO(daily.date),
-    });
-
-    if (!session) {
-      // Check if maybe workDate wasn't stored, try punchInTime
-      const dateObj = parseISO(daily.date);
-      const sessionByPunch = await sessionsCollection.findOne({
-        companyId,
+    const key = `${companyId}:${daily.employeeId}:${String(daily.workDate)}`;
+    if (!sessionDayKeySet.has(key) && String(daily.status || '').toUpperCase() === 'PRESENT') {
+      report.mismatches.push({
+        type: 'DAILY_NO_SESSION',
         employeeId: daily.employeeId,
-        punchInTime: {
-          $gte: dateObj,
-          $lt: new Date(dateObj.getTime() + 24 * 60 * 60 * 1000),
+        companyId,
+        date: String(daily.workDate),
+        details: {
+          dailyId: daily._id.toString(),
+          status: daily.status,
+          workMinutes: daily.workMinutes ?? daily.workedMinutes,
+          source: 'derived-open-sessions',
         },
+        severity: 'WARNING',
+        autoFixable: false,
       });
-
-      if (!sessionByPunch) {
-        report.mismatches.push({
-          type: 'DAILY_NO_SESSION',
-          employeeId: daily.employeeId,
-          companyId,
-          date: daily.date,
-          details: {
-            dailyId: daily._id.toString(),
-            status: daily.status,
-            workedMinutes: daily.workedMinutes,
-          },
-          severity: 'WARNING', // Less severe as could be manual entry
-          autoFixable: false,
-        });
-      }
     }
   }
 }
@@ -304,15 +298,14 @@ async function checkDailyPayrollMismatch(
   endDate: Date,
   report: ReconciliationReport
 ) {
-  const dailyCollection = db.collection('attendance_days_v2');
   const payrollCollection = db.collection('payroll_periods');
 
   // Get payroll periods that overlap with date range
   const payrollPeriods = await payrollCollection.find({
     companyId,
     $or: [
-      { startDate: { $gte: format(startDate, 'yyyy-MM-dd'), $lte: format(endDate, 'yyyy-MM-dd') } },
-      { endDate: { $gte: format(startDate, 'yyyy-MM-dd'), $lte: format(endDate, 'yyyy-MM-dd') } },
+      { startDate: { $gte: getDateKey(startDate), $lte: getDateKey(endDate) } },
+      { endDate: { $gte: getDateKey(startDate), $lte: getDateKey(endDate) } },
     ],
   }).toArray();
 
@@ -320,27 +313,30 @@ async function checkDailyPayrollMismatch(
 
   for (const period of payrollPeriods) {
     // Get daily records for this period
-    const dailyTotals = await dailyCollection.aggregate([
-      {
-        $match: {
-          companyId,
-          date: { $gte: period.startDate, $lte: period.endDate },
-        },
-      },
-      {
-        $group: {
-          _id: '$employeeId',
-          totalWorkedMinutes: { $sum: '$workedMinutes' },
-          totalOvertimeMinutes: { $sum: '$overtimeMinutes' },
-          presentDays: {
-            $sum: { $cond: [{ $eq: ['$status', 'PRESENT'] }, 1, 0] },
-          },
-          absentDays: {
-            $sum: { $cond: [{ $eq: ['$status', 'ABSENT'] }, 1, 0] },
+    const dailyTotals = await getAttendanceView({
+      op: 'aggregate',
+      pipeline: [
+        {
+          $match: {
+            companyId,
+            workDate: { $gte: period.startDate, $lte: period.endDate },
           },
         },
-      },
-    ]).toArray();
+        {
+          $group: {
+            _id: '$employeeId',
+            totalWorkedMinutes: { $sum: { $ifNull: ['$workMinutes', '$workedMinutes'] } },
+            totalOvertimeMinutes: { $sum: { $ifNull: ['$overtimeMinutes', 0] } },
+            presentDays: {
+              $sum: { $cond: [{ $eq: ['$status', 'PRESENT'] }, 1, 0] },
+            },
+            absentDays: {
+              $sum: { $cond: [{ $eq: ['$status', 'ABSENT'] }, 1, 0] },
+            },
+          },
+        },
+      ],
+    }) as any[];
 
     // Compare with payroll entries
     if (period.entries && Array.isArray(period.entries)) {
@@ -388,14 +384,16 @@ async function checkOrphanSessions(
   report: ReconciliationReport,
   autoFix: boolean
 ) {
-  const sessionsCollection = db.collection('attendance_sessions_v2');
+  const sessions = await getDerivedOpenSessions(companyId, { limit: 5000 });
   const employeeCollection = db.collection('employees');
 
-  // Get unique employee IDs from sessions
-  const sessionEmployeeIds = await sessionsCollection.distinct('employeeId', {
-    companyId,
-    punchInTime: { $gte: startDate, $lte: endDate },
-  });
+  const sessionEmployeeIds = Array.from(
+    new Set(
+      sessions
+        .filter((session) => session.clockInUTC >= startDate && session.clockInUTC <= endDate)
+        .map((session) => session.employeeId)
+    )
+  );
 
   // Get existing employees
   const existingEmployees = await employeeCollection.find({
@@ -407,17 +405,18 @@ async function checkOrphanSessions(
   const orphanIds = sessionEmployeeIds.filter((id) => !existingIds.has(id));
 
   for (const orphanId of orphanIds) {
-    const orphanSessions = await sessionsCollection.countDocuments({
-      companyId,
-      employeeId: orphanId,
-      punchInTime: { $gte: startDate, $lte: endDate },
-    });
+    const orphanSessions = sessions.filter(
+      (session) =>
+        session.employeeId === orphanId &&
+        session.clockInUTC >= startDate &&
+        session.clockInUTC <= endDate
+    ).length;
 
     report.mismatches.push({
       type: 'ORPHAN_SESSION',
       employeeId: orphanId,
       companyId,
-      date: format(startDate, 'yyyy-MM-dd'),
+      date: getDateKey(startDate),
       details: {
         sessionCount: orphanSessions,
         message: `Employee ${orphanId} has ${orphanSessions} sessions but no employee record`,

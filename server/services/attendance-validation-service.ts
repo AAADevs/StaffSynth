@@ -1,19 +1,17 @@
 import type { InsertAttendanceRecord, AttendanceRecord } from '@shared/schema';
 import { storage } from '../storage';
+import { getDateKey } from '../utils/date-key';
 
 /**
  * Validation logging utility
  */
-function logValidation(level: 'info' | 'warn' | 'error', message: string, data?: any) {
-  const timestamp = new Date().toISOString();
-  const logMessage = `[VALIDATION ${timestamp}] ${message}`;
+function logValidation(level: 'warn' | 'error', message: string, data?: any) {
+  const logMessage = `[VALIDATION] ${message}`;
   
   if (level === 'error') {
     console.error(logMessage, data || '');
-  } else if (level === 'warn') {
-    console.warn(logMessage, data || '');
   } else {
-    console.log(logMessage, data || '');
+    console.warn(logMessage, data || '');
   }
 }
 
@@ -138,7 +136,7 @@ export class AttendanceValidationService {
     const validatedData: AttendanceRecordLike = { ...data };
 
     // Required fields for manual records
-    if (!data.biometricStatus || data.biometricStatus !== 'manual') {
+    if (data.biometricStatus !== 'manual') {
       errors.push('Manual records must have biometricStatus: "manual"');
     }
 
@@ -232,7 +230,7 @@ export class AttendanceValidationService {
 
     // Ensure deviceLogHash is generated for manual records (if not provided)
     if (!validatedData.deviceLogHash && data.employeeId && data.clockIn && data.companyId) {
-      const dateKey = new Date(data.clockIn).toISOString().split('T')[0];
+      const dateKey = getDateKey(new Date(data.clockIn));
       const hashInput = `manual-${data.employeeId}-${data.companyId}-${dateKey}-${data.attendanceStatus || 'present'}-${Date.now()}-${Math.random()}`;
       const crypto = await import('crypto');
       validatedData.deviceLogHash = crypto.createHash('sha256').update(hashInput).digest('hex');
@@ -249,8 +247,6 @@ export class AttendanceValidationService {
       logValidation('error', `Manual record validation failed: ${errors.join('; ')}`, { data, user: { id: user.id, role: user.role } });
     } else if (warnings.length > 0) {
       logValidation('warn', `Manual record validation warnings: ${warnings.join('; ')}`, { data, user: { id: user.id, role: user.role } });
-    } else {
-      logValidation('info', 'Manual record validated successfully', { employeeId: data.employeeId, attendanceStatus: data.attendanceStatus, userId: user.id });
     }
     
     return result;
@@ -432,11 +428,8 @@ export class AttendanceValidationService {
         
         if (!isWorkingDay) {
           // Check if super-admin override is allowed
-          const allowOverride = options.userRole && (
-            options.userRole.toLowerCase() === 'super_admin' ||
-            options.userRole.toLowerCase() === 'super admin' ||
-            /super.*admin/i.test(options.userRole)
-          );
+          const normalizedRole = (options.userRole || '').toLowerCase();
+          const allowOverride = normalizedRole === 'super_admin' || normalizedRole === 'super admin' || /super.*admin/i.test(normalizedRole);
           
           if (!allowOverride) {
             errors.push(`Clock-in date is not a working day according to company policy. Attendance cannot be created on day-offs.`);

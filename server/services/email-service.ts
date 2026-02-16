@@ -32,7 +32,7 @@ export class EmailService {
     this.smtpUser = process.env.SMTP_USER || "";
     this.smtpPassword = process.env.SMTP_PASSWORD || "";
     this.smtpFrom = process.env.SMTP_FROM || process.env.SMTP_USER || "noreply@staffsynth.com";
-    this.baseUrl = process.env.BASE_URL || process.env.APP_URL || process.env.FRONTEND_URL || "http://localhost:3000";
+    this.baseUrl = process.env.BASE_URL || process.env.FRONTEND_URL || "http://localhost:3000";
 
     // Initialize nodemailer transporter if SMTP credentials are provided
     if (this.smtpUser && this.smtpPassword) {

@@ -13,6 +13,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { useCallback, useEffect, useState } from "react";
 import { startChangeStreamEventSource, stopChangeStreamEventSource } from "@/lib/change-streams-events";
 import { startAttendanceEventSource, stopAttendanceEventSource } from "@/lib/attendance-events";
+import { invalidateAttendanceQueries } from "@/lib/attendance-sync";
 
 import Landing from "@/pages/landing";
 import HrManagementDashboard from "@/pages/dashboard";
@@ -356,6 +357,7 @@ function AppContent() {
       if (document.visibilityState === "hidden") return;
 
       isSyncing = true;
+      let didSync = false;
       try {
         const devicesRes = await apiRequest("GET", "/api/biometric-devices");
         const devices = (await devicesRes.json()) as Array<{
@@ -371,9 +373,13 @@ function AppContent() {
         for (const device of syncTargets) {
           try {
             await apiRequest("POST", `/api/biometric-devices/${device.id}/sync-attendance`, {});
+            didSync = true;
           } catch (error) {
             console.warn("[AutoSync] Failed to sync device", device.id, error);
           }
+        }
+        if (didSync) {
+          await invalidateAttendanceQueries(queryClient, { refetch: false });
         }
       } catch (error) {
         console.warn("[AutoSync] Failed to fetch devices", error);

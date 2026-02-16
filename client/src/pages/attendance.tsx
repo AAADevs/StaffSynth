@@ -8,6 +8,7 @@ import { Link } from "wouter";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { getDistinctAttendanceStatuses, getAttendanceStatusLabel } from "@/lib/attendance-filters";
+import { invalidateAttendanceQueries } from "@/lib/attendance-sync";
 import {
   Dialog,
   DialogContent,
@@ -40,10 +41,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { format } from "date-fns";
 import { toCompanyTimezone, fromCompanyTimezone } from "@/lib/timezone";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
+import { buildAttendanceListQueryKey, useAttendanceCursorList } from "@/hooks/useAttendanceList";
 import type { AttendanceWithEmployee, Employee } from "@shared/schema";
 import { AttendanceHeatmap } from "@/components/attendance-heatmap";
 import { AttendanceOverrideModal } from "@/components/attendance-override-modal";
-import { StatusBadge } from "@/components/attendance/StatusBadge";
 import { AttendanceTable } from "@/components/attendance/AttendanceTable";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 export default function Attendance() {
@@ -68,11 +69,8 @@ export default function Attendance() {
     }
   }, [isFilterPopoverOpen, filterPeriod, filterStatus]);
   const [filterEmployeeId, setFilterEmployeeId] = useState<number | null>(null);
-  // Cursor-based pagination state
-  const [cursorStack, setCursorStack] = useState<(string | null)[]>([null]);
-  const [cursorIndex, setCursorIndex] = useState<number>(0);
+  const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(12);
-  const currentCursor = cursorStack[cursorIndex] ?? null;
   const [editingRecord, setEditingRecord] = useState<AttendanceWithEmployee | null>(null);
   const [deletingRecord, setDeletingRecord] = useState<AttendanceWithEmployee | null>(null);
   const [deleteReason, setDeleteReason] = useState<string>("");
@@ -118,7 +116,6 @@ export default function Attendance() {
     }
   }, [location]);
 
-  // FIX 2: Default to last 30 days instead of today only
   const { user: currentUser } = useAuth();
   const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
   const isSuperAdmin = normalizedRole === 'super_admin';
@@ -137,116 +134,65 @@ export default function Attendance() {
           : `/uploads/${companySettings.logoUrl}`)
     : null;
 
-  // Calculate initial date range immediately (matching Dashboard)
-  const initialDateRange = useMemo(() => {
-      const today = toCompanyTimezone(new Date(), companyTimezone);
-    const startDate = new Date(today);
-    startDate.setDate(startDate.getDate() - 30);
-    return {
-      startDate: format(startDate, 'yyyy-MM-dd'),
-        endDate: format(today, 'yyyy-MM-dd'),
-    };
-  }, [companyTimezone]);
-  
-  const [dateRange, setDateRange] = useState<{ startDate: string | null; endDate: string | null }>(initialDateRange);
-  const [dateRangeInitialized, setDateRangeInitialized] = useState(true);
+  const [dateRange, setDateRange] = useState<{ startDate: string | null; endDate: string | null }>({ startDate: null, endDate: null });
 
-  // Calculate date range based on filter period (using company timezone)
-  useEffect(() => {
-    // Always use explicit date range to match Dashboard behavior
-    if (filterPeriod === 'all' && isSuperAdmin) {
-      // For super admin with 'all', still send date range to ensure consistent filtering
-      // Use a very wide range (e.g., last year) instead of null
-      const today = toCompanyTimezone(new Date(), companyTimezone);
-      const startDate = new Date(today);
-      startDate.setFullYear(startDate.getFullYear() - 1); // Last year
-      setDateRange({
-        startDate: format(startDate, 'yyyy-MM-dd'),
-        endDate: format(today, 'yyyy-MM-dd'),
-      });
-    } else if (filterPeriod === 'all' && !isSuperAdmin) {
-      // For non-super admin, use last 30 days (same as Dashboard)
-      setDateRange(initialDateRange);
-    } else if (filterPeriod === 'today') {
+  const getDateRangeForPeriod = (period: string): { startDate: string | null; endDate: string | null } => {
+    if (period === 'today') {
       const today = toCompanyTimezone(new Date(), companyTimezone);
       const todayStr = format(today, 'yyyy-MM-dd');
-      setDateRange({ startDate: todayStr, endDate: todayStr });
-    } else if (filterPeriod === 'week') {
+      return { startDate: todayStr, endDate: todayStr };
+    }
+
+    if (period === 'week') {
       const today = toCompanyTimezone(new Date(), companyTimezone);
       const weekStart = new Date(today);
-      weekStart.setDate(today.getDate() - today.getDay()); // Start of week
+      weekStart.setDate(today.getDate() - today.getDay());
       const weekEnd = new Date(weekStart);
-      weekEnd.setDate(weekStart.getDate() + 6); // End of week
-      setDateRange({
+      weekEnd.setDate(weekStart.getDate() + 6);
+      return {
         startDate: format(weekStart, 'yyyy-MM-dd'),
         endDate: format(weekEnd, 'yyyy-MM-dd'),
-      });
-    } else if (filterPeriod === 'month') {
+      };
+    }
+
+    if (period === 'month') {
       const today = toCompanyTimezone(new Date(), companyTimezone);
       const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
       const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0);
-      setDateRange({
+      return {
         startDate: format(monthStart, 'yyyy-MM-dd'),
         endDate: format(monthEnd, 'yyyy-MM-dd'),
-      });
-    } else if (filterPeriod === 'custom') {
-      // Custom range is handled by the filter popover
+      };
     }
-  }, [filterPeriod, isSuperAdmin, companyTimezone, initialDateRange]);
 
-  const { data: attendanceData, isLoading, isFetching } = useQuery<{
-    records: AttendanceWithEmployee[];
-    total?: number;
-    page?: number;
-    limit?: number;
-    totalPages?: number;
-    nextCursor?: string | null;
-  }>({
-    queryKey: ["/api/attendance", filterEmployeeId ?? null, dateRange.startDate ?? null, dateRange.endDate ?? null, currentCursor, pageSize],
-    queryFn: async () => {
-      const effectiveLimit = filterEmployeeId ? 10000 : pageSize;
-      let url = `/api/attendance?limit=${effectiveLimit}`;
-      if (currentCursor) url += `&cursor=${encodeURIComponent(currentCursor)}`;
-      if (filterEmployeeId) url += `&employeeId=${filterEmployeeId}`;
-      if (dateRange.startDate && dateRange.endDate) {
-        url += `&startDate=${dateRange.startDate}&endDate=${dateRange.endDate}`;
-      }
-      const res = await apiRequest("GET", url);
-      if (!res.ok) throw new Error("Failed to fetch attendance records");
-      return await res.json();
-    },
-    // Keep previous page while fetching next to avoid blank table on pagination
-    staleTime: 30_000,
-    refetchOnWindowFocus: false,
+    return { startDate: null, endDate: null };
+  };
+
+  const effectiveAttendanceLimit = filterEmployeeId ? 10000 : pageSize;
+  const attendanceFilters = {
+    employeeId: filterEmployeeId,
+    startDate: dateRange.startDate,
+    endDate: dateRange.endDate,
+  };
+
+  const { data: attendanceData, isLoading, isFetching } = useAttendanceCursorList({
+    filters: attendanceFilters,
+    limit: effectiveAttendanceLimit,
+    page: currentPage,
+    source: "attendance",
   });
 
   const attendance = attendanceData?.records || [];
 
-  // Prefetch next page when available to make pagination feel instant
-  useEffect(() => {
-    if (!attendanceData?.nextCursor) return;
-    const next = attendanceData.nextCursor;
-    const nextKey = ["/api/attendance", filterEmployeeId ?? null, dateRange.startDate ?? null, dateRange.endDate ?? null, next, pageSize];
-    queryClient.prefetchQuery({
-      queryKey: nextKey,
-      queryFn: async () => {
-        const effectiveLimit = filterEmployeeId ? 10000 : pageSize;
-        let url = `/api/attendance?limit=${effectiveLimit}&cursor=${encodeURIComponent(next)}`;
-        if (filterEmployeeId) url += `&employeeId=${filterEmployeeId}`;
-        if (dateRange.startDate && dateRange.endDate) url += `&startDate=${dateRange.startDate}&endDate=${dateRange.endDate}`;
-        const res = await apiRequest("GET", url);
-        if (!res.ok) throw new Error("Failed to prefetch attendance records");
-        return await res.json();
-      }
-    });
-  }, [attendanceData?.nextCursor, filterEmployeeId, dateRange.startDate, dateRange.endDate, pageSize, queryClient]);
+  const activeAttendanceLimit = 10000;
+  const recentAttendanceLimit = 50;
 
   const { data: activeAttendanceData } = useQuery<{
     records: AttendanceWithEmployee[];
   }>({
-    queryKey: ["/api/attendance/active"],
+    queryKey: ["/api/attendance/active", activeAttendanceLimit],
     queryFn: async () => {
-      const res = await apiRequest("GET", "/api/attendance/active?limit=10000");
+      const res = await apiRequest("GET", `/api/attendance/active?limit=${activeAttendanceLimit}`);
       if (!res.ok) throw new Error("Failed to fetch active sessions");
       return await res.json();
     },
@@ -254,9 +200,7 @@ export default function Attendance() {
   });
 
   // Get distinct attendance statuses for dynamic filter options
-  const distinctStatuses = useMemo(() => {
-    return getDistinctAttendanceStatuses(attendance);
-  }, [attendance]);
+  const distinctStatuses = getDistinctAttendanceStatuses(attendance);
 
   // Fetch employees for Employee Overview
   const { data: employees } = useQuery<Employee[]>({
@@ -270,9 +214,9 @@ export default function Attendance() {
 
   // Fetch recent punches for Employee Overview
   const { data: recentPunches = [] } = useQuery<AttendanceWithEmployee[]>({
-    queryKey: ["/api/attendance/recent", 50],
+    queryKey: ["/api/attendance/recent", recentAttendanceLimit],
     queryFn: async () => {
-      const res = await apiRequest("GET", "/api/attendance/recent?limit=50");
+      const res = await apiRequest("GET", `/api/attendance/recent?limit=${recentAttendanceLimit}`);
       if (!res.ok) throw new Error("Failed to fetch recent attendance");
       return await res.json();
     },
@@ -365,130 +309,7 @@ export default function Attendance() {
     return map;
   }, [devices]);
 
-
-  // Filter attendance records
-  const filteredAttendance = useMemo(() => {
-    const workDateToKey = (value: unknown): number | null => {
-      if (!value) return null;
-      if (typeof value === "string") {
-        const match = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
-        if (match) {
-          const [, year, month, day] = match;
-          return Number(year) * 10000 + Number(month) * 100 + Number(day);
-        }
-        return null;
-      }
-      if (value instanceof Date) {
-        return value.getUTCFullYear() * 10000 + (value.getUTCMonth() + 1) * 100 + value.getUTCDate();
-      }
-      const parsed = new Date(String(value));
-      if (isNaN(parsed.getTime())) return null;
-      return parsed.getUTCFullYear() * 10000 + (parsed.getUTCMonth() + 1) * 100 + parsed.getUTCDate();
-    };
-
-    const getCompanyDateKey = (date: Date): number => {
-      const str = format(date, "yyyy-MM-dd");
-      return workDateToKey(str) ?? 0;
-    };
-
-    const filtered = (attendance?.filter((record) => {
-    // Filter by employee if specified
-    if (filterEmployeeId && record.employeeId !== filterEmployeeId) {
-      return false;
-    }
-    
-    // Filter by attendanceStatus (not biometricStatus)
-    if (filterStatus !== "all") {
-      const recordStatus = (record as any).attendanceStatus;
-      if (recordStatus !== filterStatus) {
-        return false;
-      }
-    }
-    
-    // Filter by period
-    if (filterPeriod !== "all") {
-      const recordWorkDateKey = workDateToKey((record as any).workDate);
-      if (!recordWorkDateKey) return true; // Safe fallback if workDate missing
-      const now = toCompanyTimezone(new Date(), companyTimezone);
-
-      if (filterPeriod === "today") {
-        const todayKey = getCompanyDateKey(now);
-        if (recordWorkDateKey !== todayKey) return false;
-      } else if (filterPeriod === "week") {
-        const weekStart = new Date(now);
-        weekStart.setDate(weekStart.getDate() - weekStart.getDay());
-        const weekEnd = new Date(weekStart);
-        weekEnd.setDate(weekStart.getDate() + 6);
-        const startKey = getCompanyDateKey(weekStart);
-        const endKey = getCompanyDateKey(weekEnd);
-        if (recordWorkDateKey < startKey || recordWorkDateKey > endKey) return false;
-      } else if (filterPeriod === "month") {
-        const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-        const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-        const startKey = getCompanyDateKey(monthStart);
-        const endKey = getCompanyDateKey(monthEnd);
-        if (recordWorkDateKey < startKey || recordWorkDateKey > endKey) return false;
-      }
-    }
-    
-    return true;
-    }) || []).slice();
-    
-    // STEP 1: Filter out duplicate rows - if override exists, hide original biometric record
-    // Group records by originalRecordId or deviceLogHash
-    const recordMap = new Map<string, AttendanceWithEmployee[]>();
-    const overrideIds = new Set<number>();
-    
-    // First pass: identify all override records and their original IDs
-    filtered.forEach((record) => {
-      const isOverride = (record as any).isOverride === true;
-      const originalRecordId = (record as any).originalRecordId;
-      const deviceLogHash = (record as any).deviceLogHash;
-      
-      if (isOverride && originalRecordId) {
-        overrideIds.add(originalRecordId);
-      }
-      
-      // Group by originalRecordId if override, or by deviceLogHash if biometric
-      const groupKey = isOverride && originalRecordId 
-        ? `override-${originalRecordId}`
-        : deviceLogHash 
-        ? `hash-${deviceLogHash}`
-        : `id-${record.id}`;
-        
-      if (!recordMap.has(groupKey)) {
-        recordMap.set(groupKey, []);
-      }
-      recordMap.get(groupKey)!.push(record);
-    });
-    
-    // Second pass: filter - prefer override if exists, otherwise keep original
-    const deduplicated: AttendanceWithEmployee[] = [];
-    recordMap.forEach((records) => {
-      // Find override record if exists
-      const overrideRecord = records.find(r => (r as any).isOverride === true);
-      const originalRecord = records.find(r => (r as any).isOverride !== true);
-      
-      if (overrideRecord) {
-        // If override exists, only show override
-        deduplicated.push(overrideRecord);
-      } else if (originalRecord) {
-        // If no override, show original (but only if it's not overridden by another record)
-        const recordId = originalRecord.id;
-        if (!overrideIds.has(recordId)) {
-          deduplicated.push(originalRecord);
-        }
-      } else {
-        // Fallback: add all records if no override/original distinction
-        deduplicated.push(...records);
-      }
-    });
-    
-    const finalFiltered = deduplicated;
-    
-    // Sorting is now handled by AttendanceTable component (latest first by workDate, then clockIn)
-    return finalFiltered;
-  }, [attendance, filterEmployeeId, filterStatus, filterPeriod]);
+  const displayedAttendance = attendance;
 
   // Sync horizontal scroll between header and body
   useEffect(() => {
@@ -516,7 +337,7 @@ export default function Attendance() {
       bodyEl.removeEventListener('scroll', handleBodyScroll);
       headerEl.removeEventListener('scroll', handleHeaderScroll);
     };
-  }, [filteredAttendance]);
+  }, []);
   
   const getExportRangeDefaults = () => {
     if (dateRange.startDate && dateRange.endDate) {
@@ -599,36 +420,31 @@ export default function Attendance() {
     }
   };
 
-  // Reset to first page (cursor=null) when filters change
+  // Reset to first page when filters change
   useEffect(() => {
-    setCursorStack([null]);
-    setCursorIndex(0);
-  }, [filterEmployeeId, filterStatus, filterPeriod]);
+    setCurrentPage(1);
+  }, [filterEmployeeId, dateRange.startDate, dateRange.endDate]);
 
   const invalidateAttendanceEditQueries = () => {
-    const attendanceFilters = {
-      cursor: currentCursor,
-      pageSize,
-      startDate: dateRange.startDate,
-      endDate: dateRange.endDate,
-      employeeId: filterEmployeeId,
-    };
-
-    // Invalidate broader attendance queries for safety and the specific list key
-    queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
-    queryClient.invalidateQueries({ queryKey: ["/api/attendance", filterEmployeeId ?? null, dateRange.startDate ?? null, dateRange.endDate ?? null, currentCursor, pageSize] });
+    invalidateAttendanceQueries(queryClient).catch(() => undefined);
+    queryClient.invalidateQueries({
+      queryKey: buildAttendanceListQueryKey({
+        filters: attendanceFilters,
+        page: currentPage,
+        limit: effectiveAttendanceLimit,
+        source: "attendance",
+      })
+    });
     queryClient.invalidateQueries({ queryKey: ["notifications"] });
     queryClient.invalidateQueries({ queryKey: ["notifications", "unread-count"] });
   };
 
-  const attendanceQueryKey = [
-    "/api/attendance",
-    filterEmployeeId ?? null,
-    dateRange.startDate ?? null,
-    dateRange.endDate ?? null,
-    currentCursor,
-    pageSize,
-  ];
+  const attendanceQueryKey = buildAttendanceListQueryKey({
+    filters: attendanceFilters,
+    page: currentPage,
+    limit: effectiveAttendanceLimit,
+    source: "attendance",
+  });
 
   // Edit attendance mutation
   const editMutation = useMutation({
@@ -692,7 +508,6 @@ export default function Attendance() {
     },
     onSuccess: () => {
       invalidateAttendanceEditQueries();
-      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
       setEditingRecord(null);
       setEditFormData(null);
       toast({
@@ -739,8 +554,7 @@ export default function Attendance() {
       }
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      invalidateAttendanceEditQueries();
       setDeletingRecord(null);
       setDeleteReason("");
       toast({
@@ -1198,16 +1012,13 @@ export default function Attendance() {
                         onClick={() => {
                           setFilterPeriod(tempFilterPeriod);
                           setFilterStatus(tempFilterStatus);
-                          // Handle date range for Super Admin
                           if (tempFilterPeriod === 'custom' && customDateStart && customDateEnd) {
                             setDateRange({
                               startDate: customDateStart.toISOString().split('T')[0],
                               endDate: customDateEnd.toISOString().split('T')[0],
                             });
-                          } else if (tempFilterPeriod === 'all' && isSuperAdmin) {
-                            setDateRange({ startDate: null, endDate: null });
                           } else {
-                            setDateRange({ startDate: null, endDate: null });
+                            setDateRange(getDateRangeForPeriod(tempFilterPeriod));
                           }
                           setIsFilterPopoverOpen(false);
                         }}
@@ -1329,7 +1140,7 @@ export default function Attendance() {
             {/* Unified Attendance Table */}
             <ErrorBoundary>
               <AttendanceTable
-                records={filteredAttendance || []}
+                records={displayedAttendance}
                 isLoading={isLoading}
                 isFetching={isFetching}
                 variant="attendance"
@@ -1349,11 +1160,11 @@ export default function Attendance() {
             <div className="mt-4 flex items-center justify-between flex-wrap gap-4 pb-[24px] relative z-10 flex-shrink-0 border-t border-[rgba(255,255,255,0.1)] pt-4">
               {attendanceData.total ? (
                 <p className="text-[11px] leading-[24px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  Showing {(cursorIndex * pageSize) + 1} - {Math.min((cursorIndex + 1) * pageSize, attendanceData.total)} of {attendanceData.total} records
+                  Showing {((attendanceData.page ?? currentPage) - 1) * pageSize + 1} - {Math.min((attendanceData.page ?? currentPage) * pageSize, attendanceData.total)} of {attendanceData.total} records
                 </p>
               ) : (
                 <p className="text-[11px] leading-[24px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  Showing {filteredAttendance?.length || 0} records
+                  Showing {displayedAttendance.length} records
                 </p>
               )}
 
@@ -1361,14 +1172,14 @@ export default function Attendance() {
                 <button
                   onClick={(e) => {
                     e.preventDefault();
-                    if (cursorIndex > 0) {
-                      setCursorIndex(cursorIndex - 1);
+                    if (currentPage > 1) {
+                      setCurrentPage(currentPage - 1);
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }
                   }}
-                  disabled={cursorIndex === 0 || isFetching}
+                  disabled={currentPage === 1 || isFetching}
                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-all ${
-                    cursorIndex > 0 && !isFetching 
+                    currentPage > 1 && !isFetching 
                       ? 'hover:bg-[rgba(255,255,255,0.1)] cursor-pointer' 
                       : 'opacity-40 cursor-not-allowed'
                   }`}
@@ -1379,24 +1190,20 @@ export default function Attendance() {
 
                 {/* Page indicator */}
                 <span className="text-[12px] text-[#c3c8d9] px-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  Page {cursorIndex + 1}{attendanceData.total ? ` of ${Math.ceil(attendanceData.total / pageSize)}` : ''}
+                  Page {attendanceData.page ?? currentPage}{attendanceData.totalPages ? ` of ${attendanceData.totalPages}` : ''}
                 </span>
 
                 <button
                   onClick={(e) => {
                     e.preventDefault();
-                    const next = attendanceData?.nextCursor ?? null;
-                    if (next) {
-                      const newStack = cursorStack.slice(0, cursorIndex + 1);
-                      newStack.push(next);
-                      setCursorStack(newStack);
-                      setCursorIndex(newStack.length - 1);
+                    if (attendanceData?.hasMore) {
+                      setCurrentPage(currentPage + 1);
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }
                   }}
-                  disabled={!attendanceData?.nextCursor || isFetching}
+                  disabled={!attendanceData?.hasMore || isFetching}
                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-all ${
-                    attendanceData?.nextCursor && !isFetching 
+                    attendanceData?.hasMore && !isFetching 
                       ? 'hover:bg-[rgba(255,255,255,0.1)] cursor-pointer' 
                       : 'opacity-40 cursor-not-allowed'
                   }`}

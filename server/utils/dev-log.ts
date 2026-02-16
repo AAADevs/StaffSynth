@@ -1,29 +1,24 @@
 /**
  * Dev-safe logging utility
  * 
- * In development, logs are throttled unless DEBUG_VERBOSE=true
- * In production, all logs are shown
+ * Policy:
+ * - devLog: disabled (development-only info/debug logs removed)
+ * - devWarn: always enabled
+ * - devError: always enabled
  */
-
-const isDev = process.env.NODE_ENV === "development";
-const isVerbose = process.env.DEBUG_VERBOSE === "true";
 
 /**
- * Log only in production or when DEBUG_VERBOSE=true in dev
+ * Development/info logging is intentionally disabled.
  */
-export function devLog(...args: any[]): void {
-  if (!isDev || isVerbose) {
-    console.log(...args);
-  }
+export function devLog(..._args: any[]): void {
+  return;
 }
 
 /**
- * Warn only in production or when DEBUG_VERBOSE=true in dev
+ * Warning logs are always enabled.
  */
 export function devWarn(...args: any[]): void {
-  if (!isDev || isVerbose) {
-    console.warn(...args);
-  }
+  console.warn(...args);
 }
 
 /**
@@ -34,9 +29,9 @@ export function devError(...args: any[]): void {
 }
 
 /**
- * Check if verbose logging is enabled
+ * Verbose logging is disabled by policy.
  */
 export function isVerboseLogging(): boolean {
-  return !isDev || isVerbose;
+  return false;
 }
 

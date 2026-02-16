@@ -4,6 +4,7 @@ import cors from "cors";
 import cookieParser from "cookie-parser";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
+import { getDateKey } from "./utils/date-key";
 import { connectDB } from "./db"; // Import MongoDB connection
 import net from "net";
 import { exec } from "child_process";
@@ -270,7 +271,6 @@ async function isPortInUse(port: number): Promise<boolean> {
 
 // Import background job service
 import { backgroundJobService } from './services/background-job-service';
-import { DEV_FLAGS, logDevFlags } from './config/dev-flags';
 import { cleanupOrphanOpenSessions, syncAttendanceLogs } from './services/biometric-device-service';
 
 // Automatic attendance sync scheduler
@@ -278,10 +278,6 @@ import { cleanupOrphanOpenSessions, syncAttendanceLogs } from './services/biomet
  * Listen for device status changes and trigger backfill when device comes online
  */
 async function startDeviceStatusChangeListener() {
-  // TASK 1: Guard with DEV_FLAGS
-  if (!DEV_FLAGS.ENABLE_DEVICE_STATUS_LISTENER) {
-    return; // Skip in dev unless explicitly enabled
-  }
   try {
     const { unifiedEventsService } = await import("./services/unified-events-service");
     
@@ -370,12 +366,6 @@ async function startDeviceStatusChangeListener() {
 }
 
 async function startAttendanceSyncScheduler() {
-  // TASK 1: Guard with DEV_FLAGS
-  if (!DEV_FLAGS.ENABLE_BIOMETRIC_SYNC) {
-    log("[SKIPPED] Biometric sync scheduler disabled (set ENABLE_BIOMETRIC_SYNC=true to enable)");
-    return;
-  }
-  
   log("Starting automatic attendance sync scheduler...");
   
   // Track consecutive failures per device for exponential backoff
@@ -395,28 +385,20 @@ async function startAttendanceSyncScheduler() {
         return;
       }
 
-      // PART 4: Scheduler quiet mode - remove per-device logs unless DEBUG_VERBOSE=true
-      const isDev = process.env.NODE_ENV === "development";
-      const isVerbose = process.env.DEBUG_VERBOSE === "true";
-      
-      if (!isDev || isVerbose) {
-        const ipAddress = deviceData.ipAddress as string | undefined;
-        log(`Syncing attendance for device: ${deviceData.deviceName} (${ipAddress || 'N/A'})`);
-      }
+      const ipAddress = deviceData.ipAddress as string | undefined;
+      log(`Syncing attendance for device: ${deviceData.deviceName} (${ipAddress || 'N/A'})`);
       const result = await syncAttendanceLogs(deviceData.id, { source: "scheduler", requestSourceIp: null });
       
       // Reset failure count on success
       if (result.success) {
         deviceFailureCounts.delete(deviceData.id);
-        if (!isDev || isVerbose) {
-          if ((result as any).created > 0) {
-            log(`✓ Synced ${(result as any).created} new attendance records from ${deviceData.deviceName}`);
-          }
-          if ((result as any).recordsFailed > 0) {
-            log(`⚠ ${(result as any).recordsFailed} records failed to sync from ${deviceData.deviceName}`, "warn");
-            if ((result as any).errors && (result as any).errors.length > 0) {
-              log(`Errors: ${(result as any).errors.slice(0, 3).join('; ')}`, "warn");
-            }
+        if ((result as any).created > 0) {
+          log(`✓ Synced ${(result as any).created} new attendance records from ${deviceData.deviceName}`);
+        }
+        if ((result as any).recordsFailed > 0) {
+          log(`⚠ ${(result as any).recordsFailed} records failed to sync from ${deviceData.deviceName}`, "warn");
+          if ((result as any).errors && (result as any).errors.length > 0) {
+            log(`Errors: ${(result as any).errors.slice(0, 3).join('; ')}`, "warn");
           }
         }
       } else {
@@ -491,14 +473,7 @@ async function startAttendanceSyncScheduler() {
         return; // No realtime devices, skip silently
       }
 
-      // PART 4: Scheduler quiet mode - minimal logs in dev
-      const isDev = process.env.NODE_ENV === "development";
-      const isVerbose = process.env.DEBUG_VERBOSE === "true";
-      if (!isDev || isVerbose) {
-        log(`Syncing ${realtimeDevices.length} realtime device(s)...`);
-      } else {
-        log("Scheduled sync tick");
-      }
+      log(`Syncing ${realtimeDevices.length} realtime device(s)...`);
       await Promise.all(realtimeDevices.map(device => syncDevice(device)));
     } catch (error: unknown) {
       const errorObj = error as Error;
@@ -517,14 +492,7 @@ async function startAttendanceSyncScheduler() {
         return; // No devices need syncing, skip silently
       }
 
-      // PART 4: Scheduler quiet mode - minimal logs in dev
-      const isDev = process.env.NODE_ENV === "development";
-      const isVerbose = process.env.DEBUG_VERBOSE === "true";
-      if (!isDev || isVerbose) {
-        log(`Syncing ${scheduledDevices.length} scheduled device(s)...`);
-      } else {
-        log("Scheduled sync tick");
-      }
+      log(`Syncing ${scheduledDevices.length} scheduled device(s)...`);
       await Promise.all(scheduledDevices.map(device => syncDevice(device)));
     } catch (error: unknown) {
       const errorObj = error as Error;
@@ -737,24 +705,33 @@ async function startDailyAttendanceJob(): Promise<void> {
   setInterval(async () => {
     try {
       const { RawAttendanceLogModel } = await import('./storage');
-      const { AttendanceDayEngineModel } = await import('./models/attendance-engine');
-      const { processEmployeePunch } = await import('./services/attendance-punch-processor');
-      const { shiftWindowService } = await import('./services/shift-window-service');
+      const { getAttendanceView } = await import('./repositories/attendance-view');
+      const { ingestPunch } = await import('./services/unified-punch-ingestion');
       const { logger } = await import('./lib/logger');
+      const { withTransaction } = await import('./lib/with-transaction');
+      const { deleteAttendanceDay } = await import('./services/attendance-writer');
+      const { markRawLogForReprocessing } = await import('./services/raw-log-writer');
+      const { acquireEmployeeLock, releaseEmployeeLock } = await import('./services/employee-lock');
       
       const fortyEightHoursAgo = new Date(Date.now() - 48 * 60 * 60 * 1000);
       
       // Find absents in last 48h that aren't locked
-      const recentAbsents = await AttendanceDayEngineModel.find({
-        status: 'absent',
-        workDate: { $gte: fortyEightHoursAgo },
-        isLocked: { $ne: true },
-      }).lean();
+      const recentAbsents = await getAttendanceView({
+        op: 'find',
+        filters: {
+          status: 'absent',
+          workDate: { $gte: fortyEightHoursAgo },
+          isLocked: { $ne: true },
+        },
+      }) as any[];
       
       let fixed = 0;
       
       for (const absent of recentAbsents) {
+        let lockOwnerId: string | null = null;
         try {
+          lockOwnerId = await acquireEmployeeLock(absent.companyId, absent.employeeId, 30_000, 15_000);
+
           // Check if any valid punch exists for this employee/day
           const validPunch = await RawAttendanceLogModel.findOne({
             companyId: absent.companyId,
@@ -774,32 +751,33 @@ async function startDailyAttendanceJob(): Promise<void> {
               employeeId: absent.employeeId,
               data: { workDate: absent.workDate, foundPunchAt: validPunch.punchTimeUTC },
             });
-            
-            // Delete the wrong absent record
-            await AttendanceDayEngineModel.deleteOne({ _id: (absent as any)._id });
-            
-            // Reprocess the punch
-            const companySettings = await storage.getCompanySettings(absent.companyId);
-            const timezone = companySettings?.timezone || 'UTC';
-            const shiftWindow = shiftWindowService.getDefaultShiftWindow(validPunch.punchTimeUTC, timezone);
-            
-            await processEmployeePunch(
-              absent.employeeId,
-              absent.companyId,
-              validPunch.punchTimeUTC,
-              validPunch.deviceId,
-              {
-                shiftWindow,
-                source: 'biometric',
-                employeeTimezone: timezone,
-              }
-            );
+
+            await withTransaction(async (session) => {
+              await deleteAttendanceDay({ _id: (absent as any)._id, companyId: absent.companyId }, session);
+              await markRawLogForReprocessing((validPunch as any)._id, session);
+            });
+
+            await ingestPunch({
+              companyId: absent.companyId,
+              deviceId: String((validPunch as any).deviceId || 're-eval'),
+              deviceUserId: String((validPunch as any).deviceUserId || absent.employeeId),
+              punchTimeUTC: new Date((validPunch as any).punchTimeUTC),
+              source: ((validPunch as any).source === 'push' ? 'push' : 'pull'),
+              rawPayload: {
+                reevalFix: true,
+                fromAbsentId: String((absent as any)._id),
+              },
+            });
             
             fixed++;
           }
         } catch (err) {
           // Log but continue
           console.error(`[Re-Evaluation] Error fixing absent for employee ${absent.employeeId}:`, err);
+        } finally {
+          if (lockOwnerId) {
+            await releaseEmployeeLock(absent.companyId, absent.employeeId, lockOwnerId).catch(() => null);
+          }
         }
       }
       
@@ -823,7 +801,7 @@ async function startDailyAttendanceJob(): Promise<void> {
     try {
       const now = new Date();
       const currentHour = now.getHours();
-      const currentDate = now.toISOString().split('T')[0];
+      const currentDate = getDateKey(now);
       
       // Run at 2 AM, only once per day
       if (currentHour === 2 && lastReconciliationDate !== currentDate) {
@@ -852,7 +830,7 @@ async function startDailyAttendanceJob(): Promise<void> {
     try {
       const now = new Date();
       const currentHour = now.getHours();
-      const currentDate = now.toISOString().split('T')[0];
+      const currentDate = getDateKey(now);
 
       // Run at 3 AM, only once per day
       if (currentHour === 3 && lastSelfHealDate !== currentDate) {
@@ -995,8 +973,7 @@ async function killProcessOnPort(port: number): Promise<void> {
       fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/index.ts:496',message:'connectDB threw',data:{error:errObj?.message||'error'},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H1'})}).catch(()=>{});
       // #endregion
       if (
-        process.env.NODE_ENV === "development" &&
-        process.env.DEV_DB_TOLERANT !== "false"
+        process.env.NODE_ENV === "development"
       ) {
         console.warn("[DEV MODE] MongoDB unavailable. Continuing without DB.");
         log("[DEV MODE] MongoDB unavailable. Continuing without DB.", "warn");
@@ -1036,23 +1013,15 @@ async function killProcessOnPort(port: number): Promise<void> {
       // Continue startup but log the error
     }
 
-    // TASK 1: Log dev flags status
-    logDevFlags();
-
     // Initialize change streams (after MongoDB connection)
-    // TASK 1: Guard with DEV_FLAGS
-    if (DEV_FLAGS.ENABLE_CHANGE_STREAMS) {
-      try {
-        const { unifiedEventsService } = await import("./services/unified-events-service");
-        await unifiedEventsService.initialize();
-        log("✓ Change streams initialized");
-      } catch (error: unknown) {
-        const errorObj = error as Error;
-        log(`Warning: Change streams not available: ${errorObj.message}`, "warn");
-        log("  Falling back to manual event emission");
-      }
-    } else {
-      log("[SKIPPED] Change streams disabled (set ENABLE_CHANGE_STREAMS=true to enable)");
+    try {
+      const { unifiedEventsService } = await import("./services/unified-events-service");
+      await unifiedEventsService.initialize();
+      log("✓ Change streams initialized");
+    } catch (error: unknown) {
+      const errorObj = error as Error;
+      log(`Warning: Change streams not available: ${errorObj.message}`, "warn");
+      log("  Falling back to manual event emission");
     }
 
     // Start missing clock-out scheduler (runs every 30 minutes)

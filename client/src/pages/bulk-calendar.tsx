@@ -382,6 +382,7 @@ export default function BulkCalendar() {
       return response.json();
     },
     onSuccess: () => {
+      void invalidateAttendanceQueries(queryClient, { refetch: true });
       queryClient.invalidateQueries({ queryKey: ["/api/attendance", selectedEmployeeId, currentMonth, currentYear] });
       toast({
         title: "Success",
@@ -1328,8 +1329,7 @@ export default function BulkCalendar() {
         }}
         record={overrideRecord}
         onSuccess={() => {
-          queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
-          queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+          void invalidateAttendanceQueries(queryClient, { refetch: true });
           toast({
             title: "Success",
             description: "Override record created successfully",

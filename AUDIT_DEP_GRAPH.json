@@ -1,0 +1,17 @@
+{
+  "summary": {
+    "nodes": 202,
+    "edges": 748,
+    "zeroIncomingCount": 0,
+    "wrapperCandidateCount": 1
+  },
+  "zeroIncoming": [],
+  "wrapperCandidates": [
+    {
+      "file": "client/src/hooks/usePermissions.ts",
+      "lines": 37,
+      "imports": 4,
+      "funcs": 1
+    }
+  ]
+}

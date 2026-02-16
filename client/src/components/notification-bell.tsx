@@ -1,8 +1,8 @@
 import React, { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { Bell } from 'lucide-react';
 import NotificationsDropdown from './notifications-dropdown';
-import useUnreadNotificationCount from '@/hooks/useUnreadNotificationCount';
-import { queryClient } from '@/lib/queryClient';
+import { apiRequest, queryClient } from '@/lib/queryClient';
+import { useQuery } from '@tanstack/react-query';
 import { createPortal } from 'react-dom';
 
 type NotificationBellProps = {
@@ -12,7 +12,15 @@ type NotificationBellProps = {
 
 export default function NotificationBell({ mountTarget, fallbackClassName }: NotificationBellProps) {
   const [open, setOpen] = useState(false);
-  const unread = useUnreadNotificationCount();
+  const unread = useQuery({
+    queryKey: ["notifications", "unread-count"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/notifications/unread-count");
+      return await res.json();
+    },
+    staleTime: 30 * 1000,
+    refetchInterval: 60 * 1000,
+  });
   const wrapperRef = React.useRef<HTMLDivElement | null>(null);
   const buttonRef = React.useRef<HTMLButtonElement | null>(null);
   const dropdownRef = React.useRef<HTMLDivElement | null>(null);

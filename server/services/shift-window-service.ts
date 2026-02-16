@@ -8,6 +8,7 @@ import { storage } from '../storage';
 import { policyResolverService } from './policy-resolver-service';
 import type { Shift } from '@shared/schema';
 import { toZonedTime } from 'date-fns-tz';
+import { getDateKey } from '../utils/date-key';
 
 export interface ShiftWindow {
   shiftStart: Date;
@@ -154,7 +155,7 @@ class ShiftWindowService {
     }
     
     // Fallback to date-based key
-    const dateKey = clockIn.toISOString().split('T')[0];
+    const dateKey = getDateKey(clockIn);
     return `${employeeId}-${dateKey}`;
   }
 

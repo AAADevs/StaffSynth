@@ -10,9 +10,8 @@ import type { Employee, AttendanceWithEmployee } from "@shared/schema";
 import { SubscriptionStatus } from "@/components/subscription-status";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiRequest } from "@/lib/queryClient";
-import { useAttendanceList } from "@/hooks/useAttendanceList";
+import { useAttendanceList, useAttendanceCursorList } from "@/hooks/useAttendanceList";
 import { AttendanceHeatmap } from "@/components/attendance-heatmap";
-import { StatusBadge } from "@/components/attendance/StatusBadge";
 import { AttendanceTable } from "@/components/attendance/AttendanceTable";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 
@@ -119,10 +118,13 @@ export default function HrManagementDashboard() {
   const hasNextPage = currentPage < totalPages;
   const hasPrevPage = currentPage > 1;
 
+  const recentAttendanceLimit = 50;
+  const activeAttendanceLimit = 10000;
+
   const { data: recentPunches = [], isLoading: recentPunchesLoading } = useQuery<AttendanceWithEmployee[]>({
-    queryKey: ["/api/attendance/recent", 50],
+    queryKey: ["/api/attendance/recent", recentAttendanceLimit],
     queryFn: async () => {
-      const res = await apiRequest("GET", "/api/attendance/recent?limit=50");
+      const res = await apiRequest("GET", `/api/attendance/recent?limit=${recentAttendanceLimit}`);
       if (!res.ok) throw new Error("Failed to fetch recent attendance (50)");
       return await res.json();
     },
@@ -138,32 +140,27 @@ export default function HrManagementDashboard() {
     },
   });
 
-  const { data: employeeAttendanceData, isLoading: employeeAttendanceLoading } = useQuery<{
-    records: AttendanceWithEmployee[];
-  }>(
-    {
-      queryKey: ["/api/attendance", selectedEmployeeId ?? null, dateRange.startDate ?? null, dateRange.endDate ?? null],
-      enabled: !!selectedEmployeeId,
-      queryFn: async () => {
-        if (!selectedEmployeeId) return { records: [] };
-        let url = `/api/attendance?limit=10000&employeeId=${selectedEmployeeId}`;
-        if (dateRange.startDate && dateRange.endDate) {
-          url += `&startDate=${dateRange.startDate}&endDate=${dateRange.endDate}`;
-        }
-        const res = await apiRequest("GET", url);
-        if (!res.ok) throw new Error("Failed to fetch employee attendance");
-        return await res.json();
-      },
-      refetchOnWindowFocus: true,
-    }
-  );
+  const {
+    data: employeeAttendanceData,
+    isLoading: employeeAttendanceLoading,
+  } = useAttendanceCursorList({
+    filters: {
+      employeeId: selectedEmployeeId,
+      startDate: dateRange.startDate,
+      endDate: dateRange.endDate,
+    },
+    limit: 10000,
+    page: 1,
+    source: "dashboard",
+    enabled: !!selectedEmployeeId,
+  });
 
   const { data: activeAttendanceData } = useQuery<{
     records: AttendanceWithEmployee[];
   }>({
-    queryKey: ["/api/attendance/active"],
+    queryKey: ["/api/attendance/active", activeAttendanceLimit],
     queryFn: async () => {
-      const res = await apiRequest("GET", "/api/attendance/active?limit=10000");
+      const res = await apiRequest("GET", `/api/attendance/active?limit=${activeAttendanceLimit}`);
       if (!res.ok) throw new Error("Failed to fetch active sessions");
       return await res.json();
     },

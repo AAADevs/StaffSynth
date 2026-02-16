@@ -13,6 +13,9 @@
 
 import { storage } from '../storage';
 import type { AttendanceRecord } from '@shared/schema';
+import { upsertAttendanceDay, persistComputedAttendance } from "./attendance-writer";
+import mongoose from "mongoose";
+import { getDateKey } from "../utils/date-key";
 
 export interface AttendanceDaySummary {
   companyId: string;
@@ -142,15 +145,12 @@ class AttendanceDayService {
       return recordWorkDateObj.getTime() === normalizedDate.getTime();
     });
     
-    // Filter out any records with attendanceStatus='absent' (should not exist, but filter for safety)
-    const validRecords = records.filter((r: any) => (r as any).attendanceStatus !== 'absent');
-    
     // Compute summary from all records
     let earliestClockIn: Date | null = null;
     let latestClockOut: Date | null = null;
     let totalWorkedMinutes = 0;
     
-    for (const record of validRecords) {
+    for (const record of records) {
       if (record.clockIn) {
         const clockIn = new Date(record.clockIn);
         if (!earliestClockIn || clockIn < earliestClockIn) {
@@ -178,36 +178,63 @@ class AttendanceDayService {
       companyId,
       employeeId,
       normalizedDate,
-      validRecords as unknown as AttendanceRecord[]
+      records as unknown as AttendanceRecord[]
     );
     
     // Get source priority (biometric > manual > system)
-    const sourcePriority = this.getSourcePriority(validRecords as unknown as AttendanceRecord[]);
+    const sourcePriority = this.getSourcePriority(records as unknown as AttendanceRecord[]);
     
-    // Upsert AttendanceDay (ensures exactly ONE per employee per date via unique index)
-    const upsertStatus = status === 'half_day' ? 'halfday' : status;
-    const attendanceDay = await storage.upsertAttendanceDay({
+    // Persist computed attendance via writer (convert status to schema enum where needed)
+    const dateKey = getDateKey(normalizedDate);
+
+    // Map service status to schema status (schema uses 'halfday' instead of 'half_day'; map 'holiday' to 'paid_leave')
+    const schemaStatus = status === 'half_day' ? 'halfday' : (status === 'holiday' ? 'paid_leave' : status);
+
+    const attendanceToPersist = {
       companyId,
       employeeId,
       workDate: normalizedDate,
-      status: upsertStatus as any,
-      firstClockIn: earliestClockIn,
-      lastClockOut: latestClockOut,
-      totalWorkedMinutes,
-      sourcePriority,
-      recordCount: validRecords.length,
-    } as any);
-    
-    return {
-      ...attendanceDay,
-      status,
+      dateKey,
+      state: latestClockOut ? 'OUT' : (earliestClockIn ? 'IN' : 'NONE'),
+      clockIn: earliestClockIn,
+      clockOut: latestClockOut,
+      workMinutes: totalWorkedMinutes,
+      status: schemaStatus,
+      source: sourcePriority,
+      deviceId: null,
+      flags: {},
+      lastPunchAt: latestClockOut || earliestClockIn || null,
+      isLocked: false,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    } as any;
+
+    const session = await mongoose.startSession();
+    session.startTransaction();
+    try {
+      await persistComputedAttendance(attendanceToPersist as any, session);
+      await session.commitTransaction();
+    } catch (error) {
+      await session.abortTransaction();
+      throw error;
+    } finally {
+      session.endSession();
+    }
+
+    // Return the summary DTO (keep original service-level status like 'half_day' or 'holiday')
+    const summary: AttendanceDaySummary = {
+      companyId,
+      employeeId,
       workDate: normalizedDate,
+      status,
       firstClockIn: earliestClockIn,
       lastClockOut: latestClockOut,
       totalWorkedMinutes,
       sourcePriority,
-      recordCount: validRecords.length,
-    } as AttendanceDaySummary;
+      recordCount: records.length,
+    };
+
+    return summary;
   }
   
   /**
