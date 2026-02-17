@@ -39,7 +39,7 @@ export function startAttendanceEventSource(queryClient: QueryClient): void {
         if (data.type === "attendance.created" || 
             data.type === "attendance.updated" || 
             data.type === "attendance.deleted") {
-          invalidateAttendanceQueries(queryClient, { refetch: true }).catch((error) => {
+          invalidateAttendanceQueries(queryClient).catch((error) => {
             console.error("[AttendanceEvents] Error invalidating queries:", error);
           });
         }

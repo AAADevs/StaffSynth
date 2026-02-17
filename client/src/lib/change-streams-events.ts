@@ -48,7 +48,7 @@ export function startChangeStreamEventSource(queryClient: QueryClient): void {
           data.type === "attendance.updated" ||
           data.type === "attendance.deleted"
         ) {
-          invalidateAttendanceQueries(queryClient, { refetch: true });
+          invalidateAttendanceQueries(queryClient);
         }
 
         if (data.type === "EMPLOYEE_SYNC_UPDATED") {

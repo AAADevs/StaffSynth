@@ -231,7 +231,7 @@ export function UnifiedBiometricManager() {
     },
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] });
-      void invalidateAttendanceQueries(queryClient, { refetch: true });
+      void invalidateAttendanceQueries(queryClient);
       queryClient.invalidateQueries({ queryKey: ["/api/device/employee-sync-status"] });
       
       // Check if no new logs detected (success but no records created/updated)
@@ -244,7 +244,7 @@ export function UnifiedBiometricManager() {
           variant: "default",
         });
         setTimeout(() => {
-          void invalidateAttendanceQueries(queryClient, { refetch: true });
+          void invalidateAttendanceQueries(queryClient);
           queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] });
         }, 15000);
       } else if (result.success && !hasNewRecords && (result.recordsProcessed || 0) === 0) {

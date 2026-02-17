@@ -2890,9 +2890,16 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         return res.status(400).json({ error: "Use /api/attendance/active for open sessions" });
       }
 
-      // WorkDate range uses string YYYY-MM-DD in company timezone
       let startWorkDateStr: string | undefined = undefined;
       let endWorkDateStr: string | undefined = undefined;
+      let employeeIdNum: number | undefined = undefined;
+
+      if (employeeId) {
+        employeeIdNum = parseInt(String(employeeId), 10);
+        if (Number.isNaN(employeeIdNum)) {
+          return res.status(400).json({ error: "employeeId must be a number" });
+        }
+      }
 
       if (startDate && endDate) {
         startWorkDateStr = String(startDate);
@@ -2908,108 +2915,14 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         }
       }
 
-      const mongoose = await import("mongoose");
-      const { getAttendanceView } = await import("./repositories/attendance-view");
-
-      const query: any = { companyId };
-      if (employeeId) {
-        const employeeIdNum = parseInt(String(employeeId), 10);
-        if (Number.isNaN(employeeIdNum)) {
-          return res.status(400).json({ error: "employeeId must be a number" });
-        }
-        query.employeeId = employeeIdNum;
-      }
-
-      const rangeFilter = (startWorkDateStr && endWorkDateStr)
-        ? { workDate: { $gte: startWorkDateStr, $lte: endWorkDateStr } }
-        : null;
-
-      if (rangeFilter) {
-        Object.assign(query, rangeFilter);
-      }
-
-      const selectFields = {
-        id: 1,
-        employeeId: 1,
-        companyId: 1,
-        workDate: 1,
-        clockInUTC: 1,
-        clockOutUTC: 1,
-        status: 1,
-        source: 1,
-        deviceId: 1,
-        isOverridden: 1,
-        overriddenBy: 1,
-        overriddenAt: 1,
-        overrideReason: 1,
-      };
-
-      const sort = { workDate: -1, _id: -1 };
-      let days = [] as any[];
-      let total = 0;
-      let totalPages = 0;
-      let hasMore = false;
-
-      const employeesPromise = storage.getEmployees(companyId);
-      const effectivePageNum = Math.max(1, pageNum);
-      const skip = (effectivePageNum - 1) * limitNum;
-      const [foundDays, count] = await Promise.all([
-        getAttendanceView({
-          op: "find",
-          filters: query,
-          select: selectFields,
-          sort: sort as any,
-          skip,
-          limit: limitNum,
-        }),
-        getAttendanceView({ op: "count", filters: query }),
-      ]);
-
-      days = foundDays as any[];
-      total = count as number;
-      totalPages = limitNum > 0 ? Math.ceil(total / limitNum) : 0;
-      hasMore = effectivePageNum < totalPages;
-
-      const employees = await employeesPromise;
-      const employeeMap = new Map(employees.map((emp: any) => [emp.id, emp]));
-
-      const toLowerStatus = (status: string | undefined) => {
-        const s = String(status || "").toUpperCase();
-        if (s === "PRESENT") return "present";
-        if (s === "HALF_DAY") return "half_day";
-        if (s === "URGENCY") return "urgency";
-        if (s === "PAID_LEAVE") return "paid_leave";
-        if (s === "ABSENT") return "absent";
-        return "present";
-      };
-
-      const toLowerSource = (source: string | undefined) => {
-        const s = String(source || "").toUpperCase();
-        if (s === "BIOMETRIC") return "biometric";
-        if (s === "MANUAL") return "manual";
-        if (s === "SYSTEM") return "system";
-        return "system";
-      };
-
-      const records = days.map((d: any) => {
-        const employee = employeeMap.get(d.employeeId) || null;
-        return {
-          id: typeof d.id === "number" ? d.id : undefined,
-          recordType: "day",
-          employeeId: d.employeeId,
-          companyId: d.companyId,
-          workDate: new Date(`${d.workDate}T00:00:00.000Z`),
-          clockIn: d.clockInUTC ?? null,
-          clockOut: d.clockOutUTC ?? null,
-          attendanceStatus: toLowerStatus(d.status),
-          source: toLowerSource(d.source),
-          deviceId: d.deviceId ?? null,
-          isOverridden: d.isOverridden === true,
-          overriddenBy: d.overriddenBy ?? null,
-          overriddenAt: d.overriddenAt ?? null,
-          overrideReason: d.overrideReason ?? null,
-          employee,
-        };
+      const { getAttendanceListResponse } = await import("./services/attendance-list-service");
+      const normalized = await getAttendanceListResponse({
+        companyId,
+        employeeId: employeeIdNum,
+        startDate: startWorkDateStr,
+        endDate: endWorkDateStr,
+        page: pageNum,
+        limit: limitNum,
       });
 
       // Add sync status for real-time UI indicators
@@ -3033,13 +2946,13 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
 
       const response: any = {
-        records,
-        hasMore,
+        records: normalized.records,
+        hasMore: normalized.hasMore,
         syncStatus,
-        total,
-        page: effectivePageNum,
-        limit: limitNum,
-        totalPages,
+        total: normalized.total,
+        page: normalized.page,
+        limit: normalized.limit,
+        totalPages: normalized.totalPages,
       };
 
       res.json(response);
@@ -3164,16 +3077,81 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const companyId = req.user?.companyId;
       if (!companyId) return res.status(400).json({ error: "User must be associated with a company" });
 
-      const now = new Date();
+      const { toZonedTime } = await import("date-fns-tz");
+      const targetDateRaw = req.query.date ? new Date(String(req.query.date)) : new Date();
+      const companySettings = await storage.getCompanySettings(companyId);
+      const timezone = companySettings?.timezone || "UTC";
+      const zonedTargetDate = toZonedTime(targetDateRaw, timezone);
+      const todayDateKey = getDateKey(zonedTargetDate);
+      const workDateStart = new Date(Date.UTC(
+        zonedTargetDate.getFullYear(),
+        zonedTargetDate.getMonth(),
+        zonedTargetDate.getDate(),
+        0, 0, 0, 0
+      ));
+      const workDateEnd = new Date(Date.UTC(
+        zonedTargetDate.getFullYear(),
+        zonedTargetDate.getMonth(),
+        zonedTargetDate.getDate(),
+        23, 59, 59, 999
+      ));
 
-      const { getDailyAttendanceRange } = await import("./services/attendance-range-evaluator");
+      const targetDate = new Date(zonedTargetDate);
+      const activeEmployees = await storage.listActiveEmployees(companyId);
+      const totalEmployees = activeEmployees.length;
+      const dayRecords = await storage.getDailyAttendance(companyId, targetDate);
 
-      const todayStats = await getDailyAttendanceRange(companyId, now, now);
-      const totalEmployees = todayStats.length;
-      const presentCount = todayStats.filter((s) => s.status === "PRESENT").length;
-      const halfCount = todayStats.filter((s) => s.status === "HALF_DAY").length;
-      const presentToday = presentCount + halfCount;
-      const absentToday = todayStats.filter((s) => s.status === "ABSENT").length;
+      const statusByEmployee = new Map<number, string>();
+      for (const record of dayRecords as any[]) {
+        if (typeof record?.employeeId !== "number") continue;
+        const status = String(record?.status || "").toLowerCase();
+        if (!status) continue;
+        if (!statusByEmployee.has(record.employeeId)) {
+          statusByEmployee.set(record.employeeId, status);
+        }
+      }
+
+      const presentStatuses = new Set(["present", "halfday", "half_day", "urgency"]);
+      const leaveStatuses = new Set(["paid_leave", "leave"]);
+
+      let presentToday = 0;
+      let onLeave = 0;
+
+      for (const emp of activeEmployees) {
+        const status = statusByEmployee.get(emp.id) || "";
+        if (presentStatuses.has(status)) {
+          presentToday++;
+          continue;
+        }
+        if (leaveStatuses.has(status)) {
+          onLeave++;
+          continue;
+        }
+
+        // Fallback to leave service when no attendance-day leave status exists
+        const leave = await storage.isEmployeeOnLeave(emp.id, companyId, targetDate);
+        if (leave) onLeave++;
+      }
+
+      const absentToday = Math.max(0, totalEmployees - presentToday - onLeave);
+
+      const summaryFilter = {
+        companyId,
+        workDate: { $gte: workDateStart, $lte: workDateEnd },
+        workDateKey: todayDateKey,
+      };
+      console.log("[ATTENDANCE_SUMMARY_DEBUG]", {
+        companyId,
+        timezone,
+        todayDateKey,
+        targetDateISO: targetDate.toISOString(),
+        attendanceDayCountForDate: dayRecords.length,
+        queryFilter: summaryFilter,
+        totalEmployees,
+        presentToday,
+        onLeave,
+        absentToday,
+      });
 
       // Active sessions are operational, not reporting
       const activeSessions = 0;

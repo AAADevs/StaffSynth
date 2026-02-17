@@ -407,7 +407,7 @@ export function BiometricDeviceManager() {
     },
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] });
-      void invalidateAttendanceQueries(queryClient, { refetch: true });
+      void invalidateAttendanceQueries(queryClient);
       
       // Check if no new logs detected (success but no records created/updated)
       const hasNewRecords = (result.recordsCreated || 0) > 0 || (result.recordsUpdated || 0) > 0;
@@ -419,7 +419,7 @@ export function BiometricDeviceManager() {
           variant: "default",
         });
         setTimeout(() => {
-          void invalidateAttendanceQueries(queryClient, { refetch: true });
+          void invalidateAttendanceQueries(queryClient);
           queryClient.invalidateQueries({ queryKey: ["/api/biometric-devices"] });
         }, 15000);
       } else if (result.success && !hasNewRecords && (result.recordsProcessed || 0) === 0) {
@@ -1180,7 +1180,7 @@ function UploadLogsModal({
       });
 
       queryClient.invalidateQueries({ queryKey: [`/api/biometric-devices/${deviceId}/sync-logs`] });
-      void invalidateAttendanceQueries(queryClient, { refetch: true });
+      void invalidateAttendanceQueries(queryClient);
       onOpenChange(false);
     } catch (error: any) {
       toast({

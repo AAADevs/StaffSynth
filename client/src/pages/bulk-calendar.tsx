@@ -382,7 +382,7 @@ export default function BulkCalendar() {
       return response.json();
     },
     onSuccess: () => {
-      void invalidateAttendanceQueries(queryClient, { refetch: true });
+      void invalidateAttendanceQueries(queryClient);
       queryClient.invalidateQueries({ queryKey: ["/api/attendance", selectedEmployeeId, currentMonth, currentYear] });
       toast({
         title: "Success",
@@ -566,13 +566,7 @@ export default function BulkCalendar() {
     },
     onSuccess: async (response: any) => {
       // Invalidate all attendance-related queries to ensure sync across the system
-      await invalidateAttendanceQueries(queryClient, { refetch: true });
-      
-      // Force refetch of the calendar's own query to show updated data immediately
-      await queryClient.refetchQueries({ 
-        queryKey: ["/api/attendance", selectedEmployeeId, currentMonth, currentYear],
-        exact: true,
-      });
+      await invalidateAttendanceQueries(queryClient);
       
       const createdCount = response?.created || 0;
       const updatedCount = response?.updated || 0;
@@ -1329,7 +1323,7 @@ export default function BulkCalendar() {
         }}
         record={overrideRecord}
         onSuccess={() => {
-          void invalidateAttendanceQueries(queryClient, { refetch: true });
+          void invalidateAttendanceQueries(queryClient);
           toast({
             title: "Success",
             description: "Override record created successfully",

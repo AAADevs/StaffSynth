@@ -15,8 +15,15 @@ export function getDistinctAttendanceStatuses(
   // State machine states are internal and should not be exposed in filters
   const statusSet = new Set<string>();
   
+  const toStatusToken = (value: unknown): string => {
+    return String(value || "")
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, "_");
+  };
+
   records.forEach((record) => {
-    const status = (record as any).attendanceStatus;
+    const status = toStatusToken((record as any).status ?? (record as any).attendanceStatus);
     // Only include attendanceStatus, ignore stateMachineState
     if (status && typeof status === "string" && status.trim() !== "") {
       statusSet.add(status);
@@ -24,7 +31,7 @@ export function getDistinctAttendanceStatuses(
   });
 
   // Define the order of attendanceStatus values
-  const statusOrder = ["present", "half_day", "absent", "paid_leave"];
+  const statusOrder = ["present", "half_day", "absent", "paid_leave", "active"];
   
   // Sort statuses according to the defined order
   const sortedStatuses = Array.from(statusSet).sort((a, b) => {
@@ -56,6 +63,7 @@ export function getAttendanceStatusLabel(status: string): string {
     half_day: "Half Day",
     absent: "Absent",
     paid_leave: "Paid Leave",
+    active: "Active",
     // State machine states
     NO_RECORD: "No Record",
     PRESENT: "Present",

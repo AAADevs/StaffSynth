@@ -171,7 +171,12 @@ export default function HrManagementDashboard() {
     const today = format(toCompanyTimezone(new Date(), companyTimezone), "yyyy-MM-dd");
     return new Set(
       (activeAttendanceData?.records || [])
-        .filter((r) => (r as any).attendanceStatus === "active" || r.clockOut === null || r.clockOut === undefined)
+        .filter((r) => {
+          const statusToken = String((r as any).status ?? (r as any).attendanceStatus ?? "")
+            .toLowerCase()
+            .replace(/\s+/g, "_");
+          return statusToken === "active" || r.clockOut === null || r.clockOut === undefined;
+        })
         .filter((r) => {
           const workDate = (r as any).workDate;
           if (workDate) {

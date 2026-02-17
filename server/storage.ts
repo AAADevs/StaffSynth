@@ -2886,13 +2886,24 @@ export class DatabaseStorage implements IStorage {
       const timezone = settings?.timezone || "UTC";
       const { toZonedTime } = await import("date-fns-tz");
       const zoned = toZonedTime(date, timezone);
-      const workDateStr = `${zoned.getFullYear()}-${String(zoned.getMonth() + 1).padStart(2, "0")}-${String(zoned.getDate()).padStart(2, "0")}`;
+      const workDateStart = new Date(Date.UTC(
+        zoned.getFullYear(),
+        zoned.getMonth(),
+        zoned.getDate(),
+        0, 0, 0, 0
+      ));
+      const workDateEnd = new Date(Date.UTC(
+        zoned.getFullYear(),
+        zoned.getMonth(),
+        zoned.getDate(),
+        23, 59, 59, 999
+      ));
 
       return await getAttendanceView({
         op: "find",
         filters: {
           companyId,
-          workDate: workDateStr,
+          workDate: { $gte: workDateStart, $lte: workDateEnd },
         },
       }) as any[];
     }
@@ -2905,14 +2916,24 @@ export class DatabaseStorage implements IStorage {
       const startZoned = toZonedTime(start, timezone);
       const endZoned = toZonedTime(end, timezone);
 
-      const startStr = `${startZoned.getFullYear()}-${String(startZoned.getMonth() + 1).padStart(2, "0")}-${String(startZoned.getDate()).padStart(2, "0")}`;
-      const endStr = `${endZoned.getFullYear()}-${String(endZoned.getMonth() + 1).padStart(2, "0")}-${String(endZoned.getDate()).padStart(2, "0")}`;
+      const startDateUtc = new Date(Date.UTC(
+        startZoned.getFullYear(),
+        startZoned.getMonth(),
+        startZoned.getDate(),
+        0, 0, 0, 0
+      ));
+      const endDateUtc = new Date(Date.UTC(
+        endZoned.getFullYear(),
+        endZoned.getMonth(),
+        endZoned.getDate(),
+        23, 59, 59, 999
+      ));
 
       return await getAttendanceView({
         op: "find",
         filters: {
           companyId,
-          workDate: { $gte: startStr, $lte: endStr },
+          workDate: { $gte: startDateUtc, $lte: endDateUtc },
         },
       }) as any[];
     }

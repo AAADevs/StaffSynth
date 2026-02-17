@@ -6,8 +6,8 @@ interface StatusBadgeProps {
 }
 
 export function StatusBadge({ record, className = "" }: StatusBadgeProps) {
-  const attendanceStatus = (record as any).attendanceStatus || "present";
-  const normalizedStatus = attendanceStatus?.toLowerCase() || "present";
+  const attendanceStatus = (record as any).status ?? (record as any).attendanceStatus ?? "Present";
+  const normalizedStatus = String(attendanceStatus).toLowerCase().replace(/\s+/g, "_") || "present";
   
   // Status badge logic with EXACT priority
   const isOverride = (record as any).isOverride === true;

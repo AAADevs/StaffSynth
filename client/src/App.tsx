@@ -379,7 +379,7 @@ function AppContent() {
           }
         }
         if (didSync) {
-          await invalidateAttendanceQueries(queryClient, { refetch: false });
+          await invalidateAttendanceQueries(queryClient);
         }
       } catch (error) {
         console.warn("[AutoSync] Failed to fetch devices", error);

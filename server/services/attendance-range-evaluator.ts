@@ -1,5 +1,6 @@
 import { storage } from "../storage";
 import { toZonedTime, fromZonedTime } from "date-fns-tz";
+import { getDateKey } from "../utils/date-key";
 
 type RangeRecord = {
   employeeId: number;
@@ -23,16 +24,36 @@ export async function getDailyAttendanceRange(
     return [];
   }
 
+  const settings = await storage.getCompanySettings(companyId);
+  const timezone = settings?.timezone || "UTC";
   const records = (await storage.getDailyRange(companyId, start, end)) as RangeRecord[];
   const grouped = new Map<string, RangeRecord>();
 
+  const normalizeWorkDate = (value: unknown): string | null => {
+    if (!value) return null;
+    if (typeof value === "string") {
+      const match = value.match(/^(\d{4}-\d{2}-\d{2})/);
+      if (match) return match[1];
+      const parsed = new Date(value);
+      if (isNaN(parsed.getTime())) return null;
+      return getDateKey(toZonedTime(parsed, timezone));
+    }
+    if (value instanceof Date) {
+      if (isNaN(value.getTime())) return null;
+      return getDateKey(toZonedTime(value, timezone));
+    }
+    const parsed = new Date(String(value));
+    if (isNaN(parsed.getTime())) return null;
+    return getDateKey(toZonedTime(parsed, timezone));
+  };
+
   for (const r of records) {
-    const key = `${r.employeeId}-${r.workDate}`;
+    const workDateKey = normalizeWorkDate(r.workDate);
+    if (!workDateKey) continue;
+    const key = `${r.employeeId}-${workDateKey}`;
     grouped.set(key, r);
   }
 
-  const settings = await storage.getCompanySettings(companyId);
-  const timezone = settings?.timezone || "UTC";
   const minHoursForHalfDay = settings?.minHoursForHalfDay ?? 4;
   const defaultHalfDayMinutes = Math.round(minHoursForHalfDay * 60);
 

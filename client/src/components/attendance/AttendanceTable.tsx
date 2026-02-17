@@ -332,8 +332,18 @@ export function AttendanceTable({
           ) : sortedRecords.length > 0 ? (
             sortedRecords.map((record, index) => {
               const isEven = index % 2 === 0;
-              const attendanceStatus = (record as any).attendanceStatus || "present";
-              const normalizedStatus = attendanceStatus?.toLowerCase() || "present";
+              const rawStatus = (record as any).status ?? (record as any).attendanceStatus ?? "Present";
+              const normalizedStatus = String(rawStatus).toLowerCase().replace(/\s+/g, "_") || "present";
+              const employeeName = ((record as any).employeeName as string | undefined)
+                ?? `${record.employee?.firstName || ""} ${record.employee?.lastName || ""}`.trim()
+                ?? "";
+              const safeEmployeeName = employeeName.trim().length > 0 ? employeeName.trim() : `Employee ${record.employeeId}`;
+              const initials = safeEmployeeName
+                .split(/\s+/)
+                .filter(Boolean)
+                .slice(0, 2)
+                .map((part) => part[0]?.toUpperCase() || "")
+                .join("");
               
               // STEP 3: Determine if record is Active (no clockOut)
               const isActive = !record.clockOut || record.clockOut === null;
@@ -398,7 +408,7 @@ export function AttendanceTable({
                       ) : (
                         <div className="w-full h-full bg-[rgba(38,52,83,0.5)] flex items-center justify-center rounded-full relative z-10">
                           <span className="text-[12px] font-semibold text-[#c3c8d9]">
-                            {record.employee?.firstName?.[0]}{record.employee?.lastName?.[0]}
+                            {initials}
                           </span>
                         </div>
                       )}
@@ -411,9 +421,9 @@ export function AttendanceTable({
                       <p 
                         className="text-[12px] leading-[24px] text-[#f9faff] cursor-pointer hover:opacity-80 transition-opacity truncate"
                         style={{ fontFamily: "'Aeonik', sans-serif" }}
-                        title={`${record.employee?.firstName || ''} ${record.employee?.lastName || ''}`.trim()}
+                        title={safeEmployeeName}
                       >
-                        {record.employee?.firstName} {record.employee?.lastName}
+                        {safeEmployeeName}
                       </p>
                     </Link>
                   </div>
