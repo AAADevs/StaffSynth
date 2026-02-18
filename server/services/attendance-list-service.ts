@@ -10,8 +10,8 @@ export interface AttendanceListItem {
   employeeId: string;
   employeeName: string;
   workDate: string;
-  clockIn: string;
-  clockOut: string;
+  clockIn: string | null;
+  clockOut: string | null;
   workHours: number;
   status: AttendanceListStatus;
   device: string | null;
@@ -120,13 +120,22 @@ async function findLastRawLog(params: {
     .lean<any>();
 }
 
-function toStatus(value: unknown, hasClockOut: boolean): AttendanceListStatus {
-  const normalized = String(value || "").trim().toUpperCase();
-  if (normalized === "ACTIVE") return "Active";
-  if (!hasClockOut) return "Active";
-  if (normalized === "ABSENT") return "Absent";
-  if (normalized === "HALF_DAY") return "Half Day";
-  return "Present";
+function toStatus(value: unknown, hasClockOut: boolean, state?: string, workMinutes?: number, workDate?: string): AttendanceListStatus {
+  const normalized = String(value || "").trim().toLowerCase().replace(/_/g, "");
+  // Only mark as "Active" if the record is for today AND state is IN
+  if (state === "IN" && workDate) {
+    const today = new Date();
+    const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+    if (workDate === todayStr) return "Active";
+  }
+  // IMPORTANT: Check explicit statuses BEFORE workMinutes fallback
+  if (normalized === "absent") return "Absent";
+  if (normalized === "halfday") return "Half Day";
+  if (normalized === "paidleave") return "Present";
+  if (normalized === "present" || normalized === "urgency") return "Present";
+  // Fallback: if DB has no recognized status, use workMinutes
+  if (workMinutes && workMinutes > 0) return "Present";
+  return "Absent";
 }
 
 function toWorkDateString(params: {
@@ -175,8 +184,9 @@ async function normalizeRecordToDto(
   employeeMap: Map<number, any>,
   companyId: string,
 ): Promise<AttendanceListItem> {
-  let clockInDate = asDate(raw?.clockInUTC ?? raw?.clockIn ?? null);
-  let clockOutDate = asDate(raw?.clockOutUTC ?? raw?.clockOut ?? null);
+  // Explicitly check both field name variants (new schema: clockIn/clockOut, old schema: clockInUTC/clockOutUTC)
+  let clockInDate = asDate(raw?.clockIn) ?? asDate(raw?.clockInUTC) ?? null;
+  let clockOutDate = asDate(raw?.clockOut) ?? asDate(raw?.clockOutUTC) ?? null;
   const sessionStart = asDate(raw?.session?.startTime ?? raw?.sessionStart ?? null);
   const attendanceDayWorkDate = toWorkDateString({ value: raw?.workDate, timezone });
 
@@ -218,14 +228,25 @@ async function normalizeRecordToDto(
     clockOutDate = clockOutDate ?? asDate(lastRawOfDay?.punchTimeUTC);
   }
 
-  const workHours = clockInDate && clockOutDate
-    ? Number(((clockOutDate.getTime() - clockInDate.getTime()) / (1000 * 60 * 60)).toFixed(2))
-    : 0;
+  // Compute workHours from actual clock dates (most reliable), fall back to model workMinutes
+  let workHours = 0;
+  if (clockInDate && clockOutDate) {
+    const diffMs = clockOutDate.getTime() - clockInDate.getTime();
+    // Sanity: if diff is negative or > 24h, it's likely corrupted data — fall back to workMinutes
+    if (diffMs > 0 && diffMs <= 24 * 60 * 60 * 1000) {
+      workHours = Number((diffMs / (1000 * 60 * 60)).toFixed(2));
+    } else if (typeof raw?.workMinutes === 'number' && raw.workMinutes > 0 && raw.workMinutes <= 1440) {
+      workHours = Number((raw.workMinutes / 60).toFixed(2));
+    }
+  } else if (typeof raw?.workMinutes === 'number' && raw.workMinutes > 0 && raw.workMinutes <= 1440) {
+    workHours = Number((raw.workMinutes / 60).toFixed(2));
+  }
 
-  const status = toStatus(raw?.status ?? raw?.attendanceStatus, !!clockOutDate);
+  const effectiveWorkMinutes = workHours > 0 ? Math.round(workHours * 60) : 0;
+  const status = toStatus(raw?.status ?? raw?.attendanceStatus, !!clockOutDate, raw?.state, effectiveWorkMinutes, workDate);
 
-  const clockIn = toTimeHHmm(clockInDate, timezone);
-  const clockOut = toTimeHHmm(clockOutDate, timezone);
+  const clockIn = toIsoOrNull(clockInDate);
+  const clockOut = toIsoOrNull(clockOutDate);
 
   const normalized: AttendanceListItem = {
     id: String(raw?.id ?? raw?._id ?? `${employeeId}-${workDate}`),
@@ -270,7 +291,12 @@ export async function getAttendanceListResponse(
   }
 
   if (startDate && endDate) {
-    query.workDate = { $gte: startDate, $lte: endDate };
+    // Convert YYYY-MM-DD strings to Date objects for proper MongoDB comparison
+    const startParts = startDate.split('-').map(Number);
+    const endParts = endDate.split('-').map(Number);
+    const startUtc = new Date(Date.UTC(startParts[0], startParts[1] - 1, startParts[2], 0, 0, 0, 0));
+    const endUtc = new Date(Date.UTC(endParts[0], endParts[1] - 1, endParts[2], 23, 59, 59, 999));
+    query.workDate = { $gte: startUtc, $lte: endUtc };
   }
 
   const selectFields = {
@@ -278,11 +304,16 @@ export async function getAttendanceListResponse(
     employeeId: 1,
     companyId: 1,
     workDate: 1,
+    clockIn: 1,
+    clockOut: 1,
     clockInUTC: 1,
     clockOutUTC: 1,
+    workMinutes: 1,
     status: 1,
+    state: 1,
     source: 1,
     deviceId: 1,
+    lastPunchAt: 1,
   };
 
   const sort = { workDate: -1, _id: -1 };

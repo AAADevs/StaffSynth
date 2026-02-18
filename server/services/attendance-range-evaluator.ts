@@ -12,6 +12,8 @@ type RangeRecord = {
   clockIn?: Date | null;
   clockOut?: Date | null;
   deviceId?: string | null;
+  status?: string | null;
+  attendanceStatus?: string | null;
 };
 
 export async function getDailyAttendanceRange(
@@ -97,6 +99,22 @@ export async function getDailyAttendanceRange(
       const halfDayMinutes = Number.isFinite((emp as any).halfDayMinutes)
         ? Number((emp as any).halfDayMinutes)
         : defaultHalfDayMinutes;
+
+      // Honor explicit absent status from the DB
+      const dbStatus = String(rec.status ?? rec.attendanceStatus ?? "").toLowerCase().replace(/_/g, "");
+      if (dbStatus === "absent") {
+        result.push({
+          employee: `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || `Employee ${emp.id}`,
+          employeeId: emp.id,
+          date: fromZonedTime(d, timezone),
+          clockIn: null,
+          clockOut: null,
+          duration: 0,
+          status: "ABSENT",
+          device: rec.deviceId ?? null,
+        });
+        continue;
+      }
 
       let status: "PRESENT" | "HALF_DAY" = "PRESENT";
       if (minutes < halfDayMinutes) {

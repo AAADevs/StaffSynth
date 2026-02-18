@@ -498,6 +498,20 @@ export function AttendanceTable({
                           </p>
                         );
                       } else {
+                        // Fallback: use server-computed workHours if available
+                        const serverWorkHours = (record as any).workHours;
+                        if (typeof serverWorkHours === 'number' && serverWorkHours > 0) {
+                          const h = Math.floor(serverWorkHours);
+                          const m = Math.round((serverWorkHours - h) * 60);
+                          return (
+                            <p
+                              className="text-[12px] leading-[24px] text-[#f9faff]"
+                              style={{ fontFamily: "'Aeonik', sans-serif" }}
+                            >
+                              {`${h}h ${m}m`}
+                            </p>
+                          );
+                        }
                         return (
                           <p 
                             className="text-[12px] leading-[24px] text-[#c3c8d9]"

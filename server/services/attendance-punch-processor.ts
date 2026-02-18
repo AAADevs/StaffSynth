@@ -262,14 +262,14 @@ export async function rebuildAttendanceFromLogs(
     if (skippedUnmapped > 0) {
       console.warn(`[REBUILD] Skipped ${skippedUnmapped} raw_attendance_logs with no mapped employeeId`);
     }
-    const { ingestPunchBatch } = await import('./unified-punch-ingestion');
 
-    // Process each employee's logs (sorted by punchTimeUTC in memory within each employee)
+    // Process each employee's logs directly through processEmployeePunch
+    // (bypasses device mapping re-lookup in unified-punch-ingestion)
     for (const [empId, logs] of employeeBatches.entries()) {
       // Sort this employee's logs by time
       logs.sort((a, b) => a.punchTimeUTC.getTime() - b.punchTimeUTC.getTime());
       
-      // Group by date
+      // Group by date in company timezone
       const dates = new Map<string, typeof logs>();
       for (const log of logs) {
         const dateKey = getSessionDayKey(log.punchTimeUTC, companyTimezone);
@@ -286,35 +286,29 @@ export async function rebuildAttendanceFromLogs(
           continue;
         }
 
-        const canonicalInputs = dayLogs.map((log) => ({
-          companyId,
-          deviceId: log.deviceId || 'repair-rebuild',
-          deviceUserId: log.deviceUserId || String(empId),
-          punchTimeUTC: log.punchTimeUTC,
-          source: 'pull' as const,
-          rawPayload: {
-            rebuildPath: 'rebuildAttendanceFromLogs',
-            employeeId: empId,
-          },
-        }));
-
         if (!dryRun) {
-          const batchResult = await ingestPunchBatch(canonicalInputs);
-          stats.punchesProcessed += batchResult.successful;
-          stats.punchesIgnored += batchResult.failed + batchResult.duplicates;
-
-          const dayDoc = await AttendanceDayModel.findOne({
-            companyId,
-            employeeId: empId,
-            workDate: date,
-          }).lean();
-          if (!dayDoc) {
-            console.warn(
-              `[ATTENDANCE_AGGREGATION_WARN] Session logs found but no AttendanceDay created companyId=${companyId} employeeId=${empId} dayKey=${dateKey} logCount=${dayLogs.length}`
-            );
+          // Process each punch directly through processEmployeePunch (already has employeeId)
+          for (const log of dayLogs) {
+            try {
+              const { result } = await processEmployeePunch(
+                empId,
+                companyId,
+                log.punchTimeUTC,
+                log.deviceId || 'repair-rebuild',
+                opts,
+              );
+              if (result.success) {
+                stats.punchesProcessed++;
+              } else {
+                stats.punchesIgnored++;
+              }
+            } catch (err: any) {
+              stats.punchesIgnored++;
+              stats.errors.push(`Employee ${empId} punch at ${log.punchTimeUTC.toISOString()}: ${err?.message || String(err)}`);
+            }
           }
         } else {
-          stats.punchesProcessed += canonicalInputs.length;
+          stats.punchesProcessed += dayLogs.length;
         }
 
         stats.daysProcessed++;

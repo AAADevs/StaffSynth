@@ -134,8 +134,21 @@ export function StatusBadge({ record, className = "" }: StatusBadgeProps) {
       </div>
     );
   }
+
+  // Priority 3: Present (completed day with clock in/out)
+  if (normalizedStatus === "present") {
+    return (
+      <div className={`relative h-[28px] inline-flex items-center justify-center whitespace-nowrap ${className}`}>
+        <div className="relative bg-[rgba(92,255,113,0.2)] border border-[rgba(92,255,113,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full h-full">
+          <p className="text-xs text-[#c4ffd0]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+            Present
+          </p>
+        </div>
+      </div>
+    );
+  }
   
-  // Priority 3: Clocked Out
+  // Priority 4: Clocked Out (has clockOut but not explicitly "present" status)
   if (hasClockOut) {
     return (
       <div className={`relative h-[28px] inline-flex items-center justify-center whitespace-nowrap ${className}`}>
