@@ -403,28 +403,54 @@ export function processPunch(
   // ========== UPDATE CLOCK IN/OUT AND COMPUTE WORK MINUTES ==========
   let newClockIn = currentState?.clockIn || null;
   let newClockOut = currentState?.clockOut || null;
+  let newWorkMinutes = currentState?.workMinutes || 0;
 
   if (punchType === 'IN') {
-    newClockIn = timestamp;
+    if (!newClockIn || timestamp < newClockIn) {
+      newClockIn = timestamp;
+    }
   } else if (punchType === 'OUT') {
-    newClockOut = timestamp;
+    if (!newClockOut || timestamp > newClockOut) {
+      newClockOut = timestamp;
+    }
   }
 
-  let newWorkMinutes = 0;
-  if (newClockIn && newClockOut) {
-    newWorkMinutes = Math.max(0, Math.floor((newClockOut.getTime() - newClockIn.getTime()) / (1000 * 60)));
-    if (newWorkMinutes < 1) {
+  if (punchType === 'OUT') {
+    const sessionStart =
+      currentState_val === 'IN'
+        ? (currentState?.lastPunchAt || currentState?.clockIn || null)
+        : null;
+
+    if (sessionStart && timestamp > sessionStart) {
+      const thisSessionMinutes = Math.max(0, Math.floor((timestamp.getTime() - sessionStart.getTime()) / (1000 * 60)));
+      if (thisSessionMinutes < 1) {
+        flags.DUPLICATE = true;
+        return {
+          success: false,
+          state: currentState_val as AttendanceState,
+          clockIn: newClockIn,
+          clockOut: newClockOut,
+          workMinutes: currentState?.workMinutes || 0,
+          flags,
+          ignored: true,
+          ignoredReason: `Work duration < 1 minute (duplicate or error)`,
+          message: `Employee ${empId}: Invalid work duration`,
+        };
+      }
+
+      newWorkMinutes += thisSessionMinutes;
+    } else if (currentState_val === 'IN') {
       flags.DUPLICATE = true;
       return {
         success: false,
         state: currentState_val as AttendanceState,
         clockIn: newClockIn,
         clockOut: newClockOut,
-        workMinutes: 0,
+        workMinutes: currentState?.workMinutes || 0,
         flags,
         ignored: true,
-        ignoredReason: `Work duration < 1 minute (duplicate or error)`,
-        message: `Employee ${empId}: Invalid work duration`,
+        ignoredReason: `Missing valid session start for clock-out`,
+        message: `Employee ${empId}: Invalid clock-out sequence`,
       };
     }
   }

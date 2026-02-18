@@ -1,0 +1,28 @@
+
+> rest-express@1.0.0 attendance:repair
+> tsx server/scripts/attendance/repair-attendance.ts --confirm-rebuild=true --days-back=14
+
+✓ Explicit non-SRV URI (MONGODB_URI_NOSRV) available and preferred over SRV - avoids DNS SRV/TXT lookups
+🔧 Using "test" database for local development
+MongoDB connected successfully to database: test
+[REBUILD] Starting company=69371aacf9d10e7b167ccc2c dryRun=false
+[REBUILD] Backup completed company=69371aacf9d10e7b167ccc2c file=E:\Github Desktop\staffsynth\archives\69371aacf9d10e7b167ccc2c_attendance_days_backup_2026-02-18T09-18-39-235Z.ndjson count=0
+[REBUILD] Deleted 0 attendance_days for company=69371aacf9d10e7b167ccc2c
+[REBUILD] Found 8193 biometric_logs in range
+[ATTENDANCE_AGGREGATION_WARN] Session logs found but no AttendanceDay created companyId=69371aacf9d10e7b167ccc2c employeeId=undefined dayKey=2026-02-04 logCount=1969
+[ATTENDANCE_AGGREGATION_WARN] Session logs found but no AttendanceDay created companyId=69371aacf9d10e7b167ccc2c employeeId=undefined dayKey=2026-02-05 logCount=1432
+[ATTENDANCE_AGGREGATION_WARN] Session logs found but no AttendanceDay created companyId=69371aacf9d10e7b167ccc2c employeeId=undefined dayKey=2026-02-06 logCount=1567
+[ATTENDANCE_AGGREGATION_WARN] Session logs found but no AttendanceDay created companyId=69371aacf9d10e7b167ccc2c employeeId=undefined dayKey=2026-02-07 logCount=164
+[ATTENDANCE_AGGREGATION_WARN] Session logs found but no AttendanceDay created companyId=69371aacf9d10e7b167ccc2c employeeId=undefined dayKey=2026-02-09 logCount=984
+[ATTENDANCE_AGGREGATION_WARN] Session logs found but no AttendanceDay created companyId=69371aacf9d10e7b167ccc2c employeeId=undefined dayKey=2026-02-10 logCount=938
+MongoDB reconnected successfully
+MongoDB reconnected successfully
+[ATTENDANCE_AGGREGATION_WARN] Session logs found but no AttendanceDay created companyId=69371aacf9d10e7b167ccc2c employeeId=undefined dayKey=2026-02-11 logCount=406
+[ATTENDANCE_AGGREGATION_WARN] Session logs found but no AttendanceDay created companyId=69371aacf9d10e7b167ccc2c employeeId=undefined dayKey=2026-02-12 logCount=309
+[ATTENDANCE_AGGREGATION_WARN] Session logs found but no AttendanceDay created companyId=69371aacf9d10e7b167ccc2c employeeId=undefined dayKey=2026-02-13 logCount=365
+[ATTENDANCE_AGGREGATION_WARN] Session logs found but no AttendanceDay created companyId=69371aacf9d10e7b167ccc2c employeeId=undefined dayKey=2026-02-14 logCount=7
+[ATTENDANCE_AGGREGATION_WARN] Session logs found but no AttendanceDay created companyId=69371aacf9d10e7b167ccc2c employeeId=undefined dayKey=2026-02-16 logCount=52
+[REBUILD] Complete: processed=0 ignored=8193 errors=0
+[REBUILD] Finished company=69371aacf9d10e7b167ccc2c deleted=0 rebuilt=0 errors=0 duration=23043271ms
+[REBUILD] Backup file: E:\Github Desktop\staffsynth\archives\69371aacf9d10e7b167ccc2c_attendance_days_backup_2026-02-18T09-18-39-235Z.ndjson
+[REBUILD] All companies processed count=1 totalDurationMs=23043272

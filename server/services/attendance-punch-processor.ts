@@ -25,7 +25,9 @@ import {
   computeAttendanceStatus,
   ATTENDANCE_CONSTANTS,
 } from '../models/attendance-engine';
+import { storage } from '../storage';
 import { getDateKey } from '../utils/date-key';
+import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
 
 function getEmployeeDisplayName(employee: unknown, employeeId: number): string {
   const fallback = `Employee ${employeeId}`;
@@ -70,6 +72,16 @@ export interface PunchProcessorResult {
   state: string;
 }
 
+export function getSessionDayKey(sessionStartUTC: Date, tz: string): string {
+  return formatInTimeZone(sessionStartUTC, tz, 'yyyy-MM-dd');
+}
+
+function workDateFromDayKey(dayKey: string, tz: string): Date {
+  const [year, month, day] = dayKey.split('-').map((v) => parseInt(v, 10));
+  const localStart = new Date(year, month - 1, day, 0, 0, 0, 0);
+  return fromZonedTime(localStart, tz);
+}
+
 /**
  * Process a single punch and update attendance state
  * 
@@ -108,12 +120,14 @@ export async function processEmployeePunch(
     options
   );
 
-  const dateKey = getDateKey(options.shiftWindow.startUTC);
+  const employeeTimezone = options.employeeTimezone || 'UTC';
+  const dateKey = getSessionDayKey(punchTimestamp, employeeTimezone);
+  const canonicalWorkDateUtc = workDateFromDayKey(dateKey, employeeTimezone);
 
   const computedAttendance: IAttendanceDay = {
     companyId,
     employeeId,
-    workDate: options.shiftWindow.startUTC,
+    workDate: canonicalWorkDateUtc,
     dateKey,
     state: machineResult.state,
     clockIn: machineResult.clockIn || currentDay?.clockIn || null,
@@ -121,6 +135,7 @@ export async function processEmployeePunch(
     workMinutes: machineResult.workMinutes ?? currentDay?.workMinutes ?? 0,
     status: currentDay?.status || computeAttendanceStatus(machineResult.workMinutes ?? 0),
     flags: { ...(currentDay?.flags || {}), ...(machineResult.flags || {}) },
+    lastPunchAt: punchTimestamp,
     isLocked: currentDay?.isLocked || false,
     createdAt: currentDay?.createdAt || new Date(),
     updatedAt: new Date(),
@@ -188,11 +203,11 @@ export async function rebuildAttendanceFromLogs(
   };
 
   try {
-    // Fetch BiometricLog model (use existing or get from mongoose.models)
-    let BiometricLogModel = (mongoose as any).modelNames().includes('BiometricLog')
-      ? mongoose.model('BiometricLog')
-      : mongoose.model('BiometricLog', new mongoose.Schema({}, { strict: false }), 'biometric_logs');
-    
+    const companySettings = await storage.getCompanySettings(companyId);
+    const companyTimezone = companySettings?.timezone || 'UTC';
+
+    const rawLogsCollection = mongoose.connection.collection('raw_attendance_logs');
+
     const query: Record<string, any> = {
       companyId,
       punchTimeUTC: { $gte: startDate, $lte: endDate },
@@ -202,29 +217,51 @@ export async function rebuildAttendanceFromLogs(
     }
 
     // Use cursor to avoid loading all data into memory for sorting
-    const cursor = (BiometricLogModel as any).find(query).lean().cursor({ batchSize: 1000 });
+    const cursor = rawLogsCollection
+      .find(query, { projection: { employeeId: 1, punchTimeUTC: 1, deviceId: 1, deviceUserId: 1 } })
+      .batchSize(1000);
     
     // Process in batches by employee
     const employeeBatches: Map<number, Array<{
       punchTimeUTC: Date;
       deviceId: string | null;
+      deviceUserId: string | null;
     }>> = new Map();
 
     let count = 0;
+    let skippedUnmapped = 0;
     for await (const doc of cursor) {
       const log = doc as any;
-      const empId = log.employeeId;
+      const rawEmpId = log.employeeId;
+      let empId: number | null = null;
+      if (typeof rawEmpId === 'number' && !Number.isNaN(rawEmpId)) {
+        empId = rawEmpId;
+      } else if (typeof rawEmpId === 'string') {
+        const parsed = Number.parseInt(rawEmpId, 10);
+        if (!Number.isNaN(parsed)) {
+          empId = parsed;
+        }
+      }
+
+      if (empId === null) {
+        skippedUnmapped++;
+        continue;
+      }
       if (!employeeBatches.has(empId)) {
         employeeBatches.set(empId, []);
       }
       employeeBatches.get(empId)!.push({
         punchTimeUTC: new Date(log.punchTimeUTC),
         deviceId: log.deviceId || null,
+        deviceUserId: log.deviceUserId ? String(log.deviceUserId) : null,
       });
       count++;
     }
 
-    console.log(`[REBUILD] Found ${count} biometric_logs in range`);
+    console.log(`[REBUILD] Found ${count} raw_attendance_logs in range`);
+    if (skippedUnmapped > 0) {
+      console.warn(`[REBUILD] Skipped ${skippedUnmapped} raw_attendance_logs with no mapped employeeId`);
+    }
     const { ingestPunchBatch } = await import('./unified-punch-ingestion');
 
     // Process each employee's logs (sorted by punchTimeUTC in memory within each employee)
@@ -235,14 +272,14 @@ export async function rebuildAttendanceFromLogs(
       // Group by date
       const dates = new Map<string, typeof logs>();
       for (const log of logs) {
-        const dateKey = getDateKey(log.punchTimeUTC);
+        const dateKey = getSessionDayKey(log.punchTimeUTC, companyTimezone);
         if (!dates.has(dateKey)) dates.set(dateKey, []);
         dates.get(dateKey)!.push(log);
       }
 
       // Process each date
       for (const [dateKey, dayLogs] of dates.entries()) {
-        const date = new Date(dateKey + 'T00:00:00Z');
+        const date = workDateFromDayKey(dateKey, companyTimezone);
         const opts = await getShiftWindowFn(empId, date);
         if (!opts) {
           stats.errors.push(`No shift found for employee ${empId} on ${dateKey}`);
@@ -252,7 +289,7 @@ export async function rebuildAttendanceFromLogs(
         const canonicalInputs = dayLogs.map((log) => ({
           companyId,
           deviceId: log.deviceId || 'repair-rebuild',
-          deviceUserId: String(empId),
+          deviceUserId: log.deviceUserId || String(empId),
           punchTimeUTC: log.punchTimeUTC,
           source: 'pull' as const,
           rawPayload: {
@@ -265,6 +302,17 @@ export async function rebuildAttendanceFromLogs(
           const batchResult = await ingestPunchBatch(canonicalInputs);
           stats.punchesProcessed += batchResult.successful;
           stats.punchesIgnored += batchResult.failed + batchResult.duplicates;
+
+          const dayDoc = await AttendanceDayModel.findOne({
+            companyId,
+            employeeId: empId,
+            workDate: date,
+          }).lean();
+          if (!dayDoc) {
+            console.warn(
+              `[ATTENDANCE_AGGREGATION_WARN] Session logs found but no AttendanceDay created companyId=${companyId} employeeId=${empId} dayKey=${dateKey} logCount=${dayLogs.length}`
+            );
+          }
         } else {
           stats.punchesProcessed += canonicalInputs.length;
         }

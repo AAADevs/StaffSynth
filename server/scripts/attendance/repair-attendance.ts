@@ -25,7 +25,7 @@ import { AttendanceDayModel } from "../../models/attendance-engine";
 import { rebuildAttendanceFromLogs } from "../../services/attendance-punch-processor";
 import { shiftWindowService } from "../../services/shift-window-service";
 import type { ProcessPunchOptions } from "../../models/attendance-engine";
-import { getDateKey } from "../../utils/date-key";
+import { formatInTimeZone } from "date-fns-tz";
 
 function parseArgs(argv: string[]) {
   const args = new Map<string, string>();
@@ -38,6 +38,7 @@ function parseArgs(argv: string[]) {
     companyId: args.get("companyId") || args.get("c") || undefined,
     startDate: args.get("startDate") ? new Date(args.get("startDate") as string) : undefined,
     endDate: args.get("endDate") ? new Date(args.get("endDate") as string) : undefined,
+    daysBack: Number(args.get("daysBack") || args.get("days") || 14),
     dryRun: (args.get("dryrun") || "false") === "true",
     confirmRebuild: (args.get("confirmrebuild") || "false") === "true",
     backupDir: args.get("backupdir") || process.env.ARCHIVE_ROOT || path.join(process.cwd(), "archives"),
@@ -153,7 +154,7 @@ export async function repairCompany(companyId: string, daysBack: number, dryRun:
   const settings = await storage.getCompanySettings(companyId);
   const timezone = settings?.timezone || "UTC";
   const today = new Date();
-  const todayWorkDate = getDateKey(today);
+  const todayWorkDate = formatInTimeZone(today, timezone, "yyyy-MM-dd");
 
   const start = new Date();
   start.setUTCDate(start.getUTCDate() - daysBack);
@@ -175,7 +176,7 @@ export async function repairCompany(companyId: string, daysBack: number, dryRun:
 }
 
 async function main() {
-  const { companyId, startDate, endDate, dryRun, confirmRebuild, backupDir } = parseArgs(process.argv);
+  const { companyId, startDate, endDate, daysBack, dryRun, confirmRebuild, backupDir } = parseArgs(process.argv);
 
   await connectDB();
 
@@ -196,7 +197,17 @@ async function main() {
   for (const cid of companies) {
     console.log(`[REBUILD] Starting company=${cid} dryRun=${dryRun}`);
     const startedAt = Date.now();
-    const res = await rebuildCompanyAttendance(cid, startDate || new Date(0), endDate || new Date(), dryRun, confirmRebuild, backupDir);
+    const resolvedStartDate =
+      startDate ||
+      (() => {
+        const start = new Date();
+        start.setUTCDate(start.getUTCDate() - Math.max(0, daysBack));
+        start.setUTCHours(0, 0, 0, 0);
+        return start;
+      })();
+    const resolvedEndDate = endDate || new Date();
+
+    const res = await rebuildCompanyAttendance(cid, resolvedStartDate, resolvedEndDate, dryRun, confirmRebuild, backupDir);
     const durationMs = Date.now() - startedAt;
     totalReport.push({ companyId: cid, ...res, durationMs });
     console.log(`[REBUILD] Finished company=${cid} deleted=${res.deleted} rebuilt=${res.rebuilt} errors=${res.errors.length} duration=${durationMs}ms`);

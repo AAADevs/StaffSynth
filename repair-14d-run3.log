@@ -1,0 +1,16 @@
+
+> rest-express@1.0.0 attendance:repair
+> tsx server/scripts/attendance/repair-attendance.ts --confirm-rebuild=true --days-back=14
+
+✓ Explicit non-SRV URI (MONGODB_URI_NOSRV) available and preferred over SRV - avoids DNS SRV/TXT lookups
+🔧 Using "test" database for local development
+MongoDB connected successfully to database: test
+[REBUILD] Starting company=69371aacf9d10e7b167ccc2c dryRun=false
+[REBUILD] Backup completed company=69371aacf9d10e7b167ccc2c file=E:\Github Desktop\staffsynth\archives\69371aacf9d10e7b167ccc2c_attendance_days_backup_2026-02-18T16-17-29-566Z.ndjson count=0
+[REBUILD] Deleted 0 attendance_days for company=69371aacf9d10e7b167ccc2c
+[REBUILD] Found 0 biometric_logs in range
+[REBUILD] Skipped 8193 biometric_logs with no mapped employeeId
+[REBUILD] Complete: processed=0 ignored=0 errors=0
+[REBUILD] Finished company=69371aacf9d10e7b167ccc2c deleted=0 rebuilt=0 errors=0 duration=10040ms
+[REBUILD] Backup file: E:\Github Desktop\staffsynth\archives\69371aacf9d10e7b167ccc2c_attendance_days_backup_2026-02-18T16-17-29-566Z.ndjson
+[REBUILD] All companies processed count=1 totalDurationMs=10041
