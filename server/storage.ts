@@ -4722,9 +4722,28 @@ export class DatabaseStorage implements IStorage {
     let startDate: Date;
     let endDate: Date = new Date(now);
     const companySettings = companyId ? await this.getCompanySettings(companyId) : null;
-    const timezone = companySettings?.timezone || 'UTC';
+    const rawTimezone = companySettings?.timezone || 'UTC';
+    const timezone = (() => {
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: rawTimezone });
+        return rawTimezone;
+      } catch {
+        return 'UTC';
+      }
+    })();
     const { toZonedTime } = await import('date-fns-tz');
-    const zonedNow = toZonedTime(now, timezone);
+    const toSafeZonedTime = (date: Date): Date => {
+      const parsed = date instanceof Date ? date : new Date(date);
+      if (Number.isNaN(parsed.getTime())) return new Date(now);
+      try {
+        const zoned = toZonedTime(parsed, timezone);
+        return Number.isNaN(zoned.getTime()) ? parsed : zoned;
+      } catch {
+        return parsed;
+      }
+    };
+    const zonedNow = toSafeZonedTime(now);
+    const baseNow = Number.isNaN(zonedNow.getTime()) ? now : zonedNow;
 
     // Calculate date range based on period
     if (period === "custom" && customStartDate && customEndDate) {
@@ -4738,27 +4757,34 @@ export class DatabaseStorage implements IStorage {
       switch (period) {
         case "week":
           // Last 7 days
-          startDate = new Date(zonedNow);
-          startDate.setDate(zonedNow.getDate() - 7);
+          startDate = new Date(baseNow);
+          startDate.setDate(baseNow.getDate() - 7);
           break;
         case "month":
-          startDate = new Date(zonedNow.getFullYear(), zonedNow.getMonth(), 1);
-          endDate = new Date(zonedNow.getFullYear(), zonedNow.getMonth() + 1, 0, 23, 59, 59, 999);
+          startDate = new Date(baseNow.getFullYear(), baseNow.getMonth(), 1);
+          endDate = new Date(baseNow.getFullYear(), baseNow.getMonth() + 1, 0, 23, 59, 59, 999);
           break;
         case "quarter": {
-          const quarter = Math.floor(zonedNow.getMonth() / 3);
-          startDate = new Date(zonedNow.getFullYear(), quarter * 3, 1);
-          endDate = new Date(zonedNow.getFullYear(), (quarter + 1) * 3, 0, 23, 59, 59, 999);
+          const quarter = Math.floor(baseNow.getMonth() / 3);
+          startDate = new Date(baseNow.getFullYear(), quarter * 3, 1);
+          endDate = new Date(baseNow.getFullYear(), (quarter + 1) * 3, 0, 23, 59, 59, 999);
           break;
         }
         case "year":
-          startDate = new Date(zonedNow.getFullYear(), 0, 1);
-          endDate = new Date(zonedNow.getFullYear(), 11, 31, 23, 59, 59, 999);
+          startDate = new Date(baseNow.getFullYear(), 0, 1);
+          endDate = new Date(baseNow.getFullYear(), 11, 31, 23, 59, 59, 999);
           break;
         default:
-          startDate = new Date(zonedNow.getFullYear(), zonedNow.getMonth(), 1);
-          endDate = new Date(zonedNow.getFullYear(), zonedNow.getMonth() + 1, 0, 23, 59, 59, 999);
+          startDate = new Date(baseNow.getFullYear(), baseNow.getMonth(), 1);
+          endDate = new Date(baseNow.getFullYear(), baseNow.getMonth() + 1, 0, 23, 59, 59, 999);
       }
+    }
+
+    if (!(startDate instanceof Date) || Number.isNaN(startDate.getTime())) {
+      startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+    }
+    if (!(endDate instanceof Date) || Number.isNaN(endDate.getTime())) {
+      endDate = new Date(now);
     }
 
     // Only set hours if not already set (for month/quarter/year cases)
@@ -4786,8 +4812,8 @@ export class DatabaseStorage implements IStorage {
       }
     }
 
-    const startWorkDateStr = getDateKey(toZonedTime(startDate, timezone));
-    const endWorkDateStr = getDateKey(toZonedTime(endDate, timezone));
+    const startWorkDateStr = getDateKey(toSafeZonedTime(startDate));
+    const endWorkDateStr = getDateKey(toSafeZonedTime(endDate));
 
     const daysQuery: any = {
       workDate: { $gte: startWorkDateStr, $lte: endWorkDateStr }
@@ -4823,7 +4849,7 @@ export class DatabaseStorage implements IStorage {
       for (const record of records) {
         const recordDate = (record as any).workDate || record.clockIn || record.clockOut;
         if (!recordDate) continue;
-        const dateKey = getDateKey(toZonedTime(new Date(recordDate), timezone));
+        const dateKey = getDateKey(toSafeZonedTime(new Date(recordDate)));
         const key = `${record.employeeId}-${dateKey}`;
         const existing = derivedMap.get(key) || {
           employeeId: record.employeeId,
@@ -5010,6 +5036,160 @@ export class DatabaseStorage implements IStorage {
       ? Math.round((actualPresentDays / expectedAttendanceDays) * 100)
       : 0;
 
+    // Payroll reporting summary (calculated payroll entries only)
+    let payroll: any = {
+      totalEntries: 0,
+      totalPayableHours: 0,
+      totalOvertimeHours: 0,
+      totalDeductions: 0,
+      totalGrossPay: 0,
+      totalNetPay: 0,
+      overtimeEntries: 0,
+      deductionEntries: 0,
+      exceptions: 0,
+      rows: [],
+      trendData: [],
+    };
+
+    if (companyId) {
+      const payrollPeriods = await PayrollPeriodModel.find({
+        companyId,
+        periodStart: { $lte: endDate },
+        periodEnd: { $gte: startDate },
+      }).lean();
+
+      const payrollPeriodIds = payrollPeriods
+        .map((period: any) => Number(period.id))
+        .filter((id: number) => Number.isFinite(id));
+
+      if (payrollPeriodIds.length > 0) {
+        const payrollEntryFilter: any = {
+          companyId,
+          payrollPeriodId: { $in: payrollPeriodIds },
+        };
+        if (employeeId) {
+          payrollEntryFilter.employeeId = employeeId;
+        }
+
+        const payrollEntries = await PayrollEntryModel.find(payrollEntryFilter).lean();
+        const payrollPeriodById = new Map<number, any>(
+          payrollPeriods.map((period: any) => [Number(period.id), period]),
+        );
+        const employeeNameById = new Map<number, string>(
+          activeEmployees.map((employee: any) => [
+            Number(employee.id),
+            `${String(employee.firstName || "").trim()} ${String(employee.lastName || "").trim()}`.trim() || `Employee ${employee.id}`,
+          ]),
+        );
+
+        const payrollByEmployee = new Map<number, any>();
+        const payrollTrendByMonth = new Map<string, any>();
+
+        let totalPayableHours = 0;
+        let totalOvertimeHours = 0;
+        let totalDeductions = 0;
+        let totalGrossPay = 0;
+        let totalNetPay = 0;
+        let overtimeEntries = 0;
+        let deductionEntries = 0;
+        let exceptions = 0;
+
+        for (const entry of payrollEntries as any[]) {
+          const snapshot = entry.snapshotData || {};
+          const workHours = Math.max(0, Number(snapshot.workHours ?? 0));
+          const overtimeHours = Math.max(0, Number(snapshot.overtimeHours ?? 0));
+          const payableHours = workHours + overtimeHours;
+
+          const absentDeduction = Math.max(0, Number(entry.absentDeduction ?? 0));
+          const taxDeduction = Math.max(0, Number(entry.taxDeduction ?? 0));
+          const loanDeduction = Math.max(0, Number(entry.loanDeduction ?? 0));
+          const advanceDeduction = Math.max(0, Number(entry.advanceDeduction ?? 0));
+          const deductions = absentDeduction + taxDeduction + loanDeduction + advanceDeduction;
+          const grossPay = Math.max(0, Number(entry.grossPay ?? 0));
+          const netPay = Math.max(0, Number(entry.netPay ?? 0));
+
+          totalPayableHours += payableHours;
+          totalOvertimeHours += overtimeHours;
+          totalDeductions += deductions;
+          totalGrossPay += grossPay;
+          totalNetPay += netPay;
+
+          if (overtimeHours > 0) overtimeEntries += 1;
+          if (deductions > 0) deductionEntries += 1;
+          if (!entry.snapshotData || !entry.snapshotHash || (entry.status !== 'approved' && entry.status !== 'paid')) {
+            exceptions += 1;
+          }
+
+          const employeeIdKey = Number(entry.employeeId);
+          const existingEmployee = payrollByEmployee.get(employeeIdKey) || {
+            id: employeeIdKey,
+            name: employeeNameById.get(employeeIdKey) || `Employee ${employeeIdKey}`,
+            payableHours: 0,
+            overtime: 0,
+            deductions: 0,
+          };
+          existingEmployee.payableHours += payableHours;
+          existingEmployee.overtime += overtimeHours;
+          existingEmployee.deductions += deductions;
+          payrollByEmployee.set(employeeIdKey, existingEmployee);
+
+          const period = payrollPeriodById.get(Number(entry.payrollPeriodId));
+          const monthSource = period?.periodStart || entry.calculatedAt || new Date();
+          const monthDate = new Date(monthSource);
+          const monthKey = `${monthDate.getUTCFullYear()}-${String(monthDate.getUTCMonth() + 1).padStart(2, '0')}`;
+          const monthName = monthDate.toLocaleDateString('en-US', { month: 'short' });
+
+          const existingMonth = payrollTrendByMonth.get(monthKey) || {
+            monthKey,
+            month: monthName,
+            payableHours: 0,
+            overtimeHours: 0,
+            deductions: 0,
+            netPay: 0,
+          };
+          existingMonth.payableHours += payableHours;
+          existingMonth.overtimeHours += overtimeHours;
+          existingMonth.deductions += deductions;
+          existingMonth.netPay += netPay;
+          payrollTrendByMonth.set(monthKey, existingMonth);
+        }
+
+        const rows = Array.from(payrollByEmployee.values())
+          .map((row: any) => ({
+            ...row,
+            payableHours: Math.round(row.payableHours * 10) / 10,
+            overtime: Math.round(row.overtime * 10) / 10,
+            deductions: Math.round(row.deductions * 100) / 100,
+          }))
+          .sort((a: any, b: any) => b.payableHours - a.payableHours)
+          .slice(0, 5);
+
+        const trendData = Array.from(payrollTrendByMonth.values())
+          .sort((a: any, b: any) => a.monthKey.localeCompare(b.monthKey))
+          .map((item: any) => ({
+            month: item.month,
+            payableHours: Math.round(item.payableHours * 10) / 10,
+            overtimeHours: Math.round(item.overtimeHours * 10) / 10,
+            deductions: Math.round(item.deductions * 100) / 100,
+            netPay: Math.round(item.netPay * 100) / 100,
+          }));
+
+        payroll = {
+          totalEntries: payrollEntries.length,
+          totalPayableHours: Math.round(totalPayableHours * 10) / 10,
+          totalOvertimeHours: Math.round(totalOvertimeHours * 10) / 10,
+          totalDeductions: Math.round(totalDeductions * 100) / 100,
+          totalGrossPay: Math.round(totalGrossPay * 100) / 100,
+          totalNetPay: Math.round(totalNetPay * 100) / 100,
+          overtimeEntries,
+          deductionEntries,
+          exceptions,
+          rows,
+          trendData,
+        };
+      }
+    }
+
     return {
       period,
       totalHours: Math.round(totalHours * 10) / 10,
@@ -5027,7 +5207,8 @@ export class DatabaseStorage implements IStorage {
       actualPresentDays,
       recordedAbsentDays,
       totalPresentCount,
-      totalAbsentCount
+      totalAbsentCount,
+      payroll,
     };
   }
 
@@ -5037,9 +5218,28 @@ export class DatabaseStorage implements IStorage {
     let startDate: Date;
     let endDate: Date = new Date(now);
     const companySettings = companyId ? await this.getCompanySettings(companyId) : null;
-    const timezone = companySettings?.timezone || 'UTC';
+    const rawTimezone = companySettings?.timezone || 'UTC';
+    const timezone = (() => {
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: rawTimezone });
+        return rawTimezone;
+      } catch {
+        return 'UTC';
+      }
+    })();
     const { toZonedTime } = await import('date-fns-tz');
-    const zonedNow = toZonedTime(now, timezone);
+    const toSafeZonedTime = (date: Date): Date => {
+      const parsed = date instanceof Date ? date : new Date(date);
+      if (Number.isNaN(parsed.getTime())) return new Date(now);
+      try {
+        const zoned = toZonedTime(parsed, timezone);
+        return Number.isNaN(zoned.getTime()) ? parsed : zoned;
+      } catch {
+        return parsed;
+      }
+    };
+    const zonedNow = toSafeZonedTime(now);
+    const baseNow = Number.isNaN(zonedNow.getTime()) ? now : zonedNow;
 
     // Calculate date range based on period
     if (period === "custom" && customStartDate && customEndDate) {
@@ -5052,27 +5252,34 @@ export class DatabaseStorage implements IStorage {
     } else {
       switch (period) {
         case "week":
-          startDate = new Date(zonedNow);
-          startDate.setDate(zonedNow.getDate() - 7);
+          startDate = new Date(baseNow);
+          startDate.setDate(baseNow.getDate() - 7);
           break;
         case "month":
-          startDate = new Date(zonedNow.getFullYear(), zonedNow.getMonth(), 1);
-          endDate = new Date(zonedNow.getFullYear(), zonedNow.getMonth() + 1, 0, 23, 59, 59, 999);
+          startDate = new Date(baseNow.getFullYear(), baseNow.getMonth(), 1);
+          endDate = new Date(baseNow.getFullYear(), baseNow.getMonth() + 1, 0, 23, 59, 59, 999);
           break;
         case "quarter": {
-          const quarter = Math.floor(zonedNow.getMonth() / 3);
-          startDate = new Date(zonedNow.getFullYear(), quarter * 3, 1);
-          endDate = new Date(zonedNow.getFullYear(), (quarter + 1) * 3, 0, 23, 59, 59, 999);
+          const quarter = Math.floor(baseNow.getMonth() / 3);
+          startDate = new Date(baseNow.getFullYear(), quarter * 3, 1);
+          endDate = new Date(baseNow.getFullYear(), (quarter + 1) * 3, 0, 23, 59, 59, 999);
           break;
         }
         case "year":
-          startDate = new Date(zonedNow.getFullYear(), 0, 1);
-          endDate = new Date(zonedNow.getFullYear(), 11, 31, 23, 59, 59, 999);
+          startDate = new Date(baseNow.getFullYear(), 0, 1);
+          endDate = new Date(baseNow.getFullYear(), 11, 31, 23, 59, 59, 999);
           break;
         default:
-          startDate = new Date(zonedNow.getFullYear(), zonedNow.getMonth(), 1);
-          endDate = new Date(zonedNow.getFullYear(), zonedNow.getMonth() + 1, 0, 23, 59, 59, 999);
+          startDate = new Date(baseNow.getFullYear(), baseNow.getMonth(), 1);
+          endDate = new Date(baseNow.getFullYear(), baseNow.getMonth() + 1, 0, 23, 59, 59, 999);
       }
+    }
+
+    if (!(startDate instanceof Date) || Number.isNaN(startDate.getTime())) {
+      startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+    }
+    if (!(endDate instanceof Date) || Number.isNaN(endDate.getTime())) {
+      endDate = new Date(now);
     }
 
     // Only set hours if not already set (for month/quarter/year cases)
@@ -5095,8 +5302,8 @@ export class DatabaseStorage implements IStorage {
       throw new Error("Employee not found");
     }
 
-    const startWorkDateStr = getDateKey(toZonedTime(startDate, timezone));
-    const endWorkDateStr = getDateKey(toZonedTime(endDate, timezone));
+    const startWorkDateStr = getDateKey(toSafeZonedTime(startDate));
+    const endWorkDateStr = getDateKey(toSafeZonedTime(endDate));
 
     const daysQuery: any = {
       companyId,
@@ -5115,7 +5322,7 @@ export class DatabaseStorage implements IStorage {
       for (const record of records) {
         const recordDate = (record as any).workDate || record.clockIn || record.clockOut;
         if (!recordDate) continue;
-        const dateKey = getDateKey(toZonedTime(new Date(recordDate), timezone));
+        const dateKey = getDateKey(toSafeZonedTime(new Date(recordDate)));
         const key = `${record.employeeId}-${dateKey}`;
         const existing = derivedMap.get(key) || {
           employeeId: record.employeeId,

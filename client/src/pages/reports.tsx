@@ -148,6 +148,7 @@ export default function Reports() {
   const showEmployeeView = isEmployeeView && reportMode === "attendance";
   const employeeData = isEmployeeView ? reportData : null;
   const overallData = !isEmployeeView ? reportData : null;
+  const payrollData = !isEmployeeView ? overallData?.payroll : null;
 
   const hrSummaryRows = (employees || []).slice(0, 5).map((employee) => ({
     id: employee.id,
@@ -166,27 +167,40 @@ export default function Reports() {
     anomalies: 0,
   }));
 
-  const payrollSummaryRows = (employees || []).slice(0, 5).map((employee) => ({
-    id: employee.id,
-    name: `${employee.firstName} ${employee.lastName}`,
-    payableHours: overallData?.totalHours || 0,
-    overtime: 0,
-    deductions: 0,
-  }));
+  const payrollSummaryRows = Array.isArray(payrollData?.rows) && payrollData.rows.length > 0
+    ? payrollData.rows
+    : (employees || []).slice(0, 5).map((employee) => ({
+        id: employee.id,
+        name: `${employee.firstName} ${employee.lastName}`,
+        payableHours: overallData?.totalHours || 0,
+        overtime: 0,
+        deductions: 0,
+      }));
 
   const payrollPayableHours = isEmployeeView
     ? (employeeData?.summary?.totalHours ?? 0)
-    : (overallData?.totalHours ?? 0);
+    : (payrollData?.totalPayableHours ?? overallData?.totalHours ?? 0);
+  const payrollOvertimeHours = isEmployeeView
+    ? 0
+    : (payrollData?.totalOvertimeHours ?? 0);
+  const payrollDeductions = isEmployeeView
+    ? 0
+    : (payrollData?.totalDeductions ?? 0);
   const payrollExceptions = isEmployeeView
     ? (employeeData?.attendance?.lateArrivals ?? 0)
-    : (overallData?.lateArrivals ?? 0);
+    : (payrollData?.exceptions ?? overallData?.lateArrivals ?? 0);
   const payrollTrendData = isEmployeeView
     ? (employeeData?.charts?.dailyHours || []).map((item: any) => ({
         name: item.name || item.date,
         hours: item.hours,
       }))
-    : (overallData?.trendData || []);
+    : ((Array.isArray(payrollData?.trendData) && payrollData.trendData.length > 0)
+        ? payrollData.trendData
+        : (overallData?.trendData || []));
   const payrollXAxisKey = isEmployeeView ? "name" : "month";
+  const payrollTrendKey = isEmployeeView
+    ? "hours"
+    : ((Array.isArray(payrollData?.trendData) && payrollData.trendData.length > 0) ? "payableHours" : "hours");
   const payrollRows = isEmployeeView && employeeData?.employee
     ? [{
         id: employeeData.employee.id,
@@ -196,6 +210,11 @@ export default function Reports() {
         deductions: 0,
       }]
     : payrollSummaryRows;
+  const payrollExceptionChartData = [
+    { name: "Overtime", value: Number(payrollData?.overtimeEntries ?? 0) },
+    { name: "Deductions", value: Number(payrollData?.deductionEntries ?? 0) },
+    { name: "Exceptions", value: Number(payrollExceptions || 0) },
+  ];
 
   return (
     <div className="relative w-[calc(100%+2rem)] -mx-2 max-w-none" style={{ fontFamily: "'Aeonik', sans-serif" }}>
@@ -828,13 +847,17 @@ export default function Reports() {
               </div>
               <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
                 <h4 className="text-sm text-[#c3c8d9] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>Overtime Hours</h4>
-                <div className="text-2xl font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>0</div>
-                <p className="text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Pending rule calc</p>
+                <div className="text-2xl font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  {typeof payrollOvertimeHours === "number" ? payrollOvertimeHours.toLocaleString() : 0}
+                </div>
+                <p className="text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>From payroll snapshots</p>
               </div>
               <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
                 <h4 className="text-sm text-[#c3c8d9] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>Deductions</h4>
-                <div className="text-2xl font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>0</div>
-                <p className="text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Late/absent</p>
+                <div className="text-2xl font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  {typeof payrollDeductions === "number" ? payrollDeductions.toLocaleString() : 0}
+                </div>
+                <p className="text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Tax/loan/advance/absent</p>
               </div>
               <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
                 <h4 className="text-sm text-[#c3c8d9] mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>Exceptions</h4>
@@ -984,9 +1007,9 @@ export default function Reports() {
                   <div>
                     {reportLoading ? (
                       <Skeleton className="h-80 w-full" />
-                    ) : overallData.trendData?.length > 0 ? (
+                    ) : payrollTrendData.length > 0 ? (
                       <ResponsiveContainer width="100%" height={300}>
-                        <LineChart data={overallData.trendData}>
+                        <LineChart data={payrollTrendData}>
                           <CartesianGrid strokeDasharray="3 3" stroke="rgba(38,52,83,0.3)" />
                           <XAxis dataKey="month" stroke="#c3c8d9" fontSize={12} />
                           <YAxis stroke="#c3c8d9" fontSize={12} />
@@ -1044,7 +1067,7 @@ export default function Reports() {
                           />
                           <Line
                             type="monotone"
-                            dataKey="hours"
+                            dataKey={payrollTrendKey}
                             stroke="rgba(178,76,255,0.6)"
                             strokeWidth={2}
                             dot={{ fill: "rgba(178,76,255,0.6)", r: 4 }}
@@ -1069,7 +1092,7 @@ export default function Reports() {
                   </p>
                   <div>
                     <ResponsiveContainer width="100%" height={300}>
-                      <BarChart data={[{ name: "Overtime", value: 0 }, { name: "Deductions", value: 0 }, { name: "Exceptions", value: payrollExceptions || 0 }]}>
+                      <BarChart data={payrollExceptionChartData}>
                         <CartesianGrid strokeDasharray="3 3" stroke="rgba(38,52,83,0.3)" />
                         <XAxis dataKey="name" stroke="#c3c8d9" fontSize={12} />
                         <YAxis stroke="#c3c8d9" fontSize={12} />
@@ -1158,7 +1181,7 @@ export default function Reports() {
                     </tr>
                   </thead>
                   <tbody className="text-[#f9faff]">
-                    {(reportMode === "hr" ? hrSummaryRows : reportMode === "attendance" ? attendanceSummaryRows : payrollRows).map((row) => (
+                    {(reportMode === "hr" ? hrSummaryRows : reportMode === "attendance" ? attendanceSummaryRows : payrollRows).map((row: any) => (
                       <tr
                         key={row.id}
                         className="border-t border-[rgba(38,52,83,0.4)] hover:bg-[rgba(14,22,42,0.6)] cursor-pointer"

@@ -5457,13 +5457,31 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       
       const period = (req.query.period as string) || "month";
       const employeeId = req.query.employeeId ? parseInt(req.query.employeeId as string, 10) : undefined;
+
+      const parseValidDate = (value: unknown): Date | null => {
+        if (typeof value !== "string") return null;
+        const trimmed = value.trim();
+        if (!trimmed || trimmed.toLowerCase() === "undefined" || trimmed.toLowerCase() === "null") {
+          return null;
+        }
+        const parsed = new Date(trimmed);
+        return Number.isNaN(parsed.getTime()) ? null : parsed;
+      };
       
       // Handle custom date range
       let startDate: Date | undefined;
       let endDate: Date | undefined;
       if (period === "custom" && req.query.startDate && req.query.endDate) {
-        startDate = new Date(req.query.startDate as string);
-        endDate = new Date(req.query.endDate as string);
+        const parsedStart = parseValidDate(req.query.startDate);
+        const parsedEnd = parseValidDate(req.query.endDate);
+        if (!parsedStart || !parsedEnd) {
+          return res.status(400).json({ error: "Invalid custom date range. startDate and endDate must be valid ISO dates." });
+        }
+        if (parsedStart > parsedEnd) {
+          return res.status(400).json({ error: "Invalid custom date range. startDate must be before or equal to endDate." });
+        }
+        startDate = parsedStart;
+        endDate = parsedEnd;
       }
       
       const reportData = await storage.getReportData(period, companyId, employeeId, startDate, endDate);
@@ -5512,13 +5530,31 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
       
       const period = (req.query.period as string) || "month";
+
+      const parseValidDate = (value: unknown): Date | null => {
+        if (typeof value !== "string") return null;
+        const trimmed = value.trim();
+        if (!trimmed || trimmed.toLowerCase() === "undefined" || trimmed.toLowerCase() === "null") {
+          return null;
+        }
+        const parsed = new Date(trimmed);
+        return Number.isNaN(parsed.getTime()) ? null : parsed;
+      };
       
       // Handle custom date range
       let startDate: Date | undefined;
       let endDate: Date | undefined;
       if (period === "custom" && req.query.startDate && req.query.endDate) {
-        startDate = new Date(req.query.startDate as string);
-        endDate = new Date(req.query.endDate as string);
+        const parsedStart = parseValidDate(req.query.startDate);
+        const parsedEnd = parseValidDate(req.query.endDate);
+        if (!parsedStart || !parsedEnd) {
+          return res.status(400).json({ error: "Invalid custom date range. startDate and endDate must be valid ISO dates." });
+        }
+        if (parsedStart > parsedEnd) {
+          return res.status(400).json({ error: "Invalid custom date range. startDate must be before or equal to endDate." });
+        }
+        startDate = parsedStart;
+        endDate = parsedEnd;
       }
       
       const analytics = await storage.getEmployeeAnalytics(employeeId, period, companyId, startDate, endDate);
@@ -5653,6 +5689,23 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
             employee: employee as any,
           });
 
+          // Auto-apply configured deductions
+          const taxDeduction = Math.max(0, Number((employee as any).monthlyTaxDeduction ?? 0));
+          const employeeLoans = await storage.getEmployeeLoans(employee.id, companyId);
+          const periodEndDate = new Date(period.periodEnd);
+          const activeDeductions = employeeLoans.filter((loan: any) => {
+            const remaining = Number(loan.remainingBalance ?? loan.totalAmount ?? 0);
+            const start = new Date(loan.startDate);
+            return loan.status === "active" && start <= periodEndDate && remaining > 0;
+          });
+          const loanDeduction = activeDeductions
+            .filter((loan: any) => loan.loanType === "loan")
+            .reduce((sum: number, loan: any) => sum + Math.max(0, Number(loan.monthlyDeduction ?? 0)), 0);
+          const advanceDeduction = activeDeductions
+            .filter((loan: any) => loan.loanType === "advance")
+            .reduce((sum: number, loan: any) => sum + Math.max(0, Number(loan.monthlyDeduction ?? 0)), 0);
+          const netPay = Math.max(0, calculation.grossPay - (taxDeduction + loanDeduction + advanceDeduction));
+
           // Hash snapshot for immutability
           const snapshotStr = JSON.stringify(snapshot, Object.keys(snapshot).sort());
           const snapshotHash = crypto.createHash('sha256').update(snapshotStr).digest('hex');
@@ -5677,7 +5730,10 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
               transportationAllowance: calculation.transportationAllowance,
               absentDeduction: calculation.absentDeduction,
               grossPay: calculation.grossPay,
-              netPay: calculation.grossPay, // Net pay = gross pay (deductions applied later)
+              taxDeduction,
+              loanDeduction,
+              advanceDeduction,
+              netPay,
               currency: calculation.currency,
               calculationType: calculation.calculationType,
               appliedRules: calculation.appliedRules,
@@ -5699,10 +5755,10 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
               transportationAllowance: calculation.transportationAllowance,
               absentDeduction: calculation.absentDeduction,
               grossPay: calculation.grossPay,
-              taxDeduction: 0, // To be calculated separately
-              loanDeduction: 0, // To be calculated separately
-              advanceDeduction: 0, // To be calculated separately
-              netPay: calculation.grossPay, // Net pay = gross pay (deductions applied later)
+              taxDeduction,
+              loanDeduction,
+              advanceDeduction,
+              netPay,
               currency: calculation.currency,
               calculationType: calculation.calculationType,
               appliedRules: calculation.appliedRules,
