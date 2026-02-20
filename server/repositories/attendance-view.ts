@@ -1,53 +1,151 @@
-import { AttendanceDayModel } from "../models/attendance-engine";
-import { FilterQuery } from "mongoose";
+import { AttendanceDayModel } from '../models/attendance-engine';
+import { FilterQuery } from 'mongoose';
+
+/* ======================================================
+   TYPES
+====================================================== */
+
+type AttendanceOp =
+  | 'find'
+  | 'findOne'
+  | 'count'
+  | 'aggregate'
+  | 'distinct';
 
 type AttendanceViewRequest = {
-  op?: "find" | "findOne" | "count" | "aggregate" | "distinct";
+  op?: AttendanceOp;
+
   filters?: FilterQuery<any>;
-  select?: any;
-  sort?: any;
+
+  select?: Record<string, 0 | 1>;
+
+  sort?: Record<string, 1 | -1>;
+
   skip?: number;
+
   limit?: number;
+
   pipeline?: any[];
+
   field?: string;
 };
 
-/**
- * Fetch attendance view based on filters.
- * @param filters - Query filters for attendance data.
- * @returns Attendance data matching the filters.
- */
-export async function getAttendanceView(input: FilterQuery<any> | AttendanceViewRequest) {
-  const req: AttendanceViewRequest = (input && (input as any).op)
-    ? (input as AttendanceViewRequest)
-    : { op: "find", filters: input as FilterQuery<any> };
+/* ======================================================
+   CONSTANTS
+====================================================== */
 
-  const op = req.op || "find";
+const MAX_QUERY_LIMIT = 1000;
 
-  if (op === "aggregate") {
-    return AttendanceDayModel.aggregate(req.pipeline || []);
+/* ======================================================
+   MAIN QUERY DISPATCHER
+====================================================== */
+
+export async function getAttendanceView(
+  input: FilterQuery<any> | AttendanceViewRequest
+) {
+  /* Normalize input */
+
+  const req: AttendanceViewRequest =
+    input && (input as any).op
+      ? (input as AttendanceViewRequest)
+      : {
+          op: 'find',
+          filters: input as FilterQuery<any>,
+        };
+
+  const op: AttendanceOp = req.op || 'find';
+
+  const filters = req.filters || {};
+
+  /* ----------------------------------
+     AGGREGATE
+  ---------------------------------- */
+
+  if (op === 'aggregate') {
+    if (!Array.isArray(req.pipeline)) {
+      throw new Error(
+        '[ATTENDANCE_VIEW] Aggregate requires pipeline'
+      );
+    }
+
+    return AttendanceDayModel.aggregate(req.pipeline);
   }
 
-  if (op === "count") {
-    return AttendanceDayModel.countDocuments(req.filters || {});
+  /* ----------------------------------
+     COUNT
+  ---------------------------------- */
+
+  if (op === 'count') {
+    return AttendanceDayModel.countDocuments(filters);
   }
 
-  if (op === "distinct") {
-    return AttendanceDayModel.distinct(String(req.field), req.filters || {});
+  /* ----------------------------------
+     DISTINCT
+  ---------------------------------- */
+
+  if (op === 'distinct') {
+    if (!req.field) {
+      throw new Error(
+        '[ATTENDANCE_VIEW] Distinct requires field'
+      );
+    }
+
+    return AttendanceDayModel.distinct(
+      String(req.field),
+      filters
+    );
   }
 
-  if (op === "findOne") {
-    let query = AttendanceDayModel.findOne(req.filters || {});
-    if (req.select) query = query.select(req.select);
-    if (req.sort) query = query.sort(req.sort);
-    return query.lean();
+  /* ----------------------------------
+     FIND ONE
+  ---------------------------------- */
+
+  if (op === 'findOne') {
+    let query =
+      AttendanceDayModel.findOne(filters);
+
+    if (req.select) {
+      query = query.select(req.select);
+    }
+
+    if (req.sort) {
+      query = query.sort(req.sort);
+    }
+
+    return query.lean().exec();
   }
 
-  let query = AttendanceDayModel.find(req.filters || {});
-  if ((req as any).select) query = query.select((req as any).select);
-  if ((req as any).sort) query = query.sort((req as any).sort);
-  if (typeof (req as any).skip === "number") query = query.skip((req as any).skip);
-  if (typeof (req as any).limit === "number") query = query.limit((req as any).limit);
-  return query.lean();
+  /* ----------------------------------
+     FIND (DEFAULT)
+  ---------------------------------- */
+
+  let query = AttendanceDayModel.find(filters);
+
+  if (req.select) {
+    query = query.select(req.select);
+  }
+
+  if (req.sort) {
+    query = query.sort(req.sort);
+  } else {
+    /* Default sort: newest first */
+    query = query.sort({ workDate: -1, _id: -1 });
+  }
+
+  if (typeof req.skip === 'number' && req.skip >= 0) {
+    query = query.skip(req.skip);
+  }
+
+  if (typeof req.limit === 'number') {
+    const safeLimit = Math.min(
+      Math.max(req.limit, 1),
+      MAX_QUERY_LIMIT
+    );
+
+    query = query.limit(safeLimit);
+  } else {
+    query = query.limit(50);
+  }
+
+  return query.lean().exec();
 }
-

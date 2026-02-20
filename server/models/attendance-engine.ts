@@ -1,246 +1,227 @@
 /**
  * Biometric Attendance Engine - MongoDB Schema Definitions
- * 
- * CORE PRINCIPLES:
- * 1. raw_attendance_logs are append-only audit logs - NEVER delete or modify
- * 2. attendance_days is the SINGLE SOURCE OF TRUTH for attendance status
- * 3. Manual edits (isLocked=true) ALWAYS override biometric/system logic
- * 4. Device sync NEVER creates duplicate attendance records
- * 
- * @module models/attendance-engine
  */
 
 import mongoose, { Schema, Document, Model } from 'mongoose';
 
-// ============================================================================
-// TYPE DEFINITIONS
-// ============================================================================
+/* ============================================================================
+   TYPES
+============================================================================ */
 
-/**
- * Daily attendance state machine states
- * NONE: No punch recorded yet
- * IN: Employee clocked in (session open)
- * OUT: Employee clocked out (session may reopen)
- * CLOSED: Day is finalized (no more changes)
- */
 export type AttendanceState = 'NONE' | 'IN' | 'OUT' | 'CLOSED';
 
-/**
- * Punch processing flags (can be combined)
- */
 export interface PunchFlags {
-  LATE?: boolean;             // Punch after grace period
-  EARLY_EXIT?: boolean;       // Left before shift end - grace period
-  DUPLICATE?: boolean;        // Within 2-minute debounce window
-  MISSING_OUT?: boolean;      // No corresponding OUT for IN
-  OT?: boolean;               // Overtime: beyond shift.end + graceOut
-  MANUAL?: boolean;           // HR/Admin manual entry
-  AUTO_CLOSED_STUCK?: boolean; // Session auto-closed due to being stuck >24h
-  SESSION_CONFLICT?: boolean;  // Invalid state transition attempted
+  LATE?: boolean;
+  EARLY_EXIT?: boolean;
+  DUPLICATE?: boolean;
+  MISSING_OUT?: boolean;
+  OT?: boolean;
+  MANUAL?: boolean;
+  AUTO_CLOSED_STUCK?: boolean;
+  SESSION_CONFLICT?: boolean;
 }
 
-/**
- * Raw punch source types
- * biometric: Direct from biometric device
- * manual: HR/Admin manual entry
- */
 export type PunchSource = 'biometric' | 'manual';
 
-/**
- * Attendance status types
- * present: >= 7 hours worked
- * halfday: 5 to <7 hours worked
- * absent: No valid punch or < 5 hours
- * paid_leave: Admin approved leave (manual lock)
- */
-export type AttendanceStatus = 'present' | 'absent' | 'halfday' | 'paid_leave';
+export type AttendanceStatus =
+  | 'present'
+  | 'absent'
+  | 'halfday'
+  | 'paid_leave';
 
-/**
- * Attendance source types
- * biometric: Derived from biometric punches
- * system: Auto-generated (e.g., auto-absent)
- * manual: HR/Admin manual override
- */
-export type AttendanceSource = 'biometric' | 'system' | 'manual';
+export type AttendanceSource =
+  | 'biometric'
+  | 'system'
+  | 'manual';
 
-// ============================================================================
-// ATTENDANCE DAYS COLLECTION (Authoritative Source of Truth)
-// ============================================================================
+/* ============================================================================
+   ATTENDANCE DAY MODEL
+============================================================================ */
 
 export interface IAttendanceDay {
   companyId: string;
   employeeId: number;
-  workDate: Date;              // 00:00 UTC representing the work date in company timezone
-  state: AttendanceState;      // Current FSM state: NONE|IN|OUT|CLOSED
+  workDate: Date;
+  state: AttendanceState;
   clockIn: Date | null;
   clockOut: Date | null;
   workMinutes: number;
   status: AttendanceStatus;
   source: AttendanceSource;
   deviceId: string | null;
-  flags: PunchFlags;           // Processing flags (LATE, EARLY_EXIT, DUPLICATE, etc.)
-  lastPunchAt: Date | null;    // Timestamp of last punch for debounce checking
-  isLocked: boolean;           // Manual edit flag - biometric sync ignores locked records
+  flags: PunchFlags;
+  lastPunchAt: Date | null;
+  isLocked: boolean;
   updatedAt: Date;
   createdAt: Date;
 }
 
-export interface IAttendanceDayDocument extends IAttendanceDay, Document {}
+export interface IAttendanceDayDocument
+  extends IAttendanceDay,
+    Document {}
 
-const AttendanceDayEngineSchema = new Schema<IAttendanceDayDocument>({
-  companyId: { 
-    type: String, 
-    required: true 
-  },
-  employeeId: { 
-    type: Number, 
-    required: true 
-  },
-  workDate: { 
-    type: Date, 
-    required: true 
-  },
-  state: {
-    type: String,
-    enum: ['NONE', 'IN', 'OUT', 'CLOSED'],
-    default: 'NONE',
-    required: true
-  },
-  clockIn: { 
-    type: Date, 
-    default: null 
-  },
-  clockOut: { 
-    type: Date, 
-    default: null 
-  },
-  workMinutes: { 
-    type: Number, 
-    default: 0,
-    min: 0
-  },
-  status: { 
-    type: String, 
-    enum: ['present', 'absent', 'halfday', 'paid_leave'], 
-    required: true,
-    default: 'absent'
-  },
-  source: { 
-    type: String, 
-    enum: ['biometric', 'system', 'manual'], 
-    required: true,
-    default: 'system'
-  },
-  deviceId: { 
-    type: String, 
-    default: null 
-  },
-  flags: {
-    type: mongoose.Schema.Types.Mixed,
-    default: {},
-  },
-  lastPunchAt: {
-    type: Date,
-    default: null
-  },
-  isLocked: { 
-    type: Boolean, 
-    default: false,
-    index: true  // Fast lookup for locked records
-  },
-  updatedAt: { 
-    type: Date, 
-    default: Date.now 
-  },
-  createdAt: { 
-    type: Date, 
-    default: Date.now, 
-    immutable: true
-  }
-}, {
-  collection: 'attendance_days',  // Unified collection name
-  strict: true,
-  timestamps: false  // We manage timestamps manually
-});
+const AttendanceDayEngineSchema =
+  new Schema<IAttendanceDayDocument>(
+    {
+      companyId: { type: String, required: true },
 
-// CRITICAL: Unique index ensures ONE AttendanceDay per (companyId, employeeId, workDate)
-// This is the core constraint that prevents duplicate attendance records
+      employeeId: { type: Number, required: true },
+
+      workDate: { type: Date, required: true },
+
+      state: {
+        type: String,
+        enum: ['NONE', 'IN', 'OUT', 'CLOSED'],
+        default: 'NONE',
+        required: true,
+      },
+
+      clockIn: { type: Date, default: null },
+
+      clockOut: { type: Date, default: null },
+
+      workMinutes: {
+        type: Number,
+        default: 0,
+        min: 0,
+      },
+
+      status: {
+        type: String,
+        enum: ['present', 'absent', 'halfday', 'paid_leave'],
+        default: 'absent',
+        required: true,
+      },
+
+      source: {
+        type: String,
+        enum: ['biometric', 'system', 'manual'],
+        default: 'system',
+        required: true,
+      },
+
+      deviceId: { type: String, default: null },
+
+      flags: {
+        type: mongoose.Schema.Types.Mixed,
+        default: {},
+      },
+
+      lastPunchAt: { type: Date, default: null },
+
+      isLocked: {
+        type: Boolean,
+        default: false,
+        index: true,
+      },
+
+      updatedAt: { type: Date, default: Date.now },
+
+      createdAt: {
+        type: Date,
+        default: Date.now,
+        immutable: true,
+      },
+    },
+    {
+      collection: 'attendance_days',
+      strict: true,
+      timestamps: false,
+    }
+  );
+
+/* Indexes */
+
 AttendanceDayEngineSchema.index(
-  { companyId: 1, employeeId: 1, workDate: 1 }, 
+  { companyId: 1, employeeId: 1, workDate: 1 },
   { unique: true }
 );
 
-// Secondary indexes for common query patterns
-AttendanceDayEngineSchema.index({ companyId: 1, workDate: 1 });           // Daily reports
-AttendanceDayEngineSchema.index({ companyId: 1, employeeId: 1 });         // Employee history
-AttendanceDayEngineSchema.index({ companyId: 1, status: 1, workDate: 1 }); // Status filtering
-AttendanceDayEngineSchema.index({ companyId: 1, source: 1, workDate: 1 }); // Source filtering
+AttendanceDayEngineSchema.index({
+  companyId: 1,
+  workDate: 1,
+});
 
-// Pre-save hook to auto-update timestamps
-AttendanceDayEngineSchema.pre('save', function(next) {
+AttendanceDayEngineSchema.index({
+  companyId: 1,
+  employeeId: 1,
+});
+
+AttendanceDayEngineSchema.index({
+  companyId: 1,
+  status: 1,
+  workDate: 1,
+});
+
+AttendanceDayEngineSchema.index({
+  companyId: 1,
+  source: 1,
+  workDate: 1,
+});
+
+/* Hooks */
+
+AttendanceDayEngineSchema.pre('save', function (next) {
   this.updatedAt = new Date();
   next();
 });
 
-// Pre-update hook to auto-update timestamps
-AttendanceDayEngineSchema.pre('findOneAndUpdate', function(next) {
-  this.set({ updatedAt: new Date() });
-  next();
-});
+AttendanceDayEngineSchema.pre(
+  'findOneAndUpdate',
+  function (next) {
+    this.set({ updatedAt: new Date() });
+    next();
+  }
+);
 
-// ============================================================================
-// ATTENDANCE CONSTANTS
-// ============================================================================
+/* ============================================================================
+   CONSTANTS
+============================================================================ */
 
 export const ATTENDANCE_CONSTANTS = {
-  // Status thresholds (in minutes)
-  PRESENT_MIN_MINUTES: 7 * 60,      // >= 420 minutes (7 hours) = Present
-  HALFDAY_MIN_MINUTES: 5 * 60,      // >= 300 minutes (5 hours) = Half Day
-  
-  // Punch rules
-  DUPLICATE_PUNCH_WINDOW_MINUTES: 2, // Debounce: ignore punches within 2 minutes
-  
-  // Auto-absent rule
-  AUTO_ABSENT_HOURS: 17,             // No valid punch within 17 hours = Absent
-  AUTO_ABSENT_MINUTES: 17 * 60,      // 1020 minutes
-  
-  // Night shift allowance
-  MAX_SHIFT_HOURS: 16,               // Maximum shift duration allowed
-  MAX_SHIFT_MINUTES: 16 * 60,        // 960 minutes
+  PRESENT_MIN_MINUTES: 7 * 60,
+  HALFDAY_MIN_MINUTES: 5 * 60,
+
+  DUPLICATE_PUNCH_WINDOW_MINUTES: 2,
+
+  AUTO_ABSENT_HOURS: 17,
+  AUTO_ABSENT_MINUTES: 17 * 60,
+
+  MAX_SHIFT_HOURS: 16,
+  MAX_SHIFT_MINUTES: 16 * 60,
 } as const;
 
-// ============================================================================
-// STATE MACHINE: Valid Transitions
-// ============================================================================
+/* ============================================================================
+   STATE MACHINE
+============================================================================ */
 
-/**
- * Deterministic state transition rules
- * Prevents invalid punch sequences (e.g., OUT without IN)
- */
-const VALID_TRANSITIONS: Record<AttendanceState, AttendanceState[]> = {
-  'NONE': ['IN', 'OUT'],           // First punch can be IN or OUT (recovery)
-  'IN': ['OUT', 'CLOSED'],         // IN can transition to OUT or CLOSED (day end without OUT)
-  'OUT': ['IN', 'CLOSED'],         // OUT can transition back to IN (multiple sessions) or CLOSED
-  'CLOSED': [],                     // CLOSED is terminal
+const VALID_TRANSITIONS: Record<
+  AttendanceState,
+  AttendanceState[]
+> = {
+  NONE: ['IN', 'OUT'],
+  IN: ['OUT', 'CLOSED'],
+  OUT: ['IN', 'CLOSED'],
+  CLOSED: [],
 };
 
-/**
- * Check if transition is valid under state machine rules
- */
-export function isValidTransition(from: AttendanceState, to: AttendanceState): boolean {
+export function isValidTransition(
+  from: AttendanceState,
+  to: AttendanceState
+): boolean {
   return VALID_TRANSITIONS[from].includes(to);
 }
 
-// ============================================================================
-// PUNCH PROCESSING ENGINE
-// ============================================================================
+/* ============================================================================
+   SHIFT / OPTIONS
+============================================================================ */
 
 export interface ShiftWindow {
-  startUTC: Date;    // Shift start in UTC
-  endUTC: Date;      // Shift end in UTC
-  graceInMinutes: number;    // Early clock-in grace period
-  graceOutMinutes: number;   // Late clock-out grace period
-  otAllowanceMinutes?: number; // Additional OT allowance after shift end + grace
+  startUTC: Date;
+  endUTC: Date;
+  graceInMinutes: number;
+  graceOutMinutes: number;
+  otAllowanceMinutes?: number;
 }
 
 export interface ProcessPunchOptions {
@@ -263,19 +244,10 @@ export interface ProcessPunchResult {
   message: string;
 }
 
-/**
- * CORE: Process a single punch deterministically
- * 
- * Implements the state machine with shift-based windows and debounce filtering.
- * This is the ONLY function that modifies attendance state.
- * 
- * @param empId         Employee ID
- * @param timestamp     Punch time in UTC
- * @param deviceId      Device that recorded the punch
- * @param currentState  Current attendance record (or null if new day)
- * @param options       Shift window, timezone, source, etc.
- * @returns             Processing result with new state and flags
- */
+/* ============================================================================
+   CORE ENGINE
+============================================================================ */
+
 export function processPunch(
   empId: number,
   timestamp: Date,
@@ -283,175 +255,259 @@ export function processPunch(
   currentState: IAttendanceDay | null,
   options: ProcessPunchOptions
 ): ProcessPunchResult {
-  const { shiftWindow, source, manualOverride } = options;
+  const { shiftWindow, manualOverride } = options;
+
   const flags: PunchFlags = {};
 
-  // ========== GUARD: No punch after day is CLOSED ==========
-  if (currentState?.state === 'CLOSED') {
+  const currentStateVal: AttendanceState =
+    currentState?.state || 'NONE';
+
+  /* --------------------------------------------------
+     CLOSED GUARD
+  -------------------------------------------------- */
+
+  if (currentStateVal === 'CLOSED') {
     return {
       success: false,
       state: 'CLOSED',
-      clockIn: currentState.clockIn,
-      clockOut: currentState.clockOut,
-      workMinutes: currentState.workMinutes,
-      flags: currentState.flags,
+      clockIn: currentState?.clockIn || null,
+      clockOut: currentState?.clockOut || null,
+      workMinutes: currentState?.workMinutes || 0,
+      flags: currentState?.flags || {},
       ignored: true,
-      ignoredReason: 'Day is CLOSED; no more punches accepted',
-      message: `Employee ${empId}: Day locked`,
+      ignoredReason: 'Day is CLOSED',
+      message: 'Day locked',
     };
   }
 
-  // ========== DEBOUNCE: Skip duplicate punches within 2 minutes ==========
+  /* --------------------------------------------------
+     DUPLICATE DEBOUNCE
+  -------------------------------------------------- */
+
   if (
     currentState?.lastPunchAt &&
-    !manualOverride &&
-    (timestamp.getTime() - currentState.lastPunchAt.getTime()) < ATTENDANCE_CONSTANTS.DUPLICATE_PUNCH_WINDOW_MINUTES * 60_000
+    !manualOverride
   ) {
-    flags.DUPLICATE = true;
-    return {
-      success: false,
-      state: currentState.state,
-      clockIn: currentState.clockIn,
-      clockOut: currentState.clockOut,
-      workMinutes: currentState.workMinutes,
-      flags,
-      ignored: true,
-      ignoredReason: `Duplicate punch within ${ATTENDANCE_CONSTANTS.DUPLICATE_PUNCH_WINDOW_MINUTES} minutes`,
-      message: `Employee ${empId}: Duplicate punch ignored`,
-    };
+    const diff =
+      timestamp.getTime() -
+      currentState.lastPunchAt.getTime();
+
+    if (
+      diff <
+      ATTENDANCE_CONSTANTS.DUPLICATE_PUNCH_WINDOW_MINUTES *
+        60_000
+    ) {
+      flags.DUPLICATE = true;
+
+      return {
+        success: false,
+        state: currentStateVal,
+        clockIn: currentState.clockIn,
+        clockOut: currentState.clockOut,
+        workMinutes: currentState.workMinutes,
+        flags,
+        ignored: true,
+        ignoredReason: 'Duplicate punch',
+        message: 'Duplicate ignored',
+      };
+    }
   }
 
-  // ========== DETERMINE PUNCH TYPE (IN or OUT) based on state ==========
+  /* --------------------------------------------------
+     AUTO CLOSE STUCK SESSION
+  -------------------------------------------------- */
+
+  if (
+    currentState?.state === 'IN' &&
+    currentState.lastPunchAt
+  ) {
+    const openMinutes =
+      (timestamp.getTime() -
+        currentState.lastPunchAt.getTime()) /
+      60000;
+
+    if (
+      openMinutes >
+      ATTENDANCE_CONSTANTS.MAX_SHIFT_MINUTES
+    ) {
+      flags.AUTO_CLOSED_STUCK = true;
+
+      return {
+        success: true,
+        state: 'OUT',
+        clockIn: currentState.clockIn,
+        clockOut: timestamp,
+        workMinutes:
+          (currentState.workMinutes || 0) +
+          Math.floor(openMinutes),
+        flags,
+        ignored: false,
+        ignoredReason: null,
+        message: 'Auto closed stuck session',
+      };
+    }
+  }
+
+  /* --------------------------------------------------
+     DETERMINE PUNCH TYPE
+  -------------------------------------------------- */
+
   let punchType: 'IN' | 'OUT';
-  const currentState_val = currentState?.state || 'NONE';
 
-  if (currentState_val === 'NONE') {
-    // First punch of day: heuristically determine if it's IN or OUT
-    // Usually IN, but if timestamp is after shift.end + grace, treat as OUT (recovery)
-    punchType = timestamp < shiftWindow.endUTC ? 'IN' : 'OUT';
-  } else if (currentState_val === 'IN') {
-    // Next punch after IN should be OUT (unless it's another IN for recovery)
-    punchType = 'OUT';
-  } else if (currentState_val === 'OUT') {
-    // After OUT, next punch is IN (multiple sessions)
+  if (currentStateVal === 'NONE') {
     punchType = 'IN';
+  } else if (currentStateVal === 'IN') {
+    punchType = 'OUT';
   } else {
-    // CLOSED: should have been caught above
-    punchType = 'IN'; // fallback
+    punchType = 'IN';
   }
 
-  // ========== VALIDATE PUNCH AGAINST SHIFT WINDOW ==========
-  const clockInWindowStart = new Date(shiftWindow.startUTC.getTime() - options.shiftWindow.graceInMinutes * 60_000);
-  const clockInWindowEnd = new Date(shiftWindow.startUTC.getTime() + 2 * 60 * 60_000); // +2 hours grace
+  /* --------------------------------------------------
+     WINDOW VALIDATION
+  -------------------------------------------------- */
 
-  const clockOutWindowStart = new Date(shiftWindow.endUTC.getTime() - 2 * 60 * 60_000); // -2 hours grace
-  const clockOutWindowEnd = shiftWindow.otAllowanceMinutes
-    ? new Date(shiftWindow.endUTC.getTime() + (options.shiftWindow.graceOutMinutes + shiftWindow.otAllowanceMinutes) * 60_000)
-    : new Date(shiftWindow.endUTC.getTime() + options.shiftWindow.graceOutMinutes * 60_000);
+  const clockInWindowStart = new Date(
+    shiftWindow.startUTC.getTime() -
+      shiftWindow.graceInMinutes * 60000
+  );
+
+  const clockInWindowEnd = new Date(
+    shiftWindow.startUTC.getTime() + 2 * 3600000
+  );
+
+  const clockOutWindowStart = new Date(
+    shiftWindow.endUTC.getTime() - 2 * 3600000
+  );
+
+  const clockOutWindowEnd =
+    shiftWindow.otAllowanceMinutes
+      ? new Date(
+          shiftWindow.endUTC.getTime() +
+            (shiftWindow.graceOutMinutes +
+              shiftWindow.otAllowanceMinutes) *
+              60000
+        )
+      : new Date(
+          shiftWindow.endUTC.getTime() +
+            shiftWindow.graceOutMinutes *
+              60000
+        );
 
   if (punchType === 'IN') {
     if (timestamp < clockInWindowStart) {
-      // Too early
-      flags.EARLY_EXIT = true; // Misnomer; really "wrong time" but reuse flag
+      flags.EARLY_EXIT = true;
+
       return {
         success: false,
-        state: currentState_val as AttendanceState,
+        state: currentStateVal,
         clockIn: currentState?.clockIn || null,
         clockOut: currentState?.clockOut || null,
         workMinutes: currentState?.workMinutes || 0,
         flags,
         ignored: true,
-        ignoredReason: `Clock-IN outside valid window (before ${clockInWindowStart.toISOString()})`,
-        message: `Employee ${empId}: Clock-IN too early`,
+        ignoredReason: 'Too early',
+        message: 'Invalid IN',
       };
     }
+
     if (timestamp > clockInWindowEnd) {
-      // Too late (after shift grace)
       flags.LATE = true;
     }
-  } else if (punchType === 'OUT') {
+  }
+
+  if (punchType === 'OUT') {
     if (timestamp < clockOutWindowStart) {
       flags.EARLY_EXIT = true;
     }
+
     if (timestamp > clockOutWindowEnd) {
       flags.OT = true;
     }
   }
 
-  // ========== STATE TRANSITION ==========
-  let newState: AttendanceState = currentState_val as AttendanceState;
-  if (punchType === 'IN') {
-    newState = 'IN';
-  } else if (punchType === 'OUT') {
-    newState = 'OUT';
-  }
+  /* --------------------------------------------------
+     STATE TRANSITION
+  -------------------------------------------------- */
 
-  if (!isValidTransition(currentState_val as AttendanceState, newState)) {
+  const newState: AttendanceState =
+    punchType === 'IN' ? 'IN' : 'OUT';
+
+  if (
+    !isValidTransition(currentStateVal, newState)
+  ) {
+    flags.SESSION_CONFLICT = true;
+
     return {
       success: false,
-      state: currentState_val as AttendanceState,
+      state: currentStateVal,
       clockIn: currentState?.clockIn || null,
       clockOut: currentState?.clockOut || null,
       workMinutes: currentState?.workMinutes || 0,
       flags,
       ignored: true,
-      ignoredReason: `Invalid state transition: ${currentState_val} → ${newState}`,
-      message: `Employee ${empId}: Invalid punch sequence`,
+      ignoredReason: 'Invalid transition',
+      message: 'Invalid sequence',
     };
   }
 
-  // ========== UPDATE CLOCK IN/OUT AND COMPUTE WORK MINUTES ==========
+  /* --------------------------------------------------
+     UPDATE SESSION
+  -------------------------------------------------- */
+
   let newClockIn = currentState?.clockIn || null;
   let newClockOut = currentState?.clockOut || null;
-  let newWorkMinutes = currentState?.workMinutes || 0;
+
+  let newWorkMinutes =
+    currentState?.workMinutes || 0;
 
   if (punchType === 'IN') {
-    if (!newClockIn || timestamp < newClockIn) {
+    if (!newClockIn) {
       newClockIn = timestamp;
-    }
-  } else if (punchType === 'OUT') {
-    if (!newClockOut || timestamp > newClockOut) {
-      newClockOut = timestamp;
     }
   }
 
   if (punchType === 'OUT') {
+    if (!newClockOut) {
+      newClockOut = timestamp;
+    }
+  }
+
+  /* Always use clockIn as session start */
+
+  if (
+    punchType === 'OUT' &&
+    currentStateVal === 'IN'
+  ) {
     const sessionStart =
-      currentState_val === 'IN'
-        ? (currentState?.lastPunchAt || currentState?.clockIn || null)
-        : null;
+      currentState?.clockIn || null;
 
     if (sessionStart && timestamp > sessionStart) {
-      const thisSessionMinutes = Math.max(0, Math.floor((timestamp.getTime() - sessionStart.getTime()) / (1000 * 60)));
-      if (thisSessionMinutes < 1) {
+      const mins = Math.floor(
+        (timestamp.getTime() -
+          sessionStart.getTime()) /
+          60000
+      );
+
+      if (mins < 1) {
         flags.DUPLICATE = true;
+
         return {
           success: false,
-          state: currentState_val as AttendanceState,
+          state: currentStateVal,
           clockIn: newClockIn,
           clockOut: newClockOut,
-          workMinutes: currentState?.workMinutes || 0,
+          workMinutes:
+            currentState?.workMinutes || 0,
           flags,
           ignored: true,
-          ignoredReason: `Work duration < 1 minute (duplicate or error)`,
-          message: `Employee ${empId}: Invalid work duration`,
+          ignoredReason: 'Invalid duration',
+          message: 'Bad OUT',
         };
       }
 
-      newWorkMinutes += thisSessionMinutes;
-    } else if (currentState_val === 'IN') {
-      flags.DUPLICATE = true;
-      return {
-        success: false,
-        state: currentState_val as AttendanceState,
-        clockIn: newClockIn,
-        clockOut: newClockOut,
-        workMinutes: currentState?.workMinutes || 0,
-        flags,
-        ignored: true,
-        ignoredReason: `Missing valid session start for clock-out`,
-        message: `Employee ${empId}: Invalid clock-out sequence`,
-      };
+      newWorkMinutes += mins;
+    } else {
+      flags.MISSING_OUT = true;
     }
   }
 
@@ -459,7 +515,10 @@ export function processPunch(
     flags.MANUAL = true;
   }
 
-  // ========== SUCCESS: Return new state ==========
+  /* --------------------------------------------------
+     SUCCESS
+  -------------------------------------------------- */
+
   return {
     success: true,
     state: newState,
@@ -469,83 +528,41 @@ export function processPunch(
     flags,
     ignored: false,
     ignoredReason: null,
-    message: `Employee ${empId}: Punch processed (state=${punchType})`,
+    message: `Processed (${punchType})`,
   };
 }
 
-// ============================================================================
-// STATUS COMPUTATION UTILITY
-// ============================================================================
+/* ============================================================================
+   STATUS
+============================================================================ */
 
-/**
- * Compute attendance status from work minutes
- * 
- * Rules:
- * - present: >= 420 minutes (7 hours)
- * - halfday: >= 300 and < 420 minutes (5-7 hours)
- * - absent: < 300 minutes (< 5 hours)
- * 
- * Note: paid_leave is ONLY set via manual override, never computed
- */
-export function computeAttendanceStatus(workMinutes: number): AttendanceStatus {
-  if (workMinutes >= ATTENDANCE_CONSTANTS.PRESENT_MIN_MINUTES) {
+export function computeAttendanceStatus(
+  workMinutes: number
+): AttendanceStatus {
+  if (
+    workMinutes >=
+    ATTENDANCE_CONSTANTS.PRESENT_MIN_MINUTES
+  ) {
     return 'present';
   }
-  
-  if (workMinutes >= ATTENDANCE_CONSTANTS.HALFDAY_MIN_MINUTES) {
+
+  if (
+    workMinutes >=
+    ATTENDANCE_CONSTANTS.HALFDAY_MIN_MINUTES
+  ) {
     return 'halfday';
   }
-  
+
   return 'absent';
 }
 
-// ============================================================================
-// MODEL EXPORTS
-// ============================================================================
+/* ============================================================================
+   MODEL
+============================================================================ */
 
-// Canonical AttendanceDay model export
 export const AttendanceDayModel: Model<IAttendanceDayDocument> =
-  mongoose.models.AttendanceDay || mongoose.model<IAttendanceDayDocument>('AttendanceDay', AttendanceDayEngineSchema);
-
-// ============================================================================
-// HELPER TYPES FOR SERVICE LAYER
-// ============================================================================
-
-export interface PunchProcessingResult {
-  punchId: string;
-  employeeId: number;
-  processed: boolean;
-  ignored: boolean;
-  ignoredReason: string | null;
-  attendanceDayUpdated: boolean;
-}
-
-export interface AttendanceDayUpsertData {
-  companyId: string;
-  employeeId: number;
-  workDate: Date;
-  clockIn?: Date | null;
-  clockOut?: Date | null;
-  workMinutes?: number;
-  status?: AttendanceStatus;
-  source?: AttendanceSource;
-  deviceId?: string | null;
-  isLocked?: boolean;
-}
-
-export interface SyncResult {
-  success: boolean;
-  punchesReceived: number;
-  punchesProcessed: number;
-  punchesIgnored: number;
-  attendanceDaysCreated: number;
-  attendanceDaysUpdated: number;
-  errors: string[];
-}
-
-export interface ManualOverrideResult {
-  success: boolean;
-  attendanceDay: IAttendanceDayDocument | null;
-  previousState: Partial<IAttendanceDay> | null;
-  error?: string;
-}
+  mongoose.models.AttendanceDay ||
+  mongoose.model<IAttendanceDayDocument>(
+    'AttendanceDay',
+    AttendanceDayEngineSchema
+  );

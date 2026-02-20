@@ -62,7 +62,7 @@ async function autoLinkByEmployeeId(companyId: string, deviceUserIds: string[]):
 
 async function runForCompany(companyId: string, startDate: Date, endDate: Date, dryRun: boolean, deviceId?: string) {
   const beforeUnmapped = await getUnmappedDeviceUsersFromRawLogs(companyId, { startDate, endDate, limit: 1000 });
-  const beforeIds = beforeUnmapped.map((u) => u.deviceUserId);
+  const beforeIds = beforeUnmapped.map((u: any) => u.deviceUserId);
 
   console.log(`[MAPPING] company=${companyId} range=${startDate.toISOString()}..${endDate.toISOString()}`);
   console.log(`[MAPPING] Unmapped deviceUserIds before=${beforeUnmapped.length}`);
@@ -86,7 +86,6 @@ async function runForCompany(companyId: string, startDate: Date, endDate: Date, 
   if (!dryRun) {
     const result = await reprocessNoEmployeeMappingRange(companyId, startDate, endDate, {
       deviceId,
-      batchSize: 500,
     });
     reprocessResult = {
       total: result.total,

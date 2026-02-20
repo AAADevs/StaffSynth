@@ -1,101 +1,50 @@
-/**
- * Attendance Punch Processor - Enterprise-Grade Deterministic Engine
- * 
- * Single responsibility: Process each biometric punch through the state machine.
- * This is the ONLY service that writes to attendance_days.
- * 
- * PRINCIPLES:
- * - No toggling (state machine enforces valid transitions only)
- * - No guessing (all decisions logged with reasoning)
- * - Shift-based windows with grace periods
- * - 2-minute debounce to filter duplicates
- * - All flags tracked (LATE, EARLY_EXIT, DUPLICATE, OT, etc.)
- * - Immutable audit trail in biometric_logs
- * 
- * @module services/attendance-punch-processor
- */
-
 import mongoose from 'mongoose';
+
 import {
-  AttendanceDayModel,
   IAttendanceDay,
   processPunch,
   ProcessPunchOptions,
   ProcessPunchResult,
   computeAttendanceStatus,
-  ATTENDANCE_CONSTANTS,
+  AttendanceDayModel,
 } from '../models/attendance-engine';
-import { storage } from '../storage';
-import { getDateKey } from '../utils/date-key';
+
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
 
-function getEmployeeDisplayName(employee: unknown, employeeId: number): string {
-  const fallback = `Employee ${employeeId}`;
-  if (typeof employee !== "object" || employee === null) return fallback;
+/* ======================================================
+   TYPES
+====================================================== */
 
-  const record = employee as Record<string, unknown>;
-  const fullName = typeof record.fullName === "string" ? record.fullName.trim() : "";
-  if (fullName) return fullName;
-
-  const displayName = typeof record.displayName === "string" ? record.displayName.trim() : "";
-  if (displayName) return displayName;
-
-  const firstName = typeof record.firstName === "string" ? record.firstName.trim() : "";
-  const lastName = typeof record.lastName === "string" ? record.lastName.trim() : "";
-  const combined = `${firstName} ${lastName}`.trim();
-  if (combined) return combined;
-  if (firstName) return firstName;
-
-  return fallback;
-}
-
-/**
- * Comprehensive result of punch processing
- */
 export interface PunchProcessorResult {
   success: boolean;
-  employeeId: number;
-  punchTimestamp: Date;
-  punchType: 'IN' | 'OUT';
-  previousState: string;
-  newState: string;
-  clockIn: Date | null;
-  clockOut: Date | null;
-  workMinutes: number;
-  status: 'present' | 'absent' | 'halfday' | 'paid_leave';
-  flags: Record<string, boolean>;
   ignored: boolean;
-  reason: string;
-  log: string; // Human-readable decision log
-  // Action and state for unified ingestion pipeline
   action: 'CLOCK_IN' | 'CLOCK_OUT' | 'IGNORED';
   state: string;
+  workMinutes: number;
+  errors: string[];
 }
 
-export function getSessionDayKey(sessionStartUTC: Date, tz: string): string {
-  return formatInTimeZone(sessionStartUTC, tz, 'yyyy-MM-dd');
+/* ======================================================
+   HELPERS
+====================================================== */
+
+function getDayKey(date: Date, tz: string): string {
+  return formatInTimeZone(date, tz, 'yyyy-MM-dd');
 }
 
-function workDateFromDayKey(dayKey: string, tz: string): Date {
-  const [year, month, day] = dayKey.split('-').map((v) => parseInt(v, 10));
-  const localStart = new Date(year, month - 1, day, 0, 0, 0, 0);
-  return fromZonedTime(localStart, tz);
+function getWorkDate(key: string, tz: string): Date {
+  const [y, m, d] = key.split('-').map(Number);
+
+  return fromZonedTime(
+    new Date(y, m - 1, d, 0, 0, 0, 0),
+    tz
+  );
 }
 
-/**
- * Process a single punch and update attendance state
- * 
- * Called per punch from biometric_logs after normalization.
- * Updates attendance_days with state transitions and flags.
- * Logs every decision for audit trail.
- * 
- * @param employeeId       Employee numeric ID
- * @param companyId        Company ID for multi-tenant isolation
- * @param punchTimestamp   UTC timestamp of punch event
- * @param deviceId         Source device or null if manual
- * @param options          Shift window, timezone, source, manual override flag
- * @returns                Processing result with decision log
- */
+/* ======================================================
+   MAIN PROCESSOR
+====================================================== */
+
 export async function processEmployeePunch(
   employeeId: number,
   companyId: string,
@@ -103,16 +52,13 @@ export async function processEmployeePunch(
   deviceId: string | null,
   options: ProcessPunchOptions,
   currentDay: IAttendanceDay | null = null
-): Promise<{ result: PunchProcessorResult; attendance: IAttendanceDay }> {
-  const logs: string[] = [];
+): Promise<{
+  result: PunchProcessorResult;
+  attendance: IAttendanceDay;
+}> {
+  const errors: string[] = [];
 
-  logs.push(
-    `[PUNCH] Employee=${employeeId} Timestamp=${punchTimestamp.toISOString()} ` +
-    `Source=${options.source} DeviceId=${deviceId || 'manual'}`
-  );
-
-  // Pure computation: run state machine with provided currentDay (may be null)
-  const machineResult: ProcessPunchResult = processPunch(
+  const machine = processPunch(
     employeeId,
     punchTimestamp,
     deviceId,
@@ -120,68 +66,76 @@ export async function processEmployeePunch(
     options
   );
 
-  const employeeTimezone = options.employeeTimezone || 'UTC';
-  const dateKey = getSessionDayKey(punchTimestamp, employeeTimezone);
-  const canonicalWorkDateUtc = workDateFromDayKey(dateKey, employeeTimezone);
+  const tz = options.employeeTimezone || 'UTC';
 
-  const computedAttendance: IAttendanceDay = {
+  const dayKey = getDayKey(punchTimestamp, tz);
+
+  const workDate = getWorkDate(dayKey, tz);
+
+  const attendance: IAttendanceDay = {
     companyId,
     employeeId,
-    workDate: canonicalWorkDateUtc,
-    dateKey,
-    state: machineResult.state,
-    clockIn: machineResult.clockIn || currentDay?.clockIn || null,
-    clockOut: machineResult.clockOut || currentDay?.clockOut || null,
-    workMinutes: machineResult.workMinutes ?? currentDay?.workMinutes ?? 0,
-    status: currentDay?.status || computeAttendanceStatus(machineResult.workMinutes ?? 0),
-    flags: { ...(currentDay?.flags || {}), ...(machineResult.flags || {}) },
+    workDate,
+
+    state: machine.state,
+
+    clockIn: machine.clockIn ?? currentDay?.clockIn ?? null,
+
+    clockOut: machine.clockOut ?? currentDay?.clockOut ?? null,
+
+    workMinutes:
+      machine.workMinutes ??
+      currentDay?.workMinutes ??
+      0,
+
+    status: computeAttendanceStatus(
+      machine.workMinutes ?? 0
+    ),
+
+    source: 'biometric',
+
+    deviceId: deviceId ?? null,
+
+    flags: {
+      ...(currentDay?.flags || {}),
+      ...(machine.flags || {}),
+    },
+
     lastPunchAt: punchTimestamp,
+
     isLocked: currentDay?.isLocked || false,
-    createdAt: currentDay?.createdAt || new Date(),
+
+    createdAt:
+      currentDay?.createdAt || new Date(),
+
     updatedAt: new Date(),
-  } as unknown as IAttendanceDay;
-
-  const prevState = currentDay?.state || 'NONE';
-  logs.push(`[STATE] Current=${prevState} Flags=${JSON.stringify(currentDay?.flags || {})}`);
-
-  const result: PunchProcessorResult = {
-    success: machineResult.success,
-    employeeId,
-    punchTimestamp,
-    punchType: (machineResult.state === 'IN' || machineResult.state === 'OUT') ? machineResult.state : 'IN',
-    previousState: prevState,
-    newState: machineResult.state,
-    clockIn: computedAttendance.clockIn,
-    clockOut: computedAttendance.clockOut,
-    workMinutes: computedAttendance.workMinutes,
-    status: computedAttendance.status as any,
-    flags: machineResult.flags as Record<string, boolean>,
-    ignored: machineResult.ignored,
-    reason: machineResult.ignoredReason || 'Successfully processed',
-    log: logs.join(' | '),
-    action: machineResult.ignored ? 'IGNORED' : machineResult.state === 'IN' ? 'CLOCK_IN' : 'CLOCK_OUT',
-    state: machineResult.state,
   };
 
-  return { result, attendance: computedAttendance };
+  if (!machine.success && machine.ignoredReason) {
+    errors.push(machine.ignoredReason);
+  }
+
+  const result: PunchProcessorResult = {
+    success: machine.success,
+    ignored: machine.ignored,
+    state: machine.state,
+    workMinutes: attendance.workMinutes,
+    errors,
+
+    action: machine.ignored
+      ? 'IGNORED'
+      : machine.state === 'OUT'
+      ? 'CLOCK_OUT'
+      : 'CLOCK_IN',
+  };
+
+  return { result, attendance };
 }
 
-/**
- * Rebuild attendance for a date range from biometric_logs only
- * 
- * This is the repair path: fetch all biometric_logs for a date range,
- * process each punch through the state machine in chronological order,
- * and rebuild attendance_days from scratch.
- * 
- * Used by repair-attendance.ts to reset corrupted state.
- * 
- * @param companyId         Company ID
- * @param employeeId        Employee ID (or undefined for all employees)
- * @param startDate         Start of date range (UTC)
- * @param endDate           End of date range (UTC)
- * @param getShiftWindowFn  Callback to resolve shift window for a date
- * @param dryRun            If true, don't write to database
- */
+/* ======================================================
+   REBUILD (SCRIPT SUPPORT)
+====================================================== */
+
 export async function rebuildAttendanceFromLogs(
   companyId: string,
   employeeId: number | undefined,
@@ -203,125 +157,112 @@ export async function rebuildAttendanceFromLogs(
   };
 
   try {
-    const companySettings = await storage.getCompanySettings(companyId);
-    const companyTimezone = companySettings?.timezone || 'UTC';
+    const rawLogs = await mongoose
+      .connection
+      .collection('raw_attendance_logs')
+      .find({
+        companyId,
+        punchTimeUTC: { $gte: startDate, $lte: endDate },
+        ...(employeeId ? { employeeId } : {}),
+      })
+      .sort({ punchTimeUTC: 1 })
+      .toArray();
 
-    const rawLogsCollection = mongoose.connection.collection('raw_attendance_logs');
+    const byEmployee = new Map<number, any[]>();
 
-    const query: Record<string, any> = {
-      companyId,
-      punchTimeUTC: { $gte: startDate, $lte: endDate },
-    };
-    if (employeeId !== undefined) {
-      query.employeeId = employeeId;
-    }
+    // Group logs by employee
+    for (const log of rawLogs) {
+      const empId = Number(log.employeeId);
+      if (!Number.isFinite(empId)) continue;
 
-    // Use cursor to avoid loading all data into memory for sorting
-    const cursor = rawLogsCollection
-      .find(query, { projection: { employeeId: 1, punchTimeUTC: 1, deviceId: 1, deviceUserId: 1 } })
-      .batchSize(1000);
-    
-    // Process in batches by employee
-    const employeeBatches: Map<number, Array<{
-      punchTimeUTC: Date;
-      deviceId: string | null;
-      deviceUserId: string | null;
-    }>> = new Map();
-
-    let count = 0;
-    let skippedUnmapped = 0;
-    for await (const doc of cursor) {
-      const log = doc as any;
-      const rawEmpId = log.employeeId;
-      let empId: number | null = null;
-      if (typeof rawEmpId === 'number' && !Number.isNaN(rawEmpId)) {
-        empId = rawEmpId;
-      } else if (typeof rawEmpId === 'string') {
-        const parsed = Number.parseInt(rawEmpId, 10);
-        if (!Number.isNaN(parsed)) {
-          empId = parsed;
-        }
+      if (!byEmployee.has(empId)) {
+        byEmployee.set(empId, []);
       }
 
-      if (empId === null) {
-        skippedUnmapped++;
-        continue;
-      }
-      if (!employeeBatches.has(empId)) {
-        employeeBatches.set(empId, []);
-      }
-      employeeBatches.get(empId)!.push({
-        punchTimeUTC: new Date(log.punchTimeUTC),
-        deviceId: log.deviceId || null,
-        deviceUserId: log.deviceUserId ? String(log.deviceUserId) : null,
-      });
-      count++;
+      byEmployee.get(empId)!.push(log);
     }
 
-    console.log(`[REBUILD] Found ${count} raw_attendance_logs in range`);
-    if (skippedUnmapped > 0) {
-      console.warn(`[REBUILD] Skipped ${skippedUnmapped} raw_attendance_logs with no mapped employeeId`);
-    }
+    // Process per employee
+    for (const [empId, logs] of byEmployee.entries()) {
+      let currentDay: IAttendanceDay | null = null;
 
-    // Process each employee's logs directly through processEmployeePunch
-    // (bypasses device mapping re-lookup in unified-punch-ingestion)
-    for (const [empId, logs] of employeeBatches.entries()) {
-      // Sort this employee's logs by time
-      logs.sort((a, b) => a.punchTimeUTC.getTime() - b.punchTimeUTC.getTime());
-      
-      // Group by date in company timezone
-      const dates = new Map<string, typeof logs>();
       for (const log of logs) {
-        const dateKey = getSessionDayKey(log.punchTimeUTC, companyTimezone);
-        if (!dates.has(dateKey)) dates.set(dateKey, []);
-        dates.get(dateKey)!.push(log);
-      }
+        try {
+          const punchTime = new Date(log.punchTimeUTC);
 
-      // Process each date
-      for (const [dateKey, dayLogs] of dates.entries()) {
-        const date = workDateFromDayKey(dateKey, companyTimezone);
-        const opts = await getShiftWindowFn(empId, date);
-        if (!opts) {
-          stats.errors.push(`No shift found for employee ${empId} on ${dateKey}`);
-          continue;
-        }
+          const dateKey = formatInTimeZone(
+            punchTime,
+            'UTC',
+            'yyyy-MM-dd'
+          );
 
-        if (!dryRun) {
-          // Process each punch directly through processEmployeePunch (already has employeeId)
-          for (const log of dayLogs) {
-            try {
-              const { result } = await processEmployeePunch(
+          const workDate = new Date(`${dateKey}T00:00:00.000Z`);
+
+          const options = await getShiftWindowFn(empId, workDate);
+
+          if (!options) {
+            stats.errors.push(
+              `No shift window for employee ${empId} on ${dateKey}`
+            );
+            continue;
+          }
+
+          if (!dryRun) {
+            const { attendance, result } =
+              await processEmployeePunch(
                 empId,
                 companyId,
-                log.punchTimeUTC,
-                log.deviceId || 'repair-rebuild',
-                opts,
+                punchTime,
+                log.deviceId || null,
+                options,
+                currentDay
               );
-              if (result.success) {
-                stats.punchesProcessed++;
-              } else {
-                stats.punchesIgnored++;
-              }
-            } catch (err: any) {
-              stats.punchesIgnored++;
-              stats.errors.push(`Employee ${empId} punch at ${log.punchTimeUTC.toISOString()}: ${err?.message || String(err)}`);
-            }
-          }
-        } else {
-          stats.punchesProcessed += dayLogs.length;
-        }
 
-        stats.daysProcessed++;
+            await AttendanceDayModel.updateOne(
+              {
+                companyId,
+                employeeId: empId,
+                workDate: attendance.workDate,
+              },
+              { $set: attendance },
+              { upsert: true }
+            );
+
+            currentDay = attendance;
+
+            if (result.success) {
+              stats.punchesProcessed++;
+            } else {
+              stats.punchesIgnored++;
+            }
+          } else {
+            stats.punchesProcessed++;
+          }
+        } catch (err: any) {
+          stats.punchesIgnored++;
+
+          stats.errors.push(
+            `Emp ${empId} @ ${log.punchTimeUTC}: ${err?.message || err}`
+          );
+        }
       }
+
+      stats.daysProcessed++;
     }
 
-    console.log(`[REBUILD] Complete: processed=${stats.punchesProcessed} ignored=${stats.punchesIgnored} errors=${stats.errors.length}`);
     return stats;
   } catch (error: any) {
-    stats.errors.push(`Rebuild failed: ${error?.message || String(error)}`);
+    stats.errors.push(
+      `Rebuild failed: ${error?.message || error}`
+    );
     return stats;
   }
 }
+
+
+/* ======================================================
+   EXPORT
+====================================================== */
 
 export const attendancePunchProcessor = {
   processEmployeePunch,
