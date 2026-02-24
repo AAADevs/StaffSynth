@@ -537,10 +537,9 @@ const EmployeeSchema = new mongoose.Schema({
     min: 0
     // TODO: Add encryption marker for CSFLE (MUST ENCRYPT)
   },
-  currency: { 
-    type: String, 
-    enum: ["USD", "PKR", "AED", "EUR"],
-    default: "PKR", 
+  currency: {
+    type: String,
+    default: "PKR",
     required: false
   },
   
@@ -625,6 +624,7 @@ const ShiftSchema = new mongoose.Schema({
   name: { type: String, required: true },
   startTime: { type: String, required: true },
   endTime: { type: String, required: true },
+  crossesMidnight: { type: Boolean, default: false }, // true if shift spans two calendar days (e.g., 7 PM → 4 AM)
   daysOfWeek: { type: [String], required: true }, // Array of day strings
   description: { type: String },
   clockInLateMargin: { type: Number, default: 0 },
@@ -1167,6 +1167,22 @@ const CompanySettingsSchema = new mongoose.Schema({
   minHoursForHalfDay: { type: Number, default: 4.0 }, // Minimum hours for half day
   minHoursForPresent: { type: Number, default: 6.0 }, // Minimum hours for present
   allowedStaticIps: { type: [String], default: [] }, // Array of allowed static IPs for biometric device syncing
+  // Work Rules
+  requiredDailyHours: { type: Number, default: 8 }, // Required daily work hours
+  requiredWeeklyHours: { type: Number, default: 40 }, // Required weekly work hours
+  autoAbsentAfterHours: { type: Number, default: 17 }, // Auto-mark absent if no clock-out after this many hours
+  maxOvertimeHoursPerDay: { type: Number, default: 4 }, // Maximum overtime hours per day
+  lateDeductionEnabled: { type: Boolean, default: false }, // Whether to deduct pay for late arrivals
+  // Break Rules
+  breakDurationMinutes: { type: Number, default: 0 }, // Default break duration in minutes
+  breakDeductFromWorkHours: { type: Boolean, default: false }, // Whether break time is deducted from worked hours
+  // Pay Cycle
+  payCycleType: { type: String, enum: ['monthly', 'biweekly', 'weekly'], default: 'monthly' }, // Pay cycle frequency
+  payCycleDay: { type: Number, default: 1 }, // Day of month/week when pay cycle starts
+  // Security
+  sessionTimeoutDays: { type: Number, default: 7 }, // Session expiry in days
+  // Date/locale
+  dateFormat: { type: String, default: 'DD/MM/YYYY' }, // Date display format
   updatedAt: { type: Date, default: Date.now }
 }, {
   strict: true,
@@ -1665,6 +1681,25 @@ const AttendanceDayNewModel = CanonicalAttendanceDayModel;
 // Legacy subscription model - renamed to avoid conflict
 const LegacySubscriptionModel = mongoose.model('LegacySubscription', LegacySubscriptionSchema);
 const CompanySettingsModel = mongoose.model('CompanySettings', CompanySettingsSchema);
+
+// LeaveType Schema - Per-company configurable leave categories
+const LeaveTypeSchema = new mongoose.Schema({
+  id: { type: Number, required: true, unique: true },
+  companyId: { type: String, required: true }, // Multi-tenant isolation
+  name: { type: String, required: true }, // e.g., "Annual", "Sick", "Casual", "Unpaid"
+  maxDaysPerYear: { type: Number, default: 0 }, // 0 = unlimited
+  isPaid: { type: Boolean, default: true }, // Whether this leave type is paid
+  isAccrued: { type: Boolean, default: false }, // Whether leave accrues over time
+  accrualPerMonth: { type: Number, default: 0 }, // Days accrued per month (if isAccrued)
+  carryForwardPercent: { type: Number, default: 0 }, // % of unused leave carried to next year (0-100)
+  requiresApproval: { type: Boolean, default: true }, // Whether manager approval is needed
+  isActive: { type: Boolean, default: true },
+  createdAt: { type: Date, default: Date.now },
+  updatedAt: { type: Date, default: Date.now },
+});
+LeaveTypeSchema.index({ companyId: 1 });
+LeaveTypeSchema.index({ companyId: 1, name: 1 }, { unique: true });
+export const LeaveTypeModel = mongoose.models.LeaveType || mongoose.model('LeaveType', LeaveTypeSchema);
 const RoleModel = mongoose.model('Role', RoleSchema);
 const PermissionModel = mongoose.model('Permission', PermissionSchema);
 const RolePermissionModel = mongoose.model('RolePermission', RolePermissionSchema);
@@ -2538,6 +2573,13 @@ function toPlainObject<T>(doc: any): T {
     if (!('isAdjusted' in plain)) plain.isAdjusted = false;
     if (!('auditMetadata' in plain)) plain.auditMetadata = null;
   }
+
+  // Ensure new schema fields are present with defaults for shift records
+  if (plain && typeof plain === 'object' && 'startTime' in plain && 'endTime' in plain && !('clockIn' in plain)) {
+    if (!('crossesMidnight' in plain) || plain.crossesMidnight === null || plain.crossesMidnight === undefined) {
+      plain.crossesMidnight = false;
+    }
+  }
   
   return plain as T;
 }
@@ -2979,7 +3021,7 @@ export class DatabaseStorage implements IStorage {
       transportationAllowance: this.parseSalaryValue((employee as any).transportationAllowance, 0),
       salaryType: (employee as any).salaryType || "monthly",
       overtimeRate: this.parseSalaryValue((employee as any).overtimeRate, 1.5),
-      currency: (employee as any).currency || "USD",
+      currency: (employee as any).currency || "PKR",
     };
     
     // Set optional fields only if they have values
@@ -6438,6 +6480,73 @@ export class DatabaseStorage implements IStorage {
     }
   }
 
+  // Leave Types - Per-company configurable leave categories
+  async getLeaveTypes(companyId: string): Promise<any[]> {
+    const types = await LeaveTypeModel.find({ companyId, isActive: true }).sort({ name: 1 });
+    return types.map(t => toPlainObject(t));
+  }
+
+  async getLeaveType(id: number, companyId: string): Promise<any | null> {
+    const type = await LeaveTypeModel.findOne({ id, companyId });
+    return toPlainObject(type);
+  }
+
+  async createLeaveType(leaveType: {
+    companyId: string;
+    name: string;
+    maxDaysPerYear?: number;
+    isPaid?: boolean;
+    isAccrued?: boolean;
+    accrualPerMonth?: number;
+    carryForwardPercent?: number;
+    requiresApproval?: boolean;
+  }): Promise<any> {
+    const id = await this.getNextId(LeaveTypeModel);
+    const newType = new LeaveTypeModel({ ...leaveType, id });
+    const saved = await newType.save();
+    return toPlainObject(saved);
+  }
+
+  async updateLeaveType(id: number, companyId: string, updates: Partial<{
+    name: string;
+    maxDaysPerYear: number;
+    isPaid: boolean;
+    isAccrued: boolean;
+    accrualPerMonth: number;
+    carryForwardPercent: number;
+    requiresApproval: boolean;
+    isActive: boolean;
+  }>): Promise<any> {
+    const updated = await LeaveTypeModel.findOneAndUpdate(
+      { id, companyId },
+      { ...updates, updatedAt: new Date() },
+      { new: true }
+    );
+    if (!updated) throw new Error('Leave type not found');
+    return toPlainObject(updated);
+  }
+
+  async deleteLeaveType(id: number, companyId: string): Promise<void> {
+    await LeaveTypeModel.findOneAndUpdate(
+      { id, companyId },
+      { isActive: false, updatedAt: new Date() }
+    );
+  }
+
+  async initializeDefaultLeaveTypes(companyId: string): Promise<void> {
+    const existing = await LeaveTypeModel.countDocuments({ companyId });
+    if (existing > 0) return; // Already initialized
+    const defaults = [
+      { name: 'Annual Leave', maxDaysPerYear: 15, isPaid: true, requiresApproval: true },
+      { name: 'Sick Leave', maxDaysPerYear: 10, isPaid: true, requiresApproval: false },
+      { name: 'Casual Leave', maxDaysPerYear: 5, isPaid: true, requiresApproval: true },
+      { name: 'Unpaid Leave', maxDaysPerYear: 0, isPaid: false, requiresApproval: true },
+    ];
+    for (const d of defaults) {
+      await this.createLeaveType({ companyId, ...d });
+    }
+  }
+
   // Company Holidays
   /**
    * Check if a date is a company holiday
@@ -7405,9 +7514,13 @@ export class DatabaseStorage implements IStorage {
       throw new Error('companyId, employeeId, and workDate are required');
     }
     
-    // Normalize workDate to start of day (date-only)
-    const normalizedWorkDate = new Date(day.workDate);
-    normalizedWorkDate.setHours(0, 0, 0, 0);
+    // Normalize workDate to company-timezone midnight expressed as UTC
+    // Using setHours(0,0,0,0) would use server local time (UTC on server), not company timezone
+    const companySettings = await this.getCompanySettings(day.companyId);
+    const timezone = (companySettings as any)?.timezone || 'UTC';
+    const { fromZonedTime, formatInTimeZone } = await import('date-fns-tz');
+    const dateStr = formatInTimeZone(new Date(day.workDate), timezone, 'yyyy-MM-dd');
+    const normalizedWorkDate = fromZonedTime(`${dateStr}T00:00:00`, timezone);
     
     // Upsert: find existing or create new
     const existing = await getAttendanceView({

@@ -57,6 +57,28 @@ class UnifiedEventsService extends EventEmitter {
         });
       });
 
+      // Attendance Days — written directly by biometric punch pipeline
+      // (collection "attendance_days" is separate from "attendancerecords")
+      changeStreamListenerService.on("attendance_days.insert", (event) => {
+        this.emit("attendance.created", {
+          type: "attendance.created",
+          recordId: event.documentKey._id,
+          companyId: event.companyId,
+          collection: event.collection,
+          timestamp: new Date().toISOString(),
+        });
+      });
+
+      changeStreamListenerService.on("attendance_days.update", (event) => {
+        this.emit("attendance.updated", {
+          type: "attendance.updated",
+          recordId: event.documentKey._id,
+          companyId: event.companyId,
+          collection: event.collection,
+          timestamp: new Date().toISOString(),
+        });
+      });
+
       // Biometric Devices
       changeStreamListenerService.on("biometricdevices.update", (event) => {
         // Check if status-related fields changed
@@ -124,6 +146,11 @@ class UnifiedEventsService extends EventEmitter {
       await changeStreamListenerService.startListening({
         collection: "attendancerecords",
         pipeline: [], // Can add filters here if needed
+      });
+
+      await changeStreamListenerService.startListening({
+        collection: "attendance_days",
+        pipeline: [], // Biometric punch pipeline writes here directly
       });
 
       await changeStreamListenerService.startListening({

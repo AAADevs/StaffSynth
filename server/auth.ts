@@ -46,7 +46,7 @@ declare module "express-session" {
 
 export function getSession() {
   const sessionTtl = 7 * 24 * 60 * 60 * 1000; // 1 week
-  
+
   // Use MongoDB for session storage (required for serverless/Vercel)
   // Use connection string directly for better compatibility
   const mongoStore = MongoStore.create({
@@ -56,7 +56,7 @@ export function getSession() {
     touchAfter: 24 * 3600, // Lazy session update (1 day)
     autoRemove: 'native', // Use MongoDB's native TTL index
   });
-  
+
   return session({
     secret: process.env.SESSION_SECRET!,
     resave: false,
@@ -71,9 +71,19 @@ export function getSession() {
   });
 }
 
+// Singleton session middleware — shared by Express and the WebSocket server
+// so that only one MongoStore connection is created.
+let _sessionMiddleware: ReturnType<typeof getSession> | null = null;
+export function getSessionMiddleware(): ReturnType<typeof getSession> {
+  if (!_sessionMiddleware) {
+    _sessionMiddleware = getSession();
+  }
+  return _sessionMiddleware;
+}
+
 export async function setupAuth(app: Express) {
   app.set("trust proxy", 1);
-  app.use(getSession());
+  app.use(getSessionMiddleware()); // Use singleton so WS can share the same store
   app.use(passport.initialize());
   app.use(passport.session());
 

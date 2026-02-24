@@ -203,7 +203,12 @@ export function AttendanceHeatmap({
     // STEP 3: Normalize heatmap data - always use an array
     const safeHeatmapData = Array.isArray(heatmapData) ? heatmapData : [];
     
-    // STEP 7: Show empty state ONLY IF employee exists and attendance array is empty
+    // Employee timeline always renders (even with empty data — shows dim cells from calendarDates)
+    if (variant === "employee" && employeeId) {
+      return renderEmployeeTimeline(safeHeatmapData);
+    }
+
+    // Dashboard grid: show empty state when no data
     if (safeHeatmapData.length === 0) {
       return (
         <div className="flex items-center justify-center h-full text-[#8a90a3] text-sm" style={{ fontFamily: "'Aeonik'" }}>
@@ -212,22 +217,18 @@ export function AttendanceHeatmap({
       );
     }
 
-    if (variant === "employee" && employeeId) {
-      return renderEmployeeTimeline(safeHeatmapData);
-    }
-
     return renderDashboardGrid(safeHeatmapData);
   };
 
   const renderEmployeeTimeline = (data: HeatmapDataPoint[]) => {
-    if (!data || data.length === 0) return null;
+    const safeData = Array.isArray(data) ? data : [];
 
     const timelineColumns = layoutColumns;
     const timelineRows = layoutRows;
 
     // Create a map of date strings to data points
     const dataMap = new Map<string, HeatmapDataPoint>();
-    data.forEach((point) => {
+    safeData.forEach((point) => {
       dataMap.set(point.date, point);
     });
 

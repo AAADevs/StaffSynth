@@ -140,7 +140,13 @@ export default function Shifts() {
       }
       return await res.json();
     },
-    onSuccess: () => {
+    onSuccess: (updatedShift: any) => {
+      // Immediately update the cache with the returned shift so the checkbox
+      // state is correct if the user reopens the dialog before the refetch finishes
+      queryClient.setQueryData<any[]>(["/api/shifts"], (old) => {
+        if (!old) return old;
+        return old.map((s: any) => s.id === updatedShift.id ? updatedShift : s);
+      });
       queryClient.invalidateQueries({ queryKey: ["/api/shifts"] });
       toast({ title: "Shift updated successfully" });
     },
@@ -254,6 +260,9 @@ export default function Shifts() {
                     <div className="flex items-center gap-2 text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       <Clock className="w-3 h-3" />
                       <span className="text-sm">{shift.startTime?.substring(0, 5)} - {shift.endTime?.substring(0, 5)}</span>
+                      {(shift as any).crossesMidnight && (
+                        <span className="text-xs text-[#b24cff] font-medium">+1 day</span>
+                      )}
                     </div>
                   </div>
                   {isAdmin && (
@@ -487,6 +496,7 @@ function ShiftFormDialog({
       name: "",
       startTime: "09:00:00",
       endTime: "17:00:00",
+      crossesMidnight: false,
       workingDays: [],
       description: "",
       clockInLateMargin: 0,
@@ -500,6 +510,7 @@ function ShiftFormDialog({
         (shift
           ? {
               ...shift,
+              crossesMidnight: (shift as any).crossesMidnight ?? false,
               workingDays:
                 (shift as any).workingDays ||
                 (shift as any).daysOfWeek ||
@@ -509,6 +520,7 @@ function ShiftFormDialog({
               name: "",
               startTime: "09:00:00",
               endTime: "17:00:00",
+              crossesMidnight: false,
               workingDays: [],
               description: "",
               clockInLateMargin: 0,
@@ -550,9 +562,10 @@ function ShiftFormDialog({
           ? `${data.startTime}:00`
           : (data.startTime || "09:00:00"),
       endTime:
-        typeof data.endTime === "string" && data.endTime.length === 5 
-          ? `${data.endTime}:00` 
+        typeof data.endTime === "string" && data.endTime.length === 5
+          ? `${data.endTime}:00`
           : (data.endTime || "17:00:00"),
+      crossesMidnight: Boolean(data.crossesMidnight),
       workingDays: [...workingDays],
       description: data.description || "",
       clockInLateMargin: Number(data.clockInLateMargin || 0),
@@ -569,6 +582,7 @@ function ShiftFormDialog({
           name: "",
           startTime: "09:00:00",
           endTime: "17:00:00",
+          crossesMidnight: false,
           workingDays: [],
           description: "",
           clockInLateMargin: 0,
@@ -641,7 +655,7 @@ function ShiftFormDialog({
                         />
                         {/* Background layer */}
                         <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0 rounded-[10px]" />
-                        <Input placeholder="e.g., Morning Shift" {...field} className="h-[50px] relative z-10 bg-transparent border-0" style={{ fontFamily: "'Aeonik', sans-serif" }} />
+                        <Input placeholder="e.g., Morning Shift" {...field} className="h-[50px] relative z-10 bg-transparent border-0 text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }} />
                       </div>
                     </FormControl>
                     <FormMessage />
@@ -674,7 +688,7 @@ function ShiftFormDialog({
                           <Input type="time" {...field} value={field.value ? field.value.substring(0,5) : ""} onChange={(e) => {
                             const t = e.target.value;
                             field.onChange(t ? `${t}:00` : "");
-                          }} className="h-[50px] relative z-10 bg-transparent border-0" />
+                          }} className="h-[50px] relative z-10 bg-transparent border-0 text-[#f9faff]" />
                         </div>
                       </FormControl>
                       <FormMessage />
@@ -686,7 +700,7 @@ function ShiftFormDialog({
                       <FormControl>
                         <div className="relative overflow-hidden rounded-[10px] shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
                           {/* Liquid-button border effect */}
-                          <div 
+                          <div
                             className="absolute inset-0 z-0"
                             style={{
                               padding: '1px',
@@ -704,13 +718,62 @@ function ShiftFormDialog({
                           <Input type="time" {...field} value={field.value ? field.value.substring(0,5) : ""} onChange={(e) => {
                             const t = e.target.value;
                             field.onChange(t ? `${t}:00` : "");
-                          }} className="h-[50px] relative z-10 bg-transparent border-0" style={{ fontFamily: "'Aeonik', sans-serif" }} />
+                          }} className="h-[50px] relative z-10 bg-transparent border-0 text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }} />
                         </div>
                       </FormControl>
                       <FormMessage />
                     </FormItem>
                   )} />
                 </div>
+
+                {/* Cross-Day Shift Toggle */}
+                <FormField control={form.control} name={"crossesMidnight" as any} render={({ field }) => (
+                  <FormItem className="mb-[15px]">
+                    <div className="flex gap-[10px] items-center">
+                      <button
+                        type="button"
+                        onClick={() => field.onChange(!field.value)}
+                        className="relative bg-transparent overflow-hidden rounded-[10px] shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] w-[36px] h-[36px] flex-shrink-0 hover:opacity-80 transition-opacity"
+                      >
+                        {/* Liquid-button border effect */}
+                        <div
+                          className="absolute inset-0 z-0"
+                          style={{
+                            padding: '1px',
+                            borderRadius: '10px',
+                            background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
+                            WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                            WebkitMaskComposite: 'xor',
+                            mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                            maskComposite: 'exclude',
+                            pointerEvents: 'none'
+                          }}
+                        />
+                        <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0 rounded-[10px]" />
+                        {field.value && (
+                          <div className="absolute inset-0 bg-gradient-to-b from-[#b24cff] to-[#ff3fbf] opacity-10 z-0 rounded-[10px]" />
+                        )}
+                        {field.value && (
+                          <div className="absolute flex items-center justify-center h-[24px] left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10">
+                            <Check className="w-5 h-5 text-[#f9faff]" />
+                          </div>
+                        )}
+                      </button>
+                      <div className="flex flex-col">
+                        <label
+                          className="text-[16px] leading-[20px] text-[#f9faff] cursor-pointer"
+                          style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+                          onClick={() => field.onChange(!field.value)}
+                        >
+                          Cross-Day Shift
+                        </label>
+                        <span className="text-[11px] leading-[16px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          Enable if shift spans two calendar days (e.g., 7 PM – 4 AM)
+                        </span>
+                      </div>
+                    </div>
+                  </FormItem>
+                )} />
 
                 {/* Working Days */}
                 <FormField control={form.control} name={"workingDays" as any} render={({ field }) => (
@@ -814,7 +877,7 @@ function ShiftFormDialog({
                               const val = e.target.value;
                               field.onChange(val === "" ? 0 : Number(val) || 0);
                             }} 
-                            className="h-[50px] relative z-10 bg-transparent border-0" 
+                            className="h-[50px] relative z-10 bg-transparent border-0 text-[#f9faff]"
                             style={{ fontFamily: "'Aeonik', sans-serif" }}
                           />
                         </div>
@@ -853,7 +916,7 @@ function ShiftFormDialog({
                               const val = e.target.value;
                               field.onChange(val === "" ? 0 : Number(val) || 0);
                             }} 
-                            className="h-[50px] relative z-10 bg-transparent border-0" 
+                            className="h-[50px] relative z-10 bg-transparent border-0 text-[#f9faff]"
                             style={{ fontFamily: "'Aeonik', sans-serif" }}
                           />
                         </div>
@@ -885,7 +948,7 @@ function ShiftFormDialog({
                         />
                         {/* Background layer */}
                         <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0 rounded-[10px]" />
-                        <Textarea rows={4} {...field} value={field.value || ""} className="min-h-[110px] relative z-10 bg-transparent border-0" style={{ fontFamily: "'Aeonik', sans-serif" }} />
+                        <Textarea rows={4} {...field} value={field.value || ""} className="min-h-[110px] relative z-10 bg-transparent border-0 text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }} />
                       </div>
                     </FormControl>
                     <FormMessage />

@@ -382,6 +382,8 @@ export async function syncAttendanceLogs(
     }
   };
 
+  let mutexAcquired = false;
+
   try {
     // CRITICAL: Always fetch fresh device config to handle IP changes
     const device = await storage.getBiometricDevice(deviceId).catch(() => null);
@@ -405,6 +407,21 @@ export async function syncAttendanceLogs(
       const error = "Device missing IP/port configuration";
       await updateDeviceSyncStatus(false, error);
       return { success: false, created: 0, skipped: 0, error, logsReceived: 0 };
+    }
+
+    // Mutex: skip if device is already syncing to prevent parallel sync corruption
+    if (device.isSyncing) {
+      console.log(`[BIOMETRIC SYNC] Device ${deviceId} already syncing, skipping duplicate invocation`);
+      return { success: true, created: 0, skipped: 0, logsReceived: 0 };
+    }
+    try {
+      await mongoose.model('BiometricDevice').updateOne(
+        { id: deviceId },
+        { $set: { isSyncing: true } }
+      );
+      mutexAcquired = true;
+    } catch {
+      // Non-fatal — proceed without exclusive lock if update fails
     }
 
     const companyId = String(device.companyId);
@@ -693,5 +710,16 @@ export async function syncAttendanceLogs(
     }
     
     return { success: false, created: 0, skipped: 0, error: errorMessage, logsReceived };
+  } finally {
+    // Always release the mutex so subsequent syncs can proceed,
+    // regardless of success or error path taken above.
+    if (mutexAcquired) {
+      try {
+        await mongoose.model('BiometricDevice').updateOne(
+          { id: deviceId },
+          { $set: { isSyncing: false } }
+        );
+      } catch { /* ignore — mutex will naturally clear on server restart */ }
+    }
   }
 }

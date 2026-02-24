@@ -18,6 +18,7 @@ export const shifts = pgTable("shifts", {
   name: text("name").notNull().unique(),
   startTime: time("start_time").notNull(), // e.g., "09:00:00"
   endTime: time("end_time").notNull(), // e.g., "17:00:00"
+  crossesMidnight: boolean("crosses_midnight").default(false), // true if shift spans two calendar days (e.g., 7 PM → 4 AM)
   daysOfWeek: text("days_of_week").array().notNull(), // ["monday", "tuesday", "wednesday", ...]
   description: text("description"),
   clockInLateMargin: integer("clock_in_late_margin").default(0), // Minutes allowed for late clock-in

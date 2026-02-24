@@ -5,6 +5,7 @@ import * as crypto from "crypto";
 import { fromZonedTime, toZonedTime } from 'date-fns-tz';
 import { getDateKey, type DateKey } from './utils/date-key';
 import { storage, RawAttendanceLogModel, type RawAttendanceLogDoc } from "./storage";
+import { companyService } from "./modules/companies/service";
 import { zktecoService } from "./services/zkteco-service";
 import { setupAuth, isAuthenticated } from "./auth";
 import { z } from "zod";
@@ -300,8 +301,12 @@ async function applyManualAttendanceOverride(
     const mongoose = await import("mongoose");
     const { withTransaction } = await import("./lib/with-transaction");
     const computeAttendanceStatus = (workMinutes: number): 'present' | 'halfday' | 'absent' => {
-      if (workMinutes >= 420) return 'present';
-      if (workMinutes >= 300) return 'halfday';
+      const presentMin = companySettings?.minHoursForPresent != null
+        ? Math.round(companySettings.minHoursForPresent * 60) : 420;
+      const halfMin = companySettings?.minHoursForHalfDay != null
+        ? Math.round(companySettings.minHoursForHalfDay * 60) : 300;
+      if (workMinutes >= presentMin) return 'present';
+      if (workMinutes >= halfMin) return 'halfday';
       return 'absent';
     };
     const isValidTransition = (from: string, to: string): boolean => {
@@ -2315,13 +2320,17 @@ app.post("/api/employees", isAuthenticated, async (req: any, res) => {
       shiftId: validatedRaw.shiftId ?? null,
       position: validatedRaw.position ?? "",
       photoUrl: validatedRaw.photoUrl ?? "",
+      // Only store biometricId if non-empty (empty string conflicts with sparse unique index)
+      biometricId: (validatedRaw as any).biometricId?.trim() || null,
       basicSalary: validatedRaw.basicSalary ?? 0,
       medicalAllowance: validatedRaw.medicalAllowance ?? 0,
       transportationAllowance: validatedRaw.transportationAllowance ?? 0,
       hourlyRate: validatedRaw.hourlyRate ?? undefined,
+      overtimeHourlyRate: (validatedRaw as any).overtimeHourlyRate ?? undefined,
       monthlySalary: validatedRaw.monthlySalary ?? undefined,
       salaryType: validatedRaw.salaryType ?? "monthly",
       overtimeRate: validatedRaw.overtimeRate ?? 1.5,
+      isExemptEmployee: (validatedRaw as any).isExemptEmployee ?? false,
       monthlyTaxDeduction: validatedRaw.monthlyTaxDeduction ?? undefined,
       currency: validatedRaw.currency ?? defaultCurrency,
       status: employeeStatus as string,
@@ -2391,6 +2400,12 @@ app.patch("/api/employees/:id", isAuthenticated, async (req: any, res) => {
     }
     if ('salaryType' in req.body) {
       finalData.salaryType = validated.salaryType ?? "monthly";
+    }
+
+    // Normalize biometricId: empty string → null (sparse unique index allows multiple nulls but not multiple "")
+    if ('biometricId' in finalData) {
+      const bid = String(finalData.biometricId ?? "").trim();
+      finalData.biometricId = bid || null;
     }
 
     console.log("Final data being sent to storage:", JSON.stringify(finalData, null, 2));
@@ -2578,8 +2593,18 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
 
       // Event handler that filters by companyId
       const eventHandler = (eventData: any) => {
-        // Only send events for the user's company
-        if (eventData.companyId === companyId) {
+        // Normalise both sides before comparing — guards against any whitespace
+        // or representation differences that would silently drop every SSE event.
+        const eventCid = String(eventData.companyId ?? '').trim();
+        const userCid  = String(companyId ?? '').trim();
+        console.log('[SSE] Event fired', {
+          eventCompanyId: eventCid,
+          userCompanyId: userCid,
+          type: eventData.type,
+          action: eventData.action,
+          match: eventCid === userCid,
+        });
+        if (eventCid === userCid) {
           res.write(`data: ${JSON.stringify(eventData)}\n\n`);
         }
       };
@@ -3584,16 +3609,44 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
 
   app.delete("/api/attendance/:id", isAuthenticated, async (req: any, res) => {
     try {
-      const id = parseInt(req.params.id, 10);
-      if (isNaN(id)) {
-        return res.status(400).json({ error: "Invalid attendance record ID" });
-      }
-      
+      const rawId = req.params.id;
       const companyId = req.user?.companyId;
       if (!companyId) {
         return res.status(400).json({ error: "User must be associated with a company" });
       }
-      
+
+      // If the id looks like a MongoDB ObjectId (24 hex chars), delete the attendance_day
+      // record directly by _id. This handles records from the attendance_days collection
+      // which use String(_id) as their client-side id (see attendance-list-service.ts).
+      const isMongoId = /^[a-f0-9]{24}$/i.test(rawId);
+      if (isMongoId) {
+        const mongoose = await import("mongoose");
+        if (!mongoose.Types.ObjectId.isValid(rawId)) {
+          return res.status(400).json({ error: "Invalid attendance record ID" });
+        }
+        const { AttendanceDayModel } = await import("./models/attendance-engine");
+        const { withTransaction } = await import("./lib/with-transaction");
+        const { attendanceEventsService } = await import("./services/attendance-events-service");
+        // Check the record exists and belongs to this company before deleting
+        const existing = await AttendanceDayModel.findOne({ _id: rawId, companyId }).lean();
+        if (!existing) {
+          return res.status(404).json({ error: "Attendance record not found" });
+        }
+        if ((existing as any).isLocked) {
+          return res.status(403).json({ error: "Attendance record is locked and cannot be deleted" });
+        }
+        await withTransaction(async (session) => {
+          await AttendanceDayModel.findOneAndDelete({ _id: rawId, companyId }, { session }).lean();
+        });
+        attendanceEventsService.emitDeleted(0, companyId);
+        return res.json({ success: true, message: "Attendance day deleted successfully" });
+      }
+
+      const id = parseInt(rawId, 10);
+      if (isNaN(id)) {
+        return res.status(400).json({ error: "Invalid attendance record ID" });
+      }
+
       const recordType = String(req.query?.recordType || "");
       if (recordType === "session") {
         return res.status(410).json({
@@ -6535,6 +6588,230 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
     }
   });
 
+  // Onboarding Routes - Setup wizard for new Super Admins
+
+  // GET /api/onboarding/status - check setup state
+  app.get("/api/onboarding/status", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) return res.status(400).json({ error: "No company associated with user" });
+
+      const company = await companyService.findById(companyId);
+      if (!company) return res.status(404).json({ error: "Company not found" });
+
+      const settings = await storage.getCompanySettings(companyId);
+      const leaveTypes = await storage.getLeaveTypes(companyId);
+
+      res.json({
+        setupCompleted: company.setupCompleted ?? false,
+        setupStep: company.setupStep ?? 0,
+        hasSettings: !!settings,
+        hasLeaveTypes: leaveTypes.length > 0,
+        company: {
+          name: company.name,
+          setupCompleted: company.setupCompleted,
+          setupStep: company.setupStep,
+        },
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // PUT /api/onboarding/step - save progress for a given step
+  app.put("/api/onboarding/step/:stepNum", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) return res.status(400).json({ error: "No company associated with user" });
+
+      const stepNum = parseInt(req.params.stepNum, 10);
+      if (isNaN(stepNum) || stepNum < 0 || stepNum > 6) {
+        return res.status(400).json({ error: "Invalid step number (0-6)" });
+      }
+
+      const body = req.body || {};
+
+      // Save step-specific data
+      switch (stepNum) {
+        case 0: // Company Profile
+        case 2: // Attendance Policy
+        case 4: // Work Rules
+        case 6: // Security
+          // Persist any settings provided in body
+          if (Object.keys(body).length > 0) {
+            await storage.upsertCompanySettings(body, companyId, { userId: req.user.id, allowTimezoneUpdate: true });
+          }
+          break;
+
+        case 3: // Leave Policy - create/update leave types
+          if (Array.isArray(body.leaveTypes)) {
+            for (const lt of body.leaveTypes) {
+              if (lt.id) {
+                await storage.updateLeaveType(lt.id, companyId, lt);
+              } else {
+                await storage.createLeaveType({ companyId, ...lt });
+              }
+            }
+          }
+          break;
+
+        case 5: // Holidays - create company holidays
+          if (Array.isArray(body.holidays)) {
+            for (const h of body.holidays) {
+              if (h.date && h.name) {
+                const holidayDate = new Date(h.date);
+                await storage.createCompanyHoliday({
+                  companyId,
+                  name: h.name,
+                  date: holidayDate,
+                  isRecurring: h.isRecurring ?? false,
+                });
+              }
+            }
+          }
+          break;
+
+        default:
+          break;
+      }
+
+      // Advance the setup step if this step is higher than current
+      const company = await companyService.findById(companyId);
+      const currentStep = company?.setupStep ?? 0;
+      if (stepNum >= currentStep) {
+        await companyService.update(companyId, { setupStep: stepNum + 1 } as any);
+      }
+
+      res.json({ success: true, step: stepNum, nextStep: stepNum + 1 });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // POST /api/onboarding/complete - finalize onboarding
+  app.post("/api/onboarding/complete", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) return res.status(400).json({ error: "No company associated with user" });
+
+      // Initialize default leave types if none configured
+      await storage.initializeDefaultLeaveTypes(companyId);
+
+      // Mark company setup as complete
+      const company = await companyService.update(companyId, { setupCompleted: true, setupStep: 7 } as any);
+      if (!company) return res.status(404).json({ error: "Company not found" });
+
+      res.json({ success: true, redirect: '/dashboard' });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // GET /api/onboarding/holiday-presets - regional holiday presets by country
+  app.get("/api/onboarding/holiday-presets", isAuthenticated, async (req: any, res) => {
+    try {
+      const country = (req.query.country as string || 'PK').toUpperCase();
+      const year = parseInt(req.query.year as string || String(new Date().getFullYear()), 10);
+
+      // Static holiday presets per country
+      const presets: Record<string, Array<{ name: string; month: number; day: number }>> = {
+        PK: [ // Pakistan
+          { name: 'Kashmir Day', month: 2, day: 5 },
+          { name: 'Pakistan Day', month: 3, day: 23 },
+          { name: 'Labour Day', month: 5, day: 1 },
+          { name: 'Independence Day', month: 8, day: 14 },
+          { name: 'Iqbal Day', month: 11, day: 9 },
+          { name: 'Quaid-e-Azam Day', month: 12, day: 25 },
+        ],
+        US: [ // United States
+          { name: "New Year's Day", month: 1, day: 1 },
+          { name: 'Independence Day', month: 7, day: 4 },
+          { name: 'Veterans Day', month: 11, day: 11 },
+          { name: 'Christmas Day', month: 12, day: 25 },
+        ],
+        AE: [ // UAE
+          { name: "New Year's Day", month: 1, day: 1 },
+          { name: 'Commemoration Day', month: 11, day: 30 },
+          { name: 'National Day', month: 12, day: 2 },
+          { name: 'National Day Holiday', month: 12, day: 3 },
+        ],
+        GB: [ // UK
+          { name: "New Year's Day", month: 1, day: 1 },
+          { name: 'Christmas Day', month: 12, day: 25 },
+          { name: 'Boxing Day', month: 12, day: 26 },
+        ],
+        IN: [ // India
+          { name: 'Republic Day', month: 1, day: 26 },
+          { name: 'Independence Day', month: 8, day: 15 },
+          { name: 'Gandhi Jayanti', month: 10, day: 2 },
+        ],
+        SA: [ // Saudi Arabia
+          { name: 'National Day', month: 9, day: 23 },
+          { name: 'Founding Day', month: 2, day: 22 },
+        ],
+      };
+
+      const countryHolidays = presets[country] || [];
+      const result = countryHolidays.map(h => ({
+        name: h.name,
+        date: `${year}-${String(h.month).padStart(2, '0')}-${String(h.day).padStart(2, '0')}`,
+      }));
+
+      res.json({ country, year, holidays: result });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Leave Types CRUD (used during onboarding and settings)
+  app.get("/api/leave-types", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) return res.status(400).json({ error: "No company associated" });
+      const types = await storage.getLeaveTypes(companyId);
+      res.json(types);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/leave-types", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) return res.status(400).json({ error: "No company associated" });
+      const { name, maxDaysPerYear, isPaid, isAccrued, accrualPerMonth, carryForwardPercent, requiresApproval } = req.body;
+      if (!name) return res.status(400).json({ error: "Leave type name is required" });
+      const leaveType = await storage.createLeaveType({ companyId, name, maxDaysPerYear, isPaid, isAccrued, accrualPerMonth, carryForwardPercent, requiresApproval });
+      res.status(201).json(leaveType);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.patch("/api/leave-types/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) return res.status(400).json({ error: "No company associated" });
+      const id = parseInt(req.params.id, 10);
+      const updated = await storage.updateLeaveType(id, companyId, req.body);
+      res.json(updated);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.delete("/api/leave-types/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) return res.status(400).json({ error: "No company associated" });
+      const id = parseInt(req.params.id, 10);
+      await storage.deleteLeaveType(id, companyId);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   // Company settings routes
   app.get("/api/settings/company", isAuthenticated, async (req: any, res) => {
     try {
@@ -9189,6 +9466,150 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         successful: result.successful,
         failed: result.failed,
         duplicates: result.duplicates,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Deduplicate attendance days (admin only)
+  // Merges multiple records that share the same employee+calendar-date (in company timezone)
+  app.post("/api/admin/attendance/dedup", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      const userId = req.user?.id;
+      if (!companyId || !userId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const isAdmin = await hasAdminAccess(userId);
+      if (!isAdmin) {
+        return res.status(403).json({ error: "Admin access required" });
+      }
+
+      const { AttendanceDayModel } = await import("./models/attendance-engine");
+      const { formatInTimeZone, fromZonedTime } = await import("date-fns-tz");
+
+      const settings = await storage.getCompanySettings(companyId);
+      const tz = settings?.timezone || "UTC";
+
+      // Load all attendance days for this company
+      const allDays = await AttendanceDayModel.find({ companyId }).lean();
+
+      // Group by employeeId + calendar date in company timezone
+      const groups = new Map<string, any[]>();
+      for (const day of allDays) {
+        const calendarDate = formatInTimeZone(new Date(day.workDate), tz, "yyyy-MM-dd");
+        const key = `${day.employeeId}-${calendarDate}`;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key)!.push(day);
+      }
+
+      let deletedCount = 0;
+      let normalizedCount = 0;
+      let duplicateGroupsFixed = 0;
+
+      for (const [key, records] of groups.entries()) {
+        if (records.length <= 1) continue;
+
+        // Sort: prefer records with clockOut, then by updatedAt desc (most recent)
+        records.sort((a, b) => {
+          const aComplete = a.clockOut ? 1 : 0;
+          const bComplete = b.clockOut ? 1 : 0;
+          if (bComplete !== aComplete) return bComplete - aComplete;
+          return new Date(b.updatedAt ?? 0).getTime() - new Date(a.updatedAt ?? 0).getTime();
+        });
+
+        const [best, ...rest] = records;
+
+        // Delete all but the best record
+        const idsToDelete = rest.map((r: any) => r._id);
+        await AttendanceDayModel.deleteMany({ _id: { $in: idsToDelete } });
+        deletedCount += idsToDelete.length;
+        duplicateGroupsFixed++;
+
+        // Normalize the best record's workDate to timezone-aware midnight
+        // Derive calendar date from the group key (format: "employeeId-YYYY-MM-DD")
+        const calendarDateStr = key.substring(key.indexOf("-") + 1);
+        const normalizedWorkDate = fromZonedTime(`${calendarDateStr}T00:00:00`, tz);
+
+        const bestWorkDateMs = new Date(best.workDate).getTime();
+        if (Math.abs(bestWorkDateMs - normalizedWorkDate.getTime()) > 1000) {
+          // workDate differs by more than 1 second — normalize it
+          await AttendanceDayModel.updateOne(
+            { _id: best._id },
+            { $set: { workDate: normalizedWorkDate, updatedAt: new Date() } }
+          );
+          normalizedCount++;
+        }
+      }
+
+      res.json({
+        success: true,
+        duplicateGroupsFixed,
+        recordsDeleted: deletedCount,
+        workDatesNormalized: normalizedCount,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // ============================================================================
+  // EMPLOYEE SCHEMA MIGRATION
+  // ============================================================================
+
+  // Normalizes old-format employee documents to the current schema:
+  //   - Adds hireDate, overtimeHourlyRate, isExemptEmployee where missing
+  //   - Uppercases salaryType ("monthly" → "MONTHLY")
+  //   - Removes legacy bitrix24Id field
+  // Idempotent — safe to run multiple times.
+  app.post("/api/admin/employees/migrate-schema", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      const userId = req.user?.id;
+      if (!companyId || !userId) {
+        return res.status(403).json({ error: "User not associated with a company" });
+      }
+
+      const isAdmin = await hasAdminAccess(userId);
+      if (!isAdmin) {
+        return res.status(403).json({ error: "Admin access required" });
+      }
+
+      const mongoose = await import("mongoose");
+      const EmployeeModel = mongoose.model("Employee");
+
+      // 1. Set missing fields and normalize salaryType to UPPERCASE in one pass.
+      //    Aggregation pipeline update ($set with $ifNull / $toUpper) — no document
+      //    round-trips needed; MongoDB only marks a document modified if a value changes.
+      const setResult = await EmployeeModel.updateMany(
+        { companyId },
+        [
+          {
+            $set: {
+              hireDate:           { $ifNull: ["$hireDate", null] },
+              overtimeHourlyRate: { $ifNull: ["$overtimeHourlyRate", null] },
+              isExemptEmployee:   { $ifNull: ["$isExemptEmployee", false] },
+              salaryType: {
+                $toUpper: { $ifNull: ["$salaryType", "MONTHLY"] },
+              },
+              updatedAt: "$$NOW",
+            },
+          },
+        ] as any
+      );
+
+      // 2. Remove legacy bitrix24Id only from documents that still have it.
+      const unsetResult = await EmployeeModel.updateMany(
+        { companyId, bitrix24Id: { $exists: true } },
+        { $unset: { bitrix24Id: "" } }
+      );
+
+      res.json({
+        success: true,
+        documentsUpdated: setResult.modifiedCount,
+        bitrix24IdRemoved: unsetResult.modifiedCount,
       });
     } catch (error: any) {
       res.status(500).json({ error: error.message });

@@ -51,7 +51,8 @@ export async function processEmployeePunch(
   punchTimestamp: Date,
   deviceId: string | null,
   options: ProcessPunchOptions,
-  currentDay: IAttendanceDay | null = null
+  currentDay: IAttendanceDay | null = null,
+  policyThresholds?: { presentMinMinutes?: number; halfdayMinMinutes?: number }
 ): Promise<{
   result: PunchProcessorResult;
   attendance: IAttendanceDay;
@@ -89,7 +90,8 @@ export async function processEmployeePunch(
       0,
 
     status: computeAttendanceStatus(
-      machine.workMinutes ?? 0
+      machine.workMinutes ?? 0,
+      policyThresholds
     ),
 
     source: 'biometric',

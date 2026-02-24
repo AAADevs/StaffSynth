@@ -344,7 +344,7 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-2">
                   <Label htmlFor="firstName" className="text-sm font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                    First Name
+                    First Name <span className="text-[#ff3e7a]">*</span>
                   </Label>
                   <div className="relative">
                     <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#c3c8d9]" />
@@ -364,7 +364,7 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="lastName" className="text-sm font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                    Last Name
+                    Last Name <span className="text-[#ff3e7a]">*</span>
                   </Label>
                   <div className="relative">
                     <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#c3c8d9]" />
@@ -412,7 +412,7 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
 
           <div className="space-y-2">
             <Label htmlFor="email" className="text-sm font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Email
+              Email <span className="text-[#ff3e7a]">*</span>
             </Label>
             <div className="relative">
               <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#c3c8d9]" />
@@ -434,7 +434,7 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
           {mode !== "forgot" && (
             <div className="space-y-2">
               <Label htmlFor="password" className="text-sm font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Password
+                Password <span className="text-[#ff3e7a]">*</span>
               </Label>
               <div className="relative">
                 <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#c3c8d9] z-10 pointer-events-none" />
@@ -454,7 +454,7 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
           {mode === "signup" && (
             <div className="space-y-2">
               <Label htmlFor="confirmPassword" className="text-sm font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Confirm Password
+                Confirm Password <span className="text-[#ff3e7a]">*</span>
               </Label>
               <div className="relative">
                 <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#c3c8d9] z-10 pointer-events-none" />

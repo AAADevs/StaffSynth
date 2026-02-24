@@ -13,9 +13,10 @@
  * @module services/auto-absent-cron
  */
 
-import { toZonedTime, fromZonedTime } from 'date-fns-tz';
+import { toZonedTime, fromZonedTime, formatInTimeZone } from 'date-fns-tz';
 import {
   IAttendanceDayDocument,
+  AttendanceDayModel,
   ATTENDANCE_CONSTANTS,
 } from '../models/attendance-engine';
 import { storage } from "../storage";
@@ -25,6 +26,7 @@ import { getAttendanceView } from '../repositories/attendance-view';
 import { RawAttendanceLogModel } from '../storage';
 import { withTransaction } from '../lib/with-transaction';
 import { getDateKey } from '../utils/date-key';
+import { policyResolverService } from './policy-resolver-service';
 
 // ============================================================================
 // TYPES
@@ -60,13 +62,11 @@ async function hasValidPunchForDate(
   workDate: Date,
   companyTimezone: string
 ): Promise<boolean> {
-  // Calculate UTC time range for this workDate in company timezone
-  const dayStartCompanyTime = new Date(workDate);
-  const dayStartUTC = fromZonedTime(dayStartCompanyTime, companyTimezone);
-  
-  const dayEndCompanyTime = new Date(workDate);
-  dayEndCompanyTime.setUTCHours(23, 59, 59, 999);
-  const dayEndUTC = fromZonedTime(dayEndCompanyTime, companyTimezone);
+  // workDate is already company-TZ midnight expressed as UTC (same as ingestPunch produces).
+  // Do NOT re-pass it through fromZonedTime — extract the date string first, then convert.
+  const dateStr = formatInTimeZone(workDate, companyTimezone, 'yyyy-MM-dd');
+  const dayStartUTC = fromZonedTime(`${dateStr}T00:00:00`, companyTimezone);
+  const dayEndUTC   = fromZonedTime(`${dateStr}T23:59:59.999`, companyTimezone);
   
   const punch = await RawAttendanceLogModel.findOne({
     companyId,
@@ -165,21 +165,23 @@ async function attendanceDayExists(
 function calculateAbsentCutoff(
   workDate: Date,
   shiftStartTime: string,
-  companyTimezone: string
+  companyTimezone: string,
+  autoAbsentHours: number = ATTENDANCE_CONSTANTS.AUTO_ABSENT_HOURS,
 ): Date {
   // Parse shift start time
   const [shiftHour, shiftMinute] = shiftStartTime.split(':').map(Number);
-  
-  // Create shift start datetime in company timezone
-  const shiftStartCompanyTime = new Date(workDate);
-  shiftStartCompanyTime.setUTCHours(shiftHour, shiftMinute, 0, 0);
-  
-  // Convert to UTC
-  const shiftStartUTC = fromZonedTime(shiftStartCompanyTime, companyTimezone);
-  
-  // Add 17 hours for cutoff
-  const cutoffUTC = new Date(shiftStartUTC.getTime() + ATTENDANCE_CONSTANTS.AUTO_ABSENT_MINUTES * 60 * 1000);
-  
+
+  // Extract the company-timezone date string (e.g. "2026-02-23" for PKT midnight stored as UTC)
+  // Using formatInTimeZone avoids the setUTCHours trap where the date portion ends up off by one day.
+  const dateStr = formatInTimeZone(workDate, companyTimezone, 'yyyy-MM-dd');
+  const hhMm = `${String(shiftHour).padStart(2, '0')}:${String(shiftMinute).padStart(2, '0')}:00`;
+
+  // Convert company-timezone shift start to UTC
+  const shiftStartUTC = fromZonedTime(`${dateStr}T${hhMm}`, companyTimezone);
+
+  // Add configured hours for cutoff
+  const cutoffUTC = new Date(shiftStartUTC.getTime() + autoAbsentHours * 60 * 60 * 1000);
+
   return cutoffUTC;
 }
 
@@ -225,10 +227,40 @@ export async function processAutoAbsent(
     employeesWithLeave: 0,
     errors: []
   };
-  
+
   const now = new Date();
   const dryRun = options?.dryRun ?? false;
-  
+
+  // Fetch company attendance policy once for the whole run
+  // so we can use per-company autoAbsentAfterHours instead of the hardcoded constant
+  const attendancePolicy = await policyResolverService.getAttendancePolicy(companyId).catch(() => null);
+  const autoAbsentHours = attendancePolicy?.autoAbsentAfterHours ?? ATTENDANCE_CONSTANTS.AUTO_ABSENT_HOURS;
+
+  // Batch-load all attendance days and valid punches for this date upfront.
+  // Eliminates 3 individual per-employee DB queries replacing them with 2 total.
+  const dateStr = formatInTimeZone(workDate, companyTimezone, 'yyyy-MM-dd');
+  const dayStartUTC = fromZonedTime(`${dateStr}T00:00:00`, companyTimezone);
+  const dayEndUTC   = fromZonedTime(`${dateStr}T23:59:59.999`, companyTimezone);
+
+  const [existingDaysRaw, validPunchesRaw] = await Promise.all([
+    AttendanceDayModel.find({ companyId, workDate }).select('employeeId status isLocked').lean(),
+    RawAttendanceLogModel.find({
+      companyId,
+      punchTimeUTC: { $gte: dayStartUTC, $lte: dayEndUTC },
+      isValid: true,
+    }).select('employeeId').lean(),
+  ]);
+
+  // Build lookup sets for O(1) per-employee checks
+  const existingDayEmployeeIds = new Set<number>(existingDaysRaw.map((d: any) => d.employeeId));
+  const onLeaveEmployeeIds = new Set<number>(
+    existingDaysRaw.filter((d: any) => d.status === 'paid_leave').map((d: any) => d.employeeId)
+  );
+  const lockedEmployeeIds = new Set<number>(
+    existingDaysRaw.filter((d: any) => d.isLocked).map((d: any) => d.employeeId)
+  );
+  const punchedEmployeeIds = new Set<number>(validPunchesRaw.map((p: any) => p.employeeId));
+
   for (const shift of employeeShifts) {
     result.employeesChecked++;
     
@@ -239,33 +271,25 @@ export async function processAutoAbsent(
         continue;
       }
       
-      // Skip if AttendanceDay already exists
-      if (await attendanceDayExists(companyId, shift.employeeId, workDate)) {
+      // Skip if AttendanceDay already exists (use pre-loaded Set)
+      if (existingDayEmployeeIds.has(shift.employeeId)) {
         result.employeesSkipped++;
         continue;
       }
-      
-      // Check if on approved leave
-      const onLeave = await isOnApprovedLeave(
-        companyId,
-        shift.employeeId,
-        workDate,
-        options?.leaveChecker
-      );
-      
+
+      // Check if on approved leave (use pre-loaded Set; fallback to custom checker if provided)
+      const onLeave = options?.leaveChecker
+        ? await options.leaveChecker(companyId, shift.employeeId, workDate)
+        : onLeaveEmployeeIds.has(shift.employeeId);
+
       if (onLeave) {
         result.employeesWithLeave++;
         result.employeesSkipped++;
         continue;
       }
-      
-      // Check if has valid punch
-      const hasPunch = await hasValidPunchForDate(
-        companyId,
-        shift.employeeId,
-        workDate,
-        companyTimezone
-      );
+
+      // Check if has valid punch (use pre-loaded Set)
+      const hasPunch = punchedEmployeeIds.has(shift.employeeId);
       
       if (hasPunch) {
         // Has punch but no AttendanceDay - this shouldn't happen
@@ -278,8 +302,8 @@ export async function processAutoAbsent(
         continue;
       }
       
-      // Calculate absent cutoff
-      const cutoff = calculateAbsentCutoff(workDate, shift.shiftStartTime, companyTimezone);
+      // Calculate absent cutoff using per-company policy hours
+      const cutoff = calculateAbsentCutoff(workDate, shift.shiftStartTime, companyTimezone, autoAbsentHours);
       
       // Check if we're past the cutoff
       if (now < cutoff) {
@@ -315,10 +339,12 @@ export async function processAutoAbsent(
           const displayName = employee
             ? `${employee.firstName || ""} ${employee.lastName || ""}`.trim() || `Employee ${shift.employeeId}`
             : `Employee ${shift.employeeId}`;
-          const shiftEndLocal = new Date(workDate);
           const [endHour, endMinute] = shift.shiftEndTime.split(":").map(Number);
-          shiftEndLocal.setUTCHours(endHour, endMinute, 0, 0);
-          const shiftEndUTC = fromZonedTime(shiftEndLocal, companyTimezone);
+          const shiftEndDateStr = formatInTimeZone(workDate, companyTimezone, 'yyyy-MM-dd');
+          const shiftEndUTC = fromZonedTime(
+            `${shiftEndDateStr}T${String(endHour).padStart(2, '0')}:${String(endMinute).padStart(2, '0')}:00`,
+            companyTimezone
+          );
           const shiftEndDisplay = new Intl.DateTimeFormat("en-US", {
             timeZone: companyTimezone,
             month: "short",
@@ -488,12 +514,10 @@ export async function runAutoAbsentCronJob(config: CronJobConfig): Promise<AutoA
   // Get today's date in company timezone
   const nowUTC = new Date();
   const nowCompany = toZonedTime(nowUTC, companyTimezone);
-  const workDate = new Date(Date.UTC(
-    nowCompany.getFullYear(),
-    nowCompany.getMonth(),
-    nowCompany.getDate(),
-    0, 0, 0, 0
-  ));
+  // Use formatInTimeZone + fromZonedTime to get the correct company-TZ midnight expressed as UTC.
+  // Date.UTC(nowCompany.getFullYear(), ...) would give UTC midnight, not PKT midnight.
+  const todayStr = formatInTimeZone(nowUTC, companyTimezone, 'yyyy-MM-dd');
+  const workDate = fromZonedTime(`${todayStr}T00:00:00`, companyTimezone);
   
   // First, close any expired open sessions
   const closeResult = await closeExpiredOpenSessions(companyId, companyTimezone);
@@ -566,12 +590,8 @@ export async function backfillAbsentRecords(
   const currentDate = new Date(startDate);
   
   while (currentDate <= endDate) {
-    const workDate = new Date(Date.UTC(
-      currentDate.getUTCFullYear(),
-      currentDate.getUTCMonth(),
-      currentDate.getUTCDate(),
-      0, 0, 0, 0
-    ));
+    const yyyyMmDd = `${currentDate.getUTCFullYear()}-${String(currentDate.getUTCMonth() + 1).padStart(2, '0')}-${String(currentDate.getUTCDate()).padStart(2, '0')}`;
+    const workDate = fromZonedTime(`${yyyyMmDd}T00:00:00`, companyTimezone);
     
     const dateStr = getDateKey(workDate);
     

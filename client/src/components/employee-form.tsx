@@ -141,8 +141,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
   }, [position, form]);
 
   const taxTop = 922 + 93 + (isHourly ? 93 + 93 : 0); // Added space for overtimeHourlyRate and overtimeRate
-  const exemptTop = taxTop + 93; // Position for isExemptEmployee checkbox (after tax deduction)
-  const dividerTop = exemptTop + 93; // Added space for isExemptEmployee checkbox
+  const exemptTop = taxTop + 130; // Tax field has description text (~30px extra), so needs 130px not 93px
+  const dividerTop = exemptTop + 75; // Exempt checkbox+text area is ~75px tall (no input box)
 
   // Reset form when employee changes (for editing) or when company settings load
   useEffect(() => {
@@ -281,7 +281,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
 
   return (
     <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="relative w-full min-h-[1320px] pb-[160px]">
+      <form onSubmit={form.handleSubmit(onSubmit)} className="relative w-full pb-[160px]" style={{ minHeight: `${dividerTop + 200}px` }}>
         {/* Profile Photo Section - top: 92px */}
         <FormField
           control={form.control}
@@ -363,14 +363,14 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
             render={({ field }) => (
             <FormItem className="absolute left-[32px] top-[193px] w-[225px]">
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Employee ID
+                Employee ID <span className="text-[#ff3e7a]">*</span>
               </FormLabel>
                 <FormControl>
-                <Input 
-                  placeholder="EMP0001" 
-                  {...field} 
+                <Input
+                  placeholder="EMP0001"
+                  {...field}
                   data-testid="input-employee-id"
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
+                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
                 </FormControl>
@@ -416,14 +416,14 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
             render={({ field }) => (
             <FormItem className="absolute left-[32px] top-[286px] w-[225px]">
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                First Name
+                First Name <span className="text-[#ff3e7a]">*</span>
               </FormLabel>
                 <FormControl>
-                <Input 
-                  placeholder="John" 
-                  {...field} 
+                <Input
+                  placeholder="John"
+                  {...field}
                   data-testid="input-first-name"
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
+                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
                 </FormControl>
@@ -439,14 +439,14 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
             render={({ field }) => (
             <FormItem className="absolute left-[267px] top-[286px] w-[225px]">
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Last Name
+                Last Name <span className="text-[#ff3e7a]">*</span>
               </FormLabel>
                 <FormControl>
-                <Input 
-                  placeholder="Doe" 
-                  {...field} 
+                <Input
+                  placeholder="Doe"
+                  {...field}
                   data-testid="input-last-name"
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
+                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
                 </FormControl>
@@ -462,15 +462,15 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
             render={({ field }) => (
             <FormItem className="absolute left-[32px] top-[379px] w-[225px]">
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Email
+                Email <span className="text-[#ff3e7a]">*</span>
               </FormLabel>
                 <FormControl>
-                <Input 
-                  type="email" 
-                  placeholder="john.doe@gmail.com" 
-                  {...field} 
+                <Input
+                  type="email"
+                  placeholder="john.doe@gmail.com"
+                  {...field}
                   data-testid="input-email"
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
+                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
                 </FormControl>
@@ -494,7 +494,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   {...field} 
                   value={field.value ?? ""} 
                   data-testid="input-phone"
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
+                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
                 </FormControl>
@@ -519,7 +519,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   <FormControl>
                   <SelectTrigger 
                     data-testid="select-department"
-                    className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus:ring-0 focus:ring-offset-0 px-[15px]"
+                    className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus:ring-0 focus:ring-offset-0 px-[15px]"
                     style={{ fontFamily: "'Aeonik', sans-serif" }}
                   >
                       <SelectValue placeholder="Select department" />
@@ -554,7 +554,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   <FormControl>
                   <SelectTrigger 
                     data-testid="select-shift"
-                    className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#676d7f] placeholder:text-[#676d7f] focus:ring-0 focus:ring-offset-0 px-[15px]"
+                    className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[#676d7f] focus:ring-0 focus:ring-offset-0 px-[15px]"
                     style={{ fontFamily: "'Aeonik', sans-serif" }}
                   >
                       <SelectValue placeholder="Select shift" />
@@ -588,7 +588,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   {...field} 
                   value={field.value ?? ""} 
                   data-testid="input-position"
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
+                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
                 </FormControl>
@@ -612,7 +612,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   {...field} 
                   value={field.value ?? ""} 
                   data-testid="input-biometric-id"
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
+                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
                 </FormControl>
@@ -644,7 +644,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                     <FormControl>
                   <SelectTrigger 
                     data-testid="select-salary-type"
-                    className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus:ring-0 focus:ring-offset-0 px-[15px]"
+                    className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus:ring-0 focus:ring-offset-0 px-[15px]"
                     style={{ fontFamily: "'Aeonik', sans-serif" }}
                   >
                         <SelectValue placeholder="Select salary type" />
@@ -673,7 +673,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                     <FormControl>
                   <SelectTrigger 
                     data-testid="select-currency"
-                    className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#676d7f] placeholder:text-[#676d7f] focus:ring-0 focus:ring-offset-0 px-[15px]"
+                    className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[#676d7f] focus:ring-0 focus:ring-offset-0 px-[15px]"
                     style={{ fontFamily: "'Aeonik', sans-serif" }}
                   >
                         <SelectValue placeholder="Select currency" />
@@ -697,7 +697,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
               name="basicSalary"
               render={({ field }) => (
             <FormItem className="absolute left-[32px] top-[922px] w-[150px]">
-              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block min-h-[40px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Basic Salary
               </FormLabel>
                   <FormControl>
@@ -711,7 +711,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                       onBlur={field.onBlur}
                       ref={field.ref}
                       data-testid="input-basic-salary" 
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                     />
                   </FormControl>
@@ -726,7 +726,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
               name="medicalAllowance"
               render={({ field }) => (
             <FormItem className="absolute left-[187px] top-[922px] w-[150px]">
-              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block min-h-[40px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Medical Allowance
               </FormLabel>
                   <FormControl>
@@ -740,7 +740,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                       onBlur={field.onBlur}
                       ref={field.ref}
                       data-testid="input-medical-allowance" 
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#676d7f] placeholder:text-[#676d7f] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[#676d7f] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                     />
                   </FormControl>
@@ -755,7 +755,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
               name="transportationAllowance"
               render={({ field }) => (
             <FormItem className="absolute left-[342px] top-[922px] w-[150px]">
-              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block min-h-[40px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Transportation Allowance
               </FormLabel>
                   <FormControl>
@@ -769,7 +769,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                       onBlur={field.onBlur}
                       ref={field.ref}
                       data-testid="input-transportation-allowance" 
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#676d7f] placeholder:text-[#676d7f] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[#676d7f] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                     />
                   </FormControl>
@@ -800,7 +800,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                         onBlur={field.onBlur}
                         ref={field.ref}
                         data-testid="input-hourly-rate" 
-                      className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
+                      className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
                       style={{ fontFamily: "'Aeonik', sans-serif" }}
                       />
                     </FormControl>
@@ -827,7 +827,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                         onBlur={field.onBlur}
                         ref={field.ref}
                         data-testid="input-overtime-hourly-rate" 
-                      className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
+                      className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
                       style={{ fontFamily: "'Aeonik', sans-serif" }}
                       />
                     </FormControl>
@@ -854,7 +854,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                         onBlur={field.onBlur}
                         ref={field.ref}
                         data-testid="input-overtime-rate" 
-                      className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
+                      className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
                       style={{ fontFamily: "'Aeonik', sans-serif" }}
                       />
                     </FormControl>
@@ -870,7 +870,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
             control={form.control}
             name="monthlyTaxDeduction"
             render={({ field }) => (
-            <FormItem className={`absolute left-[32px] top-[${taxTop}px] w-[459px]`}>
+            <FormItem className="absolute left-[32px] w-[459px]" style={{ top: `${taxTop}px` }}>
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Monthly Tax Deduction
               </FormLabel>
@@ -902,7 +902,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
             control={form.control}
             name="isExemptEmployee"
             render={({ field }) => (
-            <FormItem className={`absolute left-[32px] top-[${exemptTop}px] w-[459px] flex flex-row items-start space-x-3 space-y-0`}>
+            <FormItem className="absolute left-[32px] w-[459px] flex flex-row items-start space-x-3 space-y-0" style={{ top: `${exemptTop}px` }}>
               <FormControl>
                 <Checkbox
                   checked={field.value}
@@ -925,7 +925,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
           />
 
         {/* Divider - dynamic top */}
-        <div className={`absolute flex h-px items-center justify-center left-1/2 top-[${dividerTop}px] -translate-x-1/2 w-[460px]`}>
+        <div className="absolute flex h-px items-center justify-center left-1/2 -translate-x-1/2 w-[460px]" style={{ top: `${dividerTop}px` }}>
           <div className="bg-[rgba(38,52,83,0.5)] h-px w-full" />
         </div>
 

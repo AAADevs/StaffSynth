@@ -1,5 +1,6 @@
 import { storage, RawAttendanceLogModel } from "../storage";
 import { processEmployeePunch } from "./attendance-punch-processor";
+import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 
 import {
   IAttendanceDay,
@@ -27,6 +28,23 @@ import {
   acquireEmployeeLock,
   releaseEmployeeLock,
 } from "./employee-lock";
+
+import { unifiedEventsService } from "./unified-events-service";
+
+/* ======================================================
+   MODULE-LEVEL COMPANY SETTINGS CACHE (5-minute TTL)
+   Eliminates redundant DB lookups during batch rebuild
+====================================================== */
+
+const _companySettingsCache = new Map<string, { value: any; expiresAt: number }>();
+
+async function getCachedCompanySettings(companyId: string) {
+  const cached = _companySettingsCache.get(companyId);
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
+  const value = await storage.getCompanySettings(companyId);
+  _companySettingsCache.set(companyId, { value, expiresAt: Date.now() + 5 * 60 * 1000 });
+  return value;
+}
 
 /* ======================================================
    TYPES
@@ -68,7 +86,7 @@ export async function ingestPunch(
   input: IngestPunchInput
 ): Promise<IngestPunchResult> {
 
-  return withTransaction(async (session) => {
+  const punchResult = await withTransaction(async (session): Promise<IngestPunchResult> => {
 
     const rawLog = await upsertRawLogAndReturn(
       {
@@ -96,7 +114,7 @@ export async function ingestPunch(
 
       await updateRawLog(
         { _id: rawLog._id },
-        { isProcessed: true, isValid: false },
+        { isProcessed: true, isValid: false, rejectedReason: "NO_EMPLOYEE_MAPPING" },
         session
       );
 
@@ -117,7 +135,7 @@ export async function ingestPunch(
     try {
 
       const company =
-        await storage.getCompanySettings(input.companyId);
+        await getCachedCompanySettings(input.companyId);
 
       const tz = company?.timezone || "UTC";
 
@@ -150,44 +168,55 @@ export async function ingestPunch(
         input.punchTimeUTC,
         shift,
         input.companyId,
-        employee.id
+        employee.id,
+        company  // pass pre-fetched settings to avoid redundant DB lookup
       );
 
       let shiftWindow: ProcessPunchOptions["shiftWindow"];
 
-      if (sw) {
+      // getShiftWindow always returns a ShiftWindow (never null/undefined).
+      // When no shift is assigned, grace comes from the default (15 min) not
+      // from shift.clockInLateMargin (which would be null → 0).
+      const DEFAULT_GRACE_MINUTES = 15;
 
-        shiftWindow = {
-          startUTC: sw.shiftStartDatetime,
-          endUTC: sw.shiftEndDatetime,
-          graceInMinutes: shift?.clockInLateMargin ?? 0,
-          graceOutMinutes: shift?.clockOutEarlyMargin ?? 0,
-        };
-
-      } else {
-
-        const def =
-          shiftWindowService.getDefaultShiftWindow(
-            input.punchTimeUTC,
-            tz
-          );
-
-        shiftWindow = {
-          startUTC: def.startUTC,
-          endUTC: def.endUTC,
-          graceInMinutes: def.graceInMinutes ?? 0,
-          graceOutMinutes: def.graceOutMinutes ?? 0,
-        };
-      }
+      shiftWindow = {
+        startUTC: sw.shiftStartDatetime,
+        endUTC: sw.shiftEndDatetime,
+        graceInMinutes: shift ? (shift.clockInLateMargin ?? 0) : DEFAULT_GRACE_MINUTES,
+        graceOutMinutes: shift ? (shift.clockOutEarlyMargin ?? 0) : DEFAULT_GRACE_MINUTES,
+      };
 
       const currentDay = await getAttendanceView({
         op: "findOne",
         filters: {
           companyId: input.companyId,
           employeeId: employee.id,
-          workDate: shiftWindow.startUTC,
+          workDate: (() => {
+            // Compute workDate the same way attendance-punch-processor does:
+            // midnight of the punch day in company timezone, expressed as UTC.
+            const dayKey = formatInTimeZone(input.punchTimeUTC, tz, 'yyyy-MM-dd');
+            const [y, m, d] = dayKey.split('-').map(Number);
+            return fromZonedTime(new Date(y, m - 1, d, 0, 0, 0, 0), tz);
+          })(),
         },
       }) as IAttendanceDay | null;
+
+      const clockInWindowStart = new Date(
+        shiftWindow.startUTC.getTime() - shiftWindow.graceInMinutes * 60000
+      );
+
+      console.log('[INGEST_PUNCH] Processing punch:', {
+        employeeId: employee.id,
+        punchTimeUTC: input.punchTimeUTC.toISOString(),
+        punchTimePKT: new Date(input.punchTimeUTC.getTime()).toLocaleString('en-US', { timeZone: tz }),
+        shiftWindowStart: shiftWindow.startUTC.toISOString(),
+        shiftWindowEnd: shiftWindow.endUTC.toISOString(),
+        clockInWindowStart: clockInWindowStart.toISOString(),
+        graceInMinutes: shiftWindow.graceInMinutes,
+        currentDayState: currentDay?.state || 'NONE (no record)',
+        currentDayLastPunch: currentDay?.lastPunchAt?.toISOString() || null,
+        tz,
+      });
 
       const { attendance, result } =
         await processEmployeePunch(
@@ -200,26 +229,47 @@ export async function ingestPunch(
             source: "biometric",
             employeeTimezone: tz,
           },
-          currentDay
+          currentDay,
+          {
+            presentMinMinutes: company?.minHoursForPresent != null ? Math.round(company.minHoursForPresent * 60) : undefined,
+            halfdayMinMinutes: company?.minHoursForHalfDay != null ? Math.round(company.minHoursForHalfDay * 60) : undefined,
+          }
         );
 
-      await upsertAttendanceDay(attendance, session);
+      console.log('[INGEST_PUNCH] processPunch result:', {
+        employeeId: employee.id,
+        action: result.action,
+        ignored: result.ignored,
+        state: result.state,
+        workMinutes: result.workMinutes,
+        errors: result.errors,
+      });
+
+      // Only write to attendance_days if the punch was actually processed.
+      // Ignored punches (Too early, Duplicate, Closed, etc.) must NOT create
+      // phantom absent records — the attendance record is only meaningful if
+      // the state machine accepted the punch.
+      if (!result.ignored) {
+        await upsertAttendanceDay(attendance, session);
+      }
 
       await updateRawLog(
         { _id: rawLog._id },
         {
           isProcessed: true,
-          isValid: true,
+          isValid: !result.ignored,
           employeeId: employee.id,
+          ...(result.ignored ? { rejectedReason: result.errors[0] || 'IGNORED' } : {}),
         },
         session
       );
 
       return {
-        success: true,
+        success: !result.ignored,
         rawLogId: rawLog._id.toString(),
         employeeId: employee.id,
         action: result.action,
+        ...(result.ignored ? { rejectionReason: result.errors[0] || 'IGNORED' } : {}),
       };
 
     } finally {
@@ -232,6 +282,35 @@ export async function ingestPunch(
 
     }
   });
+
+  // Emit real-time SSE event AFTER the transaction commits so clients
+  // only get notified once the data is durably written to attendance_days.
+  console.log('[INGEST_PUNCH] Result:', {
+    success: punchResult.success,
+    action: punchResult.action,
+    rejectionReason: (punchResult as any).rejectionReason,
+    employeeId: punchResult.employeeId,
+    companyId: input.companyId,
+  });
+  if (
+    punchResult.success &&
+    (punchResult.action === 'CLOCK_IN' || punchResult.action === 'CLOCK_OUT')
+  ) {
+    console.log('[PUNCH SSE] Emitting attendance.updated', {
+      companyId: input.companyId,
+      employeeId: punchResult.employeeId,
+      action: punchResult.action,
+    });
+    unifiedEventsService.emit('attendance.updated', {
+      type: 'attendance.updated',
+      companyId: input.companyId,
+      employeeId: punchResult.employeeId,
+      action: punchResult.action,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  return punchResult;
 }
 
 /* ======================================================
@@ -242,18 +321,41 @@ export async function ingestPunchBatch(
   punches: IngestPunchInput[]
 ): Promise<BatchIngestResult> {
 
-  const results: IngestPunchResult[] = [];
+  // Group punches by employee (companyId:deviceUserId).
+  // The input array is already sorted chronologically (callers sort by punchTimeUTC ASC).
+  // CRITICAL: within each employee group, punches MUST be processed sequentially in
+  // chronological order so the state machine transitions correctly (IN → OUT → IN → ...).
+  // Running the same employee's punches concurrently would let a 6PM punch win the lock
+  // before a 9AM punch and invert clock-in/clock-out times.
+  // Across different employees, we process in parallel for speed.
+
+  const employeeGroups = new Map<string, { index: number; punch: IngestPunchInput }[]>();
+  punches.forEach((punch, index) => {
+    const key = `${punch.companyId}:${punch.deviceUserId}`;
+    if (!employeeGroups.has(key)) employeeGroups.set(key, []);
+    employeeGroups.get(key)!.push({ index, punch });
+  });
+
+  // resultMap preserves original punch order for the returned results array
+  const resultMap = new Map<number, IngestPunchResult>();
+
+  await Promise.all(
+    [...employeeGroups.values()].map(async (group) => {
+      // Sequential within each employee's group to maintain chronological order
+      for (const { index, punch } of group) {
+        resultMap.set(index, await ingestPunch(punch));
+      }
+    })
+  );
 
   let successful = 0;
   let failed = 0;
   let duplicates = 0;
+  const results: IngestPunchResult[] = [];
 
-  for (const punch of punches) {
-
-    const res = await ingestPunch(punch);
-
+  for (let i = 0; i < punches.length; i++) {
+    const res = resultMap.get(i)!;
     results.push(res);
-
     if (res.success) successful++;
     else if (res.rejectionReason === "DUPLICATE") duplicates++;
     else failed++;
@@ -402,7 +504,11 @@ export async function getUnmappedDeviceUsersFromRawLogs(
 
   const match: any = {
     companyId,
-    rejectedReason: "NO_EMPLOYEE_MAPPING",
+    // Catch both new logs (with rejectedReason set) and legacy logs (isValid:false before rejectedReason was stored)
+    $or: [
+      { rejectedReason: "NO_EMPLOYEE_MAPPING" },
+      { isValid: false, employeeId: null },
+    ],
   };
 
   if (options?.startDate || options?.endDate) {

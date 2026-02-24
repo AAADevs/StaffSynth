@@ -1,4 +1,4 @@
-import { toZonedTime } from 'date-fns-tz';
+import { toZonedTime, fromZonedTime } from 'date-fns-tz';
 
 import { getAttendanceView } from '../repositories/attendance-view';
 import { getDateKey } from '../utils/date-key';
@@ -77,7 +77,9 @@ function normalizeStatus(
   state: string,
   workMinutes: number,
   workDate: string,
-  tz: string
+  tz: string,
+  presentMinMinutes: number = 420,
+  halfdayMinMinutes: number = 300,
 ): AttendanceListStatus {
   const normalized = String(raw || '')
     .toLowerCase()
@@ -97,8 +99,8 @@ function normalizeStatus(
   if (normalized === 'paidleave') return 'Present';
   if (normalized === 'absent') return 'Absent';
 
-  if (workMinutes >= 300) return 'Half Day';
-  if (workMinutes >= 420) return 'Present';
+  if (workMinutes >= presentMinMinutes) return 'Present';
+  if (workMinutes >= halfdayMinMinutes) return 'Half Day';
 
   return 'Absent';
 }
@@ -128,7 +130,9 @@ function normalizeName(
 async function normalizeRecord(
   raw: any,
   tz: string,
-  employeeMap: Map<number, any>
+  employeeMap: Map<number, any>,
+  presentMinMinutes: number = 420,
+  halfdayMinMinutes: number = 300,
 ): Promise<AttendanceListItem> {
   const employeeIdNum = Number(raw.employeeId);
 
@@ -142,17 +146,17 @@ async function normalizeRecord(
   const clockIn = asDate(raw.clockIn);
   const clockOut = asDate(raw.clockOut);
 
-  /* Work hours (engine is authoritative) */
+  /* Work hours (engine is authoritative, cap at 24 h for corrupt values) */
 
   let workHours = 0;
 
   if (
     typeof raw.workMinutes === 'number' &&
-    raw.workMinutes >= 0 &&
-    raw.workMinutes <= 1440
+    raw.workMinutes >= 0
   ) {
+    const cappedMinutes = Math.min(raw.workMinutes, 1440);
     workHours = Number(
-      (raw.workMinutes / 60).toFixed(2)
+      (cappedMinutes / 60).toFixed(2)
     );
   }
 
@@ -161,7 +165,9 @@ async function normalizeRecord(
     raw.state,
     raw.workMinutes || 0,
     workDate,
-    tz
+    tz,
+    presentMinMinutes,
+    halfdayMinMinutes,
   );
 
   const normalized: AttendanceListItem = {
@@ -214,6 +220,13 @@ export async function getAttendanceListResponse(
     limit,
   } = req;
 
+  // Fetch company timezone FIRST — needed to convert date strings to UTC correctly.
+  // Stored workDate values are company-timezone midnight in UTC (e.g. Asia/Karachi
+  // midnight 2026-02-23 00:00 PKT = 2026-02-22T19:00:00Z). Using plain Date.UTC
+  // would shift the range by the UTC offset and return zero results.
+  const earlySettings = await storage.getCompanySettings(companyId);
+  const tz = earlySettings?.timezone || 'UTC';
+
   /* ----------------------------------
      QUERY
   ---------------------------------- */
@@ -228,30 +241,25 @@ export async function getAttendanceListResponse(
   }
 
   if (startDate && endDate) {
-    const s = startDate.split('-').map(Number);
-    const e = endDate.split('-').map(Number);
-
-    const startUtc = new Date(
-      Date.UTC(s[0], s[1] - 1, s[2], 0, 0, 0)
-    );
-
-    const endUtc = new Date(
-      Date.UTC(
-        e[0],
-        e[1] - 1,
-        e[2],
-        23,
-        59,
-        59,
-        999
-      )
-    );
+    const startUtc = fromZonedTime(`${startDate}T00:00:00`, tz);
+    const endUtc = fromZonedTime(`${endDate}T23:59:59.999`, tz);
 
     query.workDate = {
       $gte: startUtc,
       $lte: endUtc,
     };
   }
+
+  console.log('[ATTENDANCE_LIST] Query:', {
+    companyId,
+    tz,
+    startDate,
+    endDate,
+    workDateFilter: query.workDate ? {
+      gte: query.workDate.$gte?.toISOString(),
+      lte: query.workDate.$lte?.toISOString(),
+    } : 'none (all records)',
+  });
 
   /* ----------------------------------
      PAGINATION
@@ -311,7 +319,17 @@ export async function getAttendanceListResponse(
     }),
   ]);
 
-  const tz = settings?.timezone || 'UTC';
+  console.log('[ATTENDANCE_LIST] Results:', {
+    total,
+    recordsReturned: (records as any[]).length,
+    timezone: tz,
+    settingsFound: !!settings,
+  });
+
+  const presentMinMinutes = settings?.minHoursForPresent != null
+    ? Math.round((settings as any).minHoursForPresent * 60) : 420;
+  const halfdayMinMinutes = settings?.minHoursForHalfDay != null
+    ? Math.round((settings as any).minHoursForHalfDay * 60) : 300;
 
   const employeeMap = new Map(
     (employees || []).map((e: any) => [
@@ -326,7 +344,7 @@ export async function getAttendanceListResponse(
 
   const list = await Promise.all(
     (records as any[]).map((r) =>
-      normalizeRecord(r, tz, employeeMap)
+      normalizeRecord(r, tz, employeeMap, presentMinMinutes, halfdayMinMinutes)
     )
   );
 

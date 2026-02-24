@@ -1057,6 +1057,46 @@ async function killProcessOnPort(port: number): Promise<void> {
       // Don't fail startup - plans will be initialized during signup if needed
     }
 
+    // Run employee schema migration on every startup (idempotent — no-op if already migrated).
+    // Normalizes legacy documents: adds missing fields, uppercases salaryType, removes bitrix24Id.
+    try {
+      const mongoose = await import("mongoose");
+      const EmployeeModel = mongoose.model("Employee");
+
+      const setResult = await EmployeeModel.updateMany(
+        {},
+        [
+          {
+            $set: {
+              hireDate:           { $ifNull: ["$hireDate", null] },
+              overtimeHourlyRate: { $ifNull: ["$overtimeHourlyRate", null] },
+              isExemptEmployee:   { $ifNull: ["$isExemptEmployee", false] },
+              salaryType: {
+                $toUpper: { $ifNull: ["$salaryType", "MONTHLY"] },
+              },
+            },
+          },
+        ] as any
+      );
+
+      const unsetResult = await EmployeeModel.updateMany(
+        { bitrix24Id: { $exists: true } },
+        { $unset: { bitrix24Id: "" } }
+      );
+
+      if (setResult.modifiedCount > 0 || unsetResult.modifiedCount > 0) {
+        log(
+          `✓ Employee schema migration: ${setResult.modifiedCount} docs normalized, ` +
+          `${unsetResult.modifiedCount} bitrix24Id fields removed`
+        );
+      } else {
+        log("✓ Employee schema already up to date");
+      }
+    } catch (err: any) {
+      log(`Warning: Employee schema migration failed: ${err?.message || err}`, "warn");
+      // Non-fatal — old documents still work via Mongoose defaults
+    }
+
     const server = await registerRoutes(app);
 
     // Error handling middleware - don't throw, just log and respond

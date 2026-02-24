@@ -16,6 +16,8 @@ import type { AttendanceRecord } from '@shared/schema';
 import { upsertAttendanceDay, persistComputedAttendance } from "./attendance-writer";
 import mongoose from "mongoose";
 import { getDateKey } from "../utils/date-key";
+import { getAttendanceView } from "../repositories/attendance-view";
+import { fromZonedTime, formatInTimeZone } from 'date-fns-tz';
 
 export interface AttendanceDaySummary {
   companyId: string;
@@ -51,25 +53,26 @@ class AttendanceDayService {
     companyId: string,
     employeeId: number,
     workDate: Date,
-    records: AttendanceRecord[]
+    records: AttendanceRecord[],
+    policyThresholds?: { minHoursForPresent?: number; minHoursForHalfDay?: number }
   ): Promise<'present' | 'absent' | 'half_day' | 'paid_leave' | 'holiday'> {
     // Check if employee is on leave
     const isOnLeave = await storage.isEmployeeOnLeave(employeeId, companyId, workDate);
     if (isOnLeave) {
       return 'paid_leave';
     }
-    
+
     // Check if company holiday
     const isHoliday = await storage.isCompanyHoliday(companyId, workDate);
     if (isHoliday) {
       return 'holiday';
     }
-    
+
     // If no records, absent
     if (records.length === 0) {
       return 'absent';
     }
-    
+
     // Calculate total worked minutes
     let totalMinutes = 0;
     for (const record of records) {
@@ -78,22 +81,21 @@ class AttendanceDayService {
         totalMinutes += minutes;
       }
     }
-    
-    // Determine status based on hours worked
+
+    // Determine status based on company-configured thresholds (or sensible defaults)
     const hoursWorked = totalMinutes / 60;
-    
-    // Half day threshold: typically 4.5-5.5 hours, using 4.5 hours as threshold
-    if (hoursWorked >= 4.5 && hoursWorked < 5.5) {
-      return 'half_day';
-    }
-    
-    // Full day: >= 5.5 hours
-    if (hoursWorked >= 5.5) {
+    const presentThreshold = policyThresholds?.minHoursForPresent ?? 6.0;
+    const halfDayThreshold = policyThresholds?.minHoursForHalfDay ?? 4.0;
+
+    if (hoursWorked >= presentThreshold) {
       return 'present';
     }
-    
-    // Less than 4.5 hours: still present (partial attendance)
-    return 'present';
+
+    if (hoursWorked >= halfDayThreshold) {
+      return 'half_day';
+    }
+
+    return 'absent';
   }
   
   /**
@@ -122,28 +124,18 @@ class AttendanceDayService {
     // Normalize workDate to start of day in company timezone
     const companySettings = await storage.getCompanySettings(companyId);
     const timezone = companySettings?.timezone || 'UTC';
-    const { toZonedTime } = await import('date-fns-tz');
+
+    // Compute company-timezone midnight expressed as UTC (matches ingestPunch workDate format).
+    // Using formatInTimeZone + fromZonedTime avoids the toZonedTime trap where
+    // Date.UTC(zonedDate.getFullYear(), ...) incorrectly produces plain UTC midnight.
+    const dateStr = formatInTimeZone(workDate, timezone, 'yyyy-MM-dd');
+    const normalizedDate = fromZonedTime(`${dateStr}T00:00:00`, timezone);
     
-    // Normalize workDate to start of day in company timezone, then convert to UTC
-    const zonedDate = toZonedTime(workDate, timezone);
-    const normalizedDate = new Date(Date.UTC(
-      zonedDate.getFullYear(),
-      zonedDate.getMonth(),
-      zonedDate.getDate(),
-      0, 0, 0, 0
-    ));
-    
-    // Get ALL attendance records for this (companyId, employeeId, workDate)
-    // Multiple records may exist (e.g., multiple clock-ins/outs, overrides)
-    const allRecordsForDate = await storage.getAllAttendanceRecords(companyId);
-    const records = allRecordsForDate.filter((r: any) => {
-      if (r.employeeId !== employeeId) return false;
-      const recordWorkDate = (r as any).workDate;
-      if (!recordWorkDate) return false;
-      const recordWorkDateObj = new Date(recordWorkDate);
-      // Compare normalized dates
-      return recordWorkDateObj.getTime() === normalizedDate.getTime();
-    });
+    // Get the attendance record for this specific (companyId, employeeId, workDate).
+    // The unique index { companyId, employeeId, workDate } guarantees at most one record.
+    // Uses an O(1) index lookup instead of loading all company records into memory.
+    const existingRecord = await storage.findAttendanceByWorkDate(employeeId, companyId, normalizedDate);
+    const records: AttendanceRecord[] = existingRecord ? [existingRecord] : [];
     
     // Compute summary from all records
     let earliestClockIn: Date | null = null;
@@ -174,18 +166,71 @@ class AttendanceDayService {
     // - If attendance record exists → Present / Half Day
     // - If approved leave exists → Leave
     // - Else → Absent
-    const status = await this.computeStatus(
+    const policyThresholds = {
+      minHoursForPresent: companySettings?.minHoursForPresent ?? 6.0,
+      minHoursForHalfDay: companySettings?.minHoursForHalfDay ?? 4.0,
+    };
+    let status = await this.computeStatus(
       companyId,
       employeeId,
       normalizedDate,
-      records as unknown as AttendanceRecord[]
+      records,
+      policyThresholds
     );
     
     // Get source priority (biometric > manual > system)
-    const sourcePriority = this.getSourcePriority(records as unknown as AttendanceRecord[]);
-    
+    let sourcePriority = this.getSourcePriority(records);
+
+    // When no AttendanceRecord exists, biometric employees may have punch data written
+    // directly to attendance_days by unified-punch-ingestion (which never creates
+    // AttendanceRecord entries). Preserve that data instead of resetting to 'system'/null.
+    let effectiveClockIn = earliestClockIn;
+    let effectiveClockOut = latestClockOut;
+    let effectiveWorkMinutes = totalWorkedMinutes;
+    let effectiveDeviceId: string | null = null;
+
+    if (records.length === 0) {
+      const existingDay = await getAttendanceView({
+        op: 'findOne',
+        filters: { companyId, employeeId, workDate: normalizedDate },
+      }) as any;
+
+      if (existingDay) {
+        // Preserve source if existing day was written by biometric/manual pipeline
+        if (existingDay.source && existingDay.source !== 'system') {
+          sourcePriority = existingDay.source as 'biometric' | 'manual' | 'system';
+        }
+
+        // Preserve punch timestamps and work minutes from existing biometric AttendanceDay
+        if (existingDay.clockIn) {
+          effectiveClockIn = new Date(existingDay.clockIn);
+        }
+        if (existingDay.clockOut) {
+          effectiveClockOut = new Date(existingDay.clockOut);
+        }
+        if (typeof existingDay.workMinutes === 'number') {
+          effectiveWorkMinutes = existingDay.workMinutes;
+        }
+        if (existingDay.deviceId) {
+          effectiveDeviceId = String(existingDay.deviceId);
+        }
+
+        // Recompute status from existing biometric punch data.
+        // computeStatus returned 'absent' because records=[], but the employee
+        // DID clock in biometrically — fix the status based on actual workMinutes.
+        if (existingDay.source === 'biometric' && existingDay.clockIn && status === 'absent') {
+          const hoursWorked = effectiveWorkMinutes / 60;
+          if (hoursWorked >= (policyThresholds.minHoursForPresent ?? 6.0)) {
+            status = 'present';
+          } else if (hoursWorked >= (policyThresholds.minHoursForHalfDay ?? 4.0)) {
+            status = 'half_day';
+          }
+        }
+      }
+    }
+
     // Persist computed attendance via writer (convert status to schema enum where needed)
-    const dateKey = getDateKey(normalizedDate);
+    const dateKey = getDateKey(normalizedDate, timezone);
 
     // Map service status to schema status (schema uses 'halfday' instead of 'half_day'; map 'holiday' to 'paid_leave')
     const schemaStatus = status === 'half_day' ? 'halfday' : (status === 'holiday' ? 'paid_leave' : status);
@@ -195,15 +240,15 @@ class AttendanceDayService {
       employeeId,
       workDate: normalizedDate,
       dateKey,
-      state: latestClockOut ? 'OUT' : (earliestClockIn ? 'IN' : 'NONE'),
-      clockIn: earliestClockIn,
-      clockOut: latestClockOut,
-      workMinutes: totalWorkedMinutes,
+      state: effectiveClockOut ? 'OUT' : (effectiveClockIn ? 'IN' : 'NONE'),
+      clockIn: effectiveClockIn,
+      clockOut: effectiveClockOut,
+      workMinutes: effectiveWorkMinutes,
       status: schemaStatus,
       source: sourcePriority,
-      deviceId: null,
+      deviceId: effectiveDeviceId,
       flags: {},
-      lastPunchAt: latestClockOut || earliestClockIn || null,
+      lastPunchAt: effectiveClockOut || effectiveClockIn || null,
       isLocked: false,
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -227,9 +272,9 @@ class AttendanceDayService {
       employeeId,
       workDate: normalizedDate,
       status,
-      firstClockIn: earliestClockIn,
-      lastClockOut: latestClockOut,
-      totalWorkedMinutes,
+      firstClockIn: effectiveClockIn,
+      lastClockOut: effectiveClockOut,
+      totalWorkedMinutes: effectiveWorkMinutes,
       sourcePriority,
       recordCount: records.length,
     };
@@ -247,15 +292,25 @@ class AttendanceDayService {
     startDate: Date,
     endDate: Date
   ): Promise<AttendanceDaySummary[]> {
-    const days: AttendanceDaySummary[] = [];
-    const currentDate = new Date(startDate);
-    
-    while (currentDate <= endDate) {
-      const day = await this.recomputeAttendanceDay(companyId, employeeId, new Date(currentDate));
-      days.push(day);
-      currentDate.setDate(currentDate.getDate() + 1);
+    // Build date list first
+    const dateList: Date[] = [];
+    const current = new Date(startDate);
+    while (current <= endDate) {
+      dateList.push(new Date(current));
+      current.setDate(current.getDate() + 1);
     }
-    
+
+    // Process 5 days concurrently to avoid DB saturation
+    const days: AttendanceDaySummary[] = [];
+    const BATCH_SIZE = 5;
+    for (let i = 0; i < dateList.length; i += BATCH_SIZE) {
+      const chunk = dateList.slice(i, i + BATCH_SIZE);
+      const results = await Promise.all(
+        chunk.map(date => this.recomputeAttendanceDay(companyId, employeeId, date))
+      );
+      days.push(...results);
+    }
+
     return days;
   }
 }

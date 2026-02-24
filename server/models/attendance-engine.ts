@@ -337,9 +337,11 @@ export function processPunch(
         state: 'OUT',
         clockIn: currentState.clockIn,
         clockOut: timestamp,
-        workMinutes:
+        workMinutes: Math.min(
           (currentState.workMinutes || 0) +
           Math.floor(openMinutes),
+          ATTENDANCE_CONSTANTS.MAX_SHIFT_MINUTES
+        ),
         flags,
         ignored: false,
         ignoredReason: null,
@@ -506,6 +508,8 @@ export function processPunch(
       }
 
       newWorkMinutes += mins;
+      // Cap at MAX_SHIFT_MINUTES to prevent corrupted values compounding
+      newWorkMinutes = Math.min(newWorkMinutes, ATTENDANCE_CONSTANTS.MAX_SHIFT_MINUTES);
     } else {
       flags.MISSING_OUT = true;
     }
@@ -537,19 +541,17 @@ export function processPunch(
 ============================================================================ */
 
 export function computeAttendanceStatus(
-  workMinutes: number
+  workMinutes: number,
+  thresholds?: { presentMinMinutes?: number; halfdayMinMinutes?: number }
 ): AttendanceStatus {
-  if (
-    workMinutes >=
-    ATTENDANCE_CONSTANTS.PRESENT_MIN_MINUTES
-  ) {
+  const presentMin = thresholds?.presentMinMinutes ?? ATTENDANCE_CONSTANTS.PRESENT_MIN_MINUTES;
+  const halfdayMin = thresholds?.halfdayMinMinutes ?? ATTENDANCE_CONSTANTS.HALFDAY_MIN_MINUTES;
+
+  if (workMinutes >= presentMin) {
     return 'present';
   }
 
-  if (
-    workMinutes >=
-    ATTENDANCE_CONSTANTS.HALFDAY_MIN_MINUTES
-  ) {
+  if (workMinutes >= halfdayMin) {
     return 'halfday';
   }
 

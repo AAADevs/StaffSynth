@@ -85,7 +85,7 @@ export function AttendanceTable({
   const normalizedRole = user?.role?.toLowerCase().replace(/[\s-]/g, "_");
   const isAdmin = normalizedRole === "admin" || normalizedRole === "super_admin" || normalizedRole === "super admin";
 
-  // Calculate duration helper (safe parsing)
+  // Calculate duration helper (safe parsing, returns null if > 24h — suspect timestamps)
   const calculateDuration = (clockIn: Date | string, clockOut: Date | string | null) => {
     if (!clockOut) return null;
     try {
@@ -93,8 +93,10 @@ export function AttendanceTable({
       const end = clockOut instanceof Date ? clockOut : new Date(clockOut);
       if (isNaN(start.getTime()) || isNaN(end.getTime())) return null;
       const diff = Math.abs(end.getTime() - start.getTime());
-      const hours = Math.floor(diff / (1000 * 60 * 60));
-      const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+      // Clamp at 24 h — anything beyond is a corrupted/stuck timestamp pair
+      const cappedDiff = Math.min(diff, 24 * 60 * 60 * 1000);
+      const hours = Math.floor(cappedDiff / (1000 * 60 * 60));
+      const minutes = Math.floor((cappedDiff % (1000 * 60 * 60)) / (1000 * 60));
       return `${hours}h ${minutes}m`;
     } catch {
       return null;
@@ -109,7 +111,8 @@ export function AttendanceTable({
       const end = clockOut instanceof Date ? clockOut : new Date(clockOut);
       if (isNaN(start.getTime()) || isNaN(end.getTime())) return 0;
       const diff = Math.abs(end.getTime() - start.getTime());
-      return diff / (1000 * 60 * 60);
+      const capped = Math.min(diff, 24 * 60 * 60 * 1000);
+      return capped / (1000 * 60 * 60);
     } catch {
       return 0;
     }

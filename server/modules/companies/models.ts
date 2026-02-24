@@ -20,6 +20,8 @@ export interface Company {
     defaultCurrency?: string;
     dashboardComparisonPeriod?: string;
   };
+  setupCompleted: boolean; // Whether onboarding wizard has been completed
+  setupStep: number; // Current onboarding step (0-6), used to resume wizard
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -52,6 +54,8 @@ const CompanySchema = new mongoose.Schema({
     dashboardComparisonPeriod: { type: String, default: "yesterday" },
   },
   isActive: { type: Boolean, default: true },
+  setupCompleted: { type: Boolean, default: false }, // Has the onboarding wizard been completed?
+  setupStep: { type: Number, default: 0 }, // Current onboarding step progress (0-6)
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now }
 });

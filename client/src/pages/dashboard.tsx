@@ -119,7 +119,7 @@ export default function HrManagementDashboard() {
   const hasPrevPage = currentPage > 1;
 
   const recentAttendanceLimit = 50;
-  const activeAttendanceLimit = 10000;
+  const activeAttendanceLimit = 100;
 
   const { data: recentPunches = [], isLoading: recentPunchesLoading } = useQuery<AttendanceWithEmployee[]>({
     queryKey: ["/api/attendance/recent", recentAttendanceLimit],

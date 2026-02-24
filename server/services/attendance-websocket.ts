@@ -10,6 +10,8 @@
 import { Server as HTTPServer } from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { logger } from '../lib/logger';
+import passport from 'passport';
+import { getSessionMiddleware } from '../auth';
 
 // ============================================================================
 // TYPES
@@ -60,9 +62,26 @@ class AttendanceWebSocketService {
       server,
       path,
       verifyClient: (info, callback) => {
-        // TODO: Add authentication verification here
-        // For now, accept all connections
-        callback(true);
+        // Authenticate the WebSocket upgrade request using the same Passport session
+        // as the Express HTTP routes. The session middleware parses the connect.sid
+        // cookie and restores req.user. Only authenticated users with a companyId
+        // are allowed; unauthenticated connections are rejected with 401.
+        const req = info.req as any;
+        const sessionMiddleware = getSessionMiddleware();
+
+        sessionMiddleware(req, {} as any, () => {
+          passport.initialize()(req, {} as any, () => {
+            passport.session()(req, {} as any, () => {
+              if (req.user?.companyId) {
+                // Attach the verified user so handleConnection can read it
+                req._wsUser = req.user;
+                callback(true);
+              } else {
+                callback(false, 401, 'Unauthorized');
+              }
+            });
+          });
+        });
       },
     });
 
@@ -81,11 +100,17 @@ class AttendanceWebSocketService {
    */
   private handleConnection(ws: WebSocket, request: any): void {
     const clientId = this.generateClientId();
-    
-    // Parse company ID from query string or headers
-    const url = new URL(request.url || '', `http://${request.headers.host}`);
-    const companyId = url.searchParams.get('companyId') || 'unknown';
-    const userId = url.searchParams.get('userId') || undefined;
+
+    // Use the server-verified user attached by verifyClient, not client-provided params.
+    // If the verified user is absent (should not happen after verifyClient), close the socket.
+    const authenticatedUser = (request as any)._wsUser;
+    if (!authenticatedUser?.companyId) {
+      ws.close(1008, 'Unauthorized');
+      return;
+    }
+
+    const companyId = authenticatedUser.companyId as string;
+    const userId = authenticatedUser.id as string | undefined;
 
     const connection: ClientConnection = {
       ws,
@@ -140,14 +165,6 @@ class AttendanceWebSocketService {
       const message = JSON.parse(data.toString());
       
       switch (message.type) {
-        case 'SUBSCRIBE':
-          // Update client's company subscription
-          const client = this.clients.get(clientId);
-          if (client && message.companyId) {
-            client.companyId = message.companyId;
-          }
-          break;
-          
         case 'PING':
           // Respond with pong
           this.sendToClient(clientId, {

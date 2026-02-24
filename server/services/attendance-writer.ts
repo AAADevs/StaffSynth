@@ -6,6 +6,8 @@ import type { ClientSession } from 'mongoose';
    INTERNAL SAFE UPSERT
 ============================================================ */
 
+const DEDUP_WINDOW_MS = 14 * 60 * 60 * 1000; // ±14 hours covers all timezone offsets
+
 async function safeUpsert(
   filter: {
     companyId: string;
@@ -33,6 +35,28 @@ async function safeUpsert(
       message: 'Attendance day is locked. Skipped update.',
     };
   }
+
+  // Auto-dedup: remove placeholder/absent records for the same calendar day that have a
+  // different UTC workDate. Only safe to delete records with NO clockIn — records with actual
+  // punch data must never be auto-removed (they're authoritative). Two-workDate duplicates
+  // that both have clockIn should be resolved via the manual /api/admin/attendance/dedup endpoint.
+  const windowStart = new Date(filter.workDate.getTime() - DEDUP_WINDOW_MS);
+  const windowEnd   = new Date(filter.workDate.getTime() + DEDUP_WINDOW_MS);
+
+  await AttendanceDayModel.deleteMany(
+    {
+      companyId:  filter.companyId,
+      employeeId: filter.employeeId,
+      workDate: {
+        $gte: windowStart,
+        $lte: windowEnd,
+        $ne:  filter.workDate,
+      },
+      clockIn:  null,        // ← only remove punch-less placeholder records
+      isLocked: { $ne: true },
+    },
+    { session }
+  );
 
   return AttendanceDayModel.updateOne(
     filter,

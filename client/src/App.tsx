@@ -11,9 +11,9 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import NotificationBell from "@/components/notification-bell";
 import { apiRequest } from "@/lib/queryClient";
 import { useCallback, useEffect, useState } from "react";
-import { startChangeStreamEventSource, stopChangeStreamEventSource } from "@/lib/change-streams-events";
 import { startAttendanceEventSource, stopAttendanceEventSource } from "@/lib/attendance-events";
 import { invalidateAttendanceQueries } from "@/lib/attendance-sync";
+import { useToast } from "@/hooks/use-toast";
 
 import Landing from "@/pages/landing";
 import HrManagementDashboard from "@/pages/dashboard";
@@ -28,6 +28,7 @@ import Settings from "@/pages/settings";
 import Users from "@/pages/users";
 import Payroll from "@/pages/payroll";
 import AcceptInvitation from "@/pages/accept-invitation";
+import Onboarding from "@/pages/onboarding";
 import NotFound from "@/pages/not-found";
 
 function Router() {
@@ -40,6 +41,9 @@ function Router() {
     <Switch>
       <Route path="/accept-invitation">
         <AcceptInvitation />
+      </Route>
+      <Route path="/onboarding">
+        <Onboarding />
       </Route>
       {isLoading || !isAuthenticated ? (
         <>
@@ -329,20 +333,36 @@ function AuthenticatedLayout() {
 function AppContent() {
   const { isAuthenticated, isLoading } = useAuth();
   const [isInvitationRoute] = useRoute("/accept-invitation");
+  const { toast } = useToast();
 
   // Initialize Change Stream event source when authenticated
   useEffect(() => {
     if (isAuthenticated && !isInvitationRoute) {
-      startChangeStreamEventSource(queryClient);
       startAttendanceEventSource(queryClient);
-      
+
       // Cleanup on unmount
       return () => {
-        stopChangeStreamEventSource();
         stopAttendanceEventSource();
       };
     }
   }, [isAuthenticated, isInvitationRoute]);
+
+  // Show toast notification when a real-time biometric punch arrives
+  useEffect(() => {
+    if (!isAuthenticated || isInvitationRoute) return;
+
+    const handleBiometricPunch = (e: Event) => {
+      const data = (e as CustomEvent).detail;
+      toast({
+        title: data.action === "CLOCK_IN" ? "Employee Clocked In" : "Employee Clocked Out",
+        description: `Employee #${data.employeeId} punched at ${new Date().toLocaleTimeString()}`,
+        duration: 4000,
+      });
+    };
+
+    window.addEventListener("biometric-punch", handleBiometricPunch);
+    return () => window.removeEventListener("biometric-punch", handleBiometricPunch);
+  }, [isAuthenticated, isInvitationRoute, toast]);
 
   useEffect(() => {
     if (!isAuthenticated || isInvitationRoute) {

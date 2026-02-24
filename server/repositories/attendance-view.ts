@@ -57,6 +57,13 @@ export async function getAttendanceView(
 
   const filters = req.filters || {};
 
+  /* Guard: companyId is required for non-aggregate operations to prevent cross-tenant data leaks */
+  if (op !== 'aggregate' && op !== 'distinct' && !filters.companyId) {
+    throw new Error(
+      `[attendance-view] companyId is required for op="${op}". Refusing query without tenant isolation.`
+    );
+  }
+
   /* ----------------------------------
      AGGREGATE
   ---------------------------------- */

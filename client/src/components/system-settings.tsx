@@ -1135,7 +1135,7 @@ export function SystemSettings() {
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                      Holiday Name
+                      Holiday Name <span className="text-[#ff3e7a]">*</span>
                     </FormLabel>
                     <FormControl>
                       <Input
@@ -1155,7 +1155,7 @@ export function SystemSettings() {
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                      Date
+                      Date <span className="text-[#ff3e7a]">*</span>
                     </FormLabel>
                     <FormControl>
                       <Input

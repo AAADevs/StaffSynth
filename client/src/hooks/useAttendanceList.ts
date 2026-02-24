@@ -158,6 +158,8 @@ export function useAttendanceCursorList(options: {
     queryFn: () => fetchAttendanceList(queryOptions),
     enabled: options.enabled ?? true,
     staleTime: 30_000,
+    // Removed refetchInterval: 30_000 — SSE events via attendance-events.ts handle
+    // real-time invalidation so background polling is unnecessary and wasteful
     refetchOnWindowFocus: false,
   });
 }

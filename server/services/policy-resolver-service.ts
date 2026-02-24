@@ -173,6 +173,95 @@ class PolicyResolverService {
   invalidateCache(companyId: string): void {
     policyCacheService.invalidatePolicy(companyId);
   }
+
+  /**
+   * Get full attendance policy settings for a company
+   * Used by attendance engine to replace hardcoded constants
+   */
+  async getAttendancePolicy(companyId: string): Promise<{
+    minHoursForPresent: number;
+    minHoursForHalfDay: number;
+    presentMinMinutes: number;
+    halfdayMinMinutes: number;
+    duplicatePunchWindowMinutes: number;
+    maxShiftDurationHours: number;
+    autoAbsentAfterHours: number;
+    defaultShiftStartTime: string;
+    defaultShiftEndTime: string;
+    workingDays: { [day: string]: boolean };
+  }> {
+    const settings = await storage.getCompanySettings(companyId);
+    const minHoursForPresent = settings?.minHoursForPresent ?? 6.0;
+    const minHoursForHalfDay = settings?.minHoursForHalfDay ?? 4.0;
+    return {
+      minHoursForPresent,
+      minHoursForHalfDay,
+      presentMinMinutes: Math.round(minHoursForPresent * 60),
+      halfdayMinMinutes: Math.round(minHoursForHalfDay * 60),
+      duplicatePunchWindowMinutes: settings?.duplicatePunchWindowMinutes ?? 2,
+      maxShiftDurationHours: settings?.maxShiftDurationHours ?? 16,
+      autoAbsentAfterHours: (settings as any)?.autoAbsentAfterHours ?? 17,
+      defaultShiftStartTime: settings?.defaultShiftStartTime ?? '09:00',
+      defaultShiftEndTime: settings?.defaultShiftEndTime ?? '17:00',
+      workingDays: (await this.getWorkingDays(companyId)),
+    };
+  }
+
+  /**
+   * Get leave policy settings for a company
+   */
+  async getLeavePolicy(companyId: string): Promise<{
+    leaveTypes: any[];
+    carryForwardEnabled: boolean;
+  }> {
+    const leaveTypes = await storage.getLeaveTypes(companyId);
+    return {
+      leaveTypes,
+      carryForwardEnabled: leaveTypes.some((lt: any) => lt.carryForwardPercent > 0),
+    };
+  }
+
+  /**
+   * Get payroll policy settings for a company
+   */
+  async getPayrollPolicy(companyId: string): Promise<{
+    defaultCurrency: string;
+    payCycleType: string;
+    payCycleDay: number;
+    requiredDailyHours: number;
+    requiredWeeklyHours: number;
+    maxOvertimeHoursPerDay: number;
+    breakDurationMinutes: number;
+    breakDeductFromWorkHours: boolean;
+  }> {
+    const settings = await storage.getCompanySettings(companyId);
+    return {
+      defaultCurrency: settings?.defaultCurrency ?? 'PKR',
+      payCycleType: (settings as any)?.payCycleType ?? 'monthly',
+      payCycleDay: (settings as any)?.payCycleDay ?? 1,
+      requiredDailyHours: (settings as any)?.requiredDailyHours ?? 8,
+      requiredWeeklyHours: (settings as any)?.requiredWeeklyHours ?? 40,
+      maxOvertimeHoursPerDay: (settings as any)?.maxOvertimeHoursPerDay ?? 4,
+      breakDurationMinutes: (settings as any)?.breakDurationMinutes ?? 0,
+      breakDeductFromWorkHours: (settings as any)?.breakDeductFromWorkHours ?? false,
+    };
+  }
+
+  /**
+   * Get security policy settings for a company
+   */
+  async getSecurityPolicy(companyId: string): Promise<{
+    sessionTimeoutDays: number;
+    allowedStaticIps: string[];
+    dateFormat: string;
+  }> {
+    const settings = await storage.getCompanySettings(companyId);
+    return {
+      sessionTimeoutDays: (settings as any)?.sessionTimeoutDays ?? 7,
+      allowedStaticIps: settings?.allowedStaticIps ?? [],
+      dateFormat: (settings as any)?.dateFormat ?? 'DD/MM/YYYY',
+    };
+  }
 }
 
 export const policyResolverService = new PolicyResolverService();

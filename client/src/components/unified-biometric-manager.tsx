@@ -37,6 +37,8 @@ import {
   Info,
   Download,
   Hash,
+  Database,
+  Link,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { format } from "date-fns";
@@ -95,6 +97,10 @@ export function UnifiedBiometricManager() {
   const [showRemoveConfirm, setShowRemoveConfirm] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const [activeTab, setActiveTab] = useState("status");
+  const [showRebuildConfirm, setShowRebuildConfirm] = useState(false);
+  const [mapDeviceUserId, setMapDeviceUserId] = useState<string>("");
+  const [mapTargetEmployeeId, setMapTargetEmployeeId] = useState<string>("");
+  const [showMapConfirm, setShowMapConfirm] = useState(false);
 
   // Fetch devices
   const { data: devices = [], isLoading: deviceLoading } = useQuery<BiometricDevice[]>({
@@ -108,6 +114,7 @@ export function UnifiedBiometricManager() {
       return await res.json();
     },
     // No refetchInterval - updates come via Change Streams SSE
+    refetchInterval: 30_000, // Auto-refresh every 30 s so online/sync-status stays current
     refetchOnWindowFocus: true, // Keep for safety
   });
 
@@ -128,6 +135,14 @@ export function UnifiedBiometricManager() {
   const { data: syncStatus = [], isLoading: syncStatusLoading, refetch: refetchSyncStatus } = useQuery<EmployeeSyncStatus[]>({
     queryKey: ["/api/device/employee-sync-status"],
     refetchOnWindowFocus: false,
+  });
+
+  const { data: unmappedUsers = [], isLoading: unmappedLoading, refetch: refetchUnmapped } = useQuery<
+    { biometricId: string; occurrences: number; firstSeen: string; lastSeen: string }[]
+  >({
+    queryKey: ["/api/admin/device-mapping/unmapped"],
+    refetchOnWindowFocus: false,
+    select: (data: any) => (Array.isArray(data) ? data : (data?.unmapped ?? [])),
   });
 
   // Mutations
@@ -298,6 +313,54 @@ export function UnifiedBiometricManager() {
     },
   });
 
+  const rebuildMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/admin/attendance/rebuild");
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error((err as any).error || "Rebuild failed");
+      }
+      return await res.json();
+    },
+    onSuccess: (result: any) => {
+      void invalidateAttendanceQueries(queryClient);
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/device-mapping/unmapped"] });
+      toast({
+        title: "Rebuild Complete",
+        description: `${result.successful} records rebuilt. ${result.failed} failed, ${result.duplicates} duplicates skipped.`,
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Rebuild Failed",
+        description: error.message || "Failed to rebuild attendance",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const mapBiometricIdMutation = useMutation({
+    mutationFn: async ({ employeeId, biometricId }: { employeeId: string; biometricId: string }) => {
+      const res = await apiRequest("POST", `/api/admin/device-mapping/${employeeId}`, { biometricId });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error((err as any).error || "Mapping failed");
+      }
+      return await res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/device-mapping/unmapped"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/device/employee-sync-status"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
+      toast({ title: "Mapped", description: "Biometric ID assigned to employee." });
+      setMapDeviceUserId("");
+      setMapTargetEmployeeId("");
+    },
+    onError: (error: any) => {
+      toast({ title: "Mapping Failed", description: error.message, variant: "destructive" });
+    },
+  });
+
   const selectedEmployee = employees?.find((e) => e.id === parseInt(selectedEmployeeId));
   const syncedEmployees = syncStatus.filter(emp => emp.isSynced);
   const notSyncedEmployees = syncStatus.filter(emp => !emp.isSynced);
@@ -388,6 +451,16 @@ export function UnifiedBiometricManager() {
                   borderRadius={8}
                 >
                   {deviceSyncMutation.isPending ? "Syncing..." : "Sync Now"}
+                </PurpleLiquidButton>
+                <PurpleLiquidButton
+                  onClick={() => setShowRebuildConfirm(true)}
+                  disabled={rebuildMutation.isPending}
+                  icon={rebuildMutation.isPending ? RefreshCw : Database}
+                  iconSize={16}
+                  height={32}
+                  borderRadius={8}
+                >
+                  {rebuildMutation.isPending ? "Rebuilding..." : "Rebuild Attendance"}
                 </PurpleLiquidButton>
               </div>
               <div className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
@@ -537,20 +610,27 @@ export function UnifiedBiometricManager() {
         </div>
         <div className="pt-4">
           <Tabs value={activeTab} onValueChange={setActiveTab}>
-            <TabsList className="grid w-full grid-cols-2 bg-[rgba(8,13,31,0.6)] border border-[rgba(38,52,83,0.5)] rounded-[10px] p-1">
-              <TabsTrigger 
+            <TabsList className="grid w-full grid-cols-3 bg-[rgba(8,13,31,0.6)] border border-[rgba(38,52,83,0.5)] rounded-[10px] p-1">
+              <TabsTrigger
                 value="status"
                 className="data-[state=active]:bg-[rgba(178,76,255,0.2)] data-[state=active]:text-[#b24cff] text-[#c3c8d9] data-[state=active]:border-[rgba(178,76,255,0.3)] rounded-[8px]"
                 style={{ fontFamily: "'Aeonik', sans-serif" }}
               >
                 Sync Status
               </TabsTrigger>
-              <TabsTrigger 
+              <TabsTrigger
                 value="manage"
                 className="data-[state=active]:bg-[rgba(178,76,255,0.2)] data-[state=active]:text-[#b24cff] text-[#c3c8d9] data-[state=active]:border-[rgba(178,76,255,0.3)] rounded-[8px]"
                 style={{ fontFamily: "'Aeonik', sans-serif" }}
               >
                 Manage Users
+              </TabsTrigger>
+              <TabsTrigger
+                value="unmapped"
+                className="data-[state=active]:bg-[rgba(178,76,255,0.2)] data-[state=active]:text-[#b24cff] text-[#c3c8d9] data-[state=active]:border-[rgba(178,76,255,0.3)] rounded-[8px]"
+                style={{ fontFamily: "'Aeonik', sans-serif" }}
+              >
+                Unmapped
               </TabsTrigger>
             </TabsList>
 
@@ -721,6 +801,80 @@ export function UnifiedBiometricManager() {
                 </Button>
               </div>
             </TabsContent>
+
+            <TabsContent value="unmapped" className="space-y-4 mt-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Unmapped Device Users</h3>
+                <PurpleLiquidButton
+                  onClick={() => void refetchUnmapped()}
+                  icon={RefreshCw}
+                  iconSize={14}
+                  height={32}
+                  borderRadius={8}
+                >
+                  Refresh
+                </PurpleLiquidButton>
+              </div>
+              {unmappedLoading ? (
+                <div className="text-center py-4 text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Loading...</div>
+              ) : unmappedUsers.length === 0 ? (
+                <div className="text-center py-6">
+                  <CheckCircle2 className="h-8 w-8 text-[#22c55e] mx-auto mb-2" />
+                  <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>All device users are mapped to employees</p>
+                </div>
+              ) : (
+                <div className="border border-[rgba(38,52,83,0.5)] rounded-md max-h-96 overflow-y-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="border-[rgba(38,52,83,0.5)]">
+                        <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Device User ID</TableHead>
+                        <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Punches</TableHead>
+                        <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Last Seen</TableHead>
+                        <TableHead className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Map to Employee</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {unmappedUsers.map((u, idx) => (
+                        <TableRow key={u.biometricId} className={`border-[rgba(38,52,83,0.5)] ${idx % 2 === 0 ? 'bg-[rgba(38,52,83,0.3)]' : 'bg-[rgba(20,27,43,0.3)]'}`}>
+                          <TableCell className="font-mono text-[#f9faff]">{u.biometricId}</TableCell>
+                          <TableCell className="text-[#c3c8d9]">{u.occurrences}</TableCell>
+                          <TableCell className="text-[#c3c8d9]">{u.lastSeen ? format(new Date(u.lastSeen), "MMM dd, yyyy") : "—"}</TableCell>
+                          <TableCell>
+                            <div className="flex gap-2">
+                              <Select
+                                value={mapDeviceUserId === u.biometricId ? mapTargetEmployeeId : ""}
+                                onValueChange={(val) => { setMapDeviceUserId(u.biometricId); setMapTargetEmployeeId(val); }}
+                              >
+                                <SelectTrigger className="h-8 bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] w-44" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                                  <SelectValue placeholder="Select employee" />
+                                </SelectTrigger>
+                                <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
+                                  {employees?.map((emp) => (
+                                    <SelectItem key={emp.id} value={emp.id.toString()} className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                                      {emp.firstName} {emp.lastName}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                              <Button
+                                size="sm"
+                                disabled={mapDeviceUserId !== u.biometricId || !mapTargetEmployeeId || mapBiometricIdMutation.isPending}
+                                onClick={() => { setMapDeviceUserId(u.biometricId); setShowMapConfirm(true); }}
+                                className="h-8 bg-[rgba(178,76,255,0.2)] hover:bg-[rgba(178,76,255,0.3)] text-[#b24cff] border border-[rgba(178,76,255,0.3)]"
+                                style={{ fontFamily: "'Aeonik', sans-serif" }}
+                              >
+                                <Link className="h-3 w-3 mr-1" />
+                                Map
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </TabsContent>
           </Tabs>
         </div>
       </div>
@@ -742,6 +896,25 @@ export function UnifiedBiometricManager() {
         description={`Are you sure you want to remove ${selectedEmployee?.firstName} ${selectedEmployee?.lastName} from the ZKTeco biometric device?`}
         confirmText="Remove from Device"
         variant="destructive"
+      />
+
+      <ConfirmDialog
+        open={showRebuildConfirm}
+        onOpenChange={setShowRebuildConfirm}
+        onConfirm={() => rebuildMutation.mutate()}
+        title="Rebuild Attendance"
+        description="This will delete ALL attendance records and replay every raw biometric log from scratch. This cannot be undone. Ensure all employees have their biometricId set before rebuilding."
+        confirmText="Rebuild"
+        variant="destructive"
+      />
+
+      <ConfirmDialog
+        open={showMapConfirm}
+        onOpenChange={setShowMapConfirm}
+        onConfirm={() => mapBiometricIdMutation.mutate({ employeeId: mapTargetEmployeeId, biometricId: mapDeviceUserId })}
+        title="Map Biometric ID"
+        description={`Assign device user ID "${mapDeviceUserId}" to ${employees?.find(e => e.id === parseInt(mapTargetEmployeeId))?.firstName} ${employees?.find(e => e.id === parseInt(mapTargetEmployeeId))?.lastName}?`}
+        confirmText="Map"
       />
     </div>
   );
