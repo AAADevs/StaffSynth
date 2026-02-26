@@ -300,14 +300,14 @@ async function applyManualAttendanceOverride(
 
     const mongoose = await import("mongoose");
     const { withTransaction } = await import("./lib/with-transaction");
+    // Use the canonical computeAttendanceStatus from the engine (single source of truth)
+    const { computeAttendanceStatus: engineComputeStatus } = await import("./models/attendance-engine");
     const computeAttendanceStatus = (workMinutes: number): 'present' | 'halfday' | 'absent' => {
       const presentMin = companySettings?.minHoursForPresent != null
         ? Math.round(companySettings.minHoursForPresent * 60) : 420;
       const halfMin = companySettings?.minHoursForHalfDay != null
         ? Math.round(companySettings.minHoursForHalfDay * 60) : 300;
-      if (workMinutes >= presentMin) return 'present';
-      if (workMinutes >= halfMin) return 'halfday';
-      return 'absent';
+      return engineComputeStatus(workMinutes, { presentMinMinutes: presentMin, halfdayMinMinutes: halfMin }) as 'present' | 'halfday' | 'absent';
     };
     const isValidTransition = (from: string, to: string): boolean => {
       const valid: Record<string, string[]> = {

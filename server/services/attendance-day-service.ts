@@ -47,7 +47,7 @@ class AttendanceDayService {
    * - If employee is on leave: paid_leave
    * - If company holiday: holiday
    * - If has clock-in/out: present or half_day (based on hours)
-   * - Otherwise: absent
+   * - Otherwise: absent (or null when 24h rule is enabled, to delegate to absence engine)
    */
   private async computeStatus(
     companyId: string,
@@ -55,7 +55,7 @@ class AttendanceDayService {
     workDate: Date,
     records: AttendanceRecord[],
     policyThresholds?: { minHoursForPresent?: number; minHoursForHalfDay?: number }
-  ): Promise<'present' | 'absent' | 'half_day' | 'paid_leave' | 'holiday'> {
+  ): Promise<'present' | 'absent' | 'half_day' | 'paid_leave' | 'holiday' | null> {
     // Check if employee is on leave
     const isOnLeave = await storage.isEmployeeOnLeave(employeeId, companyId, workDate);
     if (isOnLeave) {
@@ -68,8 +68,13 @@ class AttendanceDayService {
       return 'holiday';
     }
 
-    // If no records, absent
+    // If no records:
+    //   - When 24h rule is ON: return null (absent creation is delegated to absence engine)
+    //   - When 24h rule is OFF: return 'absent' (legacy behavior)
     if (records.length === 0) {
+      if (process.env.USE_24H_ABSENT_RULE === 'true') {
+        return null;
+      }
       return 'absent';
     }
 
@@ -135,7 +140,7 @@ class AttendanceDayService {
     // The unique index { companyId, employeeId, workDate } guarantees at most one record.
     // Uses an O(1) index lookup instead of loading all company records into memory.
     const existingRecord = await storage.findAttendanceByWorkDate(employeeId, companyId, normalizedDate);
-    const records: AttendanceRecord[] = existingRecord ? [existingRecord] : [];
+    const records: AttendanceRecord[] = existingRecord ? [existingRecord as unknown as AttendanceRecord] : [];
     
     // Compute summary from all records
     let earliestClockIn: Date | null = null;
@@ -216,9 +221,9 @@ class AttendanceDayService {
         }
 
         // Recompute status from existing biometric punch data.
-        // computeStatus returned 'absent' because records=[], but the employee
+        // computeStatus returned 'absent' or null because records=[], but the employee
         // DID clock in biometrically — fix the status based on actual workMinutes.
-        if (existingDay.source === 'biometric' && existingDay.clockIn && status === 'absent') {
+        if (existingDay.source === 'biometric' && existingDay.clockIn && (status === 'absent' || status === null)) {
           const hoursWorked = effectiveWorkMinutes / 60;
           if (hoursWorked >= (policyThresholds.minHoursForPresent ?? 6.0)) {
             status = 'present';
@@ -231,6 +236,22 @@ class AttendanceDayService {
 
     // Persist computed attendance via writer (convert status to schema enum where needed)
     const dateKey = getDateKey(normalizedDate, timezone);
+
+    // When 24h rule is enabled and computeStatus returned null (no records, not on leave/holiday),
+    // skip persisting — absent creation is delegated to the attendance-absence-engine.
+    if (status === null) {
+      return {
+        companyId,
+        employeeId,
+        workDate: normalizedDate,
+        status: 'skipped' as any,
+        firstClockIn: null,
+        lastClockOut: null,
+        totalWorkedMinutes: 0,
+        sourcePriority: 'system' as const,
+        recordCount: 0,
+      };
+    }
 
     // Map service status to schema status (schema uses 'halfday' instead of 'half_day'; map 'holiday' to 'paid_leave')
     const schemaStatus = status === 'half_day' ? 'halfday' : (status === 'holiday' ? 'paid_leave' : status);

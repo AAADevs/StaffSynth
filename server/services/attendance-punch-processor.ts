@@ -89,10 +89,15 @@ export async function processEmployeePunch(
       currentDay?.workMinutes ??
       0,
 
-    status: computeAttendanceStatus(
-      machine.workMinutes ?? 0,
-      policyThresholds
-    ),
+    // When employee just clocked IN (no clock-out yet), workMinutes is 0.
+    // We mark them 'present' (actively working) instead of computing from 0 min
+    // which would incorrectly return 'absent'. Status is recomputed on clock-out.
+    status: machine.state === 'IN'
+      ? 'present'
+      : computeAttendanceStatus(
+          machine.workMinutes ?? 0,
+          policyThresholds
+        ),
 
     source: 'biometric',
 

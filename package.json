@@ -45,6 +45,7 @@
     ,
     "verify-attendance": "tsx scripts/attendance-integrity-check.ts"
     ,
+    "attendance:audit:absents": "tsx server/scripts/attendance/audit-absent-migration.ts",
     "lint": "eslint \"server/**/*.ts\" --max-warnings=0"
   },
   "dependencies": {

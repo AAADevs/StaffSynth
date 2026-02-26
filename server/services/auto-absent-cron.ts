@@ -313,6 +313,16 @@ export async function processAutoAbsent(
       }
       
       // Past cutoff with no punch - mark as absent
+      // GATE: When 24h absence engine is enabled, skip legacy absent creation
+      //       (the new engine handles absent marking via the 24h rule)
+      if (process.env.USE_24H_ABSENT_RULE === 'true') {
+        console.log(
+          `[AUTO-ABSENT] Skipping legacy absent for employee=${shift.employeeId} ` +
+          `workDate=${getDateKey(workDate)} — delegated to 24h absence engine`
+        );
+        result.employeesSkipped++;
+        continue;
+      }
       if (!dryRun) {
         await withTransaction(async (session) => {
           await persistComputedAttendance({

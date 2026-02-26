@@ -88,8 +88,7 @@ const AttendanceDayEngineSchema =
 
       status: {
         type: String,
-        enum: ['present', 'absent', 'halfday', 'paid_leave'],
-        default: 'absent',
+        enum: ['present', 'absent', 'halfday', 'paid_leave', 'urgency'],
         required: true,
       },
 

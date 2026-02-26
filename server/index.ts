@@ -696,6 +696,40 @@ async function startDailyAttendanceJob(): Promise<void> {
   
   log(`✓ Auto-absent cron scheduler running (every ${autoAbsentIntervalMs / 60000} minutes)`);
   
+  // ========== 24-HOUR ABSENCE ENGINE (New Rule) ==========
+  // Runs every 30 minutes. Controlled by USE_24H_ABSENT_RULE env var.
+  // When enabled, this replaces the legacy auto-absent cron above.
+  // When disabled (default), runs in dry-run mode for shadow validation.
+  const absenceEngineIntervalMs = 30 * 60 * 1000; // 30 minutes
+
+  setInterval(async () => {
+    try {
+      const { evaluateAbsenceForCompany, is24hAbsentRuleEnabled } = await import('./services/attendance-absence-engine');
+      const { storage } = await import('./storage');
+
+      const enabled = is24hAbsentRuleEnabled();
+      const dryRun = !enabled;
+
+      const allEmployees = await storage.getEmployees();
+      const companyIds = new Set<string>();
+      allEmployees.forEach(emp => {
+        if (emp.companyId) companyIds.add(emp.companyId);
+      });
+
+      for (const companyId of companyIds) {
+        try {
+          await evaluateAbsenceForCompany(companyId, new Date(), dryRun);
+        } catch (companyError) {
+          console.error(`[ABSENCE-ENGINE] Error for company ${companyId}:`, companyError);
+        }
+      }
+    } catch (error) {
+      console.error('[ABSENCE-ENGINE] Scheduler error:', error);
+    }
+  }, absenceEngineIntervalMs);
+
+  log(`✓ 24h absence engine scheduled (every ${absenceEngineIntervalMs / 60000} min, ${process.env.USE_24H_ABSENT_RULE === 'true' ? 'ACTIVE' : 'DRY-RUN mode'})`);
+
   // ========== RE-EVALUATION JOB ==========
   // Run every hour to fix wrong absents from last 48 hours
   const reevalIntervalMs = 60 * 60 * 1000; // 1 hour
