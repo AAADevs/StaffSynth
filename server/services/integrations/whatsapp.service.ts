@@ -94,7 +94,7 @@ async function sendToMeta(
   payload: any,
   accessToken: string
 ): Promise<{ ok: boolean; status: number; data?: any; error?: string }> {
-  const url = `https://graph.facebook.com/v19.0/${config.phoneNumber}/messages`;
+  const url = `https://graph.facebook.com/v24.0/${config.phoneNumber}/messages`;
   const res = await fetch(url, {
     method: "POST",
     headers: {
@@ -113,7 +113,20 @@ async function sendToMeta(
   }
 
   if (!res.ok) {
-    return { ok: false, status: res.status, data, error: data?.error?.message || res.statusText };
+    // Detect expired/invalid token errors specifically
+    const metaErrorCode = data?.error?.code;
+    const metaErrorSubcode = data?.error?.error_subcode;
+    const metaErrorMsg = data?.error?.message || res.statusText;
+    
+    if (res.status === 401 || metaErrorCode === 190 || metaErrorSubcode === 463) {
+      return {
+        ok: false,
+        status: res.status,
+        data,
+        error: `Access token expired or invalid. Update it in Settings → Integrations. (Meta: ${metaErrorMsg})`,
+      };
+    }
+    return { ok: false, status: res.status, data, error: metaErrorMsg };
   }
   return { ok: true, status: res.status, data };
 }
@@ -205,6 +218,11 @@ export async function sendWhatsAppMessage(input: WhatsAppSendInput): Promise<Wha
   }
 
   if (!accessToken || !phoneNumberId || !groupJid) {
+    const missingFields = [];
+    if (!accessToken) missingFields.push("access token");
+    if (!phoneNumberId) missingFields.push("phone number ID");
+    if (!groupJid) missingFields.push("group JID / recipient");
+    
     await logWhatsAppMessage({
       companyId,
       eventType: input.eventType,
@@ -212,10 +230,28 @@ export async function sendWhatsAppMessage(input: WhatsAppSendInput): Promise<Wha
       status: "failed",
       retries: 0,
       apiResponse: {
-        error: "Missing access token, phone number id, or group JID",
+        error: `Missing: ${missingFields.join(", ")}`,
       },
     });
-    return { status: "failed", retries: 0, error: "Missing WhatsApp configuration" };
+    return { status: "failed", retries: 0, error: `Missing WhatsApp configuration (${missingFields.join(", ")})` };
+  }
+
+  // Check if token is known to be expired before attempting to send
+  if (config?.tokenExpiresAt) {
+    const expiresAt = new Date(config.tokenExpiresAt);
+    if (expiresAt.getTime() < Date.now()) {
+      await logWhatsAppMessage({
+        companyId,
+        eventType: input.eventType,
+        payload: { ...input.payload, reason: "token_expired" },
+        status: "failed",
+        retries: 0,
+        apiResponse: {
+          error: "Access token expired. Update it in Settings → Integrations.",
+        },
+      });
+      return { status: "failed", retries: 0, error: "Access token expired. Update it in Settings → Integrations." };
+    }
   }
 
   const payload = buildMetaPayload(input, readyConfig);
@@ -479,7 +515,7 @@ export async function testWhatsAppConnection(
     }
 
     // Test the access token by fetching phone number details
-    const phoneInfoUrl = `https://graph.facebook.com/v19.0/${phoneNumberId}`;
+    const phoneInfoUrl = `https://graph.facebook.com/v24.0/${phoneNumberId}`;
     const phoneInfoRes = await fetch(phoneInfoUrl, {
       method: "GET",
       headers: {
@@ -499,15 +535,19 @@ export async function testWhatsAppConnection(
       };
     }
 
-    // Send a test message
+    // Send a test message using the hello_world template
+    // (Meta test numbers require approved templates, not arbitrary text)
     const testPayload = {
       messaging_product: "whatsapp",
       to: groupJid,
-      type: "text",
-      text: { body: "🔔 StaffSynth Test: WhatsApp integration is working!" },
+      type: "template",
+      template: {
+        name: "hello_world",
+        language: { code: "en_US" },
+      },
     };
 
-    const sendUrl = `https://graph.facebook.com/v19.0/${phoneNumberId}/messages`;
+    const sendUrl = `https://graph.facebook.com/v24.0/${phoneNumberId}/messages`;
     const sendRes = await fetch(sendUrl, {
       method: "POST",
       headers: {

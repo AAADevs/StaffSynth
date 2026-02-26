@@ -109,7 +109,7 @@ async function refreshMetaToken(accessToken: string): Promise<{
 }> {
   try {
     // Meta token refresh endpoint
-    const url = `https://graph.facebook.com/v19.0/oauth/access_token?` +
+    const url = `https://graph.facebook.com/v24.0/oauth/access_token?` +
       `grant_type=fb_exchange_token&` +
       `client_id=${process.env.META_APP_ID}&` +
       `client_secret=${process.env.META_APP_SECRET}&` +

@@ -3138,9 +3138,11 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
 
       const presentStatuses = new Set(["present", "halfday", "half_day", "urgency"]);
       const leaveStatuses = new Set(["paid_leave", "leave"]);
+      const absentStatuses = new Set(["absent"]);
 
       let presentToday = 0;
       let onLeave = 0;
+      let flaggedAbsent = 0;
 
       for (const emp of activeEmployees) {
         const status = statusByEmployee.get(emp.id) || "";
@@ -3152,13 +3154,19 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
           onLeave++;
           continue;
         }
+        if (absentStatuses.has(status)) {
+          // Explicitly flagged as absent in DB — don't count in "Absent" stat box
+          flaggedAbsent++;
+          continue;
+        }
 
-        // Fallback to leave service when no attendance-day leave status exists
+        // No flag at all — check leave service as fallback
         const leave = await storage.isEmployeeOnLeave(emp.id, companyId, targetDate);
         if (leave) onLeave++;
       }
 
-      const absentToday = Math.max(0, totalEmployees - presentToday - onLeave);
+      // Absent = only employees with NO attendance flag and NOT on leave
+      const absentToday = Math.max(0, totalEmployees - presentToday - onLeave - flaggedAbsent);
 
       const summaryFilter = {
         companyId,
@@ -3178,10 +3186,17 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         absentToday,
       });
 
-      // Active sessions are operational, not reporting
-      const activeSessions = 0;
+      // Compute active sessions (employees currently clocked in today)
+      const allActiveSessions = await storage.getActiveAttendances(companyId);
+      const activeSessions = allActiveSessions.filter((s: any) => {
+        const clockIn = s.clockIn || s.clockInUTC;
+        if (!clockIn) return false;
+        const clockInZoned = toZonedTime(new Date(clockIn), timezone);
+        const clockInDate = `${clockInZoned.getFullYear()}-${String(clockInZoned.getMonth() + 1).padStart(2, "0")}-${String(clockInZoned.getDate()).padStart(2, "0")}`;
+        return clockInDate === todayDateKey;
+      }).length;
 
-      res.json({ totalEmployees, presentToday, absentToday, activeSessions });
+      res.json({ totalEmployees, presentToday, absentToday, activeSessions, onLeave });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -4458,9 +4473,29 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const presentCount = todayStats.filter((s) => s.status === "PRESENT").length;
       const halfCount = todayStats.filter((s) => s.status === "HALF_DAY").length;
       const presentToday = presentCount + halfCount;
-      const absentToday = todayStats.filter((s) => s.status === "ABSENT").length;
 
-      const activeSessions = 0;
+      // Only count employees with NO attendance record at all (no flag) as absent
+      // Employees explicitly flagged as "absent" in the DB are excluded
+      const noFlagAbsent = todayStats.filter((s) => s.status === "ABSENT" && s.absenceReason === "no_record");
+      let onLeaveToday = 0;
+      const targetDate = fromZonedTime(zonedNow, timezone);
+      for (const emp of noFlagAbsent) {
+        const isOnLeave = await storage.isEmployeeOnLeave(emp.employeeId, companyId, targetDate);
+        if (isOnLeave) onLeaveToday++;
+      }
+      const absentToday = Math.max(0, noFlagAbsent.length - onLeaveToday);
+
+      // Compute active sessions (employees currently clocked in with no clock out)
+      const allActiveSessions = await storage.getActiveAttendances(companyId);
+      // Filter to only today's sessions
+      const todayDateStr = `${zonedNow.getFullYear()}-${String(zonedNow.getMonth() + 1).padStart(2, "0")}-${String(zonedNow.getDate()).padStart(2, "0")}`;
+      const activeSessions = allActiveSessions.filter((s: any) => {
+        const clockIn = s.clockIn || s.clockInUTC;
+        if (!clockIn) return false;
+        const clockInZoned = toZonedTime(new Date(clockIn), timezone);
+        const clockInDate = `${clockInZoned.getFullYear()}-${String(clockInZoned.getMonth() + 1).padStart(2, "0")}-${String(clockInZoned.getDate()).padStart(2, "0")}`;
+        return clockInDate === todayDateStr;
+      }).length;
 
       const presentYesterdayCount = yesterdayStats.filter((s) => s.status === "PRESENT").length;
       const halfYesterdayCount = yesterdayStats.filter((s) => s.status === "HALF_DAY").length;
@@ -4472,6 +4507,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         presentToday,
         absentToday,
         activeSessions,
+        onLeaveToday,
         comparison: {
           period: "yesterday",
           label: "yesterday",
@@ -7361,6 +7397,10 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
   });
 
   // WhatsApp Health Check API (Phase 6 - Enterprise Hardening)
+  // Meta API ping cache: store per-company results for 60 seconds to avoid hammering Meta
+  const metaApiPingCache = new Map<string, { result: { reachable: boolean; latencyMs: number }; timestamp: number }>();
+  const META_PING_CACHE_TTL = 60_000; // 60 seconds
+
   app.get("/api/health/whatsapp", isAuthenticated, async (req: any, res) => {
     try {
       const companyId = req.user?.companyId;
@@ -7389,13 +7429,16 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       // Get WhatsApp integration config
       const integration = await storage.getWhatsAppIntegration(companyId);
 
-      // Check Meta API (simple ping test)
+      // Check Meta API (with 60-second per-company cache to avoid hammering Meta)
       let metaApiStatus = { reachable: false, latencyMs: 0 };
-      if (integration?.accessToken) {
+      const cached = metaApiPingCache.get(companyId);
+      if (cached && Date.now() - cached.timestamp < META_PING_CACHE_TTL) {
+        metaApiStatus = cached.result;
+      } else if (integration?.accessToken) {
         const start = Date.now();
         try {
           const response = await fetch(
-            `https://graph.facebook.com/v19.0/${integration.phoneNumber}`,
+            `https://graph.facebook.com/v24.0/${integration.phoneNumber}`,
             {
               method: "GET",
               headers: { Authorization: `Bearer ${integration.accessToken}` },
@@ -7408,19 +7451,21 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         } catch {
           metaApiStatus = { reachable: false, latencyMs: Date.now() - start };
         }
+        metaApiPingCache.set(companyId, { result: metaApiStatus, timestamp: Date.now() });
       }
 
-      // Check webhook status
+      // Webhook status (kept for reference but not used in overall health for outbound-only mode)
       const lastWebhook = integration?.lastWebhookEvent;
-      const webhookHealthy = lastWebhook
-        ? Date.now() - new Date(lastWebhook).getTime() < 24 * 60 * 60 * 1000
-        : false;
 
       // Get queue status
       const stats = await storage.getWhatsAppMessageStats(companyId);
 
+      // Overall status based on outbound essentials: Meta API reachable + token valid
+      const overallStatus = metaApiStatus.reachable && tokenStatus.valid ? "healthy" : "degraded";
+
       res.json({
-        status: "ok",
+        status: overallStatus,
+        outboundOnly: true,
         timestamp: new Date().toISOString(),
         redis: {
           type: rateLimiterStatus.type,
@@ -7441,7 +7486,8 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         },
         webhook: {
           lastReceived: lastWebhook,
-          healthy: webhookHealthy,
+          healthy: false, // Not applicable for outbound-only mode
+          note: "Webhook is optional for outbound-only notifications",
         },
         queue: {
           pending: stats.queuedCount,

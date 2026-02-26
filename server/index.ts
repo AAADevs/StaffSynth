@@ -1074,6 +1074,15 @@ async function killProcessOnPort(port: number): Promise<void> {
       log(`Warning: Failed to start WhatsApp queue scheduler: ${err?.message || err}`, "warn");
     }
 
+    // Start WhatsApp token rotation scheduler (checks daily for expiring tokens)
+    try {
+      const { tokenRotationService } = await import("./services/security/token-rotation.service");
+      tokenRotationService.startTokenRotationScheduler();
+      log("✓ WhatsApp token rotation scheduler started");
+    } catch (err: any) {
+      log(`Warning: Failed to start token rotation scheduler: ${err?.message || err}`, "warn");
+    }
+
     // Initialize subscription plans if they don't exist
     try {
       const { subscriptionPlanService } = await import("./modules/subscription-plans/service");

@@ -257,11 +257,35 @@ export default function Integrations() {
       };
     }
 
+    // Check actual token validity from health data
+    if (tokenData && tokenData.valid === false) {
+      return {
+        label: "Token Expired",
+        className: "bg-[rgba(248,113,113,0.15)] text-[#f87171] border border-[rgba(248,113,113,0.3)]"
+      };
+    }
+
+    // Check actual Meta API reachability from health data
+    if (healthData && !healthData.metaApi.reachable) {
+      return {
+        label: "API Unreachable",
+        className: "bg-[rgba(248,113,113,0.15)] text-[#f87171] border border-[rgba(248,113,113,0.3)]"
+      };
+    }
+
+    // If health data hasn't loaded yet, show a pending state
+    if (!healthData && !tokenData) {
+      return {
+        label: "Checking...",
+        className: "bg-[rgba(156,163,175,0.15)] text-[#9ca3af] border border-[rgba(156,163,175,0.3)]"
+      };
+    }
+
     return { 
       label: "Connected", 
       className: "bg-[rgba(74,222,128,0.15)] text-[#4ade80] border border-[rgba(74,222,128,0.3)]" 
     };
-  }, [data, form]);
+  }, [data, form, healthData, tokenData]);
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -440,15 +464,22 @@ export default function Integrations() {
               {testMutation.isPending ? "Testing..." : "Test Connection"}
             </PurpleLiquidButton>
             {testResult && (
-              <div className="flex items-center gap-2">
+              <div className="flex items-start gap-2">
                 {testResult.success ? (
-                  <CheckCircle className="h-4 w-4 text-green-500" />
+                  <CheckCircle className="h-4 w-4 mt-0.5 text-green-500 shrink-0" />
                 ) : (
-                  <XCircle className="h-4 w-4 text-red-500" />
+                  <XCircle className="h-4 w-4 mt-0.5 text-red-500 shrink-0" />
                 )}
-                <span className={`text-sm ${testResult.success ? "text-green-400" : "text-red-400"}`}>
-                  {testResult.message}
-                </span>
+                <div>
+                  <span className={`text-sm ${testResult.success ? "text-green-400" : "text-red-400"}`}>
+                    {testResult.message}
+                  </span>
+                  {testResult.error && !testResult.success && (
+                    <p className="text-xs text-[#8a90a3] mt-1">
+                      {testResult.error}
+                    </p>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -511,11 +542,7 @@ export default function Integrations() {
               <p className="text-xs text-[#8a90a3]">
                 Template status: {data?.templateStatus || "pending"}
               </p>
-              {data?.lastWebhookEvent && (
-                <p className="text-xs text-[#8a90a3]">
-                  Last webhook: {new Date(data.lastWebhookEvent).toLocaleString()}
-                </p>
-              )}
+
             </div>
             <PurpleLiquidButton
               onClick={() => saveMutation.mutate()}
@@ -580,15 +607,23 @@ export default function Integrations() {
                 </span>
               </div>
             </div>
-            {tokenData?.daysUntilExpiry !== null && (tokenData?.daysUntilExpiry ?? 0) <= 7 && (
+            {tokenData?.valid === false && (
+              <div className="flex items-center gap-2 rounded-md bg-red-500/10 p-2">
+                <XCircle className="h-4 w-4 text-red-400" />
+                <span className="text-xs text-red-400">
+                  Access token expired or invalid. Messages will fail until you enter a new token or rotate.
+                </span>
+              </div>
+            )}
+            {tokenData?.valid && tokenData?.daysUntilExpiry !== null && (tokenData?.daysUntilExpiry ?? 0) <= 7 && (
               <div className="flex items-center gap-2 rounded-md bg-yellow-500/10 p-2">
                 <AlertTriangle className="h-4 w-4 text-yellow-400" />
-                <span className="text-xs text-yellow-400">Token expiring soon!</span>
+                <span className="text-xs text-yellow-400">Token expiring soon! {tokenData.daysUntilExpiry} days remaining.</span>
               </div>
             )}
             <PurpleLiquidButton
               onClick={() => rotateTokenMutation.mutate()}
-              disabled={rotateTokenMutation.isPending || !tokenData?.valid}
+              disabled={rotateTokenMutation.isPending}
               width="100%"
               height={38}
               borderRadius={10}
@@ -696,18 +731,21 @@ export default function Integrations() {
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-xs text-[#8a90a3]">Webhook</span>
+                <span className="text-xs text-[#8a90a3]">Access Token</span>
                 <span className={`text-xs font-medium px-2 py-0.5 rounded-md flex items-center gap-1.5 ${
-                  healthData?.webhook.healthy 
+                  healthData?.token.valid 
                     ? "bg-[rgba(74,222,128,0.15)] text-[#4ade80] border border-[rgba(74,222,128,0.3)]" 
                     : "bg-[rgba(248,113,113,0.15)] text-[#f87171] border border-[rgba(248,113,113,0.3)]"
                 }`}>
-                  {healthData?.webhook.healthy ? (
+                  {healthData?.token.valid ? (
                     <CheckCircle className="h-3 w-3" />
                   ) : (
                     <XCircle className="h-3 w-3" />
                   )}
-                  {healthData?.webhook.healthy ? "Active" : "Inactive"}
+                  {healthData?.token.valid 
+                    ? (healthData.token.daysUntilExpiry != null ? `Valid (${healthData.token.daysUntilExpiry}d)` : "Valid")
+                    : "Expired / Invalid"
+                  }
                 </span>
               </div>
               <div className="flex items-center justify-between">
@@ -727,20 +765,12 @@ export default function Integrations() {
                   {healthData?.queue.pending ?? 0} pending
                 </span>
               </div>
-              {healthData?.webhook.lastReceived && (
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-[#8a90a3]">Last Webhook</span>
-                  <span className="text-xs text-[#f9faff]">
-                    {new Date(healthData.webhook.lastReceived).toLocaleString()}
-                  </span>
-                </div>
-              )}
             </div>
-            {!healthData?.webhook.healthy && (
+            {healthData && !healthData.metaApi.reachable && !healthData.token.valid && (
               <div className="flex items-center gap-2 rounded-md bg-red-500/10 p-2">
                 <AlertTriangle className="h-4 w-4 text-red-400" />
                 <span className="text-xs text-red-400">
-                  No webhook in 24h
+                  Token expired and Meta API unreachable. Update your access token to resume notifications.
                 </span>
               </div>
             )}

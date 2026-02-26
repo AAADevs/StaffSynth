@@ -44,6 +44,7 @@ type StatsResponse = {
   failedThisMonth: number;
   queuedCount: number;
   lastWebhookEvent: string | null;
+  lastMessageSentAt: string | null;
 };
 
 const statusColors: Record<string, string> = {
@@ -150,9 +151,9 @@ export function WhatsAppLogsViewer() {
               <p className="text-xl font-semibold text-yellow-400">{stats.queuedCount}</p>
             </div>
             <div className="rounded-[12px] border border-[rgba(38,52,83,0.5)] bg-[rgba(5,8,20,0.6)] p-3">
-              <p className="text-xs text-[#8a90a3]">Last Webhook</p>
+              <p className="text-xs text-[#8a90a3]">Last Sent</p>
               <p className="text-sm font-medium text-[#f9faff]">
-                {stats.lastWebhookEvent ? formatDate(stats.lastWebhookEvent) : "Never"}
+                {stats.lastMessageSentAt ? formatDate(stats.lastMessageSentAt) : "Never"}
               </p>
             </div>
           </div>

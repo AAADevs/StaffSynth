@@ -54,6 +54,7 @@ interface StatsData {
   presentToday: number;
   absentToday: number;
   activeSessions: number;
+  onLeaveToday?: number;
   comparison?: {
     period: string;
     label: string;
@@ -91,24 +92,6 @@ export default function HrManagementDashboard() {
       endDate: format(today, 'yyyy-MM-dd'),
     };
   }, [companyTimezone]);
-
-  // Dashboard should use lightweight endpoints only: summary + recent(5)
-  const { data: attendanceSummary, isLoading: summaryLoading } = useQuery<{
-    totalEmployees: number;
-    presentToday: number;
-    absentToday: number;
-    activeSessions: number;
-  }>(
-    {
-      queryKey: ["/api/attendance/summary"],
-      queryFn: async () => {
-        const res = await apiRequest("GET", "/api/attendance/summary");
-        if (!res.ok) throw new Error("Failed to fetch attendance summary");
-        return await res.json();
-      },
-      refetchOnWindowFocus: true,
-    }
-  );
 
   // Dashboard attendance table with pagination
   const { records: dashboardAttendance = [], total: dashboardTotal, isLoading: dashboardLoading, isFetching: dashboardFetching } = useAttendanceList({}, currentPage, pageSize);
@@ -269,7 +252,17 @@ export default function HrManagementDashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [employeesWithRecentPunches.length, selectedEmployeeId]);
 
-  const statsCards = [
+  const statsCards: Array<{
+    title: "total employees" | "present today" | "Absent today" | "active sessions";
+    value: number;
+    icon: string;
+    trend?: { value: string; up: boolean };
+    customTrendText?: string;
+    gradientFrom: string;
+    gradientTo: string;
+    bgBlur1: string;
+    bgBlur2: string;
+  }> = [
     {
       title: "total employees",
       value: stats?.totalEmployees ?? 0,
@@ -310,7 +303,7 @@ export default function HrManagementDashboard() {
       title: "active sessions",
       value: stats?.activeSessions ?? 0,
       icon: imgIcon14,
-      trend: { value: "0%", up: false },
+      customTrendText: "Currently clocked in",
       gradientFrom: "from-[#8e31d9]",
       gradientTo: "to-[#b24cff]",
       bgBlur1: "bg-[rgba(178,76,255,0.4)]",
@@ -343,6 +336,7 @@ export default function HrManagementDashboard() {
                     vectorWaveIcon={stat.title === "active sessions" ? imgVectorWave : undefined}
                     isLoading={statsLoading}
                     trend={stat.trend}
+                    customTrendText={stat.customTrendText}
                     gradientFrom={stat.gradientFrom}
                     gradientTo={stat.gradientTo}
                     bgBlur1={stat.bgBlur1}

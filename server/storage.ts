@@ -2651,6 +2651,7 @@ export interface IStorage {
     failedThisMonth: number;
     queuedCount: number;
     lastWebhookEvent: Date | null;
+    lastMessageSentAt: Date | null;
   }>;
   updateWhatsAppIntegrationWebhookEvent(companyId: string): Promise<void>;
   findWhatsAppLogByMetaMessageId(metaMessageId: string): Promise<WhatsAppMessageLog | null>;
@@ -4364,12 +4365,13 @@ export class DatabaseStorage implements IStorage {
     failedThisMonth: number;
     queuedCount: number;
     lastWebhookEvent: Date | null;
+    lastMessageSentAt: Date | null;
   }> {
     const startOfMonth = new Date();
     startOfMonth.setDate(1);
     startOfMonth.setHours(0, 0, 0, 0);
 
-    const [sentThisMonth, failedThisMonth, queuedCount, integration] = await Promise.all([
+    const [sentThisMonth, failedThisMonth, queuedCount, integration, lastSuccessLog] = await Promise.all([
       WhatsAppMessageLogModel.countDocuments({
         companyId,
         status: "success",
@@ -4385,6 +4387,10 @@ export class DatabaseStorage implements IStorage {
         status: "queued",
       }),
       WhatsAppIntegrationModel.findOne({ companyId }).select("lastWebhookEvent").lean(),
+      WhatsAppMessageLogModel.findOne({ companyId, status: "success" })
+        .sort({ createdAt: -1 })
+        .select("createdAt")
+        .lean(),
     ]);
 
     return {
@@ -4392,6 +4398,7 @@ export class DatabaseStorage implements IStorage {
       failedThisMonth,
       queuedCount,
       lastWebhookEvent: (integration as any)?.lastWebhookEvent || null,
+      lastMessageSentAt: (lastSuccessLog as any)?.createdAt || null,
     };
   }
 
@@ -4644,7 +4651,9 @@ export class DatabaseStorage implements IStorage {
         presentToday = presentCount + halfCount;
         absentToday = todayStats.filter((s) => s.status === "ABSENT").length;
 
-        activeSessions = 0;
+        // Compute active sessions (employees currently clocked in)
+        const allActive = await this.getActiveAttendances(companyId);
+        activeSessions = allActive.length;
       } else {
         presentToday = 0;
         absentToday = totalEmployees;

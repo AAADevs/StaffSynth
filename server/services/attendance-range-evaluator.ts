@@ -73,6 +73,7 @@ export async function getDailyAttendanceRange(
     duration: number;
     status: "PRESENT" | "HALF_DAY" | "ABSENT";
     device: string | null;
+    absenceReason?: "no_record" | "flagged_absent";
   }> = [];
 
   for (const emp of employees) {
@@ -91,6 +92,7 @@ export async function getDailyAttendanceRange(
           duration: 0,
           status: "ABSENT",
           device: null,
+          absenceReason: "no_record",
         });
         continue;
       }
@@ -112,6 +114,7 @@ export async function getDailyAttendanceRange(
           duration: 0,
           status: "ABSENT",
           device: rec.deviceId ?? null,
+          absenceReason: "flagged_absent",
         });
         continue;
       }
