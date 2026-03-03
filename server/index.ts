@@ -585,13 +585,9 @@ async function startDailyAttendanceJob(): Promise<void> {
             if (!finalizedThisMinute.has(companyId)) {
               log(`[DailyAttendanceJob] Triggering finalization for company ${companyId} at 11:59 PM ${timezone}`);
               
-              // Get today's date in company timezone
-              const todayWorkDate = new Date(Date.UTC(
-                zonedNow.getFullYear(),
-                zonedNow.getMonth(),
-                zonedNow.getDate(),
-                0, 0, 0, 0
-              ));
+              // Get today's date as company-timezone midnight in UTC
+              const { normalizeWorkDate } = await import('./utils/work-date');
+              const todayWorkDate = normalizeWorkDate(now, timezone);
               
               // Finalize attendance for today
               await finalizeAttendanceForCompany(companyId, todayWorkDate);
@@ -632,17 +628,13 @@ async function startDailyAttendanceJob(): Promise<void> {
         try {
           const companySettings = await storage.getCompanySettings(companyId);
           const timezone = companySettings?.timezone || 'UTC';
-          const { toZonedTime, fromZonedTime } = await import('date-fns-tz');
           
-          // Get today's date in company timezone
+          // Get today's date as company-timezone midnight in UTC
           const now = new Date();
+          const { normalizeWorkDate } = await import('./utils/work-date');
+          const { toZonedTime } = await import('date-fns-tz');
+          const todayWorkDate = normalizeWorkDate(now, timezone);
           const zonedNow = toZonedTime(now, timezone);
-          const todayWorkDate = new Date(Date.UTC(
-            zonedNow.getFullYear(),
-            zonedNow.getMonth(),
-            zonedNow.getDate(),
-            0, 0, 0, 0
-          ));
           
           // Close expired open sessions first
           await closeExpiredOpenSessions(companyId, timezone);
@@ -1204,6 +1196,31 @@ async function killProcessOnPort(port: number): Promise<void> {
       log(`✓ Server is accessible on all network interfaces`);
       log(`✓ Ready to accept connections`);
       
+      // Clear any stale biometric sync locks from previous crashes
+      import('mongoose').then(({ default: mongoose }) => {
+        const BiometricDeviceModel = mongoose.model('BiometricDevice');
+        BiometricDeviceModel.updateMany(
+          { isSyncing: true },
+          { $set: { isSyncing: false }, $unset: { syncStartedAt: 1 } }
+        ).then((resetResult) => {
+          if (resetResult.modifiedCount > 0) {
+            log(`✓ Reset ${resetResult.modifiedCount} stale biometric sync lock(s)`);
+          }
+        }).catch((err: any) => {
+          log(`Warning: Failed to reset stale sync locks: ${err?.message}`, 'warn');
+        });
+
+        // Also clear stale employee-level ingestion locks
+        try {
+          const EmployeeLockModel = mongoose.model('AttendanceEmployeeLock');
+          EmployeeLockModel.deleteMany({}).then((delResult) => {
+            if (delResult.deletedCount > 0) {
+              log(`✓ Cleared ${delResult.deletedCount} stale employee ingestion lock(s)`);
+            }
+          }).catch(() => {});
+        } catch { /* model not registered yet — ignore */ }
+      }).catch(() => {});
+
       // Start automatic attendance sync scheduler
       startAttendanceSyncScheduler();
       

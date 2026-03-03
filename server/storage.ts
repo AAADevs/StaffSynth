@@ -6,6 +6,7 @@ import { validateImmutableFields } from "./utils/immutable-fields";
 import { upsertAttendanceDay } from "./services/attendance-writer";
 import { getAttendanceView } from "./repositories/attendance-view";
 import { getDateKey, type DateKey } from "./utils/date-key";
+import { normalizeWorkDate, normalizeWorkDateRange, parseWorkDate, getTodayWorkDate as getTodayWorkDateUtil } from "./utils/work-date";
 import { AttendanceDayModel as CanonicalAttendanceDayModel } from "./models/attendance-engine";
 
 // Storage profile abstraction for Hybrid Storage (enterprise-lite)
@@ -911,12 +912,8 @@ const CompanyHolidaySchema = new mongoose.Schema({
   date: { 
     type: Date, 
     required: true,
-    // Normalize date to start of day UTC (remove time component)
-    set: function(v: Date) {
-      if (!v) return v;
-      const d = new Date(v);
-      return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, 0, 0, 0));
-    }
+    // Pass through - normalization is handled by application code (createCompanyHoliday/updateCompanyHoliday)
+    // using the company timezone via normalizeWorkDate()
   },
   isRecurring: { type: Boolean, default: false, required: true },
   
@@ -937,11 +934,8 @@ CompanyHolidaySchema.index({ date: 1 }); // Date-based queries (optional, for ad
 // ========== IMMUTABILITY ENFORCEMENT ==========
 CompanyHolidaySchema.pre('save', function(next) {
   if (this.isNew) {
-    // Normalize date to start of day UTC if not already normalized
-    if (this.date) {
-      const d = new Date(this.date);
-      this.date = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, 0, 0, 0));
-    }
+    // Date normalization is handled by application code (createCompanyHoliday)
+    // using the company timezone via normalizeWorkDate(). Do not re-normalize here.
   }
   return next();
 });
@@ -958,11 +952,8 @@ CompanyHolidaySchema.pre(['updateOne', 'findOneAndUpdate', 'updateMany'], functi
     }
   }
   
-  // Normalize date to start of day UTC if being updated
-  if (update.$set.date) {
-    const d = new Date(update.$set.date);
-    update.$set.date = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, 0, 0, 0));
-  }
+  // Date normalization is handled by application code (updateCompanyHoliday)
+  // using the company timezone via normalizeWorkDate(). Do not re-normalize here.
   
   next();
 });
@@ -2839,21 +2830,8 @@ export class DatabaseStorage implements IStorage {
     const settings = await this.getCompanySettings(companyId);
     const timezone = settings?.timezone || 'UTC';
     
-    // Import timezone utilities
-    const { toZonedTime } = await import('date-fns-tz');
-    
-    // Convert clockIn to company timezone
-    const zonedClockIn = toZonedTime(clockIn, timezone);
-    
-    // Extract date-only (start of day in company timezone, then convert to UTC)
-    const workDate = new Date(Date.UTC(
-      zonedClockIn.getFullYear(),
-      zonedClockIn.getMonth(),
-      zonedClockIn.getDate(),
-      0, 0, 0, 0
-    ));
-    
-    return workDate;
+    // Normalize clockIn to company-timezone midnight expressed as UTC
+    return normalizeWorkDate(clockIn, timezone);
   }
 
   /**
@@ -2865,24 +2843,8 @@ export class DatabaseStorage implements IStorage {
     const settings = await this.getCompanySettings(companyId);
     const timezone = settings?.timezone || 'UTC';
     
-    // Import timezone utilities
-    const { toZonedTime } = await import('date-fns-tz');
-    
-    // Get current UTC time
-    const now = new Date();
-    
-    // Convert to company timezone
-    const zonedNow = toZonedTime(now, timezone);
-    
-    // Extract date-only (start of day in company timezone, then convert to UTC)
-    const workDate = new Date(Date.UTC(
-      zonedNow.getFullYear(),
-      zonedNow.getMonth(),
-      zonedNow.getDate(),
-      0, 0, 0, 0
-    ));
-    
-    return workDate;
+    // Get today's date as company-timezone midnight expressed as UTC
+    return getTodayWorkDateUtil(timezone);
   }
 
   // Employees
@@ -2927,20 +2889,7 @@ export class DatabaseStorage implements IStorage {
     async getDailyAttendance(companyId: string, date: Date): Promise<any[]> {
       const settings = await this.getCompanySettings(companyId);
       const timezone = settings?.timezone || "UTC";
-      const { toZonedTime } = await import("date-fns-tz");
-      const zoned = toZonedTime(date, timezone);
-      const workDateStart = new Date(Date.UTC(
-        zoned.getFullYear(),
-        zoned.getMonth(),
-        zoned.getDate(),
-        0, 0, 0, 0
-      ));
-      const workDateEnd = new Date(Date.UTC(
-        zoned.getFullYear(),
-        zoned.getMonth(),
-        zoned.getDate(),
-        23, 59, 59, 999
-      ));
+      const { start: workDateStart, end: workDateEnd } = normalizeWorkDateRange(date, timezone);
 
       return await getAttendanceView({
         op: "find",
@@ -2954,23 +2903,8 @@ export class DatabaseStorage implements IStorage {
     async getDailyRange(companyId: string, start: Date, end: Date): Promise<any[]> {
       const settings = await this.getCompanySettings(companyId);
       const timezone = settings?.timezone || "UTC";
-      const { toZonedTime } = await import("date-fns-tz");
-
-      const startZoned = toZonedTime(start, timezone);
-      const endZoned = toZonedTime(end, timezone);
-
-      const startDateUtc = new Date(Date.UTC(
-        startZoned.getFullYear(),
-        startZoned.getMonth(),
-        startZoned.getDate(),
-        0, 0, 0, 0
-      ));
-      const endDateUtc = new Date(Date.UTC(
-        endZoned.getFullYear(),
-        endZoned.getMonth(),
-        endZoned.getDate(),
-        23, 59, 59, 999
-      ));
+      const startDateUtc = normalizeWorkDate(start, timezone);
+      const { end: endDateUtc } = normalizeWorkDateRange(end, timezone);
 
       return await getAttendanceView({
         op: "find",
@@ -3368,7 +3302,7 @@ export class DatabaseStorage implements IStorage {
     for (const record of mappedRecords) {
       const workDate = (record as any).workDate;
       const normalizedDate = workDate ? new Date(workDate) : new Date((record as any).clockIn);
-      normalizedDate.setHours(0, 0, 0, 0);
+      normalizedDate.setUTCHours(0, 0, 0, 0);
       
       const key = `${(record as any).employeeId}_${normalizedDate.toISOString()}`;
       
@@ -3446,7 +3380,7 @@ export class DatabaseStorage implements IStorage {
     for (const record of mappedRecords) {
       const workDate = (record as any).workDate;
       const normalizedDate = workDate ? new Date(workDate) : new Date((record as any).clockIn);
-      normalizedDate.setHours(0, 0, 0, 0);
+      normalizedDate.setUTCHours(0, 0, 0, 0);
       
       const key = `${(record as any).employeeId}_${normalizedDate.toISOString()}`;
       
@@ -3649,14 +3583,10 @@ export class DatabaseStorage implements IStorage {
         throw new Error(errorMsg);
       }
     }
-    // Normalize workDate to start of day UTC for consistent storage
-    const workDateNormalized = new Date(recordData.workDate);
-    recordData.workDate = new Date(Date.UTC(
-      workDateNormalized.getUTCFullYear(),
-      workDateNormalized.getUTCMonth(),
-      workDateNormalized.getUTCDate(),
-      0, 0, 0, 0
-    ));
+    // Normalize workDate using company timezone (company-local midnight as UTC)
+    const companySettingsForTz = await this.getCompanySettings(recordData.companyId);
+    const recordTz = companySettingsForTz?.timezone || 'UTC';
+    recordData.workDate = normalizeWorkDate(new Date(recordData.workDate), recordTz);
     
     // ========== ATTENDANCE INTEGRITY VALIDATION ==========
     // Safety net: Ensure no overlapping sessions and single attendance per workDate
@@ -3743,13 +3673,10 @@ export class DatabaseStorage implements IStorage {
     
     // Check 1: Single attendance per employee per workDate
     if (workDate) {
-      // Normalize workDate to start of day for comparison
-      const normalizedWorkDate = new Date(Date.UTC(
-        workDate.getUTCFullYear(),
-        workDate.getUTCMonth(),
-        workDate.getUTCDate(),
-        0, 0, 0, 0
-      ));
+      // Normalize workDate using company timezone
+      const settingsForTz = await this.getCompanySettings(companyId);
+      const tz = settingsForTz?.timezone || 'UTC';
+      const normalizedWorkDate = normalizeWorkDate(workDate, tz);
       
       for (const otherRecord of otherRecords) {
         const otherWorkDate = (otherRecord as any).workDate;
@@ -3970,16 +3897,8 @@ export class DatabaseStorage implements IStorage {
               continue;
             }
             
-            // Convert clockIn to company timezone
-            const zonedClockIn = toZonedTime(clockIn, timezone);
-            
-            // Extract date-only (start of day in company timezone, then convert to UTC)
-            const workDate = new Date(Date.UTC(
-              zonedClockIn.getFullYear(),
-              zonedClockIn.getMonth(),
-              zonedClockIn.getDate(),
-              0, 0, 0, 0
-            ));
+            // Normalize clockIn to company-timezone midnight using utility
+            const workDate = normalizeWorkDate(clockIn, timezone);
             
             // Update record
             await AttendanceRecordModel.updateOne(
@@ -4041,14 +3960,16 @@ export class DatabaseStorage implements IStorage {
       return undefined;
     }
     
-    // Convert YYYY-MM-DD string to Date (start of day in UTC)
-    const [year, month, day] = workDate.split('-').map(Number);
-    const normalizedWorkDate = new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0));
+    // Convert YYYY-MM-DD string to Date range using company timezone
+    // Range query ensures backward compatibility with old UTC-midnight records
+    const settingsForTz = await this.getCompanySettings(companyId);
+    const tz = settingsForTz?.timezone || 'UTC';
+    const { start, end } = normalizeWorkDateRange(parseWorkDate(workDate, tz), tz);
     
     const record = await AttendanceRecordModel.findOne({
       companyId,
       employeeId,
-      workDate: normalizedWorkDate
+      workDate: { $gte: start, $lte: end }
     });
     
     return record ? toPlainObject<AttendanceRecord>(record) : undefined;
@@ -4063,19 +3984,18 @@ export class DatabaseStorage implements IStorage {
       return undefined;
     }
     
-    // Normalize workDate to start of day UTC for consistent comparison
-    const normalizedWorkDate = new Date(Date.UTC(
-      workDate.getUTCFullYear(),
-      workDate.getUTCMonth(),
-      workDate.getUTCDate(),
-      0, 0, 0, 0
-    ));
+    // Use range query (company-timezone day) to find records regardless of
+    // how the workDate was originally normalized (backward-compatible with
+    // old UTC-midnight records and new company-TZ-midnight records).
+    const settingsForTz = await this.getCompanySettings(companyId);
+    const tz = settingsForTz?.timezone || 'UTC';
+    const { start, end } = normalizeWorkDateRange(workDate, tz);
     
-    // Direct MongoDB query - uses unique index for fast lookup
+    // Direct MongoDB query - finds the record for this employee within the day range
     const record = await AttendanceRecordModel.findOne({ 
       employeeId,
       companyId, // TENANT-SAFE: Always filter by companyId
-      workDate: normalizedWorkDate
+      workDate: { $gte: start, $lte: end }
     });
     return record ? toPlainObject<AttendanceRecord>(record) : undefined;
   }
@@ -4588,15 +4508,16 @@ export class DatabaseStorage implements IStorage {
     }
     
     try {
-      // Today Date: YYYY-MM-DD string from device time (NO timezone conversion)
+      // Today Date: company-timezone-aware date key
       const now = new Date();
-      const todayWorkDate: DateKey = getDateKey(now);
+      const settings = await this.getCompanySettings(companyId);
+      const companyTz = settings?.timezone || 'UTC';
+      const todayWorkDate: DateKey = getDateKey(now, companyTz);
       
       // Calculate tomorrow's workDate for range queries (convert inline)
       const tomorrowWorkDate = new Date(new Date(todayWorkDate).getTime() + 24 * 60 * 60 * 1000);
 
-      // Get comparison period from settings (legacy: no companyId filter for stats)
-      const settings = await this.getCompanySettings(companyId);
+      // Get comparison period from settings
       const comparisonPeriod = settings?.dashboardComparisonPeriod || "yesterday";
 
       // Build employee filter for multi-tenancy
@@ -6567,19 +6488,8 @@ export class DatabaseStorage implements IStorage {
     const settings = await this.getCompanySettings(companyId);
     const timezone = settings?.timezone || 'UTC';
     
-    // Import timezone utilities
-    const { toZonedTime } = await import('date-fns-tz');
-    
-    // Convert date to company timezone to get the calendar date
-    const zonedDate = toZonedTime(date, timezone);
-    
-    // Normalize to start of day in company timezone, then convert to UTC for storage comparison
-    const normalizedDate = new Date(Date.UTC(
-      zonedDate.getFullYear(),
-      zonedDate.getMonth(),
-      zonedDate.getDate(),
-      0, 0, 0, 0
-    ));
+    // Normalize date to company-timezone midnight expressed as UTC
+    const normalizedDate = normalizeWorkDate(date, timezone);
     
     // Check for exact date match (non-recurring)
     const exactMatch = await CompanyHolidayModel.findOne({
@@ -6624,23 +6534,14 @@ export class DatabaseStorage implements IStorage {
     
     if (startDate || endDate) {
       filter.date = {};
+      const settingsForTz = await this.getCompanySettings(companyId);
+      const tz = settingsForTz?.timezone || 'UTC';
       if (startDate) {
-        const normalizedStart = new Date(Date.UTC(
-          startDate.getUTCFullYear(),
-          startDate.getUTCMonth(),
-          startDate.getUTCDate(),
-          0, 0, 0, 0
-        ));
-        filter.date.$gte = normalizedStart;
+        filter.date.$gte = normalizeWorkDate(startDate, tz);
       }
       if (endDate) {
-        const normalizedEnd = new Date(Date.UTC(
-          endDate.getUTCFullYear(),
-          endDate.getUTCMonth(),
-          endDate.getUTCDate(),
-          23, 59, 59, 999
-        ));
-        filter.date.$lte = normalizedEnd;
+        const { end } = normalizeWorkDateRange(endDate, tz);
+        filter.date.$lte = end;
       }
     }
     
@@ -6662,23 +6563,12 @@ export class DatabaseStorage implements IStorage {
     const settings = await this.getCompanySettings(holiday.companyId);
     const timezone = settings?.timezone || 'UTC';
     
-    // Import timezone utilities
-    const { toZonedTime } = await import('date-fns-tz');
-    
     const id = await this.getNextId(CompanyHolidayModel);
     
-    // Normalize date: interpret input date in company timezone, then store as UTC start of day
+    // Normalize date using company timezone (company-local midnight as UTC)
     let normalizedDate: Date;
     if (holiday.date) {
-      // Convert input date to company timezone to get the calendar date
-      const zonedDate = toZonedTime(holiday.date, timezone);
-      // Store as UTC start of day for the calendar date in company timezone
-      normalizedDate = new Date(Date.UTC(
-        zonedDate.getFullYear(),
-        zonedDate.getMonth(),
-        zonedDate.getDate(),
-        0, 0, 0, 0
-      ));
+      normalizedDate = normalizeWorkDate(new Date(holiday.date), timezone);
     } else {
       normalizedDate = new Date();
     }
@@ -6734,17 +6624,8 @@ export class DatabaseStorage implements IStorage {
       const settings = await this.getCompanySettings(companyId);
       const timezone = settings?.timezone || 'UTC';
       
-      // Import timezone utilities
-      const { toZonedTime } = await import('date-fns-tz');
-      
-      // Normalize date: interpret input date in company timezone, then store as UTC start of day
-      const zonedDate = toZonedTime(holiday.date, timezone);
-      updateData.date = new Date(Date.UTC(
-        zonedDate.getFullYear(),
-        zonedDate.getMonth(),
-        zonedDate.getDate(),
-        0, 0, 0, 0
-      ));
+      // Normalize date using company timezone (company-local midnight as UTC)
+      updateData.date = normalizeWorkDate(new Date(holiday.date), timezone);
     }
     
     if (holiday.isRecurring !== undefined) {
@@ -6790,13 +6671,10 @@ export class DatabaseStorage implements IStorage {
       return false;
     }
     
-    // Normalize date to start of day UTC for comparison
-    const normalizedDate = new Date(Date.UTC(
-      inputDate.getUTCFullYear(),
-      inputDate.getUTCMonth(),
-      inputDate.getUTCDate(),
-      0, 0, 0, 0
-    ));
+    // Normalize date using company timezone (company-local midnight as UTC)
+    const settingsForTz = await this.getCompanySettings(companyId);
+    const tz = settingsForTz?.timezone || 'UTC';
+    const normalizedDate = normalizeWorkDate(inputDate, tz);
     
     // Find approved leaves where the date falls within the leave period
     const leave = await EmployeeLeaveModel.findOne({
@@ -7348,16 +7226,18 @@ export class DatabaseStorage implements IStorage {
   
   // AttendanceDay methods
   async getAttendanceDay(companyId: string, employeeId: number, workDate: Date): Promise<AttendanceDay | undefined> {
-    // Normalize workDate to start of day for comparison
-    const normalizedDate = new Date(workDate);
-    normalizedDate.setHours(0, 0, 0, 0);
+    // Normalize workDate range using company timezone
+    // Range query ensures backward compatibility with old UTC-midnight records
+    const settingsForTz = await this.getCompanySettings(companyId);
+    const tz = settingsForTz?.timezone || 'UTC';
+    const { start, end } = normalizeWorkDateRange(workDate, tz);
     
     const day = await getAttendanceView({
       op: "findOne",
       filters: {
         companyId,
         employeeId,
-        workDate: normalizedDate
+        workDate: { $gte: start, $lte: end }
       }
     }) as any;
     
@@ -7368,28 +7248,18 @@ export class DatabaseStorage implements IStorage {
     const query: any = { companyId };
     if (employeeId) query.employeeId = employeeId;
     
-    // Date filtering - NO timezone conversion, use dates directly
+    // Date filtering using company timezone
     if (startDate || endDate) {
       query.workDate = {};
       
+      const settingsForTz = await this.getCompanySettings(companyId);
+      const tz = settingsForTz?.timezone || 'UTC';
+      
       if (startDate) {
-        // Normalize to start of day in UTC (no timezone conversion)
-        const start = new Date(Date.UTC(
-          startDate.getUTCFullYear(),
-          startDate.getUTCMonth(),
-          startDate.getUTCDate(),
-          0, 0, 0, 0
-        ));
-        query.workDate.$gte = start;
+        query.workDate.$gte = normalizeWorkDate(startDate, tz);
       }
       if (endDate) {
-        // Normalize to end of day in UTC (no timezone conversion)
-        const end = new Date(Date.UTC(
-          endDate.getUTCFullYear(),
-          endDate.getUTCMonth(),
-          endDate.getUTCDate(),
-          23, 59, 59, 999
-        ));
+        const { end } = normalizeWorkDateRange(endDate, tz);
         query.workDate.$lte = end;
       }
     }
@@ -7430,15 +7300,16 @@ export class DatabaseStorage implements IStorage {
     companyId: string,
     workDate: Date
   ): Promise<AttendanceRecord | undefined> {
-    // Normalize workDate
-    const normalizedDate = new Date(workDate);
-    normalizedDate.setHours(0, 0, 0, 0);
+    // Range query for backward compatibility with old UTC-midnight records
+    const settingsForTz = await this.getCompanySettings(companyId);
+    const tz = settingsForTz?.timezone || 'UTC';
+    const { start, end } = normalizeWorkDateRange(workDate, tz);
     
     // First check for override record
     const override = await AttendanceRecordModel.findOne({
       employeeId,
       companyId,
-      workDate: normalizedDate,
+      workDate: { $gte: start, $lte: end },
       isOverride: true
     });
     
@@ -7447,7 +7318,7 @@ export class DatabaseStorage implements IStorage {
     }
     
     // If no override, return original record
-    return this.findAttendanceByWorkDate(employeeId, companyId, normalizedDate);
+    return this.findAttendanceByWorkDate(employeeId, companyId, workDate);
   }
 
   /**
@@ -7466,7 +7337,7 @@ export class DatabaseStorage implements IStorage {
     for (const record of records) {
       const workDate = (record as any).workDate;
       const normalizedDate = workDate ? new Date(workDate) : new Date((record as any).clockIn);
-      normalizedDate.setHours(0, 0, 0, 0);
+      normalizedDate.setUTCHours(0, 0, 0, 0);
       
       const key = `${(record as any).employeeId}_${normalizedDate.toISOString()}`;
       if (!grouped.has(key)) {

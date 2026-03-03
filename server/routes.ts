@@ -3102,26 +3102,14 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       const companyId = req.user?.companyId;
       if (!companyId) return res.status(400).json({ error: "User must be associated with a company" });
 
-      const { toZonedTime } = await import("date-fns-tz");
+      const { normalizeWorkDateRange } = await import("./utils/work-date");
       const targetDateRaw = req.query.date ? new Date(String(req.query.date)) : new Date();
       const companySettings = await storage.getCompanySettings(companyId);
       const timezone = companySettings?.timezone || "UTC";
-      const zonedTargetDate = toZonedTime(targetDateRaw, timezone);
-      const todayDateKey = getDateKey(zonedTargetDate);
-      const workDateStart = new Date(Date.UTC(
-        zonedTargetDate.getFullYear(),
-        zonedTargetDate.getMonth(),
-        zonedTargetDate.getDate(),
-        0, 0, 0, 0
-      ));
-      const workDateEnd = new Date(Date.UTC(
-        zonedTargetDate.getFullYear(),
-        zonedTargetDate.getMonth(),
-        zonedTargetDate.getDate(),
-        23, 59, 59, 999
-      ));
+      const todayDateKey = getDateKey(targetDateRaw, timezone);
+      const { start: workDateStart, end: workDateEnd } = normalizeWorkDateRange(targetDateRaw, timezone);
 
-      const targetDate = new Date(zonedTargetDate);
+      const targetDate = targetDateRaw;
       const activeEmployees = await storage.listActiveEmployees(companyId);
       const totalEmployees = activeEmployees.length;
       const dayRecords = await storage.getDailyAttendance(companyId, targetDate);
@@ -4410,18 +4398,11 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       if (targetDate) {
         dateToFinalize = new Date(targetDate);
       } else {
-        // Get today's date in company timezone
+        // Get today's date as company-timezone midnight in UTC
         const companySettings = await storage.getCompanySettings(finalCompanyId);
         const timezone = companySettings?.timezone || 'UTC';
-        const { toZonedTime } = await import('date-fns-tz');
-        const now = new Date();
-        const zonedNow = toZonedTime(now, timezone);
-        dateToFinalize = new Date(Date.UTC(
-          zonedNow.getFullYear(),
-          zonedNow.getMonth(),
-          zonedNow.getDate(),
-          0, 0, 0, 0
-        ));
+        const { normalizeWorkDate } = await import('./utils/work-date');
+        dateToFinalize = normalizeWorkDate(new Date(), timezone);
       }
       
       // Finalize attendance for the specified date

@@ -205,18 +205,22 @@ export async function ingestPunch(
         shiftWindow.startUTC.getTime() - shiftWindow.graceInMinutes * 60000
       );
 
-      console.log('[INGEST_PUNCH] Processing punch:', {
-        employeeId: employee.id,
-        punchTimeUTC: input.punchTimeUTC.toISOString(),
-        punchTimePKT: new Date(input.punchTimeUTC.getTime()).toLocaleString('en-US', { timeZone: tz }),
-        shiftWindowStart: shiftWindow.startUTC.toISOString(),
-        shiftWindowEnd: shiftWindow.endUTC.toISOString(),
-        clockInWindowStart: clockInWindowStart.toISOString(),
-        graceInMinutes: shiftWindow.graceInMinutes,
-        currentDayState: currentDay?.state || 'NONE (no record)',
-        currentDayLastPunch: currentDay?.lastPunchAt?.toISOString() || null,
-        tz,
-      });
+      // Verbose per-punch logging disabled to avoid terminal flooding.
+      // Enable via DEBUG_PUNCH=1 env var if needed for troubleshooting.
+      if (process.env.DEBUG_PUNCH) {
+        console.log('[INGEST_PUNCH] Processing punch:', {
+          employeeId: employee.id,
+          punchTimeUTC: input.punchTimeUTC.toISOString(),
+          punchTimePKT: new Date(input.punchTimeUTC.getTime()).toLocaleString('en-US', { timeZone: tz }),
+          shiftWindowStart: shiftWindow.startUTC.toISOString(),
+          shiftWindowEnd: shiftWindow.endUTC.toISOString(),
+          clockInWindowStart: clockInWindowStart.toISOString(),
+          graceInMinutes: shiftWindow.graceInMinutes,
+          currentDayState: currentDay?.state || 'NONE (no record)',
+          currentDayLastPunch: currentDay?.lastPunchAt?.toISOString() || null,
+          tz,
+        });
+      }
 
       const { attendance, result } =
         await processEmployeePunch(
@@ -236,14 +240,16 @@ export async function ingestPunch(
           }
         );
 
-      console.log('[INGEST_PUNCH] processPunch result:', {
-        employeeId: employee.id,
-        action: result.action,
-        ignored: result.ignored,
-        state: result.state,
-        workMinutes: result.workMinutes,
-        errors: result.errors,
-      });
+      if (process.env.DEBUG_PUNCH) {
+        console.log('[INGEST_PUNCH] processPunch result:', {
+          employeeId: employee.id,
+          action: result.action,
+          ignored: result.ignored,
+          state: result.state,
+          workMinutes: result.workMinutes,
+          errors: result.errors,
+        });
+      }
 
       // Only write to attendance_days if the punch was actually processed.
       // Ignored punches (Too early, Duplicate, Closed, etc.) must NOT create
@@ -285,13 +291,15 @@ export async function ingestPunch(
 
   // Emit real-time SSE event AFTER the transaction commits so clients
   // only get notified once the data is durably written to attendance_days.
-  console.log('[INGEST_PUNCH] Result:', {
-    success: punchResult.success,
-    action: punchResult.action,
-    rejectionReason: (punchResult as any).rejectionReason,
-    employeeId: punchResult.employeeId,
-    companyId: input.companyId,
-  });
+  if (process.env.DEBUG_PUNCH) {
+    console.log('[INGEST_PUNCH] Result:', {
+      success: punchResult.success,
+      action: punchResult.action,
+      rejectionReason: (punchResult as any).rejectionReason,
+      employeeId: punchResult.employeeId,
+      companyId: input.companyId,
+    });
+  }
   if (
     punchResult.success &&
     (punchResult.action === 'CLOCK_IN' || punchResult.action === 'CLOCK_OUT')

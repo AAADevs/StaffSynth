@@ -104,23 +104,27 @@ export async function checkOneAttendanceDayPerDate(
   const warnings: string[] = [];
   
   try {
-    // Normalize workDate to start of day
-    const normalizedDate = new Date(workDate);
-    normalizedDate.setHours(0, 0, 0, 0);
+    // Normalize workDate using company timezone (company-local midnight as UTC)
+    const { storage } = await import('../storage');
+    const settingsForTz = await storage.getCompanySettings(companyId);
+    const tz = settingsForTz?.timezone || 'UTC';
+    const { normalizeWorkDateRange } = await import('../utils/work-date');
+    const { start, end } = normalizeWorkDateRange(workDate, tz);
     
     // Find all AttendanceDay records for this (companyId, employeeId, workDate)
+    // Use range query for backward compatibility with old UTC-midnight normalization
     const existingDays = await getAttendanceView({
       op: 'find',
       filters: {
         companyId,
         employeeId,
-        workDate: normalizedDate
+        workDate: { $gte: start, $lte: end }
       }
     }) as any[];
     
     if (existingDays.length > 1) {
       const dayIds = existingDays.map((d: any) => d.id).join(', ');
-      const errorMsg = `[INVARIANT VIOLATION] Multiple AttendanceDay records found for employee ${employeeId} on ${getDateKey(normalizedDate)} ` +
+      const errorMsg = `[INVARIANT VIOLATION] Multiple AttendanceDay records found for employee ${employeeId} on ${getDateKey(start)} ` +
         `(IDs: ${dayIds}). Only one AttendanceDay per employee per date is allowed.`;
       errors.push(errorMsg);
       console.error(errorMsg);

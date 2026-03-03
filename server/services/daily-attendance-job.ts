@@ -116,18 +116,11 @@ export async function runDailyAttendanceJob(): Promise<void> {
     // Finalize attendance for each company (for today in each company's timezone)
     for (const companyId of companyIds) {
       try {
-        // Get today's date in company timezone
+        // Get today's date as company-timezone midnight in UTC
         const companySettings = await storage.getCompanySettings(companyId);
         const timezone = companySettings?.timezone || 'UTC';
-        const { toZonedTime } = await import('date-fns-tz');
-        const now = new Date();
-        const zonedNow = toZonedTime(now, timezone);
-        const todayWorkDate = new Date(Date.UTC(
-          zonedNow.getFullYear(),
-          zonedNow.getMonth(),
-          zonedNow.getDate(),
-          0, 0, 0, 0
-        ));
+        const { normalizeWorkDate } = await import('../utils/work-date');
+        const todayWorkDate = normalizeWorkDate(new Date(), timezone);
         
         // Finalize attendance for today (job runs at 11:59 PM, so finalize today)
         await finalizeAttendanceForCompany(companyId, todayWorkDate);

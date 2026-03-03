@@ -684,7 +684,7 @@ export function UnifiedBiometricManager() {
                     </TableHeader>
                     <TableBody>
                       {syncStatus.map((emp, index) => (
-                        <TableRow key={emp.id} className={`border-[rgba(38,52,83,0.5)] ${index % 2 === 0 ? 'bg-[rgba(38,52,83,0.3)]' : 'bg-[rgba(20,27,43,0.3)]'}`}>
+                        <TableRow key={`sync-${emp.id}-${index}`} className={`border-[rgba(38,52,83,0.5)] ${index % 2 === 0 ? 'bg-[rgba(38,52,83,0.3)]' : 'bg-[rgba(20,27,43,0.3)]'}`}>
                           <TableCell className="font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                             {emp.firstName} {emp.lastName}
                           </TableCell>
@@ -835,7 +835,7 @@ export function UnifiedBiometricManager() {
                     </TableHeader>
                     <TableBody>
                       {unmappedUsers.map((u, idx) => (
-                        <TableRow key={u.biometricId} className={`border-[rgba(38,52,83,0.5)] ${idx % 2 === 0 ? 'bg-[rgba(38,52,83,0.3)]' : 'bg-[rgba(20,27,43,0.3)]'}`}>
+                        <TableRow key={`${u.biometricId}-${idx}`} className={`border-[rgba(38,52,83,0.5)] ${idx % 2 === 0 ? 'bg-[rgba(38,52,83,0.3)]' : 'bg-[rgba(20,27,43,0.3)]'}`}>
                           <TableCell className="font-mono text-[#f9faff]">{u.biometricId}</TableCell>
                           <TableCell className="text-[#c3c8d9]">{u.occurrences}</TableCell>
                           <TableCell className="text-[#c3c8d9]">{u.lastSeen ? format(new Date(u.lastSeen), "MMM dd, yyyy") : "—"}</TableCell>

@@ -44,7 +44,24 @@ export async function tryAcquireEmployeeLock(companyId: string, employeeId: numb
     await EmployeeLockModel.create({ companyId, employeeId, ownerId, expiresAt });
     return ownerId;
   } catch (err: any) {
-    // Duplicate key or other insert failure -> lock exists
+    // Duplicate key -> lock exists. Try to remove if expired (don't rely on TTL monitor timing).
+    if (err?.code === 11000) {
+      const removed = await EmployeeLockModel.deleteOne({
+        companyId,
+        employeeId,
+        expiresAt: { $lt: new Date() }
+      }).catch(() => ({ deletedCount: 0 }));
+
+      if (removed.deletedCount > 0) {
+        // Expired lock cleared — retry insert once
+        try {
+          await EmployeeLockModel.create({ companyId, employeeId, ownerId, expiresAt });
+          return ownerId;
+        } catch {
+          return null;
+        }
+      }
+    }
     return null;
   }
 }

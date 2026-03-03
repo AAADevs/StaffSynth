@@ -183,18 +183,12 @@ class InactivityDetectionService {
             // 4. FIXED: Check for existing attendance record by workDate (idempotency)
             // Use workDate instead of clockIn date for accurate day comparison
             // Derive workDate for nextWorkingDay using company timezone
-            const { toZonedTime } = await import('date-fns-tz');
+            const { normalizeWorkDate } = await import('../utils/work-date');
             const companySettings = await storage.getCompanySettings(employeeCompanyId);
             const companyTimezone = companySettings?.timezone || 'UTC';
             
-            // Convert nextWorkingDay to company timezone to derive workDate
-            const zonedNextWorkingDay = toZonedTime(nextWorkingDay, companyTimezone);
-            const workDateForNextWorkingDay = new Date(Date.UTC(
-              zonedNextWorkingDay.getFullYear(),
-              zonedNextWorkingDay.getMonth(),
-              zonedNextWorkingDay.getDate(),
-              0, 0, 0, 0
-            ));
+            // Normalize nextWorkingDay to company-timezone midnight
+            const workDateForNextWorkingDay = normalizeWorkDate(nextWorkingDay, companyTimezone);
             
             // Check if record already exists for this workDate (idempotency check)
             const existingRecord = await storage.findAttendanceByWorkDate(employee.id, employeeCompanyId, workDateForNextWorkingDay);

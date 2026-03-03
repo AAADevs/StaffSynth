@@ -409,20 +409,26 @@ export async function syncAttendanceLogs(
       return { success: false, created: 0, skipped: 0, error, logsReceived: 0 };
     }
 
-    // Mutex: skip if device is already syncing to prevent parallel sync corruption
-    if (device.isSyncing) {
+    // Atomic mutex: acquire lock only if not already held (or stale > 5 min)
+    const STALE_LOCK_MS = 5 * 60 * 1000; // 5 minutes
+    const BiometricDeviceModel = mongoose.model('BiometricDevice');
+    const lockResult = await BiometricDeviceModel.findOneAndUpdate(
+      {
+        id: deviceId,
+        $or: [
+          { isSyncing: { $ne: true } },
+          { syncStartedAt: { $lt: new Date(Date.now() - STALE_LOCK_MS) } },
+          { syncStartedAt: { $exists: false } }
+        ]
+      },
+      { $set: { isSyncing: true, syncStartedAt: new Date() } },
+      { new: true }
+    );
+    if (!lockResult) {
       console.log(`[BIOMETRIC SYNC] Device ${deviceId} already syncing, skipping duplicate invocation`);
       return { success: true, created: 0, skipped: 0, logsReceived: 0 };
     }
-    try {
-      await mongoose.model('BiometricDevice').updateOne(
-        { id: deviceId },
-        { $set: { isSyncing: true } }
-      );
-      mutexAcquired = true;
-    } catch {
-      // Non-fatal — proceed without exclusive lock if update fails
-    }
+    mutexAcquired = true;
 
     const companyId = String(device.companyId);
     const company = await storage.getCompanySettings(companyId).catch(() => null);
@@ -717,9 +723,9 @@ export async function syncAttendanceLogs(
       try {
         await mongoose.model('BiometricDevice').updateOne(
           { id: deviceId },
-          { $set: { isSyncing: false } }
+          { $set: { isSyncing: false }, $unset: { syncStartedAt: 1 } }
         );
-      } catch { /* ignore — mutex will naturally clear on server restart */ }
+      } catch { /* ignore — startup cleanup will clear stale locks */ }
     }
   }
 }
