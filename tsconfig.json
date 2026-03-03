@@ -26,7 +26,8 @@
       "@config/*": ["./src/config/*"]
     },
 
-    "types": ["node", "vite/client"],
+    "types": ["node"],
+    "typeRoots": ["./node_modules/@types"],
 
     "incremental": true,
     "tsBuildInfoFile": "./node_modules/.cache/tsbuildinfo"
