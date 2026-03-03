@@ -1210,15 +1210,13 @@ async function killProcessOnPort(port: number): Promise<void> {
           log(`Warning: Failed to reset stale sync locks: ${err?.message}`, 'warn');
         });
 
-        // Also clear stale employee-level ingestion locks
-        try {
-          const EmployeeLockModel = mongoose.model('AttendanceEmployeeLock');
-          EmployeeLockModel.deleteMany({}).then((delResult) => {
-            if (delResult.deletedCount > 0) {
-              log(`✓ Cleared ${delResult.deletedCount} stale employee ingestion lock(s)`);
-            }
-          }).catch(() => {});
-        } catch { /* model not registered yet — ignore */ }
+        // Also clear stale employee-level ingestion locks (use collection directly
+        // since the Mongoose model may not be registered yet at startup)
+        mongoose.connection.db?.collection('attendance_employee_locks').deleteMany({}).then((delResult) => {
+          if (delResult.deletedCount > 0) {
+            log(`✓ Cleared ${delResult.deletedCount} stale employee ingestion lock(s)`);
+          }
+        }).catch(() => {});
       }).catch(() => {});
 
       // Start automatic attendance sync scheduler

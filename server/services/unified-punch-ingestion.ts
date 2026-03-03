@@ -125,12 +125,28 @@ export async function ingestPunch(
       };
     }
 
-    const lockId = await acquireEmployeeLock(
-      input.companyId,
-      employee.id,
-      60000,
-      10000
-    );
+    let lockId: string;
+    try {
+      lockId = await acquireEmployeeLock(
+        input.companyId,
+        employee.id,
+        60000,
+        10000
+      );
+    } catch (lockErr: any) {
+      // Lock acquisition failed — skip this punch instead of crashing the batch
+      await updateRawLog(
+        { _id: rawLog._id },
+        { isProcessed: true, isValid: false, rejectedReason: "LOCK_TIMEOUT" },
+        session
+      );
+      return {
+        success: false,
+        rawLogId: rawLog._id.toString(),
+        employeeId: employee.id,
+        rejectionReason: "LOCK_TIMEOUT",
+      };
+    }
 
     try {
 
