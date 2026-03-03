@@ -49,8 +49,9 @@ export function getSession() {
 
   // Use MongoDB for session storage (required for serverless/Vercel)
   // Use connection string directly for better compatibility
+  // Prefer NOSRV URI to avoid DNS SRV lookup failures (ESERVFAIL)
   const mongoStore = MongoStore.create({
-    mongoUrl: process.env.MONGODB_URI || process.env.DATABASE_URL,
+    mongoUrl: process.env.MONGODB_URI_NOSRV || process.env.MONGODB_URI_LEGACY || process.env.MONGODB_URI_ALT || process.env.MONGODB_URI || process.env.DATABASE_URL,
     collectionName: 'sessions',
     ttl: sessionTtl / 1000, // TTL in seconds
     touchAfter: 24 * 3600, // Lazy session update (1 day)
