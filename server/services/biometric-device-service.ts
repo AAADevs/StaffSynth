@@ -440,11 +440,11 @@ export async function syncAttendanceLogs(
       ? lastSuccessfulLogTime
       : null;
     if (cursorTime && cursorTime.getTime() > Date.now() + MAX_FUTURE_DRIFT_MS) {
-      logger.warn("PROCESS_SKIP", {
-        reason: "Cursor in future; ignoring cursor",
-        deviceId: normalizedDeviceId,
-        lastCursor: cursorTime.toISOString(),
-      });
+      // logger.warn("PROCESS_SKIP", {
+      //   reason: "Cursor in future; ignoring cursor",
+      //   deviceId: normalizedDeviceId,
+      //   lastCursor: cursorTime.toISOString(),
+      // });
       cursorTime = null;
     }
 
@@ -532,11 +532,11 @@ export async function syncAttendanceLogs(
         const safeThreshold = cursorTime.getTime() - SAFE_CURSOR_WINDOW_MS;
         if (punchTimeMs < safeThreshold) {
           skippedByCursor += 1;
-          logger.warn("PROCESS_SKIP", {
-            logTime: punchTimeUTC.toISOString(),
-            lastCursor: cursorTime.toISOString(),
-            deviceId: normalizedDeviceId,
-          });
+          // logger.warn("PROCESS_SKIP", {
+          //   logTime: punchTimeUTC.toISOString(),
+          //   lastCursor: cursorTime.toISOString(),
+          //   deviceId: normalizedDeviceId,
+          // });
           continue;
         }
       }
@@ -548,12 +548,12 @@ export async function syncAttendanceLogs(
     if (cursorTime && punchInputs.length === 0 && parsedPunches.length > 0 && maxParsedLogMs !== null) {
       const safeThreshold = cursorTime.getTime() - SAFE_CURSOR_WINDOW_MS;
       if (maxParsedLogMs < safeThreshold) {
-        logger.warn("PROCESS_SKIP", {
-          reason: "Cursor ahead of latest log; reprocessing without cursor",
-          deviceId: normalizedDeviceId,
-          lastCursor: cursorTime.toISOString(),
-          latestLogTime: new Date(maxParsedLogMs).toISOString(),
-        });
+        // logger.warn("PROCESS_SKIP", {
+        //   reason: "Cursor ahead of latest log; reprocessing without cursor",
+        //   deviceId: normalizedDeviceId,
+        //   lastCursor: cursorTime.toISOString(),
+        //   latestLogTime: new Date(maxParsedLogMs).toISOString(),
+        // });
         cursorTime = null;
         punchInputs.push(...parsedPunches);
         skipped = Math.max(0, skipped - skippedByCursor);
@@ -564,13 +564,13 @@ export async function syncAttendanceLogs(
     if (cursorTime && parsedPunches.length > 0 && maxParsedLogMs !== null) {
       const cursorAheadMs = cursorTime.getTime() - maxParsedLogMs;
       if (cursorAheadMs > CURSOR_DRIFT_RESET_MS) {
-        logger.warn('PROCESS_SKIP', {
-          reason: 'Cursor drift detected; reprocessing without cursor',
-          deviceId: normalizedDeviceId,
-          lastCursor: cursorTime.toISOString(),
-          latestLogTime: new Date(maxParsedLogMs).toISOString(),
-          cursorAheadMs,
-        });
+        // logger.warn('PROCESS_SKIP', {
+        //   reason: 'Cursor drift detected; reprocessing without cursor',
+        //   deviceId: normalizedDeviceId,
+        //   lastCursor: cursorTime.toISOString(),
+        //   latestLogTime: new Date(maxParsedLogMs).toISOString(),
+        //   cursorAheadMs,
+        // });
         cursorTime = null;
         punchInputs.length = 0;
         punchInputs.push(...parsedPunches);

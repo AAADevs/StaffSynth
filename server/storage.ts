@@ -3145,7 +3145,8 @@ export class DatabaseStorage implements IStorage {
     };
   }
 
-  async createEmployee(employee: InsertEmployee): Promise<Employee> {
+  async createEmployee(employee: InsertEmployee): Promise<Employee | null> {
+    try {
     const id = await this.getNextId(EmployeeModel);
     // Convert salary fields from strings/numbers to numbers for proper storage
     const employeeData: any = {
@@ -3172,7 +3173,7 @@ export class DatabaseStorage implements IStorage {
       employeeData.monthlyTaxDeduction = this.parseSalaryValue((employee as any).monthlyTaxDeduction, null);
     }
     
-    console.log("Creating employee with data:", JSON.stringify(employeeData, null, 2));
+    // console.log("Creating employee with data:", JSON.stringify(employeeData, null, 2));
     
     const newEmployee = new EmployeeModel(employeeData);
     const saved = await newEmployee.save();
@@ -3180,6 +3181,10 @@ export class DatabaseStorage implements IStorage {
     console.log("Saved employee from DB:", JSON.stringify(saved.toObject(), null, 2));
     
     return toPlainObject<Employee>(saved);
+  } catch(err:any) {
+    console.log(err.message)
+    return null
+  }
   }
 
   // Helper method to parse salary values (string or number) to number
