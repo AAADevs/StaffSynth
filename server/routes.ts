@@ -6906,6 +6906,13 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       // Get existing settings to preserve timezone if user is not authorized
       const existingSettings = await storage.getCompanySettings(companyId);
       const updateData = { ...req.body };
+
+      // Coerce Drizzle numeric fields from number→string (DB returns numbers, Zod schema expects strings)
+      for (const numericField of ['minHoursForHalfDay', 'minHoursForPresent']) {
+        if (updateData[numericField] != null && typeof updateData[numericField] !== 'string') {
+          updateData[numericField] = String(updateData[numericField]);
+        }
+      }
       
       // If user is not authorized to update timezone, remove it from update
       if (req.body.timezone !== undefined && !allowTimezoneUpdate) {
@@ -9880,6 +9887,703 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         error: error.message || "Failed to send test email",
         message: "Check your SMTP configuration in .env file"
       });
+    }
+  });
+
+  // ============================================================================
+  // LEAVE POLICY MANAGEMENT (Admin Only)
+  // ============================================================================
+
+  // Get all leave policies for company
+  app.get("/api/leave-policies", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user?.id || req.user?.claims?.sub;
+      if (!await hasAdminAccess(userId)) {
+        return res.status(403).json({ error: "Admin access required" });
+      }
+      const companyId = req.user?.companyId;
+      if (!companyId) return res.status(400).json({ error: "No company associated" });
+
+      const policies = await storage.getLeavePolicies(companyId);
+      res.json(policies);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Create leave policy
+  app.post("/api/leave-policies", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user?.id || req.user?.claims?.sub;
+      if (!await hasAdminAccess(userId)) {
+        return res.status(403).json({ error: "Admin access required" });
+      }
+      const companyId = req.user?.companyId;
+      if (!companyId) return res.status(400).json({ error: "No company associated" });
+
+      const { name, leaveTypeId, methodType, accrualFrequency, accrualRate, maxDaysPerYear,
+        accrualCap, carryOverType, carryOverValue, carryOverCap, proRataEnabled,
+        allowNegativeBalance, negativeBalanceLimit, isActive } = req.body;
+
+      if (!name || !leaveTypeId || !methodType) {
+        return res.status(400).json({ error: "name, leaveTypeId, and methodType are required" });
+      }
+
+      const policy = await storage.createLeavePolicy({
+        companyId, name, leaveTypeId, methodType, accrualFrequency, accrualRate,
+        maxDaysPerYear, accrualCap, carryOverType, carryOverValue, carryOverCap,
+        proRataEnabled, allowNegativeBalance, negativeBalanceLimit,
+        isActive: isActive !== undefined ? isActive : true,
+      });
+
+      // Audit log
+      await storage.createLeaveSettingsAuditLog({
+        companyId,
+        action: 'create',
+        entityType: 'leave_policy',
+        entityId: policy.id,
+        after: policy,
+        changedBy: userId,
+      });
+
+      res.status(201).json(policy);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  // Update leave policy
+  app.patch("/api/leave-policies/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user?.id || req.user?.claims?.sub;
+      if (!await hasAdminAccess(userId)) {
+        return res.status(403).json({ error: "Admin access required" });
+      }
+      const companyId = req.user?.companyId;
+      if (!companyId) return res.status(400).json({ error: "No company associated" });
+
+      const id = parseInt(req.params.id, 10);
+      const before = await storage.getLeavePolicy(id, companyId);
+
+      const updated = await storage.updateLeavePolicy(id, companyId, req.body);
+
+      // Audit log
+      await storage.createLeaveSettingsAuditLog({
+        companyId,
+        action: 'update',
+        entityType: 'leave_policy',
+        entityId: id,
+        before,
+        after: updated,
+        changedBy: userId,
+      });
+
+      res.json(updated);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  // Delete leave policy
+  app.delete("/api/leave-policies/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user?.id || req.user?.claims?.sub;
+      if (!await hasAdminAccess(userId)) {
+        return res.status(403).json({ error: "Admin access required" });
+      }
+      const companyId = req.user?.companyId;
+      if (!companyId) return res.status(400).json({ error: "No company associated" });
+
+      const id = parseInt(req.params.id, 10);
+      const before = await storage.getLeavePolicy(id, companyId);
+      await storage.deleteLeavePolicy(id, companyId);
+
+      // Audit log
+      await storage.createLeaveSettingsAuditLog({
+        companyId,
+        action: 'delete',
+        entityType: 'leave_policy',
+        entityId: id,
+        before,
+        changedBy: userId,
+      });
+
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Get leave settings audit log
+  app.get("/api/leave-settings-audit", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user?.id || req.user?.claims?.sub;
+      if (!await hasAdminAccess(userId)) {
+        return res.status(403).json({ error: "Admin access required" });
+      }
+      const companyId = req.user?.companyId;
+      if (!companyId) return res.status(400).json({ error: "No company associated" });
+
+      const { entityType, entityId, action } = req.query;
+      const logs = await storage.getLeaveSettingsAuditLogs(companyId, {
+        entityType: entityType as string,
+        entityId: entityId ? parseInt(entityId as string, 10) : undefined,
+        action: action as string,
+      });
+      res.json(logs);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // ============================================================================
+  // ADMIN LEAVE REQUEST MANAGEMENT
+  // ============================================================================
+
+  // Get all leave requests for the company (admin)
+  app.get("/api/admin/leave-requests", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user?.id || req.user?.claims?.sub;
+      if (!await hasAdminAccess(userId)) {
+        return res.status(403).json({ error: "Admin access required" });
+      }
+      const companyId = req.user?.companyId;
+      if (!companyId) return res.status(400).json({ error: "No company associated" });
+
+      const { status, employeeId, startDate, endDate } = req.query;
+      let leaves = await storage.getEmployeeLeaves(
+        companyId,
+        employeeId ? parseInt(employeeId as string, 10) : undefined,
+        startDate ? new Date(startDate as string) : undefined,
+        endDate ? new Date(endDate as string) : undefined
+      );
+
+      if (status) {
+        leaves = leaves.filter((l: any) => l.status === status);
+      }
+
+      // Enrich with employee names
+      const enriched = await Promise.all(
+        leaves.map(async (leave: any) => {
+          const employee = await storage.getEmployee(leave.employeeId, companyId);
+          return {
+            ...leave,
+            employeeName: employee
+              ? `${employee.firstName || ''} ${employee.lastName || ''}`.trim()
+              : `Employee #${leave.employeeId}`,
+          };
+        })
+      );
+
+      res.json(enriched);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Approve/Reject leave request (admin)
+  app.patch("/api/admin/leave-requests/:id/status", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user?.id || req.user?.claims?.sub;
+      if (!await hasAdminAccess(userId)) {
+        return res.status(403).json({ error: "Admin access required" });
+      }
+      const companyId = req.user?.companyId;
+      if (!companyId) return res.status(400).json({ error: "No company associated" });
+
+      const id = parseInt(req.params.id, 10);
+      const { status, rejectedReason } = req.body;
+
+      if (!['approved', 'rejected'].includes(status)) {
+        return res.status(400).json({ error: "Status must be 'approved' or 'rejected'" });
+      }
+
+      // Get current leave request
+      const existingLeaves = await storage.getEmployeeLeaves(companyId);
+      const existing = existingLeaves.find((l: any) => l.id === id);
+      if (!existing) {
+        return res.status(404).json({ error: "Leave request not found" });
+      }
+
+      if (existing.status !== 'pending') {
+        return res.status(400).json({ error: `Cannot change status from '${existing.status}' to '${status}'` });
+      }
+
+      const updateData: any = {
+        status,
+        approvedBy: userId,
+        approvedAt: new Date(),
+      };
+
+      if (status === 'rejected' && rejectedReason) {
+        updateData.rejectedReason = rejectedReason;
+      }
+
+      // If approving, deduct from balance
+      if (status === 'approved' && existing.leaveTypeId) {
+        const { leaveBalanceService } = await import('./services/leave-balance-service');
+        const dayCalc = await leaveBalanceService.calculateWorkingDays(
+          new Date(existing.startDate),
+          new Date(existing.endDate),
+          companyId,
+          existing.halfDayType ? true : false
+        );
+        updateData.totalDays = dayCalc.workingDays;
+
+        await leaveBalanceService.deductBalance(
+          existing.employeeId,
+          companyId,
+          existing.leaveTypeId,
+          dayCalc.workingDays,
+          new Date(existing.startDate).getFullYear()
+        );
+      }
+
+      const updated = await storage.updateEmployeeLeave(id, companyId, updateData);
+
+      res.json(updated);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  // Admin: Get leave balances for all employees or filtered
+  app.get("/api/admin/leave-balances", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user?.id || req.user?.claims?.sub;
+      if (!await hasAdminAccess(userId)) {
+        return res.status(403).json({ error: "Admin access required" });
+      }
+      const companyId = req.user?.companyId;
+      if (!companyId) return res.status(400).json({ error: "No company associated" });
+
+      const { employeeId, leaveTypeId, year } = req.query;
+      const balances = await storage.getLeaveBalances(companyId, {
+        employeeId: employeeId ? parseInt(employeeId as string, 10) : undefined,
+        leaveTypeId: leaveTypeId ? parseInt(leaveTypeId as string, 10) : undefined,
+        year: year ? parseInt(year as string, 10) : new Date().getFullYear(),
+      });
+
+      res.json(balances);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Admin: Adjust leave balance manually
+  app.post("/api/admin/leave-balances/adjust", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user?.id || req.user?.claims?.sub;
+      if (!await hasAdminAccess(userId)) {
+        return res.status(403).json({ error: "Admin access required" });
+      }
+      const companyId = req.user?.companyId;
+      if (!companyId) return res.status(400).json({ error: "No company associated" });
+
+      const { employeeId, leaveTypeId, year, adjustment, reason } = req.body;
+      if (!employeeId || !leaveTypeId || adjustment === undefined) {
+        return res.status(400).json({ error: "employeeId, leaveTypeId, and adjustment are required" });
+      }
+
+      const targetYear = year || new Date().getFullYear();
+      const balance = await storage.getLeaveBalanceForEmployee(employeeId, companyId, leaveTypeId, targetYear);
+
+      let updated;
+      if (balance) {
+        updated = await storage.updateLeaveBalance(balance.id, companyId, {
+          adjustment: (balance.adjustment || 0) + adjustment,
+        });
+      } else {
+        updated = await storage.createLeaveBalance({
+          employeeId,
+          companyId,
+          leaveTypeId,
+          year: targetYear,
+          totalAccrued: 0,
+          frontLoadedAmount: 0,
+          used: 0,
+          carriedOver: 0,
+          forfeited: 0,
+          adjustment: adjustment,
+          lastAccrualDate: null,
+        });
+      }
+
+      // Audit log
+      await storage.createLeaveSettingsAuditLog({
+        companyId,
+        action: 'adjust_balance',
+        entityType: 'leave_balance',
+        entityId: updated.id,
+        before: balance || null,
+        after: updated,
+        changedBy: userId,
+        notes: reason || `Manual adjustment: ${adjustment > 0 ? '+' : ''}${adjustment} days`,
+      });
+
+      res.json(updated);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  // ============================================================================
+  // EMPLOYEE SELF-SERVICE ROUTES (/api/my/*)
+  // ============================================================================
+
+  // Helper: Get employee ID from authenticated user
+  async function getEmployeeIdForUser(req: any): Promise<{ employeeId: number; companyId: string } | null> {
+    const user = await storage.getUser(req.user?.id || req.user?.claims?.sub);
+    if (!user || !user.companyId) return null;
+
+    // If user has a linked employeeId
+    if (user.employeeId) {
+      return { employeeId: user.employeeId, companyId: user.companyId };
+    }
+
+    // Try to find employee by email match
+    const employees = await storage.getEmployees(user.companyId);
+    const match = employees.find((e: any) =>
+      e.email && user.email && e.email.toLowerCase() === user.email.toLowerCase()
+    );
+    if (match) {
+      return { employeeId: match.id, companyId: user.companyId };
+    }
+
+    return null;
+  }
+
+  // Get my profile (employee view)
+  app.get("/api/my/profile", isAuthenticated, async (req: any, res) => {
+    try {
+      const link = await getEmployeeIdForUser(req);
+      if (!link) return res.status(404).json({ error: "No employee profile linked to your account" });
+
+      const employee = await storage.getEmployee(link.employeeId, link.companyId);
+      if (!employee) return res.status(404).json({ error: "Employee not found" });
+
+      // Return sanitized employee profile (no sensitive admin fields)
+      res.json({
+        id: employee.id,
+        employeeId: (employee as any).employeeId,
+        firstName: employee.firstName,
+        lastName: employee.lastName,
+        email: (employee as any).email,
+        department: (employee as any).department,
+        designation: (employee as any).designation,
+        hireDate: (employee as any).hireDate,
+        companyId: employee.companyId,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Get my attendance records
+  app.get("/api/my/attendance", isAuthenticated, async (req: any, res) => {
+    try {
+      const link = await getEmployeeIdForUser(req);
+      if (!link) return res.status(403).json({ error: "No employee profile linked" });
+
+      const { startDate, endDate, month, year } = req.query;
+
+      let start: Date, end: Date;
+      if (startDate && endDate) {
+        start = new Date(startDate as string);
+        end = new Date(endDate as string);
+      } else if (month && year) {
+        const m = parseInt(month as string, 10) - 1;
+        const y = parseInt(year as string, 10);
+        start = new Date(y, m, 1);
+        end = new Date(y, m + 1, 0); // Last day of month
+      } else {
+        // Default: current month
+        const now = new Date();
+        start = new Date(now.getFullYear(), now.getMonth(), 1);
+        end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+      }
+
+      const attendanceDays = await storage.getAttendanceDays(
+        link.companyId, link.employeeId, start, end
+      );
+
+      res.json(attendanceDays);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Get my leave balance summary
+  app.get("/api/my/leave-balance", isAuthenticated, async (req: any, res) => {
+    try {
+      const link = await getEmployeeIdForUser(req);
+      if (!link) return res.status(403).json({ error: "No employee profile linked" });
+
+      const year = req.query.year
+        ? parseInt(req.query.year as string, 10)
+        : new Date().getFullYear();
+
+      const { leaveBalanceService } = await import('./services/leave-balance-service');
+      const summary = await leaveBalanceService.getEmployeeBalanceSummary(
+        link.employeeId, link.companyId, year
+      );
+
+      res.json(summary);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Get my leave requests
+  app.get("/api/my/leave-requests", isAuthenticated, async (req: any, res) => {
+    try {
+      const link = await getEmployeeIdForUser(req);
+      if (!link) return res.status(403).json({ error: "No employee profile linked" });
+
+      const { status, year } = req.query;
+      let startDate: Date | undefined;
+      let endDate: Date | undefined;
+
+      if (year) {
+        const y = parseInt(year as string, 10);
+        startDate = new Date(y, 0, 1);
+        endDate = new Date(y, 11, 31);
+      }
+
+      let leaves = await storage.getEmployeeLeaves(
+        link.companyId, link.employeeId, startDate, endDate
+      );
+
+      if (status) {
+        leaves = leaves.filter((l: any) => l.status === status);
+      }
+
+      res.json(leaves);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Submit a new leave request (employee)
+  app.post("/api/my/leave-requests", isAuthenticated, async (req: any, res) => {
+    try {
+      const link = await getEmployeeIdForUser(req);
+      if (!link) return res.status(403).json({ error: "No employee profile linked" });
+
+      const userId = req.user?.id || req.user?.claims?.sub;
+      const { leaveTypeId, startDate, endDate, halfDayType, notes } = req.body;
+
+      if (!leaveTypeId || !startDate || !endDate) {
+        return res.status(400).json({ error: "leaveTypeId, startDate, and endDate are required" });
+      }
+
+      const start = new Date(startDate);
+      const end = new Date(endDate);
+
+      if (start > end) {
+        return res.status(400).json({ error: "Start date must be before end date" });
+      }
+
+      // Check balance
+      const { leaveBalanceService } = await import('./services/leave-balance-service');
+      const balanceCheck = await leaveBalanceService.checkBalance(
+        link.employeeId, link.companyId, leaveTypeId, start, end, !!halfDayType
+      );
+
+      if (!balanceCheck.hasBalance) {
+        return res.status(400).json({
+          error: "Insufficient leave balance",
+          available: balanceCheck.available,
+          requested: balanceCheck.requested,
+          shortfall: balanceCheck.shortfall,
+        });
+      }
+
+      // Calculate working days
+      const dayCalc = await leaveBalanceService.calculateWorkingDays(
+        start, end, link.companyId, !!halfDayType
+      );
+
+      // Check if leave type requires approval
+      const leaveTypes = await storage.getLeaveTypes(link.companyId);
+      const leaveType = leaveTypes.find((lt: any) => lt.id === leaveTypeId);
+      const requiresApproval = leaveType?.requiresApproval !== false;
+
+      const leave = await storage.createEmployeeLeave({
+        employeeId: link.employeeId,
+        companyId: link.companyId,
+        startDate: start,
+        endDate: end,
+        type: 'leave',
+        status: requiresApproval ? 'pending' : 'approved',
+        leaveTypeId,
+        requestedBy: userId,
+        halfDayType: halfDayType || null,
+        totalDays: dayCalc.workingDays,
+        notes: notes || null,
+      });
+
+      // If auto-approved (no approval needed), deduct balance immediately
+      if (!requiresApproval) {
+        await leaveBalanceService.deductBalance(
+          link.employeeId, link.companyId, leaveTypeId, dayCalc.workingDays, start.getFullYear()
+        );
+      }
+
+      res.status(201).json(leave);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  // Cancel my leave request (only if pending)
+  app.delete("/api/my/leave-requests/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const link = await getEmployeeIdForUser(req);
+      if (!link) return res.status(403).json({ error: "No employee profile linked" });
+
+      const id = parseInt(req.params.id, 10);
+
+      // Get the leave to verify ownership
+      const leaves = await storage.getEmployeeLeaves(link.companyId, link.employeeId);
+      const leave = leaves.find((l: any) => l.id === id);
+
+      if (!leave) {
+        return res.status(404).json({ error: "Leave request not found" });
+      }
+
+      if (leave.status !== 'pending') {
+        return res.status(400).json({ error: "Can only cancel pending leave requests" });
+      }
+
+      await storage.deleteEmployeeLeave(id, link.companyId);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Get my payroll history
+  app.get("/api/my/payroll", isAuthenticated, async (req: any, res) => {
+    try {
+      const link = await getEmployeeIdForUser(req);
+      if (!link) return res.status(403).json({ error: "No employee profile linked" });
+
+      const { year } = req.query;
+
+      // Get payroll entries for this employee
+      const payrollEntries = await storage.getPayrollEntriesByEmployee(
+        link.employeeId, link.companyId
+      );
+
+      if (payrollEntries && payrollEntries.length > 0) {
+        let filtered = payrollEntries;
+        if (year) {
+          const y = parseInt(year as string, 10);
+          filtered = payrollEntries.filter((entry: any) => {
+            const entryDate = new Date(entry.createdAt || entry.calculatedAt);
+            return entryDate.getFullYear() === y;
+          });
+        }
+
+        // Enrich with period info
+        const enriched = await Promise.all(
+          filtered.map(async (entry: any) => {
+            const period = await storage.getPayrollPeriod(entry.payrollPeriodId, link.companyId);
+            return {
+              id: entry.id,
+              periodStart: period?.periodStart,
+              periodEnd: period?.periodEnd,
+              periodStatus: period?.status,
+              baseSalary: entry.baseSalary,
+              grossPay: entry.grossPay,
+              netPay: entry.netPay,
+              regularPay: entry.regularPay,
+              overtimePay: entry.overtimePay,
+              absentDeduction: entry.absentDeduction,
+              loanDeduction: entry.loanDeduction,
+              taxDeduction: entry.taxDeduction,
+              medicalAllowance: entry.medicalAllowance,
+              transportationAllowance: entry.transportationAllowance,
+              currency: entry.currency,
+              status: entry.status,
+              calculatedAt: entry.calculatedAt,
+              paidAt: entry.paidAt,
+            };
+          })
+        );
+
+        return res.json(enriched);
+      }
+
+      // Fallback: try legacy payroll records
+      const records = await (storage as any).getPayrollRecords?.(link.companyId);
+      if (records) {
+        const myRecords = records.filter((r: any) => r.employeeId === link.employeeId);
+        return res.json(myRecords);
+      }
+
+      res.json([]);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Generate salary slip PDF
+  app.get("/api/my/salary-slip/:entryId/pdf", isAuthenticated, async (req: any, res) => {
+    try {
+      const link = await getEmployeeIdForUser(req);
+      if (!link) return res.status(403).json({ error: "No employee profile linked" });
+
+      const entryId = parseInt(req.params.entryId, 10);
+
+      // Get payroll entry - verify it belongs to this employee
+      const payrollEntries = await storage.getPayrollEntriesByEmployee(
+        link.employeeId, link.companyId
+      );
+      const entry = payrollEntries?.find((e: any) => e.id === entryId);
+
+      if (!entry) {
+        return res.status(404).json({ error: "Salary slip not found" });
+      }
+
+      // Get employee and company info
+      const employee = await storage.getEmployee(link.employeeId, link.companyId);
+      const companySettings = await storage.getCompanySettings(link.companyId);
+      const period = await storage.getPayrollPeriod(entry.payrollPeriodId, link.companyId);
+
+      // Generate PDF
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { generateSalarySlipPDF } = require('./services/salary-slip-pdf');
+      const pdfBuffer = await generateSalarySlipPDF({
+        employee: employee as any,
+        entry,
+        period,
+        companySettings,
+        companyId: link.companyId,
+      });
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="salary-slip-${entryId}.pdf"`);
+      res.send(pdfBuffer);
+    } catch (error: any) {
+      console.error("Error generating salary slip PDF:", error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Get my leave types (available leave types)
+  app.get("/api/my/leave-types", isAuthenticated, async (req: any, res) => {
+    try {
+      const link = await getEmployeeIdForUser(req);
+      if (!link) return res.status(403).json({ error: "No employee profile linked" });
+
+      const leaveTypes = await storage.getLeaveTypes(link.companyId);
+      // Only return active leave types
+      const active = leaveTypes.filter((lt: any) => lt.isActive !== false);
+      res.json(active);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
     }
   });
 

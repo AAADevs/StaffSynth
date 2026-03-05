@@ -30,7 +30,7 @@ export interface PurpleLiquidButtonProps extends React.ButtonHTMLAttributes<HTML
  * </PurpleLiquidButton>
  * ```
  */
-export function PurpleLiquidButton({
+export const PurpleLiquidButton = React.forwardRef<HTMLButtonElement, PurpleLiquidButtonProps>(function PurpleLiquidButton({
   children,
   className,
   icon: Icon,
@@ -40,7 +40,7 @@ export function PurpleLiquidButton({
   borderRadius = 10,
   variant = "default",
   ...props
-}: PurpleLiquidButtonProps) {
+}, ref) {
   const borderRadiusValue = typeof borderRadius === 'number' ? `${borderRadius}px` : borderRadius;
   const buttonStyle: React.CSSProperties = {
     width: width ? (typeof width === 'number' ? `${width}px` : width) : undefined,
@@ -60,6 +60,7 @@ export function PurpleLiquidButton({
 
   return (
     <button
+      ref={ref}
       {...props}
       className={cn(
         "relative bg-transparent overflow-hidden",
@@ -103,5 +104,5 @@ export function PurpleLiquidButton({
       </div>
     </button>
   );
-}
+});
 

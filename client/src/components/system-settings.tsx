@@ -24,7 +24,10 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { DollarSign, Trash2, AlertTriangle, BarChart3, UserX, Shield, Clock, Calendar, Plus, Edit, CalendarDays } from "lucide-react";
+import { DollarSign, Trash2, AlertTriangle, BarChart3, UserX, Shield, Clock, Calendar, Plus, Edit, CalendarDays, Palmtree, Pencil } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
@@ -906,6 +909,11 @@ export function SystemSettings() {
             </div>
           )}
 
+          {/* Leave Types Configuration */}
+          {canManageHolidays && (
+            <LeaveTypesSection />
+          )}
+
           {/* Super Admin Account Management (Super Admin only) */}
           {isSuperAdmin && (
             <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(255,62,122,0.3)] p-6">
@@ -1225,6 +1233,302 @@ export function SystemSettings() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+// ============================================================================
+// LEAVE TYPES SECTION (rendered inside SystemSettings form)
+// ============================================================================
+
+type LeaveTypeRecord = {
+  id: number;
+  name: string;
+  maxDaysPerYear: number;
+  isPaid: boolean;
+  isAccrued: boolean;
+  accrualPerMonth: number;
+  carryForwardPercent: number;
+  requiresApproval: boolean;
+  isActive: boolean;
+};
+
+const LEAVE_CATEGORIES = [
+  { value: "annual", label: "Annual / Vacation" },
+  { value: "sick", label: "Sick Leave" },
+  { value: "casual", label: "Casual / Personal" },
+  { value: "compensatory", label: "Compensatory Off" },
+  { value: "unpaid", label: "Unpaid (Loss of Pay)" },
+  { value: "maternity", label: "Maternity" },
+  { value: "paternity", label: "Paternity" },
+  { value: "bereavement", label: "Bereavement" },
+  { value: "other", label: "Other" },
+];
+
+const ENTITLEMENT_METHODS = [
+  { value: "front_load", label: "Front-Loading (Lump Sum)", desc: "Full balance granted at start of year" },
+  { value: "accrual", label: "Accrual (Earned Over Time)", desc: "Balance builds monthly based on service" },
+  { value: "unlimited", label: "Unlimited PTO", desc: "No fixed balance; approval-based" },
+];
+
+function LeaveTypesSection() {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+
+  const { data: leaveTypes = [] } = useQuery<LeaveTypeRecord[]>({ queryKey: ["/api/leave-types"] });
+
+  const [showDialog, setShowDialog] = useState(false);
+  const [editing, setEditing] = useState<LeaveTypeRecord | null>(null);
+  const [form, setForm] = useState({
+    name: "",
+    entitlementMethod: "front_load" as string,
+    maxDaysPerYear: "12",
+    isPaid: true,
+    accrualPerMonth: "0",
+    carryForwardPercent: "0",
+    requiresApproval: true,
+  });
+
+  // Derive entitlement method from backend fields
+  const deriveMethod = (lt: LeaveTypeRecord): string => {
+    if (lt.isAccrued) return "accrual";
+    if (lt.maxDaysPerYear === 0) return "unlimited";
+    return "front_load";
+  };
+
+  const openNew = () => {
+    setEditing(null);
+    setForm({ name: "", entitlementMethod: "front_load", maxDaysPerYear: "12", isPaid: true, accrualPerMonth: "0", carryForwardPercent: "0", requiresApproval: true });
+    setShowDialog(true);
+  };
+
+  const openEdit = (lt: LeaveTypeRecord) => {
+    setEditing(lt);
+    setForm({
+      name: lt.name,
+      entitlementMethod: deriveMethod(lt),
+      maxDaysPerYear: String(lt.maxDaysPerYear || 0),
+      isPaid: lt.isPaid ?? true,
+      accrualPerMonth: String(lt.accrualPerMonth || 0),
+      carryForwardPercent: String(lt.carryForwardPercent || 0),
+      requiresApproval: lt.requiresApproval ?? true,
+    });
+    setShowDialog(true);
+  };
+
+  const saveMutation = useMutation({
+    mutationFn: async (data: any) => {
+      if (editing) {
+        return apiRequest("PATCH", `/api/leave-types/${editing.id}`, data);
+      }
+      return apiRequest("POST", "/api/leave-types", data);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/leave-types"] });
+      setShowDialog(false);
+      toast({ title: editing ? "Leave type updated" : "Leave type created" });
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: number) => apiRequest("DELETE", `/api/leave-types/${id}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/leave-types"] });
+      toast({ title: "Leave type deleted" });
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const handleSave = () => {
+    if (!form.name.trim()) {
+      toast({ title: "Error", description: "Leave type name is required", variant: "destructive" });
+      return;
+    }
+    const isAccrual = form.entitlementMethod === "accrual";
+    const isUnlimited = form.entitlementMethod === "unlimited";
+    saveMutation.mutate({
+      name: form.name,
+      maxDaysPerYear: isUnlimited ? 0 : (parseInt(form.maxDaysPerYear) || 0),
+      isPaid: isUnlimited ? true : form.isPaid,
+      isAccrued: isAccrual,
+      accrualPerMonth: isAccrual ? (parseFloat(form.accrualPerMonth) || 0) : 0,
+      carryForwardPercent: isUnlimited ? 0 : (parseInt(form.carryForwardPercent) || 0),
+      requiresApproval: form.requiresApproval,
+    });
+  };
+
+  return (
+    <>
+      <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+        <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center gap-2">
+            <Palmtree className="w-5 h-5 text-[#b24cff]" />
+            <h3 className="text-[14px] leading-[20px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+              Leave Types
+            </h3>
+          </div>
+          <PurpleLiquidButton icon={Plus} onClick={openNew}>
+            Add Leave Type
+          </PurpleLiquidButton>
+        </div>
+        <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+          Define the leave categories available for your company. Each type can use Accrual, Front-Loading, or Unlimited PTO.
+        </p>
+
+        {leaveTypes.length > 0 ? (
+          <div className="space-y-2 pt-2">
+            {leaveTypes.map(lt => (
+              <div key={lt.id} className="flex items-center justify-between p-3 rounded-lg bg-[rgba(8,13,31,0.4)] border border-[rgba(38,52,83,0.3)] hover:border-[rgba(38,52,83,0.5)] transition-colors">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="min-w-0">
+                    <p className="text-[13px] text-[#f9faff] font-medium truncate" style={{ fontFamily: "'Aeonik', sans-serif" }}>{lt.name}</p>
+                    <div className="flex items-center gap-2 mt-1 flex-wrap">
+                      <Badge className={lt.isPaid ? "bg-green-500/20 text-green-400 border-green-500/30 text-[10px] px-1.5 py-0" : "bg-red-500/20 text-red-400 border-red-500/30 text-[10px] px-1.5 py-0"}>
+                        {lt.isPaid ? "Paid" : "Unpaid"}
+                      </Badge>
+                      <Badge className={lt.isAccrued ? "bg-blue-500/20 text-blue-400 border-blue-500/30 text-[10px] px-1.5 py-0" : "bg-purple-500/20 text-purple-400 border-purple-500/30 text-[10px] px-1.5 py-0"}>
+                        {lt.isAccrued ? "Accrual" : lt.maxDaysPerYear === 0 ? "Unlimited" : "Front-Load"}
+                      </Badge>
+                      <span className="text-[11px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        {lt.maxDaysPerYear === 0 ? "Unlimited" : `${lt.maxDaysPerYear} days/yr`}
+                      </span>
+                      {lt.isAccrued && (
+                        <span className="text-[11px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          · {lt.accrualPerMonth} days/mo
+                        </span>
+                      )}
+                      {lt.carryForwardPercent > 0 && (
+                        <span className="text-[11px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          · {lt.carryForwardPercent}% carry-over
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 ml-2 flex-shrink-0">
+                  <Button variant="ghost" size="sm" onClick={() => openEdit(lt)} className="h-8 w-8 p-0 text-[#c3c8d9] hover:text-[#f9faff] hover:bg-[rgba(38,52,83,0.3)]">
+                    <Pencil className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => deleteMutation.mutate(lt.id)} className="h-8 w-8 p-0 text-[#c3c8d9] hover:text-[#ff3e7a] hover:bg-[rgba(255,62,122,0.1)]">
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="text-center py-6">
+            <Palmtree className="h-10 w-10 mx-auto text-[rgba(38,52,83,0.4)] mb-2" />
+            <p className="text-[12px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              No leave types configured. Add your first leave type to get started.
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* Add / Edit Leave Type Dialog */}
+      <Dialog open={showDialog} onOpenChange={setShowDialog}>
+        <DialogContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)] text-[#f9faff] max-w-md" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+          <DialogHeader>
+            <DialogTitle className="text-[#f9faff] text-base" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              {editing ? "Edit Leave Type" : "Add Leave Type"}
+            </DialogTitle>
+            <DialogDescription className="text-[#c3c8d9] text-xs">
+              Configure the leave type's entitlement method and rules.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-3">
+            {/* Name */}
+            <div className="space-y-1">
+              <Label className="text-[#c3c8d9] text-xs" style={{ fontFamily: "'Aeonik', sans-serif" }}>Name</Label>
+              <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}
+                className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] h-9 text-sm"
+                style={{ fontFamily: "'Aeonik', sans-serif" }}
+                placeholder="e.g., Annual Leave, Sick Leave, Comp Off" />
+            </div>
+
+            {/* Entitlement Method */}
+            <div className="space-y-1">
+              <Label className="text-[#c3c8d9] text-xs" style={{ fontFamily: "'Aeonik', sans-serif" }}>Entitlement Method</Label>
+              <Select value={form.entitlementMethod} onValueChange={(v) => setForm({ ...form, entitlementMethod: v })}>
+                <SelectTrigger className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] h-9 text-sm" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  <SelectValue placeholder="Select method" />
+                </SelectTrigger>
+                <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
+                  {ENTITLEMENT_METHODS.map(m => (
+                    <SelectItem key={m.value} value={m.value} className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      <span>{m.label}</span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-[10px] text-[#c3c8d9]/50 mt-0.5" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                {ENTITLEMENT_METHODS.find(m => m.value === form.entitlementMethod)?.desc}
+              </p>
+            </div>
+
+            {/* Max Days + Carry Forward (hidden for Unlimited) */}
+            {form.entitlementMethod !== "unlimited" && (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-[#c3c8d9] text-xs" style={{ fontFamily: "'Aeonik', sans-serif" }}>Max Days / Year</Label>
+                  <Input type="number" value={form.maxDaysPerYear}
+                    onChange={(e) => setForm({ ...form, maxDaysPerYear: e.target.value })}
+                    className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] h-9 text-sm"
+                    style={{ fontFamily: "'Aeonik', sans-serif" }}
+                    placeholder="e.g., 12" />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-[#c3c8d9] text-xs" style={{ fontFamily: "'Aeonik', sans-serif" }}>Carry Forward %</Label>
+                  <Input type="number" min="0" max="100" value={form.carryForwardPercent}
+                    onChange={(e) => setForm({ ...form, carryForwardPercent: e.target.value })}
+                    className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] h-9 text-sm"
+                    style={{ fontFamily: "'Aeonik', sans-serif" }}
+                    placeholder="0-100" />
+                </div>
+              </div>
+            )}
+
+            {/* Accrual rate (only for Accrual method) */}
+            {form.entitlementMethod === "accrual" && (
+              <div className="space-y-1">
+                <Label className="text-[#c3c8d9] text-xs" style={{ fontFamily: "'Aeonik', sans-serif" }}>Accrual Per Month (days)</Label>
+                <Input type="number" step="0.5" value={form.accrualPerMonth}
+                  onChange={(e) => setForm({ ...form, accrualPerMonth: e.target.value })}
+                  className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] h-9 text-sm"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
+                  placeholder="e.g., 1.5" />
+              </div>
+            )}
+
+            {/* Toggles */}
+            <div className="grid grid-cols-2 gap-3">
+              {form.entitlementMethod !== "unlimited" && (
+                <div className="flex items-center justify-between rounded-lg bg-[rgba(38,52,83,0.15)] px-3 py-2 border border-[rgba(38,52,83,0.2)]">
+                  <Label className="text-[#c3c8d9] text-xs" style={{ fontFamily: "'Aeonik', sans-serif" }}>Paid</Label>
+                  <Switch checked={form.isPaid} onCheckedChange={(v) => setForm({ ...form, isPaid: v })} />
+                </div>
+              )}
+              <div className="flex items-center justify-between rounded-lg bg-[rgba(38,52,83,0.15)] px-3 py-2 border border-[rgba(38,52,83,0.2)]">
+                <Label className="text-[#c3c8d9] text-xs" style={{ fontFamily: "'Aeonik', sans-serif" }}>Approval Required</Label>
+                <Switch checked={form.requiresApproval} onCheckedChange={(v) => setForm({ ...form, requiresApproval: v })} />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setShowDialog(false)}
+              className="border-[rgba(38,52,83,0.5)] text-[#c3c8d9] hover:bg-[rgba(14,22,42,0.6)] h-9 text-sm"
+              style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              Cancel
+            </Button>
+            <PurpleLiquidButton type="button" onClick={handleSave} disabled={saveMutation.isPending}>
+              {saveMutation.isPending ? "Saving..." : editing ? "Update" : "Create"}
+            </PurpleLiquidButton>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 

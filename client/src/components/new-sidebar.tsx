@@ -1,7 +1,8 @@
 import { Link, useLocation } from "wouter";
 import { useState, useEffect } from "react";
-import { LogOut, ChevronLeft, ChevronRight, Users, Building2, Calendar, DollarSign, FileText, Plug, UserCog, Settings, Timer, ListChecks, Package, Share2 } from "lucide-react";
+import { LogOut, ChevronLeft, ChevronRight, Users, Building2, Calendar, DollarSign, FileText, Plug, UserCog, Settings, Timer, ListChecks, Package, Share2, LayoutDashboard, ClipboardList, CalendarDays, Wallet } from "lucide-react";
 import { APP_LOGO } from "@/lib/constants";
+import { useAuth } from "@/hooks/useAuth";
 
 // Figma asset URLs (exact from Figma design)
 const imgIcon = "https://www.figma.com/api/mcp/asset/3024d952-62a0-44f5-8862-d52adbfa784d";
@@ -15,16 +16,25 @@ const imgIcon8 = "https://www.figma.com/api/mcp/asset/e8bef659-43ee-4a6d-a60a-b4
 const imgIcon9 = "https://www.figma.com/api/mcp/asset/ddf41df8-6f75-4ba8-996e-7c96c8a67b98";
 const imgIcon10 = "https://www.figma.com/api/mcp/asset/4fe89c6f-8aca-4855-abcc-e74d9d80a141"; // Clock icon for Shifts
 
-// Navigation menu items (HR Management)
+// Navigation menu items (HR Management - Admin)
 const hrMenuItems = [
-  { title: "Employees", url: "/employees", icon: imgIcon2 },
-  { title: "Departments", url: "/departments", icon: imgIcon3 },
-  { title: "Attendance", url: "/attendance", icon: imgIcon4 },
-  { title: "Shifts", url: "/shifts", icon: imgIcon10 },
-  { title: "Reports", url: "/reports", icon: imgIcon5 },
-  { title: "Payroll", url: "/payroll", icon: imgIcon6 },
-  { title: "Integrations", url: "/integrations", icon: imgIcon7 },
-  { title: "Users", url: "/users", icon: imgIcon8 },
+  { title: "Employees", url: "/employees", icon: imgIcon2, lucideIcon: Users },
+  { title: "Departments", url: "/departments", icon: imgIcon3, lucideIcon: Building2 },
+  { title: "Attendance", url: "/attendance", icon: imgIcon4, lucideIcon: Calendar },
+  { title: "Shifts", url: "/shifts", icon: imgIcon10, lucideIcon: Timer },
+  { title: "Reports", url: "/reports", icon: imgIcon5, lucideIcon: FileText },
+  { title: "Payroll", url: "/payroll", icon: imgIcon6, lucideIcon: DollarSign },
+  { title: "Leave Management", url: "/leave-management", icon: "", lucideIcon: ClipboardList },
+  { title: "Integrations", url: "/integrations", icon: imgIcon7, lucideIcon: Plug },
+  { title: "Users", url: "/users", icon: imgIcon8, lucideIcon: UserCog },
+];
+
+// Navigation menu items (Employee Self-Service)
+const employeeMenuItems = [
+  { title: "My Dashboard", url: "/", icon: "", lucideIcon: LayoutDashboard },
+  { title: "My Attendance", url: "/my-attendance", icon: "", lucideIcon: CalendarDays },
+  { title: "My Leaves", url: "/my-leaves", icon: "", lucideIcon: ClipboardList },
+  { title: "My Payroll", url: "/my-payroll", icon: "", lucideIcon: Wallet },
 ];
 
 const sidebarModes = [
@@ -60,6 +70,7 @@ const sidebarModes = [
 
 export function NewSidebar() {
   const [location, setLocation] = useLocation();
+  const { user } = useAuth();
   const [isCollapsed, setIsCollapsed] = useState(() => {
     const saved = localStorage.getItem('sidebarCollapsed');
     return saved ? JSON.parse(saved) : false;
@@ -69,6 +80,10 @@ export function NewSidebar() {
   });
   const [collapseIconError, setCollapseIconError] = useState(false);
   const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
+
+  // Determine role
+  const userRole = user?.role?.toLowerCase().replace(/[\s-]/g, "_") || "user";
+  const isAdmin = ["super_admin", "admin", "manager"].includes(userRole);
 
   useEffect(() => {
     localStorage.setItem('sidebarCollapsed', JSON.stringify(isCollapsed));
@@ -84,7 +99,7 @@ export function NewSidebar() {
 
   const sidebarWidth = isCollapsed ? 80 : 256;
   const activeModeConfig = sidebarModes.find((mode) => mode.id === activeMode) || sidebarModes[0];
-  const modeItems = activeModeConfig?.items || [];
+  const modeItems = isAdmin ? (activeModeConfig?.items || []) : employeeMenuItems;
 
   return (
     <div className="relative h-screen flex-shrink-0 transition-all duration-300 overflow-hidden z-30" style={{ width: `${sidebarWidth}px` }}>
@@ -151,13 +166,14 @@ export function NewSidebar() {
 
         {/* Navigation */}
         <div className="absolute left-0 pb-20 top-[94px] bottom-0 flex flex-col gap-3 transition-all duration-300 overflow-y-auto" style={{ width: `${sidebarWidth}px`, paddingLeft: isCollapsed ? '20px' : '16px', paddingRight: isCollapsed ? '20px' : '16px', paddingTop: '16px' }}>
-          {!isCollapsed && (
+          {!isCollapsed && isAdmin && (
             <div className="h-4 relative w-full">
               <p className="absolute font-['Aeonik',sans-serif] leading-4 left-3 not-italic text-[#8a90a3] text-xs top-0 tracking-[0.6px] uppercase">
                 MODE
               </p>
             </div>
           )}
+          {isAdmin && (
           <div className="flex flex-col gap-1 w-full">
             {sidebarModes.filter((mode) => !mode.hidden).map((mode) => {
               const ModeIcon = mode.icon;
@@ -221,6 +237,7 @@ export function NewSidebar() {
               );
             })}
           </div>
+          )}
 
           {!isCollapsed && (
             <div className="h-4 relative w-full">
@@ -241,8 +258,13 @@ export function NewSidebar() {
                 "Stats": "w-[31.875px]",
                 "Reports": "w-[48.188px]",
                 "Payroll": "w-[48.188px]",
+                "Leave Management": "w-[130px]",
                 "Integrations": "w-[73.516px]",
                 "Users": "w-[35.5px]",
+                "My Dashboard": "w-[90px]",
+                "My Attendance": "w-[95px]",
+                "My Leaves": "w-[65px]",
+                "My Payroll": "w-[72px]",
               };
               const textLefts: { [key: string]: string } = {
                 "Employees": "left-[34.5px]",
@@ -252,8 +274,13 @@ export function NewSidebar() {
                 "Stats": "left-[16px]",
                 "Reports": "left-[24.5px]",
                 "Payroll": "left-[24.5px]",
+                "Leave Management": "left-[65px]",
                 "Integrations": "left-[37px]",
                 "Users": "left-[18px]",
+                "My Dashboard": "left-[45px]",
+                "My Attendance": "left-[48px]",
+                "My Leaves": "left-[33px]",
+                "My Payroll": "left-[36px]",
               };
               return (
                 <Link key={item.title} href={item.url}>
@@ -283,7 +310,15 @@ export function NewSidebar() {
                       />
                     )}
                     <div className={`absolute flex items-center justify-center shrink-0 ${isCollapsed ? 'inset-0' : 'left-3 top-3 w-4 h-4'}`}>
-                      {item.title === "Shifts" ? (
+                      {item.lucideIcon && (!item.icon || iconErrors[item.title]) ? (
+                        <item.lucideIcon
+                          className="w-4 h-4 shrink-0"
+                          style={{
+                            color: isActive ? '#76b4ff' : '#c3c8d9',
+                            opacity: isActive ? 1 : 0.75
+                          }}
+                        />
+                      ) : item.title === "Shifts" ? (
                         // Use Timer icon directly for Shifts
                         <Timer 
                           className="w-4 h-4 shrink-0"
@@ -342,7 +377,7 @@ export function NewSidebar() {
                     {!isCollapsed && (
                       <div className={`absolute h-5 left-10 top-2.5 ${textWidths[item.title] || "w-auto"}`}>
                         <p 
-                          className={`absolute font-['Aeonik',sans-serif] leading-5 ${textLefts[item.title] || "left-0"} not-italic ${isActive ? "text-[#f9faff]" : "text-[#c3c8d9]"} text-sm text-center top-[-1px] translate-x-[-50%]`}
+                          className={`absolute font-['Aeonik',sans-serif] leading-5 ${textLefts[item.title] || "left-0"} not-italic ${isActive ? "text-[#f9faff]" : "text-[#c3c8d9]"} text-sm text-center top-[-1px] translate-x-[-50%] whitespace-nowrap`}
                         >
                           {item.title}
                         </p>
@@ -357,6 +392,7 @@ export function NewSidebar() {
 
         {/* Footer */}
         <div className={`absolute left-0 py-4 bottom-0 transition-all duration-300 flex flex-col gap-3`} style={{ width: `${sidebarWidth}px`, paddingLeft: isCollapsed ? '0px' : '16px', paddingRight: isCollapsed ? '0px' : '16px' }}>
+          {isAdmin && (
           <Link href="/settings">
             <div className={`relative rounded-[10px] transition-all duration-300 ${isCollapsed ? 'h-10 w-10 mx-auto' : 'h-10 w-full'}`}>
               <div className={`absolute bg-transparent rounded-[10px] top-0 transition-all duration-300 ${isCollapsed ? 'h-10 w-10' : 'h-10 left-0'}`} style={{ width: isCollapsed ? '40px' : '224px' }} />
@@ -380,6 +416,7 @@ export function NewSidebar() {
               )}
             </div>
           </Link>
+          )}
           <button
             onClick={() => {
               window.location.href = "/api/logout";

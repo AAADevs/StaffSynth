@@ -234,14 +234,88 @@ interface CompanyHoliday {
   createdAt: Date;
 }
 
-interface EmployeeLeave {
+export interface EmployeeLeave {
   id: number;
   companyId: string; // Multi-tenant: company association
   employeeId: number; // Required for employee leaves
   startDate: Date;
   endDate: Date;
-  type: "paid" | "unpaid" | "sick" | "casual";
+  type: "paid" | "unpaid" | "sick" | "casual" | "leave"; // "leave" = generic type when using leaveTypeId
+  leaveTypeId?: number | null; // Reference to LeaveType for policy-based leaves
   status: "pending" | "approved" | "rejected";
+  // Approval workflow
+  requestedBy?: string | null; // userId who created the request
+  approvedBy?: string | null; // userId who approved/rejected
+  approvedAt?: Date | null; // When approved/rejected
+  rejectedReason?: string | null; // Reason for rejection
+  // Leave details
+  halfDayType?: "AM" | "PM" | null; // For half-day leaves
+  totalDays?: number; // Calculated total leave days
+  notes?: string | null; // Employee notes/reason
+  // Attendance integration
+  attendanceDayIds?: number[]; // Links to generated AttendanceDay records
+  notificationSent?: boolean; // Whether employee was notified of response
+  createdAt: Date;
+  updatedAt?: Date;
+}
+
+// Leave Policy - defines accrual/front-load rules per company/department
+export interface LeavePolicy {
+  id: number;
+  companyId: string;
+  name: string; // Policy name for display
+  leaveTypeId: number; // Reference to LeaveType
+  departmentId?: number | null; // Null = company-wide, otherwise department-specific
+  methodType: "accrual" | "front_load"; // Accrual vs Front-loading
+  accrualFrequency?: string | null; // How often accrual runs (daily, weekly, monthly, etc.)
+  accrualRate?: number | null; // Rate of accrual (days per frequency period)
+  maxDaysPerYear?: number | null; // Maximum days per year
+  accrualCap?: number | null; // Maximum accrued balance (0 = unlimited)
+  carryOverType?: string | null; // 'none', 'unlimited', 'percentage', 'fixed'
+  carryOverValue?: number | null; // Value for carryOverType (e.g. percentage or fixed days)
+  carryOverCap?: number | null; // Maximum carry-over days
+  proRataEnabled?: boolean; // Pro-rata calculation for mid-year hires
+  allowNegativeBalance?: boolean; // Allow leave requests exceeding balance
+  negativeBalanceLimit?: number | null; // Max negative balance allowed
+  effectiveDate?: Date | null; // When this policy takes effect
+  isActive: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// Leave Balance - tracks per-employee, per-leave-type balances
+export interface LeaveBalance {
+  id: number;
+  companyId: string;
+  employeeId: number;
+  leaveTypeId: number; // Reference to LeaveType
+  leavePolicyId?: number | null; // Reference to LeavePolicy
+  year: number; // e.g., 2026
+  totalAccrued: number; // Total days accrued this year
+  frontLoadedAmount: number; // Days front-loaded at start of year
+  used: number; // Days used this year
+  carriedOver: number; // Days carried from previous year
+  forfeited: number; // Days forfeited (use-it-or-lose-it)
+  adjustment: number; // Manual admin adjustments (+/-)
+  lastAccrualDate?: Date | null; // Last time accrual was processed
+  lastResetDate?: Date | null; // Last time balance was reset (year-end)
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// Leave Settings Audit Log - tracks admin changes to leave policies
+interface LeaveSettingsAuditLog {
+  id: number;
+  companyId: string;
+  userId?: string; // Who made the change (legacy)
+  changedBy?: string; // Who made the change
+  action: string; // 'policy_created', 'policy_updated', 'balance_adjusted', etc.
+  entityType: string; // 'leave_policy', 'leave_type', 'leave_balance'
+  entityId: number; // ID of the changed entity
+  before?: any; // Snapshot before change
+  after?: any; // Snapshot after change
+  notes?: string | null; // Additional notes about the change
+  ipAddress?: string | null;
   createdAt: Date;
 }
 
@@ -350,7 +424,10 @@ type InsertShift = Omit<Shift, 'id' | 'createdAt' | 'updatedAt'>;
 type InsertAttendanceRecord = Omit<AttendanceRecord, 'id' | 'createdAt' | 'updatedAt'>;
 type InsertEmployeeLoan = Omit<EmployeeLoan, 'id' | 'createdAt' | 'updatedAt'>;
 type InsertCompanyHoliday = Omit<CompanyHoliday, 'id' | 'createdAt'>;
-type InsertEmployeeLeave = Omit<EmployeeLeave, 'id' | 'createdAt'>;
+type InsertEmployeeLeave = Omit<EmployeeLeave, 'id' | 'createdAt' | 'updatedAt'>;
+type InsertLeavePolicy = Omit<LeavePolicy, 'id' | 'createdAt' | 'updatedAt'>;
+type InsertLeaveBalance = Omit<LeaveBalance, 'id' | 'createdAt' | 'updatedAt'>;
+type InsertLeaveSettingsAuditLog = Omit<LeaveSettingsAuditLog, 'id' | 'createdAt'>;
 type InsertWhatsAppIntegration = Omit<WhatsAppIntegration, 'id' | 'createdAt' | 'updatedAt'>;
 type InsertWhatsAppMessageLog = Omit<WhatsAppMessageLog, 'id' | 'createdAt' | 'updatedAt'>;
 type InsertSubscription = Omit<LegacySubscription, 'id' | 'createdAt' | 'updatedAt'>;
@@ -973,9 +1050,10 @@ const EmployeeLeaveSchema = new mongoose.Schema({
   type: { 
     type: String, 
     required: true, 
-    enum: ["paid", "unpaid", "sick", "casual"],
+    enum: ["paid", "unpaid", "sick", "casual", "leave"],
     default: "paid"
   },
+  leaveTypeId: { type: Number, default: null }, // Reference to LeaveType for policy-based leaves
   status: { 
     type: String, 
     required: true, 
@@ -983,8 +1061,24 @@ const EmployeeLeaveSchema = new mongoose.Schema({
     default: "pending" // Do NOT auto-approve - requires explicit approval
   },
   
+  // Approval workflow
+  requestedBy: { type: String, default: null }, // userId who created the request
+  approvedBy: { type: String, default: null }, // userId who approved/rejected
+  approvedAt: { type: Date, default: null }, // When approved/rejected
+  rejectedReason: { type: String, default: null }, // Reason for rejection
+  
+  // Leave details
+  halfDayType: { type: String, enum: ["AM", "PM", null], default: null }, // For half-day leaves
+  totalDays: { type: Number, default: 1 }, // Calculated total leave days
+  notes: { type: String, default: null }, // Employee notes/reason
+  
+  // Attendance integration
+  attendanceDayIds: { type: [Number], default: [] }, // Links to generated AttendanceDay records
+  notificationSent: { type: Boolean, default: false }, // Whether employee was notified
+  
   // Timestamps
-  createdAt: { type: Date, default: Date.now, immutable: true }
+  createdAt: { type: Date, default: Date.now, immutable: true },
+  updatedAt: { type: Date, default: Date.now }
 }, {
   strict: true,
   minimize: false,
@@ -997,6 +1091,7 @@ EmployeeLeaveSchema.index({ companyId: 1, employeeId: 1 }); // Employee leave hi
 EmployeeLeaveSchema.index({ companyId: 1, employeeId: 1, startDate: 1, endDate: 1 }); // Date range queries for employee
 EmployeeLeaveSchema.index({ companyId: 1, status: 1 }); // Pending approvals by company
 EmployeeLeaveSchema.index({ employeeId: 1, startDate: 1, endDate: 1 }); // Date range queries (for isEmployeeOnLeave)
+EmployeeLeaveSchema.index({ companyId: 1, leaveTypeId: 1 }); // Filter by leave type
 
 // ========== IMMUTABILITY ENFORCEMENT ==========
 EmployeeLeaveSchema.pre('save', function(next) {
@@ -1034,6 +1129,89 @@ EmployeeLeaveSchema.pre(['updateOne', 'findOneAndUpdate', 'updateMany'], functio
 });
 
 const EmployeeLeaveModel = mongoose.model('EmployeeLeave', EmployeeLeaveSchema);
+
+// ============================================================================
+// LEAVE POLICY SCHEMA - Accrual/Front-load rules per company/department
+// ============================================================================
+const LeavePolicySchema = new mongoose.Schema({
+  id: { type: Number, required: true, unique: true },
+  companyId: { type: String, required: true },
+  name: { type: String, required: true },
+  leaveTypeId: { type: Number, required: true }, // Reference to LeaveType
+  departmentId: { type: Number, default: null }, // Null = company-wide
+  methodType: { type: String, required: true, enum: ["accrual", "front_load"], default: "accrual" },
+  accrualFrequency: { type: String, default: null }, // daily, weekly, monthly, etc.
+  accrualRate: { type: Number, default: null }, // Rate per frequency period
+  maxDaysPerYear: { type: Number, default: null }, // Max days per year
+  accrualCap: { type: Number, default: null }, // 0 = unlimited
+  carryOverType: { type: String, default: 'none' }, // none, unlimited, percentage, fixed
+  carryOverValue: { type: Number, default: null },
+  carryOverCap: { type: Number, default: null },
+  proRataEnabled: { type: Boolean, default: true }, // Pro-rata for mid-year hires
+  allowNegativeBalance: { type: Boolean, default: false },
+  negativeBalanceLimit: { type: Number, default: null },
+  effectiveDate: { type: Date, default: null },
+  isActive: { type: Boolean, default: true },
+  createdAt: { type: Date, default: Date.now, immutable: true },
+  updatedAt: { type: Date, default: Date.now },
+});
+LeavePolicySchema.index({ companyId: 1, leaveTypeId: 1 });
+LeavePolicySchema.index({ companyId: 1, departmentId: 1 });
+LeavePolicySchema.index({ companyId: 1, isActive: 1 });
+const LeavePolicyModel = mongoose.models.LeavePolicy || mongoose.model('LeavePolicy', LeavePolicySchema);
+
+// ============================================================================
+// LEAVE BALANCE SCHEMA - Per-employee, per-leave-type balance tracking
+// ============================================================================
+const LeaveBalanceSchema = new mongoose.Schema({
+  id: { type: Number, required: true, unique: true },
+  companyId: { type: String, required: true },
+  employeeId: { type: Number, required: true },
+  leaveTypeId: { type: Number, required: true }, // Reference to LeaveType
+  leavePolicyId: { type: Number, default: null }, // Reference to LeavePolicy
+  year: { type: Number, required: true }, // e.g., 2026
+  totalAccrued: { type: Number, default: 0 },
+  frontLoadedAmount: { type: Number, default: 0 },
+  used: { type: Number, default: 0 },
+  carriedOver: { type: Number, default: 0 },
+  forfeited: { type: Number, default: 0 },
+  adjustment: { type: Number, default: 0 }, // Manual admin adjustments
+  lastAccrualDate: { type: Date, default: null },
+  lastResetDate: { type: Date, default: null },
+  createdAt: { type: Date, default: Date.now, immutable: true },
+  updatedAt: { type: Date, default: Date.now },
+});
+LeaveBalanceSchema.index({ companyId: 1, employeeId: 1, leaveTypeId: 1, year: 1 }, { unique: true });
+LeaveBalanceSchema.index({ companyId: 1, employeeId: 1, year: 1 });
+LeaveBalanceSchema.index({ companyId: 1, year: 1 });
+// Virtual: remaining = totalAccrued + frontLoadedAmount + carriedOver + adjustment - used - forfeited
+LeaveBalanceSchema.virtual('remaining').get(function() {
+  return (this.totalAccrued || 0) + (this.frontLoadedAmount || 0) + (this.carriedOver || 0) + (this.adjustment || 0) - (this.used || 0) - (this.forfeited || 0);
+});
+LeaveBalanceSchema.set('toJSON', { virtuals: true });
+LeaveBalanceSchema.set('toObject', { virtuals: true });
+const LeaveBalanceModel = mongoose.models.LeaveBalance || mongoose.model('LeaveBalance', LeaveBalanceSchema);
+
+// ============================================================================
+// LEAVE SETTINGS AUDIT LOG SCHEMA - Tracks admin changes to leave policies
+// ============================================================================
+const LeaveSettingsAuditLogSchema = new mongoose.Schema({
+  id: { type: Number, required: true, unique: true },
+  companyId: { type: String, required: true },
+  userId: { type: String, default: null },
+  changedBy: { type: String, default: null },
+  action: { type: String, required: true }, // 'create', 'update', 'delete', 'adjust', etc.
+  entityType: { type: String, required: true }, // 'leave_policy', 'leave_type', 'leave_balance'
+  entityId: { type: Number, required: true },
+  before: { type: mongoose.Schema.Types.Mixed, default: null },
+  after: { type: mongoose.Schema.Types.Mixed, default: null },
+  notes: { type: String, default: null }, // Additional notes about the change
+  ipAddress: { type: String, default: null },
+  createdAt: { type: Date, default: Date.now, immutable: true },
+});
+LeaveSettingsAuditLogSchema.index({ companyId: 1, createdAt: -1 });
+LeaveSettingsAuditLogSchema.index({ companyId: 1, entityType: 1, entityId: 1 });
+const LeaveSettingsAuditLogModel = mongoose.models.LeaveSettingsAuditLog || mongoose.model('LeaveSettingsAuditLog', LeaveSettingsAuditLogSchema);
 
 // Legacy Subscription Schema - deprecated, use modules/subscriptions/models.ts instead
 // Renamed to avoid conflict with new multi-tenant subscription model
@@ -2702,6 +2880,7 @@ export interface IStorage {
   getPayrollEntry(id: number, companyId: string): Promise<PayrollEntry | undefined>;
   getPayrollEntries(payrollPeriodId: number, companyId: string): Promise<PayrollEntry[]>;
   getPayrollEntryByEmployee(payrollPeriodId: number, employeeId: number, companyId: string): Promise<PayrollEntry | undefined>;
+  getPayrollEntriesByEmployee(employeeId: number, companyId: string): Promise<PayrollEntry[]>;
   updatePayrollEntry(id: number, companyId: string, updates: Partial<InsertPayrollEntry>): Promise<PayrollEntry>;
 
   // Payroll Override Requests
@@ -2741,6 +2920,28 @@ export interface IStorage {
   createEmployeeLeave(leave: InsertEmployeeLeave): Promise<EmployeeLeave>;
   updateEmployeeLeave(id: number, companyId: string, leave: Partial<Omit<InsertEmployeeLeave, 'companyId' | 'employeeId'>>): Promise<EmployeeLeave>;
   deleteEmployeeLeave(id: number, companyId: string): Promise<void>;
+
+  // Leave Policies
+  // TENANT-SAFE: companyId is required for tenant isolation
+  getLeavePolicies(companyId: string): Promise<LeavePolicy[]>;
+  getLeavePolicy(id: number, companyId: string): Promise<LeavePolicy | undefined>;
+  createLeavePolicy(policy: InsertLeavePolicy): Promise<LeavePolicy>;
+  updateLeavePolicy(id: number, companyId: string, policy: Partial<Omit<InsertLeavePolicy, 'companyId'>>): Promise<LeavePolicy>;
+  deleteLeavePolicy(id: number, companyId: string): Promise<void>;
+
+  // Leave Balances
+  // TENANT-SAFE: companyId is required for tenant isolation
+  getLeaveBalances(companyId: string, filters?: { employeeId?: number; leaveTypeId?: number; year?: number }): Promise<LeaveBalance[]>;
+  getLeaveBalance(id: number, companyId: string): Promise<LeaveBalance | undefined>;
+  getLeaveBalanceForEmployee(employeeId: number, companyId: string, leaveTypeId: number, year: number): Promise<LeaveBalance | undefined>;
+  createLeaveBalance(balance: InsertLeaveBalance): Promise<LeaveBalance>;
+  updateLeaveBalance(id: number, companyId: string, balance: Partial<Omit<InsertLeaveBalance, 'companyId' | 'employeeId'>>): Promise<LeaveBalance>;
+  upsertLeaveBalance(employeeId: number, companyId: string, leaveTypeId: number, year: number, update: Partial<Omit<InsertLeaveBalance, 'companyId' | 'employeeId' | 'leaveTypeId' | 'year'>>): Promise<LeaveBalance>;
+
+  // Leave Settings Audit Log
+  // TENANT-SAFE: companyId is required for tenant isolation
+  createLeaveSettingsAuditLog(log: InsertLeaveSettingsAuditLog): Promise<LeaveSettingsAuditLog>;
+  getLeaveSettingsAuditLogs(companyId: string, filters?: { entityType?: string; entityId?: number; action?: string }): Promise<LeaveSettingsAuditLog[]>;
 
   // Biometric Devices
   getBiometricDevices(companyId?: string): Promise<BiometricDevice[]>;
@@ -6134,6 +6335,13 @@ export class DatabaseStorage implements IStorage {
     return entry ? toPlainObject<PayrollEntry>(entry) : undefined;
   }
 
+  async getPayrollEntriesByEmployee(employeeId: number, companyId: string): Promise<PayrollEntry[]> {
+    const entries = await PayrollEntryModel.find({ employeeId, companyId })
+      .sort({ createdAt: -1 })
+      .lean();
+    return entries.map(e => toPlainObject<PayrollEntry>(e));
+  }
+
   async updatePayrollEntry(id: number, companyId: string, updates: Partial<InsertPayrollEntry>): Promise<PayrollEntry> {
     const existing = await PayrollEntryModel.findOne({ id, companyId });
     if (!existing) throw new Error(`Payroll entry ${id} not found`);
@@ -6835,6 +7043,132 @@ export class DatabaseStorage implements IStorage {
     if (result.deletedCount === 0) {
       throw new Error(`Employee leave with id ${id} not found for company ${companyId}`);
     }
+  }
+
+  // ==========================================
+  // Leave Policies
+  // ==========================================
+
+  async getLeavePolicies(companyId: string): Promise<LeavePolicy[]> {
+    const policies = await LeavePolicyModel.find({ companyId }).sort({ createdAt: -1 });
+    return policies.map(p => toPlainObject<LeavePolicy>(p));
+  }
+
+  async getLeavePolicy(id: number, companyId: string): Promise<LeavePolicy | undefined> {
+    const policy = await LeavePolicyModel.findOne({ id, companyId });
+    return policy ? toPlainObject<LeavePolicy>(policy) : undefined;
+  }
+
+  async createLeavePolicy(policy: InsertLeavePolicy): Promise<LeavePolicy> {
+    const id = await this.getNextId(LeavePolicyModel);
+    const doc = new LeavePolicyModel({ ...policy, id });
+    const saved = await doc.save();
+    return toPlainObject<LeavePolicy>(saved);
+  }
+
+  async updateLeavePolicy(id: number, companyId: string, policy: Partial<Omit<InsertLeavePolicy, 'companyId'>>): Promise<LeavePolicy> {
+    const updated = await LeavePolicyModel.findOneAndUpdate(
+      { id, companyId },
+      { $set: { ...policy, updatedAt: new Date() } },
+      { new: true }
+    );
+    if (!updated) {
+      throw new Error(`Leave policy ${id} not found for company ${companyId}`);
+    }
+    return toPlainObject<LeavePolicy>(updated);
+  }
+
+  async deleteLeavePolicy(id: number, companyId: string): Promise<void> {
+    const result = await LeavePolicyModel.deleteOne({ id, companyId });
+    if (result.deletedCount === 0) {
+      throw new Error(`Leave policy ${id} not found for company ${companyId}`);
+    }
+  }
+
+  // ==========================================
+  // Leave Balances
+  // ==========================================
+
+  async getLeaveBalances(companyId: string, filters?: { employeeId?: number; leaveTypeId?: number; year?: number }): Promise<LeaveBalance[]> {
+    const filter: any = { companyId };
+    if (filters?.employeeId) filter.employeeId = filters.employeeId;
+    if (filters?.leaveTypeId) filter.leaveTypeId = filters.leaveTypeId;
+    if (filters?.year) filter.year = filters.year;
+    const balances = await LeaveBalanceModel.find(filter).sort({ year: -1 });
+    return balances.map(b => toPlainObject<LeaveBalance>(b));
+  }
+
+  async getLeaveBalance(id: number, companyId: string): Promise<LeaveBalance | undefined> {
+    const balance = await LeaveBalanceModel.findOne({ id, companyId });
+    return balance ? toPlainObject<LeaveBalance>(balance) : undefined;
+  }
+
+  async getLeaveBalanceForEmployee(employeeId: number, companyId: string, leaveTypeId: number, year: number): Promise<LeaveBalance | undefined> {
+    const balance = await LeaveBalanceModel.findOne({ employeeId, companyId, leaveTypeId, year });
+    return balance ? toPlainObject<LeaveBalance>(balance) : undefined;
+  }
+
+  async createLeaveBalance(balance: InsertLeaveBalance): Promise<LeaveBalance> {
+    const id = await this.getNextId(LeaveBalanceModel);
+    const doc = new LeaveBalanceModel({ ...balance, id });
+    const saved = await doc.save();
+    return toPlainObject<LeaveBalance>(saved);
+  }
+
+  async updateLeaveBalance(id: number, companyId: string, balance: Partial<Omit<InsertLeaveBalance, 'companyId' | 'employeeId'>>): Promise<LeaveBalance> {
+    const updated = await LeaveBalanceModel.findOneAndUpdate(
+      { id, companyId },
+      { $set: { ...balance, updatedAt: new Date() } },
+      { new: true }
+    );
+    if (!updated) {
+      throw new Error(`Leave balance ${id} not found for company ${companyId}`);
+    }
+    return toPlainObject<LeaveBalance>(updated);
+  }
+
+  async upsertLeaveBalance(employeeId: number, companyId: string, leaveTypeId: number, year: number, update: Partial<Omit<InsertLeaveBalance, 'companyId' | 'employeeId' | 'leaveTypeId' | 'year'>>): Promise<LeaveBalance> {
+    const existing = await LeaveBalanceModel.findOne({ employeeId, companyId, leaveTypeId, year });
+    if (existing) {
+      const updated = await LeaveBalanceModel.findOneAndUpdate(
+        { employeeId, companyId, leaveTypeId, year },
+        { $set: { ...update, updatedAt: new Date() } },
+        { new: true }
+      );
+      return toPlainObject<LeaveBalance>(updated!);
+    } else {
+      const id = await this.getNextId(LeaveBalanceModel);
+      const doc = new LeaveBalanceModel({
+        id,
+        employeeId,
+        companyId,
+        leaveTypeId,
+        year,
+        ...update
+      });
+      const saved = await doc.save();
+      return toPlainObject<LeaveBalance>(saved);
+    }
+  }
+
+  // ==========================================
+  // Leave Settings Audit Log
+  // ==========================================
+
+  async createLeaveSettingsAuditLog(log: InsertLeaveSettingsAuditLog): Promise<LeaveSettingsAuditLog> {
+    const id = await this.getNextId(LeaveSettingsAuditLogModel);
+    const doc = new LeaveSettingsAuditLogModel({ ...log, id });
+    const saved = await doc.save();
+    return toPlainObject<LeaveSettingsAuditLog>(saved);
+  }
+
+  async getLeaveSettingsAuditLogs(companyId: string, filters?: { entityType?: string; entityId?: number; action?: string }): Promise<LeaveSettingsAuditLog[]> {
+    const filter: any = { companyId };
+    if (filters?.entityType) filter.entityType = filters.entityType;
+    if (filters?.entityId) filter.entityId = filters.entityId;
+    if (filters?.action) filter.action = filters.action;
+    const logs = await LeaveSettingsAuditLogModel.find(filter).sort({ createdAt: -1 });
+    return logs.map(l => toPlainObject<LeaveSettingsAuditLog>(l));
   }
 
   // Biometric Devices

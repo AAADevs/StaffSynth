@@ -30,13 +30,24 @@ import Payroll from "@/pages/payroll";
 import AcceptInvitation from "@/pages/accept-invitation";
 import Onboarding from "@/pages/onboarding";
 import NotFound from "@/pages/not-found";
+import EmployeeDashboard from "@/pages/employee-dashboard";
+import MyAttendance from "@/pages/my-attendance";
+import MyLeaves from "@/pages/my-leaves";
+import MyPayroll from "@/pages/my-payroll";
+import LeaveManagement from "@/pages/leave-management";
+
+// Helper to check if user has admin/manager role
+function isAdminRole(role?: string | null): boolean {
+  if (!role) return false;
+  const normalized = role.toLowerCase().replace(/[\s-]/g, "_");
+  return ["super_admin", "admin", "manager"].includes(normalized);
+}
 
 function Router() {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, user } = useAuth();
+  const userIsAdmin = isAdminRole(user?.role);
 
   // Always handle accept-invitation first, regardless of auth status
-  // This ensures it shows as a standalone page (no sidebar/header)
-  // wouter matches routes in order, so this must be first
   return (
     <Switch>
       <Route path="/accept-invitation">
@@ -50,8 +61,9 @@ function Router() {
           <Route path="/" component={Landing} />
           <Route component={Landing} />
         </>
-      ) : (
+      ) : userIsAdmin ? (
         <>
+          {/* Admin routes */}
           <Route path="/" component={HrManagementDashboard} />
           <Route path="/employees" component={Employees} />
           <Route path="/departments" component={Departments} />
@@ -63,6 +75,20 @@ function Router() {
           <Route path="/integrations" component={Integrations} />
           <Route path="/users" component={Users} />
           <Route path="/settings" component={Settings} />
+          <Route path="/leave-management" component={LeaveManagement} />
+          {/* Admin can also access employee self-service views */}
+          <Route path="/my-attendance" component={MyAttendance} />
+          <Route path="/my-leaves" component={MyLeaves} />
+          <Route path="/my-payroll" component={MyPayroll} />
+          <Route component={NotFound} />
+        </>
+      ) : (
+        <>
+          {/* Employee self-service routes */}
+          <Route path="/" component={EmployeeDashboard} />
+          <Route path="/my-attendance" component={MyAttendance} />
+          <Route path="/my-leaves" component={MyLeaves} />
+          <Route path="/my-payroll" component={MyPayroll} />
           <Route component={NotFound} />
         </>
       )}
@@ -178,10 +204,33 @@ function AuthenticatedLayout() {
     "/payroll": {
       title: "Payroll",
       description: "Manage payroll periods and calculations"
+    },
+    "/leave-management": {
+      title: "Leave Management",
+      description: "Manage leave policies, requests, and balances"
+    },
+    "/my-attendance": {
+      title: "My Attendance",
+      description: "View your attendance records"
+    },
+    "/my-leaves": {
+      title: "My Leaves",
+      description: "Manage your leave requests and balances"
+    },
+    "/my-payroll": {
+      title: "My Payroll",
+      description: "View your salary history and download payslips"
     }
   };
 
-  const currentPageInfo = pageInfo[location] || { title: "", description: "" };
+  const currentPageInfo = (() => {
+    const info = pageInfo[location] || { title: "", description: "" };
+    // Override "/" title for employee role
+    if (location === "/" && !isAdminRole(user?.role)) {
+      return { title: "My Dashboard", description: "Your personal portal overview" };
+    }
+    return info;
+  })();
 
   return (
     <div className="flex h-screen w-full bg-[#050814] overflow-hidden">

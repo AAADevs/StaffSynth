@@ -722,6 +722,16 @@ async function startDailyAttendanceJob(): Promise<void> {
 
   log(`✓ 24h absence engine scheduled (every ${absenceEngineIntervalMs / 60000} min, ${process.env.USE_24H_ABSENT_RULE === 'true' ? 'ACTIVE' : 'DRY-RUN mode'})`);
 
+  // ========== LEAVE ACCRUAL CRON ==========
+  // Runs every hour to process leave accruals, front-loading, and year-end carry-over
+  try {
+    const { startLeaveAccrualCron } = await import('./services/leave-accrual-cron');
+    startLeaveAccrualCron();
+    log("✓ Leave accrual cron job started (hourly)");
+  } catch (error) {
+    log(`Warning: Failed to start leave accrual cron: ${(error as Error).message}`, "error");
+  }
+
   // ========== RE-EVALUATION JOB ==========
   // Run every hour to fix wrong absents from last 48 hours
   const reevalIntervalMs = 60 * 60 * 1000; // 1 hour
