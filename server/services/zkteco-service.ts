@@ -166,14 +166,21 @@ export class ZKTecoService {
       
       // Map the device logs to our format
       // Include name if available for better matching
-      const records = logs.data.map((log: any) => ({
+      const records = logs.data.map((log: any) => {
+        if(log.deviceUserId === '9'){
+          console.log(log)
+        }
+        const rawTime = log.recordTime?.toString() || ''
+        const cleanTime = rawTime.split(' GMT')[0];
+
+        return ({
         biometricUserId: String(log.deviceUserId || log.userId || log.uid || ''),
-        timestamp: new Date(log.recordTime),
+        timestamp: new Date(cleanTime),
         verifyMode: log.verifyMode || 1, // 1 = fingerprint, 15 = face, etc.
         name: log.name || log.userName || '', // Include name if available
-      }));
+      })});
 
-      console.log(`Fetched ${records.length} attendance records from device`);
+      console.log(`Fetched ${records.length} attendance records from device`, );
       return records;
     } catch (error: any) {
       console.error("Error fetching attendance from device:", error?.message || error);

@@ -201,6 +201,7 @@ export async function ingestPunch(
         graceInMinutes: shift ? (shift.clockInLateMargin ?? 0) : DEFAULT_GRACE_MINUTES,
         graceOutMinutes: shift ? (shift.clockOutEarlyMargin ?? 0) : DEFAULT_GRACE_MINUTES,
       };
+      const systemTz = process.env.TZ || "UTC"; 
 
       const currentDay = await getAttendanceView({
         op: "findOne",
