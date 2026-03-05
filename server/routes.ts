@@ -1899,7 +1899,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
           } as any);
 
           // Link user to employee
-          await storage.updateUser(user.id, { employeeId: employee.id });
+          if (employee) {
+            await storage.updateUser(user.id, { employeeId: employee.id });
+          }
         } catch (employeeError: any) {
           console.error("Error creating employee for invited user:", employeeError);
           // Don't fail signup if employee creation fails, but log it
