@@ -2599,13 +2599,13 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
         // or representation differences that would silently drop every SSE event.
         const eventCid = String(eventData.companyId ?? '').trim();
         const userCid  = String(companyId ?? '').trim();
-        console.log('[SSE] Event fired', {
-          eventCompanyId: eventCid,
-          userCompanyId: userCid,
-          type: eventData.type,
-          action: eventData.action,
-          match: eventCid === userCid,
-        });
+        // console.log('[SSE] Event fired', {
+        //   eventCompanyId: eventCid,
+        //   userCompanyId: userCid,
+        //   type: eventData.type,
+        //   action: eventData.action,
+        //   match: eventCid === userCid,
+        // });
         if (eventCid === userCid) {
           res.write(`data: ${JSON.stringify(eventData)}\n\n`);
         }
@@ -9590,6 +9590,92 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       res.status(500).json({ error: error.message });
     }
   });
+
+  app.post("/api/admin/attendance/fix-timezone-offset", isAuthenticated, async (req: any, res) => {
+  try {
+    const companyId = req.user?.companyId;
+    if (!companyId) return res.status(403).json({ error: "Unauthorized" });
+
+    // 1. Identify raw records with the MST offset
+    const mongoose = await import("mongoose");
+    const AttendanceDayModel = mongoose.model("AttendanceDay");
+
+    const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
+
+    // Find logs specifically from the "bad" timezone
+    const affectedLogs = await RawAttendanceLogModel.find({
+      companyId,
+      "rawPayload.recordTime": { $regex: /GMT-0700/ },
+      employeeId: { $ne: null }
+    }).lean();
+
+    if (affectedLogs.length === 0) {
+      return res.json({ success: true, message: "No records found with GMT-7 offset." });
+    }
+
+    // 2. Group by employee and date to minimize DB calls
+    const updates = new Map<string, { employeeId: number; date: string }>();
+    affectedLogs.forEach(log => {
+      const dateStr = new Date(log.punchTimeUTC).toISOString().split('T')[0];
+      const key = `${log.employeeId}_${dateStr}`;
+      updates.set(key, { employeeId: log.employeeId as number, date: dateStr });
+    });
+
+    let modifiedCount = 0;
+
+    // 3. Apply the +12 hour shift
+    for (const [_, info] of updates) {
+      const start = new Date(`${info.date}T00:00:00.000Z`);
+      const end = new Date(`${info.date}T23:59:59.999Z`);
+
+      const result = await AttendanceDayModel.updateMany(
+        {
+          companyId,
+          employeeId: info.employeeId,
+          clockIn: { $gte: start, $lte: end },
+          isLocked: false,
+          "flags.tzFixed": { $ne: true } // Avoid double-correcting
+        },
+        [
+          {
+            $set: {
+              clockIn: { $add: ["$clockIn", TWELVE_HOURS_MS] },
+              clockOut: {
+                $cond: [
+                  { $gt: ["$clockOut", null] },
+                  { $add: ["$clockOut", TWELVE_HOURS_MS] },
+                  "$clockOut"
+                ]
+              },
+              lastPunchAt: {
+                $cond: [
+                  { $gt: ["$clockOut", null] },
+                  { $add: ["$clockOut", TWELVE_HOURS_MS] },
+                  { $add: ["$clockIn", TWELVE_HOURS_MS] }
+                ]
+              },
+              "flags.tzFixed": true,
+              "flags.originalTZ": "MST",
+              updatedAt: new Date()
+            }
+          }
+        ]
+      );
+      modifiedCount += result.modifiedCount;
+    }
+
+    res.json({
+      success: true,
+      message: `Correction complete. Fixed ${modifiedCount} daily records.`,
+      affectedRawLogs: affectedLogs,
+      daysUpdated: updates.size
+    });
+
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 
   // ============================================================================
   // EMPLOYEE SCHEMA MIGRATION

@@ -167,7 +167,7 @@ export class ZKTecoService {
       // Map the device logs to our format
       // Include name if available for better matching
       const records = logs.data.map((log: any) => {
-        if(log.deviceUserId === '9'){
+        if(log.deviceUserId === '7'){
           console.log(log)
         }
         const rawTime = log.recordTime?.toString() || ''

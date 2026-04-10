@@ -2,7 +2,7 @@ import { toZonedTime, fromZonedTime } from 'date-fns-tz';
 
 import { getAttendanceView } from '../repositories/attendance-view';
 import { getDateKey } from '../utils/date-key';
-import { storage } from '../storage';
+import { storage, RawAttendanceLogModel } from '../storage';
 
 /* ======================================================
    TYPES
@@ -250,16 +250,16 @@ export async function getAttendanceListResponse(
     };
   }
 
-  console.log('[ATTENDANCE_LIST] Query:', {
-    companyId,
-    tz,
-    startDate,
-    endDate,
-    workDateFilter: query.workDate ? {
-      gte: query.workDate.$gte?.toISOString(),
-      lte: query.workDate.$lte?.toISOString(),
-    } : 'none (all records)',
-  });
+  // console.log('[ATTENDANCE_LIST] Query:', {
+  //   companyId,
+  //   tz,
+  //   startDate,
+  //   endDate,
+  //   workDateFilter: query.workDate ? {
+  //     gte: query.workDate.$gte?.toISOString(),
+  //     lte: query.workDate.$lte?.toISOString(),
+  //   } : 'none (all records)',
+  // });
 
   /* ----------------------------------
      PAGINATION
@@ -319,12 +319,12 @@ export async function getAttendanceListResponse(
     }),
   ]);
 
-  console.log('[ATTENDANCE_LIST] Results:', {
-    total,
-    recordsReturned: (records as any[]).length,
-    timezone: tz,
-    settingsFound: !!settings,
-  });
+  // console.log('[ATTENDANCE_LIST] Results:', {
+  //   total,
+  //   recordsReturned: (records as any[]).length,
+  //   timezone: tz,
+  //   settingsFound: !!settings,
+  // });
 
   const presentMinMinutes = settings?.minHoursForPresent != null
     ? Math.round((settings as any).minHoursForPresent * 60) : 420;
@@ -341,12 +341,84 @@ export async function getAttendanceListResponse(
   /* ----------------------------------
      NORMALIZE
   ---------------------------------- */
+  // const mongoose = await import("mongoose");
+  // const RawRecordModel = mongoose.model("RawRecord");
 
+  // const list = await Promise.all(
+  //   (records as any[]).map((r) =>
+  //     normalizeRecord(r, tz, employeeMap, presentMinMinutes, halfdayMinMinutes)
+  //   )
+  // );
+
+  /* ----------------------------------
+   NORMALIZE (Updated to include Raw Logs)
+---------------------------------- */
+
+// We import the RawRecord model to query it
   const list = await Promise.all(
-    (records as any[]).map((r) =>
-      normalizeRecord(r, tz, employeeMap, presentMinMinutes, halfdayMinMinutes)
-    )
-  );
+  (records as any[]).map(async (r) => {
+    const normalized = await normalizeRecord(r, tz, employeeMap, presentMinMinutes, halfdayMinMinutes);
+
+    // 1. Generate the date string to match the device format (e.g., "Mar 31 2026")
+    const d = new Date(r.workDate);
+    const month = d.toLocaleString('en-US', { month: 'short' });
+    const day = d.getDate().toString().padStart(2, '0');
+    const year = d.getFullYear();
+    const searchString = `${month} ${day} ${year}`; // Result: "Mar 31 2026"
+
+    // 2. Query the raw logs using a regex on the recordtime string
+    const rawLogs = await RawAttendanceLogModel.find({
+      companyId: companyId,
+      employeeId: r.employeeId,
+      "rawPayload.recordTime": { $regex: searchString }
+    }).lean();
+
+    let finalLogs = [];
+    let customClockIn = normalized.clockIn;
+    let customClockOut = normalized.clockOut;
+
+    if (rawLogs.length > 0) {
+      // 3. Sort by the device's string time to ensure chronologically correct order
+      const sorted = rawLogs.sort((a, b) => 
+        new Date(a.rawPayload.recordtime).getTime() - new Date(b.rawPayload.recordtime).getTime()
+      );
+
+      const first = sorted[0];
+      const last = sorted[sorted.length - 1];
+
+   const formatToTime = (dateStr: string) => {
+        if (!dateStr) return null;
+        const date = new Date(dateStr);
+        // Use the company timezone for display formatting
+        return date.toLocaleString('en-US', { 
+            month: 'long',   // "April"
+            day: '2-digit',  // "09"
+            year: 'numeric', // "2026"
+            hour: '2-digit', // "10"
+            minute: '2-digit',
+            hour12: true,
+            timeZone: tz
+        }).replace(' at ', ', ');;
+      };
+
+      // 5. Override with formatted times
+      customClockIn = formatToTime(first.rawPayload.recordTime);
+      customClockOut = sorted.length > 1 ? formatToTime(last.rawPayload.recordTime) : null;
+
+
+      // 5. Attach only the First and Last log to the final record
+      finalLogs = sorted.length > 1 ? [first, last] : [first];
+    }
+
+    return {
+      ...normalized,
+      clockIn: customClockIn,
+      clockOut: customClockOut,
+      rawLogs: finalLogs
+    };
+  })
+);
+
 
   const totalPages = Math.ceil(
     Number(total || 0) / safeLimit

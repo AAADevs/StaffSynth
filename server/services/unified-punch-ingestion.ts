@@ -321,11 +321,11 @@ export async function ingestPunch(
     punchResult.success &&
     (punchResult.action === 'CLOCK_IN' || punchResult.action === 'CLOCK_OUT')
   ) {
-    console.log('[PUNCH SSE] Emitting attendance.updated', {
-      companyId: input.companyId,
-      employeeId: punchResult.employeeId,
-      action: punchResult.action,
-    });
+    // console.log('[PUNCH SSE] Emitting attendance.updated', {
+    //   companyId: input.companyId,
+    //   employeeId: punchResult.employeeId,
+    //   action: punchResult.action,
+    // });
     unifiedEventsService.emit('attendance.updated', {
       type: 'attendance.updated',
       companyId: input.companyId,
