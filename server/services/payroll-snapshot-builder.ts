@@ -1,24 +1,24 @@
 /**
  * Payroll Snapshot Builder
  * Builds immutable payroll snapshots from AttendanceDay records
- * 
+ *
  * Responsibilities:
  * - Read attendanceDays (NO live attendance reads)
  * - Apply overnight normalization
  * - Apply exempt rules
  * - Apply auto-absent logic
  * - Produce immutable snapshot: workHours, absentDays, overtimeHours
- * 
+ *
  * Rules:
  * - NO live attendance reads during payroll
  * - NO attendance mutation
  */
 
-import { storage } from '../storage';
-import type { Employee } from '@shared/schema';
-import { policyResolverService } from './policy-resolver-service';
-import { leaveService } from './leave-service';
-import { toZonedTime } from 'date-fns-tz';
+import { storage } from "../storage";
+import type { Employee } from "@shared/schema";
+import { policyResolverService } from "./policy-resolver-service";
+import { leaveService } from "./leave-service";
+import { toZonedTime } from "date-fns-tz";
 
 export interface PayrollSnapshot {
   employeeId: number;
@@ -47,18 +47,21 @@ class PayrollSnapshotBuilder {
    * @param options Snapshot options
    * @returns Immutable payroll snapshot
    */
-  async buildSnapshot(options: PayrollSnapshotOptions): Promise<PayrollSnapshot> {
+  async buildSnapshot(
+    options: PayrollSnapshotOptions,
+  ): Promise<PayrollSnapshot> {
     const { employeeId, companyId, periodStart, periodEnd } = options;
-    
+
     const companySettings = await storage.getCompanySettings(companyId);
-    const timezone = companySettings?.timezone || 'UTC';
+    const timezone = companySettings?.timezone || "UTC";
 
     // Read attendanceDays for the period (preferred source)
-    let attendanceDays = await storage.getAttendanceDays(
+    // let attendanceDays = await storage.getAttendanceDays(
+    let attendanceDays = await storage.getRawAttendanceDays(
       companyId,
       employeeId,
       periodStart,
-      periodEnd
+      periodEnd,
     );
     const usedFallback = !attendanceDays || attendanceDays.length === 0;
 
@@ -77,7 +80,9 @@ class PayrollSnapshotBuilder {
 
       const records = allRecords.filter((record: any) => {
         if (record.employeeId !== employeeId) return false;
-        const recordDate = new Date((record as any).workDate || record.clockIn || record.clockOut || 0);
+        const recordDate = new Date(
+          (record as any).workDate || record.clockIn || record.clockOut || 0,
+        );
         if (isNaN(recordDate.getTime())) return false;
         recordDate.setHours(0, 0, 0, 0);
         return recordDate >= startDay && recordDate <= endDay;
@@ -85,7 +90,9 @@ class PayrollSnapshotBuilder {
 
       const derivedMap = new Map<string, any>();
       for (const record of records) {
-        const recordDate = new Date((record as any).workDate || record.clockIn || record.clockOut);
+        const recordDate = new Date(
+          (record as any).workDate || record.clockIn || record.clockOut,
+        );
         recordDate.setHours(0, 0, 0, 0);
         const key = recordDate.toISOString();
         const existing = derivedMap.get(key) || {
@@ -105,13 +112,19 @@ class PayrollSnapshotBuilder {
           existing.clockOut = clockOut;
         }
         if (clockIn && clockOut) {
-          const minutes = Math.max(0, Math.round((clockOut.getTime() - clockIn.getTime()) / (1000 * 60)));
+          const minutes = Math.max(
+            0,
+            Math.round((clockOut.getTime() - clockIn.getTime()) / (1000 * 60)),
+          );
           existing.workMinutes += minutes;
         }
 
-        const statusRaw = String((record as any).attendanceStatus || "").toLowerCase();
+        const statusRaw = String(
+          (record as any).attendanceStatus || "",
+        ).toLowerCase();
         if (["absent", "paid_leave", "leave", "holiday"].includes(statusRaw)) {
-          existing.status = statusRaw === "paid_leave" ? "paid_leave" : statusRaw;
+          existing.status =
+            statusRaw === "paid_leave" ? "paid_leave" : statusRaw;
         } else if (["half_day", "present"].includes(statusRaw)) {
           existing.status = statusRaw;
         }
@@ -121,7 +134,7 @@ class PayrollSnapshotBuilder {
 
       attendanceDays = Array.from(derivedMap.values());
     }
-    
+
     // Initialize counters
     let totalWorkHours = 0;
     let totalOvertimeHours = 0;
@@ -129,40 +142,50 @@ class PayrollSnapshotBuilder {
     let presentDays = 0;
     let leaveDays = 0;
     let holidayDays = 0;
-    
+
     // Process each attendance day
     const attendanceDateKeys = new Set<string>();
     for (const day of attendanceDays as any[]) {
-      const dayDate = new Date((day as any).workDate || (day as any).clockIn || (day as any).clockOut || 0);
+      const dayDate = new Date(
+        (day as any).workDate ||
+          (day as any).clockIn ||
+          (day as any).clockOut ||
+          0,
+      );
       if (!isNaN(dayDate.getTime())) {
         const zonedDay = toZonedTime(dayDate, timezone);
-        const dateKey = `${zonedDay.getFullYear()}-${String(zonedDay.getMonth() + 1).padStart(2, '0')}-${String(zonedDay.getDate()).padStart(2, '0')}`;
+        const dateKey = `${zonedDay.getFullYear()}-${String(zonedDay.getMonth() + 1).padStart(2, "0")}-${String(zonedDay.getDate()).padStart(2, "0")}`;
         attendanceDateKeys.add(dateKey);
       }
 
       let status = String((day as any).status || "").toLowerCase();
       // Count days by status
-      if (status === 'absent') {
+      if (status === "absent") {
         absentDays++;
         // Auto-absent logic: workHours = 0 for absent days
         // No hours counted
         continue;
-      } else if (status === 'paid_leave' || status === 'leave') {
+      } else if (status === "paid_leave" || status === "leave") {
         leaveDays++;
         // Leave days: no work hours, but counted as leave
         continue;
-      } else if (status === 'holiday') {
+      } else if (status === "holiday") {
         holidayDays++;
         // Holiday days: no work hours
         continue;
-      } else if (status === 'present' || status === 'half_day' || status === 'halfday') {
+      } else if (
+        status === "present" ||
+        status === "half_day" ||
+        status === "halfday"
+      ) {
         presentDays++;
       }
-      
+
       // Calculate hours from totalWorkedMinutes
-      const totalMinutes = (day as any).totalWorkedMinutes ?? (day as any).workMinutes ?? 0;
+      const totalMinutes =
+        (day as any).totalWorkedMinutes ?? (day as any).workMinutes ?? 0;
       const workedHours = totalMinutes / 60;
-      
+
       const normalizedHours = workedHours;
 
       // If status is missing, derive from worked hours
@@ -175,7 +198,7 @@ class PayrollSnapshotBuilder {
           presentDays++;
         }
       }
-      
+
       // Apply exempt rules
       // Exempt employees: all hours count as regular (no overtime)
       // Non-exempt employees: hours beyond regular shift = overtime
@@ -189,7 +212,7 @@ class PayrollSnapshotBuilder {
           // Regular hours up to shift limit
           totalWorkHours += regularShiftHours;
           // Overtime hours beyond shift limit
-          totalOvertimeHours += (normalizedHours - regularShiftHours);
+          totalOvertimeHours += normalizedHours - regularShiftHours;
         } else {
           // All hours are regular (within shift limit)
           totalWorkHours += normalizedHours;
@@ -207,7 +230,7 @@ class PayrollSnapshotBuilder {
       const cursor = new Date(startCursor);
       while (cursor <= endCursor) {
         const zoned = toZonedTime(cursor, timezone);
-        const dateKey = `${zoned.getFullYear()}-${String(zoned.getMonth() + 1).padStart(2, '0')}-${String(zoned.getDate()).padStart(2, '0')}`;
+        const dateKey = `${zoned.getFullYear()}-${String(zoned.getMonth() + 1).padStart(2, "0")}-${String(zoned.getDate()).padStart(2, "0")}`;
 
         // Skip if any attendance record exists for that date
         if (attendanceDateKeys.has(dateKey)) {
@@ -215,7 +238,10 @@ class PayrollSnapshotBuilder {
           continue;
         }
 
-        const isWorkingDay = await policyResolverService.isWorkingDay(companyId, cursor);
+        const isWorkingDay = await policyResolverService.isWorkingDay(
+          companyId,
+          cursor,
+        );
         if (!isWorkingDay) {
           cursor.setDate(cursor.getDate() + 1);
           continue;
@@ -228,7 +254,11 @@ class PayrollSnapshotBuilder {
           continue;
         }
 
-        const isOnLeave = await leaveService.isEmployeeOnLeave(employeeId, cursor, companyId);
+        const isOnLeave = await leaveService.isEmployeeOnLeave(
+          employeeId,
+          cursor,
+          companyId,
+        );
         if (isOnLeave) {
           leaveDays++;
           cursor.setDate(cursor.getDate() + 1);
@@ -239,14 +269,17 @@ class PayrollSnapshotBuilder {
         cursor.setDate(cursor.getDate() + 1);
       }
     }
-    
+
     // Calculate total days in period
-    const totalDays = Math.ceil((periodEnd.getTime() - periodStart.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-    
+    const totalDays =
+      Math.ceil(
+        (periodEnd.getTime() - periodStart.getTime()) / (1000 * 60 * 60 * 24),
+      ) + 1;
+
     // Round to 2 decimal places for precision
     totalWorkHours = Math.round(totalWorkHours * 100) / 100;
     totalOvertimeHours = Math.round(totalOvertimeHours * 100) / 100;
-    
+
     return {
       employeeId,
       periodStart,
@@ -262,19 +295,19 @@ class PayrollSnapshotBuilder {
     };
   }
 
-
   /**
    * Build snapshots for multiple employees
    * @param options Array of snapshot options
    * @returns Array of payroll snapshots
    */
-  async buildSnapshots(options: PayrollSnapshotOptions[]): Promise<PayrollSnapshot[]> {
+  async buildSnapshots(
+    options: PayrollSnapshotOptions[],
+  ): Promise<PayrollSnapshot[]> {
     const snapshots = await Promise.all(
-      options.map(opt => this.buildSnapshot(opt))
+      options.map((opt) => this.buildSnapshot(opt)),
     );
     return snapshots;
   }
 }
 
 export const payrollSnapshotBuilder = new PayrollSnapshotBuilder();
-

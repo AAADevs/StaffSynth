@@ -8,6 +8,8 @@ import {
   storage,
   RawAttendanceLogModel,
   type RawAttendanceLogDoc,
+  EmployeeModel,
+  EmployeeLoanModel,
 } from "./storage";
 import { companyService } from "./modules/companies/service";
 import { zktecoService } from "./services/zkteco-service";
@@ -7521,6 +7523,118 @@ export async function registerRoutes(app: Express): Promise<Server> {
         res
           .status(500)
           .json({ error: error.message || "Failed to approve payroll" });
+      }
+    },
+  );
+
+  app.get(
+    "/api/payroll/view/:year/:month",
+    isAuthenticated,
+    async (req, res) => {
+      try {
+        const companyId = req.user?.companyId;
+        const { year, month } = req.params;
+
+        // 1. Setup Date Range for the month
+        const startDate = new Date(parseInt(year), parseInt(month) - 1, 1);
+        const endDate = new Date(
+          parseInt(year),
+          parseInt(month),
+          0,
+          23,
+          59,
+          59,
+        );
+
+        // 2. FETCH EVERYTHING IN PARALLEL (Performance boost)
+        const [employees, rawLogs, loans] = await Promise.all([
+          EmployeeModel.find({ companyId, status: "active" }).lean(),
+          RawAttendanceLogModel.find({
+            companyId,
+            punchTimeUTC: { $gte: startDate, $lte: endDate },
+          }).lean(),
+          EmployeeLoanModel.find({ companyId, status: "active" }).lean(),
+        ]);
+
+        // 3. Map Attendance by Employee
+        const attendanceMap = new Map();
+        rawLogs.forEach((log) => {
+          const dateKey = new Date(log.punchTimeUTC)
+            .toISOString()
+            .split("T")[0];
+          const key = `${log.employeeId}_${dateKey}`;
+          attendanceMap.set(key, true);
+        });
+
+        // 4. Determine Working Days (Excluding weekends)
+        const workingDays: string[] = [];
+        let cursor = new Date(startDate);
+        while (cursor <= endDate) {
+          if (cursor.getDay() !== 0 && cursor.getDay() !== 6) {
+            workingDays.push(cursor.toISOString().split("T")[0]);
+          }
+          cursor.setDate(cursor.getDate() + 1);
+        }
+
+        // 5. Calculate Payroll for each employee
+        const payrollReport = employees.map((emp) => {
+          // Calculate Attendance
+          let presentDays = 0;
+          workingDays.forEach((date) => {
+            if (attendanceMap.has(`${emp.id}_${date}`)) presentDays++;
+          });
+
+          const absentDays = workingDays.length - presentDays;
+
+          // Salary Logic
+          const basic = Number(emp.basicSalary || 0);
+          const medical = Number(emp.medicalAllowance || 0);
+          const transport = Number(emp.transportationAllowance || 0);
+          const monthlyGross = basic + medical + transport;
+
+          const dailyRate =
+            workingDays.length > 0 ? monthlyGross / workingDays.length : 0;
+          const absentDeduction = absentDays * dailyRate;
+
+          // Deductions (Tax + Loans)
+          const tax = Number(emp.monthlyTaxDeduction || 0);
+          const empLoans = loans.filter((l) => l.employeeId === emp.id);
+          const loanDeduction = empLoans.reduce(
+            (sum, l) => sum + Number(l.monthlyDeduction || 0),
+            0,
+          );
+
+          const netPay = monthlyGross - absentDeduction - tax - loanDeduction;
+
+          return {
+            employeeId: emp.id,
+            name: `${emp.firstName} ${emp.lastName}`,
+            departmentId: emp.departmentId,
+            stats: {
+              presentDays,
+              absentDays,
+              workingDays: workingDays.length,
+            },
+            financials: {
+              monthlyGross: Math.round(monthlyGross),
+              absentDeduction: Math.round(absentDeduction),
+              taxDeduction: Math.round(tax),
+              loanDeduction: Math.round(loanDeduction),
+              netPay: Math.round(Math.max(0, netPay)),
+            },
+          };
+        });
+
+        res.json({
+          month: startDate.toLocaleString("default", { month: "long" }),
+          year,
+          totalCompanyCost: Math.round(
+            payrollReport.reduce((sum, r) => sum + r.financials.netPay, 0),
+          ),
+          report: payrollReport,
+        });
+      } catch (error: any) {
+        res.status(500).json({ error: error.message });
       }
     },
   );

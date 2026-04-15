@@ -3735,6 +3735,12 @@ export interface IStorage {
     startDate?: Date,
     endDate?: Date,
   ): Promise<AttendanceDay[]>;
+  getRawAttendanceDays(
+    companyId: string,
+    employeeId?: number,
+    startDate?: Date,
+    endDate?: Date,
+  ): Promise<AttendanceDay[]>;
   upsertAttendanceDay(day: InsertAttendanceDay): Promise<AttendanceDay>;
 
   // Security/Sessions
@@ -9915,6 +9921,66 @@ export class DatabaseStorage implements IStorage {
     return days.map((day) => toPlainObject<AttendanceDay>(day));
   }
 
+  async getRawAttendanceDays(
+    companyId: string,
+    employeeId?: number,
+    startDate?: Date,
+    endDate?: Date,
+  ): Promise<any[]> {
+    // 1. Build Query for Raw Logs
+    const query: any = { companyId };
+    if (employeeId) query.employeeId = employeeId;
+
+    if (startDate || endDate) {
+      query.punchTimeUTC = {};
+      if (startDate) query.punchTimeUTC.$gte = startDate;
+      if (endDate) query.punchTimeUTC.$lte = endDate;
+    }
+
+    // 2. Fetch Raw Logs
+    const logs = await RawAttendanceLogModel.find(query)
+      .sort({ punchTimeUTC: 1 })
+      .lean();
+
+    // 3. Group by Employee and Date
+    const dailyGroups = new Map<string, any>();
+
+    logs.forEach((log) => {
+      const dateKey = new Date(log.punchTimeUTC).toISOString().split("T")[0];
+      const groupKey = `${log.employeeId}_${dateKey}`;
+
+      if (!dailyGroups.has(groupKey)) {
+        dailyGroups.set(groupKey, {
+          companyId: log.companyId,
+          employeeId: log.employeeId,
+          workDate: dateKey,
+          clockIn: log.punchTimeUTC,
+          clockOut: log.punchTimeUTC,
+          status: "PRESENT", // Default status for any raw activity
+          deviceId: log.deviceId,
+        });
+      } else {
+        const day = dailyGroups.get(groupKey);
+        const currentTime = new Date(log.punchTimeUTC);
+
+        // Update First/Last Punch
+        if (currentTime < new Date(day.clockIn)) day.clockIn = log.punchTimeUTC;
+        if (currentTime > new Date(day.clockOut))
+          day.clockOut = log.punchTimeUTC;
+
+        // Calculate work minutes
+        const diffMs =
+          new Date(day.clockOut).getTime() - new Date(day.clockIn).getTime();
+        day.workMinutes = Math.round(diffMs / (1000 * 60));
+      }
+    });
+
+    // 4. Return as array, sorted newest first
+    return Array.from(dailyGroups.values()).sort((a, b) =>
+      b.workDate.localeCompare(a.workDate),
+    );
+  }
+
   /**
    * @deprecated Override records are removed. Use upsertAttendanceDay instead.
    */
@@ -10550,4 +10616,4 @@ export class DatabaseStorage implements IStorage {
 export const storage = new DatabaseStorage();
 
 // Export models for direct access in services
-export { RawAttendanceLogModel };
+export { RawAttendanceLogModel, EmployeeModel, EmployeeLoanModel };
