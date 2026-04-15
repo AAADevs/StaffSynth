@@ -5557,7 +5557,7 @@ app.delete("/api/employees/:id", isAuthenticated, async (req: any, res) => {
       }
       
       const reportData = await storage.getReportData(period, companyId, employeeId, startDate, endDate);
-      res.json(reportData);
+      res.json({reportData, companyId});
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }

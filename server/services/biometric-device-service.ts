@@ -461,7 +461,7 @@ export async function syncAttendanceLogs(
     const rawLogs = fetchResult.logs;
     logsReceived = rawLogs.length;
 
-    console.log(rawLogs, "raw logs ===============")
+    // console.log(rawLogs, "raw logs ===============")
     // CRITICAL: Update lastSyncAt even if no logs (device is reachable)
     if (rawLogs.length === 0) {
       await updateDeviceSyncStatus(true);

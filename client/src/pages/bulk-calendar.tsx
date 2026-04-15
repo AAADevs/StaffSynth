@@ -1052,9 +1052,12 @@ export default function BulkCalendar() {
 
                     // Get status badge info
                     const getStatusBadge = () => {
-                      if (!status) return null;
+                      const effectiveStatus = status?.toLowerCase() || (!isWeekendDay ? "absent" : null);
+
+                      console.log({status})
+                      if (!effectiveStatus) return null;
                       
-                      if (status === "present") {
+                      if (effectiveStatus.toLocaleLowerCase() === "present") {
                         return {
                           icon: imgIcon3,
                           iconFallback: <Check className="w-4 h-4 text-white" />,
@@ -1063,16 +1066,25 @@ export default function BulkCalendar() {
                           showTimes: true,
                         };
                       }
-                      if (status === "absent") {
+                      if (effectiveStatus.toLocaleLowerCase() === "active") {
+                        return {
+                          icon: imgIcon3,
+                          iconFallback: <Check className="w-4 h-4 text-white" />,
+                          text: "Active",
+                          gradient: "bg-gradient-to-b from-[rgba(208,202,231,0.5)] to-[rgba(118,180,255,0.5)] opacity-50",
+                          showTimes: true,
+                        };
+                      }
+                      if (effectiveStatus.toLowerCase() === "absent") {
                         return {
                           icon: imgIcon5,
                           iconFallback: <X className="w-4 h-4 text-white" />,
                           text: "Absent",
                           gradient: "bg-gradient-to-b from-[rgba(255,63,191,0.5)] to-[rgba(255,123,212,0.5)] opacity-50",
-                          showTimes: false,
+                          showTimes: true,
                         };
                       }
-                      if (status === "paid_leave") {
+                      if (effectiveStatus.toLocaleLowerCase() === "paid_leave") {
                         return {
                           icon: imgIcon6,
                           iconFallback: <Briefcase className="w-4 h-4 text-white" />,
@@ -1081,7 +1093,7 @@ export default function BulkCalendar() {
                           showTimes: false,
                         };
                       }
-                      if (status === "half_day") {
+                      if (effectiveStatus.toLocaleLowerCase() === "half_day") {
                         return {
                           icon: imgIcon4,
                           iconFallback: <Sun className="w-4 h-4 text-yellow-300" />,
