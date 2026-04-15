@@ -10,6 +10,7 @@ const PayrollPage = () => {
     (lastMonthDate.getMonth() + 1).toString().padStart(2, "0"),
   );
   const [searchTerm, setSearchTerm] = useState("");
+  const [selectedEmp, setSelectedEmp] = useState<any | null>(null);
 
   const { data, isLoading } = useQuery<any>({
     queryKey: ["payroll-view", year, month],
@@ -162,6 +163,7 @@ const PayrollPage = () => {
                 <th className="px-8 py-4 text-right">Gross Pay</th>
                 <th className="px-8 py-4 text-right">Total Deductions</th>
                 <th className="px-8 py-4 text-right">Net Payable</th>
+                <th className="px-8 py-4 text-center">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -208,12 +210,143 @@ const PayrollPage = () => {
                       <td className="px-8 py-5 text-right font-black text-emerald-600">
                         PKR {emp.financials.netPay.toLocaleString()}
                       </td>
+                      <td className="px-8 py-5 text-center">
+                        <button
+                          onClick={() => setSelectedEmp(emp)}
+                          className="bg-purple-100 text-purple-700 px-4 py-1.5 rounded-lg text-xs font-black hover:bg-purple-200 transition"
+                        >
+                          VIEW DETAILS
+                        </button>
+                      </td>
                     </tr>
                   );
                 })
               )}
             </tbody>
           </table>
+
+          {/* --- MODAL OVERLAY --- */}
+          {selectedEmp && (
+            <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+              <div className="bg-white rounded-[2rem] w-full max-w-lg overflow-hidden shadow-2xl animate-in fade-in zoom-in duration-200">
+                {/* Modal Header */}
+                <div className="bg-[#7a28cf] p-8 text-white">
+                  <div className="flex justify-between items-start">
+                    <div>
+                      <h2 className="text-2xl font-black">
+                        {selectedEmp.name}
+                      </h2>
+                      <p className="text-purple-200 text-sm font-bold uppercase tracking-widest mt-1">
+                        Salary Slip: {data?.month} {year}
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => setSelectedEmp(null)}
+                      className="bg-white/20 hover:bg-white/30 p-2 rounded-full transition"
+                    >
+                      <svg
+                        className="w-5 h-5"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth="3"
+                          d="M6 18L18 6M6 6l12 12"
+                        />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Modal Body */}
+                <div className="p-8 space-y-6 text-gray-800">
+                  {/* Attendance Summary */}
+                  <div className="flex justify-between items-center bg-gray-50 p-4 rounded-2xl">
+                    <span className="text-xs font-black text-gray-400 uppercase">
+                      Attendance
+                    </span>
+                    <span className="font-bold text-gray-700">
+                      {selectedEmp.stats.presentDays} Days Present /{" "}
+                      {selectedEmp.stats.workingDays} Total
+                    </span>
+                  </div>
+
+                  {/* Earnings */}
+                  <div className="space-y-3">
+                    <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-widest border-b pb-2">
+                      Earnings
+                    </h3>
+                    <div className="flex justify-between text-sm">
+                      <span className="font-medium">Monthly Gross Salary</span>
+                      <span className="font-bold">
+                        PKR{" "}
+                        {selectedEmp.financials.monthlyGross.toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Deductions */}
+                  <div className="space-y-3">
+                    <h3 className="text-[10px] font-black text-red-400 uppercase tracking-widest border-b pb-2">
+                      Deductions
+                    </h3>
+                    <div className="flex justify-between text-sm">
+                      <span className="text-gray-500 italic">
+                        Absent Deductions ({selectedEmp.stats.absentDays} days)
+                      </span>
+                      <span className="font-bold text-red-500">
+                        -
+                        {selectedEmp.financials.absentDeduction.toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-sm">
+                      <span className="text-gray-500 italic">Income Tax</span>
+                      <span className="font-bold text-red-500">
+                        -{selectedEmp.financials.taxDeduction.toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-sm">
+                      <span className="text-gray-500 italic">
+                        Loan Recovery
+                      </span>
+                      <span className="font-bold text-red-500">
+                        -{selectedEmp.financials.loanDeduction.toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Final Total */}
+                  <div className="pt-4 border-t-2 border-dashed border-gray-100 flex justify-between items-center">
+                    <span className="text-lg font-black uppercase italic text-gray-400">
+                      Net Payable
+                    </span>
+                    <span className="text-3xl font-black text-emerald-600">
+                      PKR {selectedEmp.financials.netPay.toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Modal Footer */}
+                <div className="p-6 bg-gray-50 flex gap-3">
+                  <button
+                    onClick={() => window.print()}
+                    className="flex-1 bg-gray-800 text-white font-bold py-3 rounded-xl hover:bg-gray-900 transition"
+                  >
+                    PRINT SLIP
+                  </button>
+                  <button
+                    onClick={() => setSelectedEmp(null)}
+                    className="flex-1 border-2 border-gray-200 text-gray-500 font-bold py-3 rounded-xl hover:bg-gray-100 transition"
+                  >
+                    CLOSE
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>
