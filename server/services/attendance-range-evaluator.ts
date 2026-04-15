@@ -19,7 +19,7 @@ type RangeRecord = {
 export async function getDailyAttendanceRange(
   companyId: string,
   start: Date,
-  end: Date
+  end: Date,
 ) {
   const employees = await storage.listActiveEmployees(companyId);
   if (employees.length === 0) {
@@ -28,7 +28,7 @@ export async function getDailyAttendanceRange(
 
   const settings = await storage.getCompanySettings(companyId);
   const timezone = settings?.timezone || "UTC";
-  const records = (await storage.getDailyRange(companyId, start, end)) as RangeRecord[];
+  const records = (await storage.getDailyRange(companyId, start, end)) as any[];
   const grouped = new Map<string, RangeRecord>();
 
   const normalizeWorkDate = (value: unknown): string | null => {
@@ -61,8 +61,24 @@ export async function getDailyAttendanceRange(
 
   const startZoned = toZonedTime(start, timezone);
   const endZoned = toZonedTime(end, timezone);
-  const rangeStart = new Date(startZoned.getFullYear(), startZoned.getMonth(), startZoned.getDate(), 0, 0, 0, 0);
-  const rangeEnd = new Date(endZoned.getFullYear(), endZoned.getMonth(), endZoned.getDate(), 0, 0, 0, 0);
+  const rangeStart = new Date(
+    startZoned.getFullYear(),
+    startZoned.getMonth(),
+    startZoned.getDate(),
+    0,
+    0,
+    0,
+    0,
+  );
+  const rangeEnd = new Date(
+    endZoned.getFullYear(),
+    endZoned.getMonth(),
+    endZoned.getDate(),
+    0,
+    0,
+    0,
+    0,
+  );
 
   const result: Array<{
     employee: string;
@@ -77,14 +93,20 @@ export async function getDailyAttendanceRange(
   }> = [];
 
   for (const emp of employees) {
-    for (let d = new Date(rangeStart); d <= rangeEnd; d.setDate(d.getDate() + 1)) {
+    for (
+      let d = new Date(rangeStart);
+      d <= rangeEnd;
+      d.setDate(d.getDate() + 1)
+    ) {
       const workDateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
       const key = `${emp.id}-${workDateStr}`;
       const rec = grouped.get(key);
 
       if (!rec) {
         result.push({
-          employee: `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || `Employee ${emp.id}`,
+          employee:
+            `${emp.firstName || ""} ${emp.lastName || ""}`.trim() ||
+            `Employee ${emp.id}`,
           employeeId: emp.id,
           date: fromZonedTime(d, timezone),
           clockIn: null,
@@ -103,10 +125,14 @@ export async function getDailyAttendanceRange(
         : defaultHalfDayMinutes;
 
       // Honor explicit absent status from the DB
-      const dbStatus = String(rec.status ?? rec.attendanceStatus ?? "").toLowerCase().replace(/_/g, "");
+      const dbStatus = String(rec.status ?? rec.attendanceStatus ?? "")
+        .toLowerCase()
+        .replace(/_/g, "");
       if (dbStatus === "absent") {
         result.push({
-          employee: `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || `Employee ${emp.id}`,
+          employee:
+            `${emp.firstName || ""} ${emp.lastName || ""}`.trim() ||
+            `Employee ${emp.id}`,
           employeeId: emp.id,
           date: fromZonedTime(d, timezone),
           clockIn: null,
@@ -125,7 +151,9 @@ export async function getDailyAttendanceRange(
       }
 
       result.push({
-        employee: `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || `Employee ${emp.id}`,
+        employee:
+          `${emp.firstName || ""} ${emp.lastName || ""}`.trim() ||
+          `Employee ${emp.id}`,
         employeeId: emp.id,
         date: fromZonedTime(d, timezone),
         clockIn: rec.clockIn ?? rec.clockInUTC ?? null,
