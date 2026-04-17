@@ -365,55 +365,124 @@ export async function getAttendanceListResponse(
   const list = await Promise.all(
   (records as any[]).map(async (r) => {
     const normalized = await normalizeRecord(r, tz, employeeMap, presentMinMinutes, halfdayMinMinutes);
-
+    const employee = employeeMap.get(Number(r.employeeId));
+    const shift = employee?.shift;
+    let rawLogs = [];
+    let searchStart = new Date(r.workDate);
+    let searchEnd = new Date(r.workDate);
     // 1. Generate the date string to match the device format (e.g., "Mar 31 2026")
-    const d = new Date(r.workDate);
-    const month = d.toLocaleString('en-US', { month: 'short' });
-    const day = d.getDate().toString().padStart(2, '0');
-    const year = d.getFullYear();
-    const searchString = `${month} ${day} ${year}`; // Result: "Mar 31 2026"
 
-    // 2. Query the raw logs using a regex on the recordtime string
-    const rawLogs = await RawAttendanceLogModel.find({
-      companyId: companyId,
-      employeeId: r.employeeId,
-      "rawPayload.recordTime": { $regex: searchString }
-    }).lean();
+   if (shift && shift.startTime && shift.endTime) {
+  // 1. Determine if shift is overnight
+  const [sH, sM] = shift.startTime.split(':').map(Number);
+  const [eH, eM] = shift.endTime.split(':').map(Number);
+  const isOvernight = (sH > eH) || (sH === eH && sM > eM);
+
+  // 2. Format the Current Day string (e.g., "Apr 14 2026")
+  const d = new Date(r.workDate);
+    const formatDate = (date:any) => {
+    const month = date.toLocaleString('en-US', { month: 'short' });
+    const day = date.getDate().toString().padStart(2, '0');
+    const year = date.getFullYear();
+    return `${month} ${day} ${year}`;
+  };
+  // const month = d.toLocaleString('en-US', { month: 'short' });
+  // const day = d.getDate().toString().padStart(2, '0');
+  // const year = d.getFullYear();
+  // let searchRegex = `${month} ${day} ${year}`; 
+   let searchRegex = formatDate(d);
+
+  // 3. If Overnight, add the Next Day to the regex
+  if (isOvernight) {
+      const nextD = new Date(d);
+    nextD.setDate(d.getDate() + 1);
+    searchRegex = `${searchRegex}|${formatDate(nextD)}`;
+  }
+
+  // 4. Query the raw logs using the dynamic regex
+  rawLogs = await RawAttendanceLogModel.find({
+    companyId: companyId,
+    employeeId: r.employeeId,
+    "rawPayload.recordTime": { $regex: searchRegex }
+  }).lean();
+
+// 3. FIX: Manual Time Window Filtering
+  // We use the string timestamps to build valid comparison dates
+  const shiftStartBase = new Date(d);
+  shiftStartBase.setHours(sH, sM, 0);
+
+  const MAX_HOURS = 18; // Adjust to 14 or 16 based on your needs
+  const maxEndThreshold = new Date(shiftStartBase.getTime() + (MAX_HOURS * 60 * 60 * 1000));
+  const earlyThreshold = new Date(shiftStartBase.getTime() - (3 * 60 * 60 * 1000)); // 3 hours early margin
+
+  rawLogs = rawLogs.filter(log => {
+    // Ensure we are parsing the string correctly
+    const punchTime = new Date(log.rawPayload.recordTime);
+    
+    // Check if the log is within the 18-hour window from the shift start
+    const isWithinWindow = punchTime >= earlyThreshold && punchTime <= maxEndThreshold;
+    return isWithinWindow;
+  });
+
+  // 4. Sort to ensure chronological order
+  rawLogs.sort((a, b) => 
+    new Date(a.rawPayload.recordTime).getTime() - new Date(b.rawPayload.recordTime).getTime()
+  );
+  // Note: searchStart/searchEnd can still be used for JS-side 
+  // filtering if you need to trim logs outside the specific shift hours.
+}
+else {
+      // FALLBACK: Original logic if no shift is allocated
+      const d = new Date(r.workDate);
+      const month = d.toLocaleString('en-US', { month: 'short' });
+      const day = d.getDate().toString().padStart(2, '0');
+      const searchString = `${month} ${day} ${d.getFullYear()}`;
+
+      rawLogs = await RawAttendanceLogModel.find({
+        companyId: companyId,
+        employeeId: r.employeeId,
+        "rawPayload.recordTime": { $regex: searchString }
+      }).lean();
+    }
+    // | ========================= Old Working code ============== |
+    // const d = new Date(r.workDate);
+    // const month = d.toLocaleString('en-US', { month: 'short' });
+    // const day = d.getDate().toString().padStart(2, '0');
+    // const year = d.getFullYear();
+    // const searchString = `${month} ${day} ${year}`; // Result: "Mar 31 2026"
+    // | ========================= Old Working code ============== |
+
+    // // 2. Query the raw logs using a regex on the recordtime string
+    // const rawLogs = await RawAttendanceLogModel.find({
+    //   companyId: companyId,
+    //   employeeId: r.employeeId,
+    //   "rawPayload.recordTime": { $regex: searchString }
+    // }).lean();
 
     let finalLogs = [];
     let customClockIn = normalized.clockIn;
     let customClockOut = normalized.clockOut;
 
     if (rawLogs.length > 0) {
-      // 3. Sort by the device's string time to ensure chronologically correct order
       const sorted = rawLogs.sort((a, b) => 
-        new Date(a.rawPayload.recordtime).getTime() - new Date(b.rawPayload.recordtime).getTime()
+        new Date(a.rawPayload.recordTime).getTime() - new Date(b.rawPayload.recordTime).getTime()
       );
 
       const first = sorted[0];
       const last = sorted[sorted.length - 1];
 
-   const formatToTime = (dateStr: string) => {
+      const formatToTime = (dateStr: string) => {
         if (!dateStr) return null;
-        const date = new Date(dateStr);
-        // Use the company timezone for display formatting
-        return date.toLocaleString('en-US', { 
-            month: 'long',   // "April"
-            day: '2-digit',  // "09"
-            year: 'numeric', // "2026"
-            hour: '2-digit', // "10"
-            minute: '2-digit',
-            hour12: true,
+        return new Date(dateStr).toLocaleString('en-US', { 
+            month: 'long', day: '2-digit', year: 'numeric',
+            hour: '2-digit', minute: '2-digit', hour12: true,
             timeZone: tz
-        }).replace(' at ', ', ');;
+        }).replace(' at ', ', ');
       };
 
-      // 5. Override with formatted times
       customClockIn = formatToTime(first.rawPayload.recordTime);
+      // Only set clock out if there is more than one unique log
       customClockOut = sorted.length > 1 ? formatToTime(last.rawPayload.recordTime) : null;
-
-
-      // 5. Attach only the First and Last log to the final record
       finalLogs = sorted.length > 1 ? [first, last] : [first];
     }
 
@@ -421,8 +490,49 @@ export async function getAttendanceListResponse(
       ...normalized,
       clockIn: customClockIn,
       clockOut: customClockOut,
-      rawLogs: finalLogs
+      rawLogs: finalLogs,
+      employee
     };
+
+  //   if (rawLogs.length > 0) {
+  //     // 3. Sort by the device's string time to ensure chronologically correct order
+  //     const sorted = rawLogs.sort((a, b) => 
+  //       new Date(a.rawPayload.recordtime).getTime() - new Date(b.rawPayload.recordtime).getTime()
+  //     );
+
+  //     const first = sorted[0];
+  //     const last = sorted[sorted.length - 1];
+
+  //  const formatToTime = (dateStr: string) => {
+  //       if (!dateStr) return null;
+  //       const date = new Date(dateStr);
+  //       // Use the company timezone for display formatting
+  //       return date.toLocaleString('en-US', { 
+  //           month: 'long',   // "April"
+  //           day: '2-digit',  // "09"
+  //           year: 'numeric', // "2026"
+  //           hour: '2-digit', // "10"
+  //           minute: '2-digit',
+  //           hour12: true,
+  //           timeZone: tz
+  //       }).replace(' at ', ', ');;
+  //     };
+
+  //     // 5. Override with formatted times
+  //     customClockIn = formatToTime(first.rawPayload.recordTime);
+  //     customClockOut = sorted.length > 1 ? formatToTime(last.rawPayload.recordTime) : null;
+
+
+  //     // 5. Attach only the First and Last log to the final record
+  //     finalLogs = sorted.length > 1 ? [first, last] : [first];
+  //   }
+
+  //   return {
+  //     ...normalized,
+  //     clockIn: customClockIn,
+  //     clockOut: customClockOut,
+  //     rawLogs: finalLogs
+  //   };
   })
 );
 
