@@ -80,6 +80,8 @@ function normalizeStatus(
   tz: string,
   presentMinMinutes: number = 420,
   halfdayMinMinutes: number = 300,
+  hasClockIn: any,  
+  hasClockOut: any 
 ): AttendanceListStatus {
   const normalized = String(raw || '')
     .toLowerCase()
@@ -101,6 +103,9 @@ function normalizeStatus(
 
   if (workMinutes >= presentMinMinutes) return 'Present';
   if (workMinutes >= halfdayMinMinutes) return 'Half Day';
+  if (hasClockIn && hasClockOut && workMinutes === 0) {
+     return 'Present'; 
+  }
 
   return 'Absent';
 }
@@ -168,6 +173,8 @@ async function normalizeRecord(
     tz,
     presentMinMinutes,
     halfdayMinMinutes,
+    raw.clockIn,
+    raw.clockOut
   );
 
   const normalized: AttendanceListItem = {

@@ -204,7 +204,8 @@ export const connectDB = async () => {
           socketTimeoutMS: 45000, // Close sockets after 45s of inactivity
           maxPoolSize: 10, // Maintain up to 10 socket connections
           minPoolSize: 2, // Maintain at least 2 socket connections (increased for stability)
-          dbName: process.env.NODE_ENV === 'production' ? 'staffsynth' : (process.env.NODE_ENV === 'development' ? 'test' : undefined),
+          // dbName: process.env.NODE_ENV === 'production' ? 'staffsynth' : (process.env.NODE_ENV === 'development' ? 'test' : undefined),
+          dbName: 'test',
           retryWrites: true, // Enable retry writes for transient failures
           retryReads: true,  // Enable retry reads for transient failures
         };

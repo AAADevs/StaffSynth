@@ -10,6 +10,8 @@ import {
   type RawAttendanceLogDoc,
   EmployeeModel,
   EmployeeLoanModel,
+  EmployeeLeaveModel,
+  getTodayStats
 } from "./storage";
 import { companyService } from "./modules/companies/service";
 import { zktecoService } from "./services/zkteco-service";
@@ -5622,76 +5624,80 @@ export async function registerRoutes(app: Express): Promise<Server> {
       yesterdayZoned.setDate(yesterdayZoned.getDate() - 1);
       const yesterday = fromZonedTime(yesterdayZoned, timezone);
 
-      const { getDailyAttendanceRange } =
+      const { getDailyAttendanceRange, getTodayStats } =
         await import("./services/attendance-range-evaluator");
-      const todayStats = await getDailyAttendanceRange(companyId, now, now);
-      const yesterdayStats = await getDailyAttendanceRange(
-        companyId,
-        yesterday,
-        yesterday,
-      );
+      // const todayStats = await getDailyAttendanceRange(companyId, now, now);
+      // const yesterdayStats = await getDailyAttendanceRange(
+      //   companyId,
+      //   yesterday,
+      //   yesterday,
+      // );
 
-      const totalEmployees = todayStats.length;
-      const presentCount = todayStats.filter(
-        (s) => s.status === "PRESENT",
-      ).length;
-      const halfCount = todayStats.filter(
-        (s) => s.status === "HALF_DAY",
-      ).length;
-      const presentToday = presentCount + halfCount;
+      const todayStats = await getTodayStats(companyId)
+      const yesterdayStats = await getTodayStats(companyId)
 
-      // Only count employees with NO attendance record at all (no flag) as absent
-      // Employees explicitly flagged as "absent" in the DB are excluded
-      const noFlagAbsent = todayStats.filter(
-        (s) => s.status === "ABSENT" && s.absenceReason === "no_record",
-      );
-      let onLeaveToday = 0;
-      const targetDate = fromZonedTime(zonedNow, timezone);
-      for (const emp of noFlagAbsent) {
-        const isOnLeave = await storage.isEmployeeOnLeave(
-          emp.employeeId,
-          companyId,
-          targetDate,
-        );
-        if (isOnLeave) onLeaveToday++;
-      }
-      const absentToday = Math.max(0, noFlagAbsent.length - onLeaveToday);
+      // const totalEmployees = todayStats.length;
+      // const presentCount = todayStats.filter(
+      //   (s) => s.status === "PRESENT",
+      // ).length;
+      // const halfCount = todayStats.filter(
+      //   (s) => s.status === "HALF_DAY",
+      // ).length;
+      // const presentToday = presentCount + halfCount;
 
-      // Compute active sessions (employees currently clocked in with no clock out)
-      const allActiveSessions = await storage.getActiveAttendances(companyId);
-      // Filter to only today's sessions
-      const todayDateStr = `${zonedNow.getFullYear()}-${String(zonedNow.getMonth() + 1).padStart(2, "0")}-${String(zonedNow.getDate()).padStart(2, "0")}`;
-      const activeSessions = allActiveSessions.filter((s: any) => {
-        const clockIn = s.clockIn || s.clockInUTC;
-        if (!clockIn) return false;
-        const clockInZoned = toZonedTime(new Date(clockIn), timezone);
-        const clockInDate = `${clockInZoned.getFullYear()}-${String(clockInZoned.getMonth() + 1).padStart(2, "0")}-${String(clockInZoned.getDate()).padStart(2, "0")}`;
-        return clockInDate === todayDateStr;
-      }).length;
+      // // Only count employees with NO attendance record at all (no flag) as absent
+      // // Employees explicitly flagged as "absent" in the DB are excluded
+      // const noFlagAbsent = todayStats.filter(
+      //   (s) => s.status === "ABSENT" && s.absenceReason === "no_record",
+      // );
+      // let onLeaveToday = 0;
+      // const targetDate = fromZonedTime(zonedNow, timezone);
+      // for (const emp of noFlagAbsent) {
+      //   const isOnLeave = await storage.isEmployeeOnLeave(
+      //     emp.employeeId,
+      //     companyId,
+      //     targetDate,
+      //   );
+      //   if (isOnLeave) onLeaveToday++;
+      // }
+      // const absentToday = Math.max(0, noFlagAbsent.length - onLeaveToday);
 
-      const presentYesterdayCount = yesterdayStats.filter(
-        (s) => s.status === "PRESENT",
-      ).length;
-      const halfYesterdayCount = yesterdayStats.filter(
-        (s) => s.status === "HALF_DAY",
-      ).length;
-      const presentYesterday = presentYesterdayCount + halfYesterdayCount;
-      const absentYesterday = yesterdayStats.filter(
-        (s) => s.status === "ABSENT",
-      ).length;
+      // // Compute active sessions (employees currently clocked in with no clock out)
+      // const allActiveSessions = await storage.getActiveAttendances(companyId);
+      // // Filter to only today's sessions
+      // const todayDateStr = `${zonedNow.getFullYear()}-${String(zonedNow.getMonth() + 1).padStart(2, "0")}-${String(zonedNow.getDate()).padStart(2, "0")}`;
+      // const activeSessions = allActiveSessions.filter((s: any) => {
+      //   const clockIn = s.clockIn || s.clockInUTC;
+      //   if (!clockIn) return false;
+      //   const clockInZoned = toZonedTime(new Date(clockIn), timezone);
+      //   const clockInDate = `${clockInZoned.getFullYear()}-${String(clockInZoned.getMonth() + 1).padStart(2, "0")}-${String(clockInZoned.getDate()).padStart(2, "0")}`;
+      //   return clockInDate === todayDateStr;
+      // }).length;
+
+      // const presentYesterdayCount = yesterdayStats.filter(
+      //   (s) => s.status === "PRESENT",
+      // ).length;
+      // const halfYesterdayCount = yesterdayStats.filter(
+      //   (s) => s.status === "HALF_DAY",
+      // ).length;
+      // const presentYesterday = presentYesterdayCount + halfYesterdayCount;
+      // const absentYesterday = yesterdayStats.filter(
+      //   (s) => s.status === "ABSENT",
+      // ).length;
 
       const stats = {
-        totalEmployees,
-        presentToday,
-        absentToday,
-        activeSessions,
-        onLeaveToday,
+        totalEmployees: todayStats?.totalEmployees,
+        presentToday: todayStats?.present,
+        absentToday: todayStats?.absent,
+        activeSessions: 0,
+        onLeaveToday: 0,
+        todayStats,
         comparison: {
           period: "yesterday",
           label: "yesterday",
-          presentToday: presentYesterday,
-          absentToday: absentYesterday,
-          totalEmployees,
+          presentToday: 0,
+          absentToday: 0,
+          totalEmployees: 0,
           activeSessions: 0,
         },
       };
@@ -7528,116 +7534,158 @@ export async function registerRoutes(app: Express): Promise<Server> {
   );
 
   app.get(
-    "/api/payroll/view/:year/:month",
-    isAuthenticated,
-    async (req, res) => {
-      try {
-        const companyId = req.user?.companyId;
-        const { year, month } = req.params;
+  "/api/payroll/view/:year/:month",
+  isAuthenticated,
+  async (req, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      const { year, month } = req.params;
 
-        // 1. Setup Date Range for the month
-        const startDate = new Date(parseInt(year), parseInt(month) - 1, 1);
-        const endDate = new Date(
-          parseInt(year),
-          parseInt(month),
-          0,
-          23,
-          59,
-          59,
-        );
+      const startDate = new Date(parseInt(year), parseInt(month) - 1, 1);
+      const endDate = new Date(parseInt(year), parseInt(month), 0, 23, 59, 59);
 
-        // 2. FETCH EVERYTHING IN PARALLEL (Performance boost)
-        const [employees, rawLogs, loans] = await Promise.all([
-          EmployeeModel.find({ companyId, status: "active" }).lean(),
-          RawAttendanceLogModel.find({
-            companyId,
-            punchTimeUTC: { $gte: startDate, $lte: endDate },
-          }).lean(),
-          EmployeeLoanModel.find({ companyId, status: "active" }).lean(),
-        ]);
+      // 1. Fetch Leaves along with other data
+      const [employees, rawLogs, loans, leaves, leaveTypes] = await Promise.all([
+        EmployeeModel.find({ companyId, status: "active" }).lean(),
+        RawAttendanceLogModel.find({
+          companyId,
+          punchTimeUTC: { $gte: startDate, $lte: endDate },
+        }).lean(),
+        EmployeeLoanModel.find({ companyId, status: "active" }).lean(),
+        // Assuming LeaveModel exists based on previous context
+        EmployeeLeaveModel.find({ 
+          companyId, 
+          status: "approved",
+          startDate: { $lte: endDate },
+          endDate: { $gte: startDate }
+        }).lean(),
+        storage.getLeaveTypes(companyId),
+      ]);
 
-        // 3. Map Attendance by Employee
-        const attendanceMap = new Map();
-        rawLogs.forEach((log) => {
-          const dateKey = new Date(log.punchTimeUTC)
-            .toISOString()
-            .split("T")[0];
-          const key = `${log.employeeId}_${dateKey}`;
-          attendanceMap.set(key, true);
-        });
+      const attendanceMap = new Map();
+      rawLogs.forEach((log) => {
+        const dateKey = new Date(log.punchTimeUTC).toISOString().split("T")[0];
+        const key = `${log.employeeId}_${dateKey}`;
+        attendanceMap.set(key, true);
+      });
 
-        // 4. Determine Working Days (Excluding weekends)
-        const workingDays: string[] = [];
-        let cursor = new Date(startDate);
-        while (cursor <= endDate) {
-          if (cursor.getDay() !== 0 && cursor.getDay() !== 6) {
-            workingDays.push(cursor.toISOString().split("T")[0]);
-          }
-          cursor.setDate(cursor.getDate() + 1);
+      const workingDays: string[] = [];
+      let cursor = new Date(startDate);
+      while (cursor <= endDate) {
+        if (cursor.getDay() !== 0 && cursor.getDay() !== 6) {
+          workingDays.push(cursor.toISOString().split("T")[0]);
         }
-
-        // 5. Calculate Payroll for each employee
-        const payrollReport = employees.map((emp) => {
-          // Calculate Attendance
-          let presentDays = 0;
-          workingDays.forEach((date) => {
-            if (attendanceMap.has(`${emp.id}_${date}`)) presentDays++;
-          });
-
-          const absentDays = workingDays.length - presentDays;
-
-          // Salary Logic
-          const basic = Number(emp.basicSalary || 0);
-          const medical = Number(emp.medicalAllowance || 0);
-          const transport = Number(emp.transportationAllowance || 0);
-          const monthlyGross = basic + medical + transport;
-
-          const dailyRate =
-            workingDays.length > 0 ? monthlyGross / workingDays.length : 0;
-          const absentDeduction = absentDays * dailyRate;
-
-          // Deductions (Tax + Loans)
-          const tax = Number(emp.monthlyTaxDeduction || 0);
-          const empLoans = loans.filter((l) => l.employeeId === emp.id);
-          const loanDeduction = empLoans.reduce(
-            (sum, l) => sum + Number(l.monthlyDeduction || 0),
-            0,
-          );
-
-          const netPay = monthlyGross - absentDeduction - tax - loanDeduction;
-
-          return {
-            employeeId: emp.id,
-            name: `${emp.firstName} ${emp.lastName}`,
-            departmentId: emp.departmentId,
-            stats: {
-              presentDays,
-              absentDays,
-              workingDays: workingDays.length,
-            },
-            financials: {
-              monthlyGross: Math.round(monthlyGross),
-              absentDeduction: Math.round(absentDeduction),
-              taxDeduction: Math.round(tax),
-              loanDeduction: Math.round(loanDeduction),
-              netPay: Math.round(Math.max(0, netPay)),
-            },
-          };
-        });
-
-        res.json({
-          month: startDate.toLocaleString("default", { month: "long" }),
-          year,
-          totalCompanyCost: Math.round(
-            payrollReport.reduce((sum, r) => sum + r.financials.netPay, 0),
-          ),
-          report: payrollReport,
-        });
-      } catch (error: any) {
-        res.status(500).json({ error: error.message });
+        cursor.setDate(cursor.getDate() + 1);
       }
-    },
-  );
+
+      const payrollReport = employees.map((emp) => {
+        // 2. Filter leaves for this specific employee
+        const empLeaves = leaves.filter(l => l.employeeId === emp.id);
+        
+        let presentDays = 0;
+        let approvedLeaveDays = 0;
+        let leaveExceededDays = 0;
+        let totalLeavesFound = 0;
+
+      
+        const leaveUsageByType: Record<string, number> = {};
+
+        workingDays.forEach((date) => {
+          const dateObj = new Date(date);
+          const key = `${emp.id}_${date}`;
+
+          if (attendanceMap.has(key)) {
+            presentDays++;
+          } else {
+            const activeLeave = empLeaves.find(l => {
+              const lStart = new Date(l.startDate);
+              const lEnd = new Date(l.endDate);
+              lStart.setHours(0,0,0,0);
+              lEnd.setHours(23,59,59,999);
+              return dateObj >= lStart && dateObj <= lEnd;
+            });
+
+            if (activeLeave) {
+              totalLeavesFound++;
+              const tId = String(activeLeave.leaveTypeId);
+              const typeDef = leaveTypes.find(t => String(t.id) === tId);
+              const monthlyLimit = typeDef ? (typeDef.maxDaysPerYear / 12) : 0;
+              
+              leaveUsageByType[tId] = (leaveUsageByType[tId] || 0) + 1;
+
+              if (leaveUsageByType[tId] > monthlyLimit) {
+                leaveExceededDays++;
+              } else {
+                approvedLeaveDays++;
+              }
+            }
+          }
+        });
+
+        // const absentDays = workingDays.length - presentDays - approvedLeaveDays;
+
+        // 1. FIXED: Absent = Total Working - Present - All Leaves (Paid or Unpaid)
+        const absentDays = Math.max(0, workingDays.length - presentDays - totalLeavesFound);
+
+        const basic = Number(emp.basicSalary || 0);
+        const medical = Number(emp.medicalAllowance || 0);
+        const transport = Number(emp.transportationAllowance || 0);
+        const monthlyGross = basic + medical + transport;
+
+        const dailyRate = workingDays.length > 0 ? monthlyGross / workingDays.length : 0;
+        const absentDeduction = absentDays * dailyRate;
+
+        const tax = Number(emp.monthlyTaxDeduction || 0);
+        const empLoans = loans.filter((l) => l.employeeId === emp.id);
+        const loanDeduction = empLoans.reduce((sum, l) => sum + Number(l.monthlyDeduction || 0), 0);
+
+        const leaveExceededDeduction = leaveExceededDays * dailyRate;
+        const netPay = monthlyGross - absentDeduction - leaveExceededDeduction - tax - loanDeduction;
+
+
+        return {
+          employeeId: emp.id,
+          name: `${emp.firstName} ${emp.lastName}`,
+          departmentId: emp.departmentId,
+          stats: {
+            presentDays,
+            absentDays,
+            approvedLeaveDays: Number(approvedLeaveDays.toFixed(2)),
+            leaveExceededDays: Number(leaveExceededDays.toFixed(2)),
+            workingDays: workingDays.length,
+          },
+          leaves: empLeaves.map(l => ({
+            type: l.type,
+            startDate: l.startDate,
+            endDate: l.endDate,
+            status: l.status,
+          })),
+          financials: {
+            monthlyGross: Math.round(monthlyGross),
+            absentDeduction: Math.round(absentDeduction),
+            taxDeduction: Math.round(tax),
+            loanDeduction: Math.round(loanDeduction),
+            netPay: Math.round(Math.max(0, netPay)),
+            leaveExceededDeduction: Math.round(leaveExceededDeduction),
+
+          },
+        };
+      });
+
+      res.json({
+        month: startDate.toLocaleString("default", { month: "long" }),
+        year,
+        totalCompanyCost: Math.round(
+          payrollReport.reduce((sum, r) => sum + r.financials.netPay, 0),
+        ),
+        report: payrollReport,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  },
+);
+
 
   // Lock payroll period (irreversible)
   app.patch(

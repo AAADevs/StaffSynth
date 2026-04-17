@@ -4,7 +4,7 @@ import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
 import { validateImmutableFields } from "./utils/immutable-fields";
 import { upsertAttendanceDay } from "./services/attendance-writer";
-import { getAttendanceView } from "./repositories/attendance-view";
+import { getAttendanceView, getRawAttendanceLogsView } from "./repositories/attendance-view";
 import { getDateKey, type DateKey } from "./utils/date-key";
 import {
   normalizeWorkDate,
@@ -3788,6 +3788,7 @@ export interface IStorage {
     customStartDate?: Date,
     customEndDate?: Date,
   ): Promise<any>;
+  getTodayStats(companyId: string): Promise<any>
 
   // Attendance daily evaluation
   getDailyAttendance(companyId: string, date: Date): Promise<any[]>;
@@ -3912,7 +3913,8 @@ export class DatabaseStorage implements IStorage {
     const startDateUtc = normalizeWorkDate(start, timezone);
     const { end: endDateUtc } = normalizeWorkDateRange(end, timezone);
 
-    return (await getAttendanceView({
+    // return (await getAttendanceView({
+    return (await getRawAttendanceLogsView({
       op: "find",
       filters: {
         companyId,
@@ -10616,4 +10618,4 @@ export class DatabaseStorage implements IStorage {
 export const storage = new DatabaseStorage();
 
 // Export models for direct access in services
-export { RawAttendanceLogModel, EmployeeModel, EmployeeLoanModel };
+export { RawAttendanceLogModel, EmployeeModel, EmployeeLoanModel, EmployeeLeaveModel, LeavePolicyModel };

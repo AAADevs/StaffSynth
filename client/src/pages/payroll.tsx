@@ -161,6 +161,7 @@ const PayrollPage = () => {
                 <th className="px-8 py-4">Employee Information</th>
                 <th className="px-8 py-4 text-center">Attendance</th>
                 <th className="px-8 py-4 text-right">Gross Pay</th>
+                <th className="px-8 py-4 text-right">Leaves</th>
                 <th className="px-8 py-4 text-right">Total Deductions</th>
                 <th className="px-8 py-4 text-right">Net Payable</th>
                 <th className="px-8 py-4 text-center">Action</th>
@@ -203,6 +204,9 @@ const PayrollPage = () => {
                       </td>
                       <td className="px-8 py-5 text-right font-medium text-gray-600">
                         {emp.financials.monthlyGross.toLocaleString()}
+                      </td>
+                      <td className="px-8 py-5 text-right font-medium text-gray-600">
+                        {emp.leaves.length}
                       </td>
                       <td className="px-8 py-5 text-right font-bold text-red-500">
                         -{totalDeds.toLocaleString()}
@@ -274,6 +278,59 @@ const PayrollPage = () => {
                     </span>
                   </div>
 
+                    {/* Leaves Section */}
+                  {selectedEmp.leaves && selectedEmp.leaves.length > 0 && (
+                  <div className="space-y-3">
+                    <div className="flex justify-between items-end border-b pb-2">
+                      <h3 className="text-[10px] font-black text-indigo-500 uppercase tracking-widest">
+                        Leave Summary
+                      </h3>
+                      {selectedEmp.stats.leaveExceededDays > 0 && (
+                        <span className="text-[9px] font-black bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full uppercase">
+                          {selectedEmp.stats.leaveExceededDays} Days Exceeded Limit
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid gap-2">
+                      {selectedEmp.leaves.map((leave, idx) => (
+                        <div 
+                          key={idx} 
+                          className="flex justify-between items-center bg-indigo-50 p-3 rounded-xl border border-indigo-100"
+                        >
+                          <div>
+                            <div className="text-xs font-bold text-indigo-900">
+                              {leave.type || 'General'} Leave
+                            </div>
+                            <div className="text-[10px] font-medium text-indigo-600 mt-0.5">
+                              {new Date(leave.startDate).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} - {new Date(leave.endDate).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
+                            </div>
+                          </div>
+                          
+                          <div className="flex flex-col items-end gap-1">
+                              {leave.reason && (
+                              <div className="text-[10px] font-bold text-indigo-400 bg-white px-2 py-1 rounded-md border border-indigo-100 italic shadow-sm">
+                                {leave.reason}
+                              </div>
+                            )}
+                            <span className="text-[9px] font-bold text-indigo-400 uppercase">
+                              Approved
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="bg-gray-50 p-3 rounded-xl flex justify-between items-center">
+                      <span className="text-[10px] font-bold text-gray-500 uppercase">Total Monthly Usage</span>
+                      <span className="text-xs font-black text-gray-700">
+                        {selectedEmp.stats.approvedLeaveDays + selectedEmp.stats.leaveExceededDays} Days Taken
+                      </span>
+                    </div>
+                  </div>
+                  )}
+
+
                   {/* Earnings */}
                   <div className="space-y-3">
                     <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-widest border-b pb-2">
@@ -300,6 +357,14 @@ const PayrollPage = () => {
                       <span className="font-bold text-red-500">
                         -
                         {selectedEmp.financials.absentDeduction.toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-sm">
+                      <span className="text-gray-500 italic">
+                        Exceed Leave Deduction
+                      </span>
+                      <span className="font-bold text-red-500">
+                        -{selectedEmp.financials.loanDeduction.toLocaleString()}
                       </span>
                     </div>
                     <div className="flex justify-between text-sm">

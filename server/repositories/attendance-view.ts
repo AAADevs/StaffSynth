@@ -1,3 +1,4 @@
+import { RawAttendanceLogModel } from "@server/storage";
 import { AttendanceDayModel } from "../models/attendance-engine";
 import { FilterQuery } from "mongoose";
 
@@ -141,91 +142,99 @@ export async function getAttendanceView(
   return query.lean().exec();
 }
 
-// export async function getAttendanceView(
-//   input: FilterQuery<any> | AttendanceViewRequest,
-// ) {
-//   /* Normalize input */
-//   const req: AttendanceViewRequest =
-//     input && (input as any).op
-//       ? (input as AttendanceViewRequest)
-//       : {
-//           op: "find",
-//           filters: input as FilterQuery<any>,
-//         };
+export async function getRawAttendanceLogsView(
+  input: FilterQuery<any> | AttendanceViewRequest,
+) {
+  /* Normalize input */
+  const req: AttendanceViewRequest =
+    input && (input as any).op
+      ? (input as AttendanceViewRequest)
+      : {
+          op: "find",
+          filters: input as FilterQuery<any>,
+        };
 
-//   const op: AttendanceOp = req.op || "find";
-//   const filters = req.filters || {};
+  const op: AttendanceOp = req.op || "find";
+  const filters = req.filters || {};
 
-//   /* Guard: companyId is required */
-//   if (op !== "aggregate" && op !== "distinct" && !filters.companyId) {
-//     throw new Error(
-//       `[raw-attendance-view] companyId is required for op="${op}". Refusing query without tenant isolation.`,
-//     );
-//   }
+  /* Guard: companyId is required for tenant isolation */
+  if (op !== "aggregate" && op !== "distinct" && !filters.companyId) {
+    throw new Error(
+      `[raw-attendance-view] companyId is required for op="${op}". Refusing query without tenant isolation.`,
+    );
+  }
 
-//   /* ----------------------------------
-//      AGGREGATE
-//   ---------------------------------- */
-//   if (op === "aggregate") {
-//     if (!Array.isArray(req.pipeline)) {
-//       throw new Error("[RAW_ATTENDANCE_VIEW] Aggregate requires pipeline");
-//     }
-//     return RawAttendanceLogModel.aggregate(req.pipeline);
-//   }
+  /* ----------------------------------
+     AGGREGATE
+  ---------------------------------- */
+  if (op === "aggregate") {
+    if (!Array.isArray(req.pipeline)) {
+      throw new Error("[RAW_ATTENDANCE_VIEW] Aggregate requires pipeline");
+    }
+    return RawAttendanceLogModel.aggregate(req.pipeline);
+  }
 
-//   /* ----------------------------------
-//      COUNT
-//   ---------------------------------- */
-//   if (op === "count") {
-//     return RawAttendanceLogModel.countDocuments(filters);
-//   }
+  /* ----------------------------------
+     COUNT
+  ---------------------------------- */
+  if (op === "count") {
+    return RawAttendanceLogModel.countDocuments(filters);
+  }
 
-//   /* ----------------------------------
-//      DISTINCT
-//   ---------------------------------- */
-//   if (op === "distinct") {
-//     if (!req.field) {
-//       throw new Error("[RAW_ATTENDANCE_VIEW] Distinct requires field");
-//     }
-//     return RawAttendanceLogModel.distinct(String(req.field), filters);
-//   }
+  /* ----------------------------------
+     DISTINCT
+  ---------------------------------- */
+  if (op === "distinct") {
+    if (!req.field) {
+      throw new Error("[RAW_ATTENDANCE_VIEW] Distinct requires field");
+    }
+    return RawAttendanceLogModel.distinct(String(req.field), filters);
+  }
 
-//   /* ----------------------------------
-//      FIND ONE
-//   ---------------------------------- */
-//   if (op === "findOne") {
-//     let query = RawAttendanceLogModel.findOne(filters);
-//     if (req.select) query = query.select(req.select);
-//     if (req.sort) query = query.sort(req.sort);
-//     return query.lean().exec();
-//   }
+  /* ----------------------------------
+     FIND ONE
+  ---------------------------------- */
+  if (op === "findOne") {
+    let query = RawAttendanceLogModel.findOne(filters);
 
-//   /* ----------------------------------
-//      FIND (DEFAULT)
-//   ---------------------------------- */
-//   let query = RawAttendanceLogModel.find(filters);
+    if (req.select) {
+      query = query.select(req.select);
+    }
 
-//   if (req.select) {
-//     query = query.select(req.select);
-//   }
+    if (req.sort) {
+      query = query.sort(req.sort);
+    }
 
-//   if (req.sort) {
-//     query = query.sort(req.sort);
-//   } else {
-//     /* Default sort: newest punch first */
-//     query = query.sort({ punchTimeUTC: -1, _id: -1 });
-//   }
+    return query.lean().exec();
+  }
 
-//   if (typeof req.skip === "number" && req.skip >= 0) {
-//     query = query.skip(req.skip);
-//   }
+  /* ----------------------------------
+     FIND (DEFAULT)
+  ---------------------------------- */
+  let query = RawAttendanceLogModel.find(filters);
 
-//   if (typeof req.limit === "number") {
-//     const safeLimit = Math.min(Math.max(req.limit, 1), MAX_QUERY_LIMIT);
-//     query = query.limit(safeLimit);
-//   } else {
-//     query = query.limit(50);
-//   }
+  if (req.select) {
+    query = query.select(req.select);
+  }
 
-//   return query.lean().exec();
-// }
+  if (req.sort) {
+    query = query.sort(req.sort);
+  } else {
+    /* Default sort: Most recent punch time first */
+    query = query.sort({ punchTimeUTC: -1, _id: -1 });
+  }
+
+  if (typeof req.skip === "number" && req.skip >= 0) {
+    query = query.skip(req.skip);
+  }
+
+  if (typeof req.limit === "number") {
+    const safeLimit = Math.min(Math.max(req.limit, 1), MAX_QUERY_LIMIT);
+    query = query.limit(safeLimit);
+  } else {
+    query = query.limit(50);
+  }
+
+  return query.lean().exec();
+}
+

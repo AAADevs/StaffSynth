@@ -1,4 +1,4 @@
-import { storage } from "../storage";
+import { EmployeeModel, RawAttendanceLogModel, storage } from "../storage";
 import { toZonedTime, fromZonedTime } from "date-fns-tz";
 import { getDateKey } from "../utils/date-key";
 
@@ -15,7 +15,37 @@ type RangeRecord = {
   status?: string | null;
   attendanceStatus?: string | null;
 };
+export async function getTodayStats(companyId: any) {
+    const today = new Date();
+    const startOfToday = new Date(today.setHours(0, 0, 0, 0));
+    const endOfToday = new Date(today.setHours(23, 59, 59, 999));
 
+    // 1. Get total active employees
+    const totalEmployees = await EmployeeModel.countDocuments({
+      companyId,
+      status: "active",
+    });
+
+    // 2. Get unique employees who punched today
+    const presentEmployees = await RawAttendanceLogModel.distinct(
+      "employeeId",
+      {
+        companyId,
+        punchTimeUTC: { $gte: startOfToday, $lte: endOfToday },
+      },
+    );
+
+    const presentCount = presentEmployees.length;
+    const absentCount = Math.max(0, totalEmployees - presentCount);
+
+    return {
+      date: startOfToday.toISOString().split("T")[0],
+      totalEmployees,
+      present: presentCount,
+      absent: absentCount,
+    };
+  }
+  
 export async function getDailyAttendanceRange(
   companyId: string,
   start: Date,
