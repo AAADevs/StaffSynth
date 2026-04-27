@@ -797,6 +797,65 @@ export async function registerRoutes(app: Express): Promise<Server> {
     next();
   });
 
+  app.get("/api/ai", async (req, res) => {
+  //   const prompt = "fix /api/attendance endpoint and use rawattendance logs instead attendance_days, problem is checkin and checkout time is not getting correctly so fix that and also make sure to update attendance status based on work minutes, also make sure to create attendance day record if not exists and update it if already exists, also make sure to update attendance engine record with correct state and status, also make sure to create audit log for manual override with correct before and after snapshot, also make sure to emit unified event and attendance event after successful update, also according to shift it should work if sat sunday is off so dont include in api response"
+  //   try{
+  //      const response = await fetch('https://jules.googleapis.com/v1alpha/sessions', {
+  //     method: 'POST',
+  //     headers: {
+  //       'Content-Type': 'application/json',
+  //       'X-Goog-Api-Key': 'AQ.Ab8RN6JS5iRLHWGRhswG9CnmzkF7Zj6lGo5NoW0A0282G4884Q'
+  //     },
+  //     body: JSON.stringify({
+  //       title: "Feature: Update staff dashboard", 
+  //       prompt,
+  //       sourceContext: {
+  //         source: "sources/github/crosswaydevteam/staffsynth", // Use the name from Step 1
+  //         githubRepoContext: { 
+  //           startingBranch: "jules" 
+  //         }
+  //       },
+  //       automationMode: "AUTO_CREATE_PR", 
+  //       requirePlanApproval: true // Safest: you must approve the plan first
+  //     })
+  //   });
+  //   res.status(200).json(response)
+  // } catch(err:any) {
+  //   console.log({err})
+  //   res.status(500).json({...err})
+  // }
+  })
+
+  app.get("/api/ai/status", async (req, res) => {
+    try {
+    // async function checkStatus(sessionId:any) {
+  // const poll = setInterval(async () => {
+   const sessionId = req.query.sessionId;
+
+    if (!sessionId) {
+      return res.status(400).json({ error: "Missing sessionId query parameter" });
+    }
+    const apiRes = await fetch(`https://jules.googleapis.com/v1alpha/sessions/${sessionId}`, {
+      headers: { 'X-Goog-Api-Key': 'AQ.Ab8RN6JS5iRLHWGRhswG9CnmzkF7Zj6lGo5NoW0A0282G4884Q' }
+    });
+    if (!apiRes.ok) {
+     const errorText = await apiRes.text();
+     return res.status(apiRes.status).json({ error: "Google API Error", details: errorText });
+   }
+      const data = await apiRes.json();
+    // Status can be: QUEUED, PLANNING, AWAITING_PLAN_APPROVAL, IN_PROGRESS, or COMPLETED
+    console.log(`Current Status: ${data.state}`);
+    res.status(200).json({ 
+          success: true, 
+          result: data 
+        });
+    }
+    catch (err: any) {
+    console.error({ err });
+    res.status(500).json({ error: "Fetch failed", details: err.message });
+  }
+  })
+
   // ========== PRODUCTION STATUS/DIAGNOSTIC ENDPOINTS ==========
   // These endpoints help diagnose production issues
 

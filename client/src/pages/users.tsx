@@ -61,6 +61,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { RoleManagement } from "@/components/role-management";
 import { UserRoleAssignment } from "@/components/user-role-assignment";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
+import { Textarea } from "@/components/ui/textarea";
 
 // Role definitions with permissions
 const ROLES = [
@@ -1355,39 +1356,34 @@ export default function UsersPage() {
 }
 
 const AI = () => {
-const [prompt, setPrompt] = useState("")
+const [prompt, setPrompt] = useState("fix /api/attendance endpoint and use rawattendance logs instead attendance_days")
   const handleUpdate = async () => {
-   const response = await fetch('https://jules.googleapis.com/v1alpha/sessions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Goog-Api-Key': process.env.JULES_API_KEY
-      },
-      body: JSON.stringify({
-        title: "Feature: Update staff dashboard",
-        prompt,
-        sourceContext: {
-          source: "sources/github/adnandawoodkhan/staffsynth", // Use the name from Step 1
-          githubRepoContext: { 
-            startingBranch: "main" 
-          }
-        },
-        automationMode: "AUTO_CREATE_PR", 
-        requirePlanApproval: true // Safest: you must approve the plan first
-      })
-    });
+
+    const res = await apiRequest("GET", "/api/ai");
+    
+    console.log({res})
 
   }
+  
+
+    const status = async () => {
+
+    const res = await apiRequest("GET", `/api/ai/status?sessionId=${"4384915676880734204"}`);
+    
+    console.log({res:res.body})
+    }
 
   return (
     <div>
     <h1>this is for ai</h1>
-    <input
+    <Textarea
     value={prompt}
     onChange={(e) => setPrompt(e.target.value)}
     />
-
-    <button onClick={handleUpdate} >Submit</button>
+    <br/>
+    {/* <Button onClick={handleUpdate} >Submit</Button> */}
+    <br/>
+    <Button onClick={status} >status</Button>
     </div>
   )
 }
