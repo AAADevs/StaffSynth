@@ -184,8 +184,8 @@ export default function Attendance() {
 
   const attendance = attendanceData?.records || [];
 
-  const activeAttendanceLimit = 10000;
-  const recentAttendanceLimit = 50;
+  const activeAttendanceLimit = 100;
+  const recentAttendanceLimit = 100;
 
   const { data: activeAttendanceData } = useQuery<{
     records: AttendanceWithEmployee[];

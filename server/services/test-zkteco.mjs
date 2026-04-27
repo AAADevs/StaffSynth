@@ -16,14 +16,14 @@ async function runTest(targetUserId) {
             console.error("❌ Device is unreachable. Check your network/firewall.");
             return;
         }
-        console.log("✅ Device Online. Firmware:", status.firmwareVersion);
+        // console.log("✅ Device Online. Firmware:", status.firmwareVersion);
 
         console.log("Fetching records...");
         const allRecords = await service.fetchAttendanceRecords();
         
         const filtered = allRecords.filter(r => r.biometricUserId === targetUserId);
 
-        console.log(`\n--- Results for User ID: ${targetUserId} ---`);
+        console.log(`\n--- Results for User ID: ${targetUserId} ---`, filtered);
         if (filtered.length > 0) {
             console.table(filtered);
         } else {
@@ -101,6 +101,6 @@ async function fixAttendanceTimezones() {
   }
 }
 
-fixAttendanceTimezones();
+// fixAttendanceTimezones();
 
-// runTest('7');
+runTest('7');

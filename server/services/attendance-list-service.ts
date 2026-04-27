@@ -1,6 +1,6 @@
 import { toZonedTime, fromZonedTime } from 'date-fns-tz';
 
-import { getAttendanceView } from '../repositories/attendance-view';
+import { getAttendanceView, getRawAttendanceLogsView } from '../repositories/attendance-view';
 import { getDateKey } from '../utils/date-key';
 import { storage, RawAttendanceLogModel } from '../storage';
 
@@ -311,18 +311,22 @@ export async function getAttendanceListResponse(
 
     storage.getEmployees(companyId),
 
-    getAttendanceView({
-      op: 'find',
+    // getAttendanceView({
+    //   // op: 'find',
+    //   // filters: query,
+    //   // select,
+    //   // sort,
+    //   // skip,
+    //   // limit: safeLimit,
+    // }),
+
+    getRawAttendanceLogsView({
+     op: 'find',
       filters: query,
       select,
       sort,
       skip,
       limit: safeLimit,
-    }),
-
-    getAttendanceView({
-      op: 'count',
-      filters: query,
     }),
   ]);
 
@@ -364,9 +368,22 @@ export async function getAttendanceListResponse(
 // We import the RawRecord model to query it
   const list = await Promise.all(
   (records as any[]).map(async (r) => {
-    const normalized = await normalizeRecord(r, tz, employeeMap, presentMinMinutes, halfdayMinMinutes);
+    // const normalized = await normalizeRecord(r, tz, employeeMap, presentMinMinutes, halfdayMinMinutes);
     const employee = employeeMap.get(Number(r.employeeId));
     const shift = employee?.shift;
+
+    if (shift && shift.daysOfWeek) {
+      const workDate = new Date(r.workDate);
+      const dayName = workDate.toLocaleString('en-US', { weekday: 'long' }).toLowerCase();
+
+      // If the current day is NOT in the shift's scheduled days, skip/return null
+      if (!shift.daysOfWeek.includes(dayName)) {
+        return null; 
+      }
+    }
+    const normalized = await normalizeRecord(r, tz, employeeMap, presentMinMinutes, halfdayMinMinutes);
+    let customStatus = normalized.status;
+   
     let rawLogs = [];
     let searchStart = new Date(r.workDate);
     let searchEnd = new Date(r.workDate);
@@ -381,7 +398,7 @@ export async function getAttendanceListResponse(
   // 2. Format the Current Day string (e.g., "Apr 14 2026")
   const d = new Date(r.workDate);
     const formatDate = (date:any) => {
-    const month = date.toLocaleString('en-US', { month: 'short' });
+    const month = date.toLocaleString('en-US', { month: 'short', timeZone: tz  });
     const day = date.getDate().toString().padStart(2, '0');
     const year = date.getFullYear();
     return `${month} ${day} ${year}`;
@@ -468,8 +485,8 @@ else {
         new Date(a.rawPayload.recordTime).getTime() - new Date(b.rawPayload.recordTime).getTime()
       );
 
-      const first = sorted[0];
-      const last = sorted[sorted.length - 1];
+      // const first = sorted[0];
+      // const last = sorted[sorted.length - 1];
 
       const formatToTime = (dateStr: string) => {
         if (!dateStr) return null;
@@ -480,18 +497,27 @@ else {
         }).replace(' at ', ', ');
       };
 
-      customClockIn = formatToTime(first.rawPayload.recordTime);
-      // Only set clock out if there is more than one unique log
-      customClockOut = sorted.length > 1 ? formatToTime(last.rawPayload.recordTime) : null;
-      finalLogs = sorted.length > 1 ? [first, last] : [first];
+      // customClockIn = formatToTime(first.rawPayload.recordTime);
+       const first = rawLogs[0];
+        const last = rawLogs[rawLogs.length - 1];
+          customClockIn = new Date(first.rawPayload.recordTime).toISOString();
+            customClockOut = rawLogs.length > 1 
+        ? new Date(last.rawPayload.recordTime).toISOString() 
+        : null;
+        customStatus = "clockedIn"; 
+      // // Only set clock out if there is more than one unique log
+      // customClockOut = sorted.length > 1 ? formatToTime(last.rawPayload.recordTime) : null;
+      // finalLogs = sorted.length > 1 ? [first, last] : [first];
     }
 
     return {
       ...normalized,
       clockIn: customClockIn,
       clockOut: customClockOut,
+      // status: finalStatus, 
       rawLogs: finalLogs,
-      employee
+      employee,
+      status: customStatus
     };
 
   //   if (rawLogs.length > 0) {
@@ -541,8 +567,12 @@ else {
     Number(total || 0) / safeLimit
   );
 
+   const _list = list.filter(Boolean);
+
   return {
-    records: list,
+    records: _list,
+
+    allRecords: records,
 
     total: Number(total || 0),
 
@@ -555,3 +585,5 @@ else {
     hasMore: safePage < totalPages,
   };
 }
+
+

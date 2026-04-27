@@ -3619,6 +3619,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         page: normalized.page,
         limit: normalized.limit,
         totalPages: normalized.totalPages,
+        allRecords: normalized.allRecords,
       };
 
       res.json(response);

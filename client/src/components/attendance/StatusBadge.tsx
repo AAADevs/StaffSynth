@@ -138,10 +138,22 @@ export function StatusBadge({ record, className = "" }: StatusBadgeProps) {
   // Priority 3: Present (completed day with clock in/out)
   if (normalizedStatus === "present") {
     return (
-      <div className={`relative h-[28px] inline-flex items-center justify-center whitespace-nowrap ${className}`}>
-        <div className="relative bg-[rgba(92,255,113,0.2)] border border-[rgba(92,255,113,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full h-full">
-          <p className="text-xs text-[#c4ffd0]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+     <div className={`relative h-[28px] inline-flex items-center justify-center whitespace-nowrap ${className}`}>
+        <div className="relative bg-[rgba(47,140,255,0.2)] border border-[rgba(47,140,255,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full h-full">
+          <p className="text-xs text-[#76b4ff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
             Clocked Out
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+    if (normalizedStatus === "clockedIn") {
+    return (
+     <div className={`relative h-[28px] inline-flex items-center justify-center whitespace-nowrap ${className}`}>
+        <div className="relative bg-[rgba(47,140,255,0.2)] border border-[rgba(47,140,255,0.4)] flex items-center justify-center px-[13px] py-[7px] rounded-full h-full">
+          <p className="text-xs text-[#76b4ff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            Clocked In
           </p>
         </div>
       </div>

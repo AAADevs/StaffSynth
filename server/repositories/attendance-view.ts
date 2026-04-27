@@ -192,49 +192,64 @@ export async function getRawAttendanceLogsView(
   }
 
   /* ----------------------------------
-     FIND ONE
+     FIND / FIND ONE (Unified via Pipeline)
   ---------------------------------- */
-  if (op === "findOne") {
-    let query = RawAttendanceLogModel.findOne(filters);
+  
+  // 1. Start with the matching filters
+  const pipeline: any[] = [{ $match: filters }];
 
-    if (req.select) {
-      query = query.select(req.select);
+  // 2. Add Fields: workDate, status, and clockIn
+  pipeline.push({
+    $addFields: {
+      // Logic for 19:00 UTC (Midnight PKT) alignment
+      workDate: {
+        $dateSubtract: {
+          startDate: {
+            $dateTrunc: {
+              date: { $dateAdd: { startDate: "$punchTimeUTC", unit: "hour", amount: 5 } },
+              unit: "day"
+            }
+          },
+          unit: "hour",
+          amount: 5
+        }
+      },
+      // Since raw logs are "live" entries, we mark them as Active
+      status: "Active",
+      // Map punchTimeUTC to clockIn so the frontend knows when they arrived
+      clockIn: "$punchTimeUTC",
+      clockOut: null,
+      state: "IN"
     }
+  });
 
-    if (req.sort) {
-      query = query.sort(req.sort);
-    }
-
-    return query.lean().exec();
-  }
-
-  /* ----------------------------------
-     FIND (DEFAULT)
-  ---------------------------------- */
-  let query = RawAttendanceLogModel.find(filters);
-
-  if (req.select) {
-    query = query.select(req.select);
-  }
-
+  // 3. Sorting
   if (req.sort) {
-    query = query.sort(req.sort);
+    pipeline.push({ $sort: req.sort });
   } else {
     /* Default sort: Most recent punch time first */
-    query = query.sort({ punchTimeUTC: -1, _id: -1 });
+    pipeline.push({ $sort: { punchTimeUTC: -1, _id: -1 } });
   }
 
+  // 4. Pagination
   if (typeof req.skip === "number" && req.skip >= 0) {
-    query = query.skip(req.skip);
+    pipeline.push({ $skip: req.skip });
   }
 
-  if (typeof req.limit === "number") {
-    const safeLimit = Math.min(Math.max(req.limit, 1), MAX_QUERY_LIMIT);
-    query = query.limit(safeLimit);
-  } else {
-    query = query.limit(50);
+  const limit = typeof req.limit === "number" 
+    ? Math.min(Math.max(req.limit, 1), 500) 
+    : 50;
+  pipeline.push({ $limit: limit });
+
+  // 5. Select/Project
+  if (req.select) {
+    pipeline.push({ $project: req.select });
   }
 
-  return query.lean().exec();
+  const results = await RawAttendanceLogModel.aggregate(pipeline);
+
+  return op === "findOne" ? results[0] || null : results;
 }
+
+
 

@@ -1348,6 +1348,46 @@ export default function UsersPage() {
           initialSeconds={cooldownDialog.remainingSeconds}
           expiresAt={cooldownDialog.expiresAt}
         />
+
+        <AI />
     </div>
   );
+}
+
+const AI = () => {
+const [prompt, setPrompt] = useState("")
+  const handleUpdate = async () => {
+   const response = await fetch('https://jules.googleapis.com/v1alpha/sessions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': process.env.JULES_API_KEY
+      },
+      body: JSON.stringify({
+        title: "Feature: Update staff dashboard",
+        prompt,
+        sourceContext: {
+          source: "sources/github/adnandawoodkhan/staffsynth", // Use the name from Step 1
+          githubRepoContext: { 
+            startingBranch: "main" 
+          }
+        },
+        automationMode: "AUTO_CREATE_PR", 
+        requirePlanApproval: true // Safest: you must approve the plan first
+      })
+    });
+
+  }
+
+  return (
+    <div>
+    <h1>this is for ai</h1>
+    <input
+    value={prompt}
+    onChange={(e) => setPrompt(e.target.value)}
+    />
+
+    <button onClick={handleUpdate} >Submit</button>
+    </div>
+  )
 }
