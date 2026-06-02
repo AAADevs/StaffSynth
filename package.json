@@ -41,10 +41,8 @@
     "cleanup:biometric:run": "cross-env NODE_ENV=production tsx server/scripts/cleanupOldBiometricLogs.ts --dry-run",
     "cleanup:biometric:confirm": "cross-env NODE_ENV=production tsx server/scripts/cleanupOldBiometricLogs.ts --confirm-delete",
     "emergency-cleanup": "cross-env NODE_ENV=production tsx server/scripts/emergency-cleanup-quota.ts",
-    "cleanup:biometric:aggressive": "cross-env NODE_ENV=production tsx server/scripts/cleanup-biometric-aggressive.ts"
-    ,
-    "verify-attendance": "tsx scripts/attendance-integrity-check.ts"
-    ,
+    "cleanup:biometric:aggressive": "cross-env NODE_ENV=production tsx server/scripts/cleanup-biometric-aggressive.ts",
+    "verify-attendance": "tsx scripts/attendance-integrity-check.ts",
     "attendance:audit:absents": "tsx server/scripts/attendance/audit-absent-migration.ts",
     "lint": "eslint \"server/**/*.ts\" --max-warnings=0"
   },
@@ -112,6 +110,7 @@
     "express": "^4.21.2",
     "express-session": "^1.18.2",
     "framer-motion": "^11.13.1",
+    "https-proxy-agent": "^9.0.0",
     "input-otp": "^1.4.2",
     "jspdf": "^4.0.0",
     "jspdf-autotable": "^5.0.2",

@@ -42,6 +42,14 @@ export default defineConfig({
     },
   },
   server: {
+     proxy: {
+      // Any request starting with /pg-api will go to your second server
+      '/pg-api': {
+        target: 'http://localhost:5000',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/pg-api/, ''), // Removes /pg-api before sending to server
+      },
+    },
     hmr: {
       overlay: false
     },

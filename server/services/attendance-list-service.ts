@@ -1,214 +1,142 @@
-import { toZonedTime, fromZonedTime } from 'date-fns-tz';
+/**
+ * Attendance List Service
+ *
+ * Returns the attendance list for a date range, derived from raw biometric
+ * punches (the single source of truth) and classified by shift configuration.
+ *
+ * PHASE 1 ARCHITECTURE:
+ *   1. raw_attendance_logs is the source of truth — every punch lives here
+ *   2. For each (employee, workDate), we group all punches and apply the
+ *      shift-based classifier to identify the earliest CLOCK_IN and the
+ *      latest CLOCK_OUT
+ *   3. Status is computed from workMinutes + company policy thresholds
+ *   4. Manually-entered records (from attendance_days with source="manual")
+ *      take precedence over computed records — admin truth wins over device
+ *   5. All timestamps are stored in UTC and converted to company TZ at the
+ *      response boundary
+ */
 
-import { getAttendanceView, getRawAttendanceLogsView } from '../repositories/attendance-view';
-import { getDateKey } from '../utils/date-key';
-import { storage, RawAttendanceLogModel } from '../storage';
+import { fromZonedTime, formatInTimeZone, toZonedTime } from "date-fns-tz";
+
+import { storage, RawAttendanceLogModel } from "../storage";
+import { AttendanceDayModel } from "../models/attendance-engine";
+import {
+  classifyPunch,
+  buildShiftConfig,
+  type ShiftConfig,
+} from "./shift-punch-classifier";
 
 /* ======================================================
    TYPES
 ====================================================== */
 
 export type AttendanceListStatus =
-  | 'Present'
-  | 'Absent'
-  | 'Half Day'
-  | 'Active';
+  | "Present"
+  | "Absent"
+  | "Half Day"
+  | "Paid Leave"
+  | "Active"
+  | "Manual"
+  | "Overridden";
 
 export interface AttendanceListItem {
   id: string;
   employeeId: string;
   employeeName: string;
   workDate: string;
-  clockIn: string | null;
-  clockOut: string | null;
+  clockIn: string | null;          // ISO UTC
+  clockOut: string | null;         // ISO UTC
+  clockInDisplay: string | null;   // "HH:mm" in company TZ
+  clockOutDisplay: string | null;  // "HH:mm" in company TZ
   workHours: number;
   status: AttendanceListStatus;
+  source: "biometric" | "manual" | "system";
+  isManual: boolean;
+  isOverride: boolean;
+  isOvertime: boolean;
+  overtimeMinutes: number;
   device: string | null;
 }
 
-type AttendanceListRequest = {
+export interface AttendanceListRequest {
   companyId: string;
   employeeId?: number;
   startDate?: string;
   endDate?: string;
   page: number;
   limit: number;
-};
+}
 
-type AttendanceListResponse = {
+export interface AttendanceListResponse {
   records: AttendanceListItem[];
   total: number;
   page: number;
   limit: number;
   totalPages: number;
   hasMore: boolean;
-};
+  timezone: string;
+}
 
 /* ======================================================
    HELPERS
 ====================================================== */
 
-function asDate(v: unknown): Date | null {
-  if (!v) return null;
-
-  if (v instanceof Date && !isNaN(v.getTime())) {
-    return v;
-  }
-
-  const d = new Date(String(v));
-
-  return isNaN(d.getTime()) ? null : d;
+function isoOrNull(v: Date | null): string | null {
+  return v ? v.toISOString() : null;
 }
 
-function isoOrNull(v: unknown): string | null {
-  const d = asDate(v);
-  return d ? d.toISOString() : null;
+function formatTimeInTz(v: Date | null, tz: string): string | null {
+  return v ? formatInTimeZone(v, tz, "HH:mm") : null;
 }
 
-function formatDateKey(
-  date: Date,
-  tz: string
-): string {
-  return getDateKey(toZonedTime(date, tz));
-}
-
-function normalizeStatus(
-  raw: string,
-  state: string,
-  workMinutes: number,
-  workDate: string,
-  tz: string,
-  presentMinMinutes: number = 420,
-  halfdayMinMinutes: number = 300,
-  hasClockIn: any,  
-  hasClockOut: any 
-): AttendanceListStatus {
-  const normalized = String(raw || '')
-    .toLowerCase()
-    .replace(/_/g, '');
-
-  /* Active = today + IN */
-  if (state === 'IN') {
-    const today = formatDateKey(new Date(), tz);
-
-    if (workDate === today) {
-      return 'Active';
-    }
-  }
-
-  if (normalized === 'present') return 'Present';
-  if (normalized === 'halfday') return 'Half Day';
-  if (normalized === 'paidleave') return 'Present';
-  if (normalized === 'absent') return 'Absent';
-
-  if (workMinutes >= presentMinMinutes) return 'Present';
-  if (workMinutes >= halfdayMinMinutes) return 'Half Day';
-  if (hasClockIn && hasClockOut && workMinutes === 0) {
-     return 'Present'; 
-  }
-
-  return 'Absent';
-}
-
-function normalizeName(
+function getNameFromMap(
   employeeId: number,
-  employeeMap: Map<number, any>
+  employeeMap: Map<number, any>,
 ): string {
   const emp = employeeMap.get(employeeId);
+  if (!emp) return "Unknown Employee";
 
-  if (!emp) return 'Unknown Employee';
-
-  const first = String(emp.firstName || '').trim();
-  const last = String(emp.lastName || '').trim();
-
+  const first = String(emp.firstName || "").trim();
+  const last = String(emp.lastName || "").trim();
   const full = `${first} ${last}`.trim();
 
-  if (full) return full;
-
-  return String(emp.displayName || emp.email || 'Employee');
+  return full || String(emp.displayName || emp.email || "Employee");
 }
 
-/* ======================================================
-   NORMALIZER
-====================================================== */
+function computeStatus(
+  workMinutes: number,
+  hasClockIn: boolean,
+  hasClockOut: boolean,
+  workDate: string,
+  todayKey: string,
+  presentMinMinutes: number,
+  halfdayMinMinutes: number,
+  manualStatus?: string,
+): AttendanceListStatus {
+  // Manual status from attendance_days takes precedence
+  const m = String(manualStatus || "").toLowerCase().replace(/_/g, "");
+  if (m === "paidleave") return "Paid Leave";
+  if (m === "absent") return "Absent";
+  if (m === "halfday") return "Half Day";
 
-async function normalizeRecord(
-  raw: any,
-  tz: string,
-  employeeMap: Map<number, any>,
-  presentMinMinutes: number = 420,
-  halfdayMinMinutes: number = 300,
-): Promise<AttendanceListItem> {
-  const employeeIdNum = Number(raw.employeeId);
-
-  const employeeId = String(employeeIdNum);
-
-  const workDate = formatDateKey(
-    asDate(raw.workDate)!,
-    tz
-  );
-
-  const clockIn = asDate(raw.clockIn);
-  const clockOut = asDate(raw.clockOut);
-
-  /* Work hours (engine is authoritative, cap at 24 h for corrupt values) */
-
-  let workHours = 0;
-
-  if (
-    typeof raw.workMinutes === 'number' &&
-    raw.workMinutes >= 0
-  ) {
-    const cappedMinutes = Math.min(raw.workMinutes, 1440);
-    workHours = Number(
-      (cappedMinutes / 60).toFixed(2)
-    );
+  // Active: today, has clock-in but no clock-out
+  if (workDate === todayKey && hasClockIn && !hasClockOut) {
+    return "Active";
   }
 
-  const status = normalizeStatus(
-    raw.status,
-    raw.state,
-    raw.workMinutes || 0,
-    workDate,
-    tz,
-    presentMinMinutes,
-    halfdayMinMinutes,
-    raw.clockIn,
-    raw.clockOut
-  );
-
-  const normalized: AttendanceListItem = {
-    id: String(raw._id),
-
-    employeeId,
-
-    employeeName: normalizeName(
-      employeeIdNum,
-      employeeMap
-    ),
-
-    workDate,
-
-    clockIn: isoOrNull(clockIn),
-
-    clockOut: isoOrNull(clockOut),
-
-    workHours,
-
-    status,
-
-    device: raw.deviceId
-      ? String(raw.deviceId)
-      : null,
-  };
-
-  if (!normalized.employeeId || !normalized.workDate) {
-    throw new Error(
-      `Invalid record: ${raw._id}`
-    );
+  // Both punches present — compute by minutes
+  if (hasClockIn && hasClockOut) {
+    if (workMinutes >= presentMinMinutes) return "Present";
+    if (workMinutes >= halfdayMinMinutes) return "Half Day";
+    return "Present"; // very short shift, treat as present
   }
 
-  return normalized;
+  // Only clock-in for past day = treat as Present (forgot to clock out)
+  if (hasClockIn && !hasClockOut && workDate !== todayKey) {
+    return "Present";
+  }
+
+  return "Absent";
 }
 
 /* ======================================================
@@ -216,374 +144,325 @@ async function normalizeRecord(
 ====================================================== */
 
 export async function getAttendanceListResponse(
-  req: AttendanceListRequest
+  req: AttendanceListRequest,
 ): Promise<AttendanceListResponse> {
-  const {
-    companyId,
-    employeeId,
-    startDate,
-    endDate,
-    page,
-    limit,
-  } = req;
+  const { companyId, employeeId, startDate, endDate, page, limit } = req;
 
-  // Fetch company timezone FIRST — needed to convert date strings to UTC correctly.
-  // Stored workDate values are company-timezone midnight in UTC (e.g. Asia/Karachi
-  // midnight 2026-02-23 00:00 PKT = 2026-02-22T19:00:00Z). Using plain Date.UTC
-  // would shift the range by the UTC offset and return zero results.
-  const earlySettings = await storage.getCompanySettings(companyId);
-  const tz = earlySettings?.timezone || 'UTC';
+  // ---------------------------------------------------------------
+  // 1. Load company settings (timezone + thresholds + working days)
+  // ---------------------------------------------------------------
+  const settings = await storage.getCompanySettings(companyId);
+  const tz: string = (settings as any)?.timezone || "UTC";
 
-  /* ----------------------------------
-     QUERY
-  ---------------------------------- */
+  const presentMinMinutes =
+    (settings as any)?.minHoursForPresent != null
+      ? Math.round((settings as any).minHoursForPresent * 60)
+      : 420;
+  const halfdayMinMinutes =
+    (settings as any)?.minHoursForHalfDay != null
+      ? Math.round((settings as any).minHoursForHalfDay * 60)
+      : 300;
 
-  const query: any = { companyId };
-
-  if (
-    typeof employeeId === 'number' &&
-    Number.isFinite(employeeId)
-  ) {
-    query.employeeId = employeeId;
-  }
+  // ---------------------------------------------------------------
+  // 2. Build the date range (in UTC, derived from company-TZ dates)
+  // ---------------------------------------------------------------
+  const rangeFilter: any = { companyId };
 
   if (startDate && endDate) {
-    const startUtc = fromZonedTime(`${startDate}T00:00:00`, tz);
-    const endUtc = fromZonedTime(`${endDate}T23:59:59.999`, tz);
-
-    query.workDate = {
-      $gte: startUtc,
-      $lte: endUtc,
+    rangeFilter.punchTimeUTC = {
+      $gte: fromZonedTime(`${startDate}T00:00:00`, tz),
+      $lte: fromZonedTime(`${endDate}T23:59:59.999`, tz),
     };
   }
 
-  // console.log('[ATTENDANCE_LIST] Query:', {
-  //   companyId,
-  //   tz,
-  //   startDate,
-  //   endDate,
-  //   workDateFilter: query.workDate ? {
-  //     gte: query.workDate.$gte?.toISOString(),
-  //     lte: query.workDate.$lte?.toISOString(),
-  //   } : 'none (all records)',
-  // });
+  if (typeof employeeId === "number" && Number.isFinite(employeeId)) {
+    rangeFilter.employeeId = employeeId;
+  }
 
-  /* ----------------------------------
-     PAGINATION
-  ---------------------------------- */
-
-  const safePage = Math.max(1, page);
-
-  const safeLimit = Math.max(
-    1,
-    Math.min(limit, 500)
+  // ---------------------------------------------------------------
+  // 3. Load employees (for name + shift)
+  // ---------------------------------------------------------------
+  const employees = await storage.getEmployees(companyId);
+  const employeeMap = new Map<number, any>(
+    (employees || []).map((e: any) => [Number(e.id), e]),
   );
 
-  const skip = (safePage - 1) * safeLimit;
+  // ---------------------------------------------------------------
+  // 4. Load all raw punches in range
+  // ---------------------------------------------------------------
+  const rawPunches = await RawAttendanceLogModel.find({
+    ...rangeFilter,
+    isValid: { $ne: false },
+  })
+    .sort({ punchTimeUTC: 1 })
+    .lean()
+    .exec();
 
-  const sort = {
-    workDate: -1,
-    _id: -1,
+  // ---------------------------------------------------------------
+  // 5. Load any manual / override records from attendance_days
+  //    These take precedence over computed punch records.
+  // ---------------------------------------------------------------
+  const manualDayRecords = await AttendanceDayModel.find({
+    companyId,
+    ...(typeof employeeId === "number" ? { employeeId } : {}),
+    ...(startDate && endDate
+      ? {
+          workDate: {
+            $gte: fromZonedTime(`${startDate}T00:00:00`, tz),
+            $lte: fromZonedTime(`${endDate}T23:59:59.999`, tz),
+          },
+        }
+      : {}),
+    source: { $in: ["manual"] },
+  })
+    .lean()
+    .exec();
+
+  // Index manual records by (employeeId, workDateKey)
+  const manualMap = new Map<string, any>();
+  for (const rec of manualDayRecords as any[]) {
+    const key = `${rec.employeeId}::${formatInTimeZone(
+      rec.workDate,
+      tz,
+      "yyyy-MM-dd",
+    )}`;
+    manualMap.set(key, rec);
+  }
+
+  // ---------------------------------------------------------------
+  // 6. Group raw punches by (employeeId, workDateKey in company TZ)
+  // ---------------------------------------------------------------
+  type PunchGroupKey = string;
+  type PunchGroup = {
+    employeeId: number;
+    workDateKey: string;
+    punches: any[];
   };
 
-  const select = {
-    employeeId: 1,
-    workDate: 1,
-    clockIn: 1,
-    clockOut: 1,
-    workMinutes: 1,
-    status: 1,
-    state: 1,
-    deviceId: 1,
-  };
+  const grouped = new Map<PunchGroupKey, PunchGroup>();
 
-  /* ----------------------------------
-     LOAD
-  ---------------------------------- */
+  for (const punch of rawPunches as any[]) {
+    const empId = Number(punch.employeeId);
+    if (!Number.isFinite(empId)) continue;
 
-  const [
-    settings,
-    employees,
-    records,
-    total,
-  ] = await Promise.all([
-    storage.getCompanySettings(companyId),
+    const workDateKey = formatInTimeZone(
+      punch.punchTimeUTC,
+      tz,
+      "yyyy-MM-dd",
+    );
+    const key = `${empId}::${workDateKey}`;
 
-    storage.getEmployees(companyId),
+    let group = grouped.get(key);
+    if (!group) {
+      group = { employeeId: empId, workDateKey, punches: [] };
+      grouped.set(key, group);
+    }
+    group.punches.push(punch);
+  }
 
-    // getAttendanceView({
-    //   // op: 'find',
-    //   // filters: query,
-    //   // select,
-    //   // sort,
-    //   // skip,
-    //   // limit: safeLimit,
-    // }),
+  // ---------------------------------------------------------------
+  // 7. For each group, classify punches and build the list item
+  // ---------------------------------------------------------------
+  const todayKey = formatInTimeZone(new Date(), tz, "yyyy-MM-dd");
+  const items: AttendanceListItem[] = [];
 
-    getRawAttendanceLogsView({
-     op: 'find',
-      filters: query,
-      select,
-      sort,
-      skip,
-      limit: safeLimit,
-    }),
-  ]);
+  for (const group of grouped.values()) {
+    const employee = employeeMap.get(group.employeeId);
+    if (!employee) continue; // skip orphan punches
 
-  // console.log('[ATTENDANCE_LIST] Results:', {
-  //   total,
-  //   recordsReturned: (records as any[]).length,
-  //   timezone: tz,
-  //   settingsFound: !!settings,
-  // });
-
-  const presentMinMinutes = settings?.minHoursForPresent != null
-    ? Math.round((settings as any).minHoursForPresent * 60) : 420;
-  const halfdayMinMinutes = settings?.minHoursForHalfDay != null
-    ? Math.round((settings as any).minHoursForHalfDay * 60) : 300;
-
-  const employeeMap = new Map(
-    (employees || []).map((e: any) => [
-      Number(e.id),
-      e,
-    ])
-  );
-
-  /* ----------------------------------
-     NORMALIZE
-  ---------------------------------- */
-  // const mongoose = await import("mongoose");
-  // const RawRecordModel = mongoose.model("RawRecord");
-
-  // const list = await Promise.all(
-  //   (records as any[]).map((r) =>
-  //     normalizeRecord(r, tz, employeeMap, presentMinMinutes, halfdayMinMinutes)
-  //   )
-  // );
-
-  /* ----------------------------------
-   NORMALIZE (Updated to include Raw Logs)
----------------------------------- */
-
-// We import the RawRecord model to query it
-  const list = await Promise.all(
-  (records as any[]).map(async (r) => {
-    // const normalized = await normalizeRecord(r, tz, employeeMap, presentMinMinutes, halfdayMinMinutes);
-    const employee = employeeMap.get(Number(r.employeeId));
-    const shift = employee?.shift;
-
-    if (shift && shift.daysOfWeek) {
-      const workDate = new Date(r.workDate);
-      const dayName = workDate.toLocaleString('en-US', { weekday: 'long' }).toLowerCase();
-
-      // If the current day is NOT in the shift's scheduled days, skip/return null
+    // Apply shift filter — skip days that aren't shift days for this employee
+    const shift = employee.shift;
+    if (shift?.daysOfWeek && Array.isArray(shift.daysOfWeek)) {
+      const dayName = formatInTimeZone(
+        fromZonedTime(`${group.workDateKey}T12:00:00`, tz),
+        tz,
+        "EEEE",
+      ).toLowerCase();
       if (!shift.daysOfWeek.includes(dayName)) {
-        return null; 
+        continue;
       }
     }
-    const normalized = await normalizeRecord(r, tz, employeeMap, presentMinMinutes, halfdayMinMinutes);
-    let customStatus = normalized.status;
-   
-    let rawLogs = [];
-    let searchStart = new Date(r.workDate);
-    let searchEnd = new Date(r.workDate);
-    // 1. Generate the date string to match the device format (e.g., "Mar 31 2026")
 
-   if (shift && shift.startTime && shift.endTime) {
-  // 1. Determine if shift is overnight
-  const [sH, sM] = shift.startTime.split(':').map(Number);
-  const [eH, eM] = shift.endTime.split(':').map(Number);
-  const isOvernight = (sH > eH) || (sH === eH && sM > eM);
+    const shiftConfig: ShiftConfig = buildShiftConfig(shift, {
+      defaultShiftStartTime: (settings as any)?.defaultShiftStartTime,
+      defaultShiftEndTime: (settings as any)?.defaultShiftEndTime,
+    });
 
-  // 2. Format the Current Day string (e.g., "Apr 14 2026")
-  const d = new Date(r.workDate);
-    const formatDate = (date:any) => {
-    const month = date.toLocaleString('en-US', { month: 'short', timeZone: tz  });
-    const day = date.getDate().toString().padStart(2, '0');
-    const year = date.getFullYear();
-    return `${month} ${day} ${year}`;
-  };
-  // const month = d.toLocaleString('en-US', { month: 'short' });
-  // const day = d.getDate().toString().padStart(2, '0');
-  // const year = d.getFullYear();
-  // let searchRegex = `${month} ${day} ${year}`; 
-   let searchRegex = formatDate(d);
+    // Classify each punch in chronological order
+    let earliestClockIn: Date | null = null;
+    let latestClockOut: Date | null = null;
+    let device: string | null = null;
+    const state = { hasClockIn: false, hasClockOut: false };
 
-  // 3. If Overnight, add the Next Day to the regex
-  if (isOvernight) {
-      const nextD = new Date(d);
-    nextD.setDate(d.getDate() + 1);
-    searchRegex = `${searchRegex}|${formatDate(nextD)}`;
-  }
-
-  // 4. Query the raw logs using the dynamic regex
-  rawLogs = await RawAttendanceLogModel.find({
-    companyId: companyId,
-    employeeId: r.employeeId,
-    "rawPayload.recordTime": { $regex: searchRegex }
-  }).lean();
-
-// 3. FIX: Manual Time Window Filtering
-  // We use the string timestamps to build valid comparison dates
-  const shiftStartBase = new Date(d);
-  shiftStartBase.setHours(sH, sM, 0);
-
-  const MAX_HOURS = 18; // Adjust to 14 or 16 based on your needs
-  const maxEndThreshold = new Date(shiftStartBase.getTime() + (MAX_HOURS * 60 * 60 * 1000));
-  const earlyThreshold = new Date(shiftStartBase.getTime() - (3 * 60 * 60 * 1000)); // 3 hours early margin
-
-  rawLogs = rawLogs.filter(log => {
-    // Ensure we are parsing the string correctly
-    const punchTime = new Date(log.rawPayload.recordTime);
-    
-    // Check if the log is within the 18-hour window from the shift start
-    const isWithinWindow = punchTime >= earlyThreshold && punchTime <= maxEndThreshold;
-    return isWithinWindow;
-  });
-
-  // 4. Sort to ensure chronological order
-  rawLogs.sort((a, b) => 
-    new Date(a.rawPayload.recordTime).getTime() - new Date(b.rawPayload.recordTime).getTime()
-  );
-  // Note: searchStart/searchEnd can still be used for JS-side 
-  // filtering if you need to trim logs outside the specific shift hours.
-}
-else {
-      // FALLBACK: Original logic if no shift is allocated
-      const d = new Date(r.workDate);
-      const month = d.toLocaleString('en-US', { month: 'short' });
-      const day = d.getDate().toString().padStart(2, '0');
-      const searchString = `${month} ${day} ${d.getFullYear()}`;
-
-      rawLogs = await RawAttendanceLogModel.find({
-        companyId: companyId,
-        employeeId: r.employeeId,
-        "rawPayload.recordTime": { $regex: searchString }
-      }).lean();
-    }
-    // | ========================= Old Working code ============== |
-    // const d = new Date(r.workDate);
-    // const month = d.toLocaleString('en-US', { month: 'short' });
-    // const day = d.getDate().toString().padStart(2, '0');
-    // const year = d.getFullYear();
-    // const searchString = `${month} ${day} ${year}`; // Result: "Mar 31 2026"
-    // | ========================= Old Working code ============== |
-
-    // // 2. Query the raw logs using a regex on the recordtime string
-    // const rawLogs = await RawAttendanceLogModel.find({
-    //   companyId: companyId,
-    //   employeeId: r.employeeId,
-    //   "rawPayload.recordTime": { $regex: searchString }
-    // }).lean();
-
-    let finalLogs = [];
-    let customClockIn = normalized.clockIn;
-    let customClockOut = normalized.clockOut;
-
-    if (rawLogs.length > 0) {
-      const sorted = rawLogs.sort((a, b) => 
-        new Date(a.rawPayload.recordTime).getTime() - new Date(b.rawPayload.recordTime).getTime()
+    for (const punch of group.punches) {
+      const result = classifyPunch(
+        punch.punchTimeUTC,
+        tz,
+        shiftConfig,
+        state,
       );
 
-      // const first = sorted[0];
-      // const last = sorted[sorted.length - 1];
-
-      const formatToTime = (dateStr: string) => {
-        if (!dateStr) return null;
-        return new Date(dateStr).toLocaleString('en-US', { 
-            month: 'long', day: '2-digit', year: 'numeric',
-            hour: '2-digit', minute: '2-digit', hour12: true,
-            timeZone: tz
-        }).replace(' at ', ', ');
-      };
-
-      // customClockIn = formatToTime(first.rawPayload.recordTime);
-       const first = rawLogs[0];
-        const last = rawLogs[rawLogs.length - 1];
-          customClockIn = new Date(first.rawPayload.recordTime).toISOString();
-            customClockOut = rawLogs.length > 1 
-        ? new Date(last.rawPayload.recordTime).toISOString() 
-        : null;
-        customStatus = "clockedIn"; 
-      // // Only set clock out if there is more than one unique log
-      // customClockOut = sorted.length > 1 ? formatToTime(last.rawPayload.recordTime) : null;
-      // finalLogs = sorted.length > 1 ? [first, last] : [first];
+      if (result.classification === "CLOCK_IN") {
+        if (!earliestClockIn || punch.punchTimeUTC < earliestClockIn) {
+          earliestClockIn = new Date(punch.punchTimeUTC);
+        }
+        state.hasClockIn = true;
+        device = punch.deviceId || device;
+      } else if (result.classification === "CLOCK_OUT") {
+        if (!latestClockOut || punch.punchTimeUTC > latestClockOut) {
+          latestClockOut = new Date(punch.punchTimeUTC);
+        }
+        state.hasClockOut = true;
+        device = punch.deviceId || device;
+      }
+      // UNCLASSIFIED punches are silently skipped — they show up in the
+      // raw-logs view for admins but don't affect attendance computation
     }
 
-    return {
-      ...normalized,
-      clockIn: customClockIn,
-      clockOut: customClockOut,
-      // status: finalStatus, 
-      rawLogs: finalLogs,
-      employee,
-      status: customStatus
-    };
+    // Check if a manual record overrides this day
+    const manualKey = `${group.employeeId}::${group.workDateKey}`;
+    const manualRecord = manualMap.get(manualKey);
 
-  //   if (rawLogs.length > 0) {
-  //     // 3. Sort by the device's string time to ensure chronologically correct order
-  //     const sorted = rawLogs.sort((a, b) => 
-  //       new Date(a.rawPayload.recordtime).getTime() - new Date(b.rawPayload.recordtime).getTime()
-  //     );
+    let clockIn = earliestClockIn;
+    let clockOut = latestClockOut;
+    let source: "biometric" | "manual" | "system" = "biometric";
+    let manualStatusOverride: string | undefined;
+    let isOverride = false;
 
-  //     const first = sorted[0];
-  //     const last = sorted[sorted.length - 1];
+    if (manualRecord) {
+      clockIn = manualRecord.clockIn ?? clockIn;
+      clockOut = manualRecord.clockOut ?? clockOut;
+      source = "manual";
+      manualStatusOverride = manualRecord.status;
+      isOverride = manualRecord.isOverridden === true;
+    }
 
-  //  const formatToTime = (dateStr: string) => {
-  //       if (!dateStr) return null;
-  //       const date = new Date(dateStr);
-  //       // Use the company timezone for display formatting
-  //       return date.toLocaleString('en-US', { 
-  //           month: 'long',   // "April"
-  //           day: '2-digit',  // "09"
-  //           year: 'numeric', // "2026"
-  //           hour: '2-digit', // "10"
-  //           minute: '2-digit',
-  //           hour12: true,
-  //           timeZone: tz
-  //       }).replace(' at ', ', ');;
-  //     };
+    // Compute work minutes
+    let workMinutes = 0;
+    if (clockIn && clockOut) {
+      workMinutes = Math.max(
+        0,
+        Math.floor((clockOut.getTime() - clockIn.getTime()) / 60000),
+      );
+    }
 
-  //     // 5. Override with formatted times
-  //     customClockIn = formatToTime(first.rawPayload.recordTime);
-  //     customClockOut = sorted.length > 1 ? formatToTime(last.rawPayload.recordTime) : null;
+    // Detect overtime: work minutes beyond shift end + grace
+    let isOvertime = false;
+    let overtimeMinutes = 0;
+    if (clockOut && shiftConfig.endTime) {
+      const shiftEndLocal = formatInTimeZone(clockOut, tz, "HH:mm");
+      const [eh, em] = shiftConfig.endTime.split(":").map(Number);
+      const [ch, cm] = shiftEndLocal.split(":").map(Number);
+      const shiftEndMinutes = eh * 60 + em;
+      const clockOutMinutes = ch * 60 + cm;
+      const beyond = clockOutMinutes - shiftEndMinutes;
+      if (beyond > 30) {
+        isOvertime = true;
+        overtimeMinutes = beyond;
+      }
+    }
 
+    const status = computeStatus(
+      workMinutes,
+      !!clockIn,
+      !!clockOut,
+      group.workDateKey,
+      todayKey,
+      presentMinMinutes,
+      halfdayMinMinutes,
+      manualStatusOverride,
+    );
 
-  //     // 5. Attach only the First and Last log to the final record
-  //     finalLogs = sorted.length > 1 ? [first, last] : [first];
+    items.push({
+      id: manualRecord
+        ? String(manualRecord._id)
+        : `${group.employeeId}-${group.workDateKey}`,
+      employeeId: String(group.employeeId),
+      employeeName: getNameFromMap(group.employeeId, employeeMap),
+      workDate: group.workDateKey,
+      clockIn: isoOrNull(clockIn),
+      clockOut: isoOrNull(clockOut),
+      clockInDisplay: formatTimeInTz(clockIn, tz),
+      clockOutDisplay: formatTimeInTz(clockOut, tz),
+      workHours: Number((Math.min(workMinutes, 1440) / 60).toFixed(2)),
+      status,
+      source,
+      isManual: source === "manual",
+      isOverride,
+      isOvertime,
+      overtimeMinutes,
+      device,
+    });
+  }
+
+  // ---------------------------------------------------------------
+  // 8. Append manual-only records that have no raw punches
+  //    (e.g. paid leave, absent override, future leave pre-mark)
+  // ---------------------------------------------------------------
+  for (const [key, manualRecord] of manualMap) {
+    if (grouped.has(key)) continue; // already handled above
+    const empId = Number(manualRecord.employeeId);
+    const employee = employeeMap.get(empId);
+    if (!employee) continue;
+
+    const workDateKey = key.split("::")[1];
+    const status = computeStatus(
+      manualRecord.workMinutes || 0,
+      !!manualRecord.clockIn,
+      !!manualRecord.clockOut,
+      workDateKey,
+      todayKey,
+      presentMinMinutes,
+      halfdayMinMinutes,
+      manualRecord.status,
+    );
+
+    items.push({
+      id: String(manualRecord._id),
+      employeeId: String(empId),
+      employeeName: getNameFromMap(empId, employeeMap),
+      workDate: workDateKey,
+      clockIn: isoOrNull(manualRecord.clockIn),
+      clockOut: isoOrNull(manualRecord.clockOut),
+      clockInDisplay: formatTimeInTz(manualRecord.clockIn, tz),
+      clockOutDisplay: formatTimeInTz(manualRecord.clockOut, tz),
+      workHours: Number(
+        (Math.min(manualRecord.workMinutes || 0, 1440) / 60).toFixed(2),
+      ),
+      status,
+      source: "manual",
+      isManual: true,
+      isOverride: manualRecord.isOverridden === true,
+      isOvertime: false,
+      overtimeMinutes: 0,
+      device: manualRecord.deviceId || null,
+    });
+  }
+
+  // ---------------------------------------------------------------
+  // 9. Sort newest first, then paginate
+  // ---------------------------------------------------------------
+  // items.sort((a, b) => {
+  //   if (a.workDate !== b.workDate) {
+  //     return a.workDate < b.workDate ? 1 : -1;
   //   }
+  //   return Number(a.employeeId) - Number(b.employeeId);
+  // });
 
-  //   return {
-  //     ...normalized,
-  //     clockIn: customClockIn,
-  //     clockOut: customClockOut,
-  //     rawLogs: finalLogs
-  //   };
-  })
-);
-
-
-  const totalPages = Math.ceil(
-    Number(total || 0) / safeLimit
-  );
-
-   const _list = list.filter(Boolean);
+  const total = items.length;
+  const safePage = Math.max(1, page);
+  const safeLimit = Math.max(1, Math.min(limit, 500));
+  const start = (safePage - 1) * safeLimit;
+  const paged = items.slice(start, start + safeLimit);
+  const totalPages = Math.max(1, Math.ceil(total / safeLimit));
 
   return {
-    records: _list,
-
-    allRecords: records,
-
-    total: Number(total || 0),
-
+    records: paged,
+    total,
     page: safePage,
-
     limit: safeLimit,
-
     totalPages,
-
     hasMore: safePage < totalPages,
+    timezone: tz,
   };
 }
-
-

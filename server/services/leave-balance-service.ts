@@ -1,21 +1,21 @@
 /**
  * Leave Balance Service
- * 
- * Manages leave balance validation, calculations, and checking
- * before leave requests are submitted, approved, or rejected.
- * 
- * Key responsibilities:
- * - Check if employee has sufficient balance for a leave request
- * - Calculate total days for a leave request (excluding weekends/holidays)
- * - Front-load balance at start of year or hire
- * - Adjust balances after leave approval/cancellation
- * - Handle carry-over calculations at year-end
- * 
+ *
+ * Manages leave balance validation, calculations, and checking before leave
+ * requests are submitted, approved, or rejected.
+ *
+ * PHASE 1 FIX:
+ *   - calculateWorkingDays() no longer hardcodes Mon-Fri.
+ *   - Reads workingDays from company settings via storage.getCompanySettings().
+ *   - Handles BOTH legacy formats: nested object (MongoDB) and flat fields (PostgreSQL).
+ *   - Holiday date comparison is now done in company timezone, not server local time.
+ *
  * @module services/leave-balance-service
  */
 
-import { storage } from '../storage';
-import type { LeaveBalance, LeavePolicy, EmployeeLeave } from '../storage';
+import { storage } from "../storage";
+import type { LeaveBalance, LeavePolicy, EmployeeLeave } from "../storage";
+import { formatInTimeZone } from "date-fns-tz";
 
 // ============================================================================
 // TYPES
@@ -38,41 +38,159 @@ export interface LeaveDaysCalculation {
   isHalfDay: boolean;
 }
 
+interface WorkingDaysFlags {
+  monday: boolean;
+  tuesday: boolean;
+  wednesday: boolean;
+  thursday: boolean;
+  friday: boolean;
+  saturday: boolean;
+  sunday: boolean;
+}
+
+// ============================================================================
+// HELPERS
+// ============================================================================
+
+/**
+ * JavaScript Date.getDay() day-of-week mapping:
+ *   0 = Sunday, 1 = Monday, 2 = Tuesday, ..., 6 = Saturday
+ */
+const DAY_INDEX_TO_NAME: Record<number, keyof WorkingDaysFlags> = {
+  0: "sunday",
+  1: "monday",
+  2: "tuesday",
+  3: "wednesday",
+  4: "thursday",
+  5: "friday",
+  6: "saturday",
+};
+
+/**
+ * Resolves the company's workingDays configuration into a flag object.
+ * Handles BOTH storage formats:
+ *   - Nested object (MongoDB):   settings.workingDays = { monday: true, ... }
+ *   - Flat fields (PostgreSQL):  settings.workingDaysMonday = true, ...
+ *
+ * Falls back to Mon-Fri only if no configuration exists at all.
+ */
+function resolveWorkingDays(settings: any): WorkingDaysFlags {
+  // Format 1: Nested object (preferred)
+  if (
+    settings?.workingDays &&
+    typeof settings.workingDays === "object" &&
+    !Array.isArray(settings.workingDays)
+  ) {
+    return {
+      monday: settings.workingDays.monday ?? true,
+      tuesday: settings.workingDays.tuesday ?? true,
+      wednesday: settings.workingDays.wednesday ?? true,
+      thursday: settings.workingDays.thursday ?? true,
+      friday: settings.workingDays.friday ?? true,
+      saturday: settings.workingDays.saturday ?? false,
+      sunday: settings.workingDays.sunday ?? false,
+    };
+  }
+
+  // Format 2: Flat fields (PostgreSQL legacy)
+  if (
+    settings?.workingDaysMonday !== undefined ||
+    settings?.workingDaysSunday !== undefined
+  ) {
+    return {
+      monday: settings.workingDaysMonday ?? true,
+      tuesday: settings.workingDaysTuesday ?? true,
+      wednesday: settings.workingDaysWednesday ?? true,
+      thursday: settings.workingDaysThursday ?? true,
+      friday: settings.workingDaysFriday ?? true,
+      saturday: settings.workingDaysSaturday ?? false,
+      sunday: settings.workingDaysSunday ?? false,
+    };
+  }
+
+  // Format 3: No configuration — fall back to Mon-Fri (logged as warning)
+  console.warn(
+    "[LeaveBalanceService] No workingDays configuration found in company settings. " +
+      "Falling back to Mon-Fri. Configure settings.workingDays to fix this.",
+  );
+  return {
+    monday: true,
+    tuesday: true,
+    wednesday: true,
+    thursday: true,
+    friday: true,
+    saturday: false,
+    sunday: false,
+  };
+}
+
+/**
+ * Builds a Set of day-of-week INDICES (0-6) for which the company is open.
+ * Pass this to calculateWorkingDays for fast lookup.
+ */
+function buildWorkingDayIndexSet(flags: WorkingDaysFlags): Set<number> {
+  const set = new Set<number>();
+  for (const [dayIndex, dayName] of Object.entries(DAY_INDEX_TO_NAME)) {
+    if (flags[dayName]) {
+      set.add(parseInt(dayIndex, 10));
+    }
+  }
+  return set;
+}
+
+/**
+ * Builds a Set of holiday date keys in COMPANY TIMEZONE (yyyy-MM-dd format).
+ * This avoids the timezone bug where a "Dec 25" holiday in PKT (UTC+5) would
+ * be compared against "Dec 24" in server UTC time.
+ */
+function buildHolidayDateSet(
+  holidays: Array<{ date: Date | string }>,
+  timezone: string,
+): Set<string> {
+  return new Set(
+    holidays.map((h) => {
+      const date = h.date instanceof Date ? h.date : new Date(h.date);
+      return formatInTimeZone(date, timezone, "yyyy-MM-dd");
+    }),
+  );
+}
+
 // ============================================================================
 // LEAVE BALANCE SERVICE
 // ============================================================================
 
 class LeaveBalanceService {
   /**
-   * Calculate business/working days between two dates, 
+   * Calculate business/working days between two dates,
    * excluding weekends and company holidays.
+   *
+   * PHASE 1 FIX: Now uses company workingDays configuration instead of
+   * hardcoded Monday-Friday.
    */
   async calculateWorkingDays(
     startDate: Date,
     endDate: Date,
     companyId: string,
-    isHalfDay: boolean = false
+    isHalfDay: boolean = false,
   ): Promise<LeaveDaysCalculation> {
-    // Get company working days configuration
+    // Get company settings (workingDays + timezone)
     const companySettings = await storage.getCompanySettings(companyId);
-    
-    // Default working days: Mon-Fri (1-5), adjustable per company
-    const workingDaysOfWeek = new Set([1, 2, 3, 4, 5]); // Mon=1, Sun=0
-    
-    // Get company holidays for the date range
+    const timezone = (companySettings as any)?.timezone || "UTC";
+
+    // Build working-days set from company configuration
+    const workingDaysFlags = resolveWorkingDays(companySettings);
+    const workingDayIndexSet = buildWorkingDayIndexSet(workingDaysFlags);
+
+    // Get company holidays and normalise to company-TZ date strings
     const holidays = await storage.getCompanyHolidays(companyId);
-    const holidayDates = new Set(
-      holidays.map(h => {
-        const d = new Date(h.date);
-        return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-      })
-    );
+    const holidayDates = buildHolidayDateSet(holidays as any, timezone);
 
     let totalDays = 0;
     let workingDays = 0;
     let weekendDays = 0;
     let holidayDays = 0;
 
+    // Iterate day-by-day in company timezone
     const current = new Date(startDate);
     current.setHours(0, 0, 0, 0);
     const end = new Date(endDate);
@@ -80,10 +198,17 @@ class LeaveBalanceService {
 
     while (current <= end) {
       totalDays++;
-      const dayOfWeek = current.getDay();
-      const dateKey = `${current.getFullYear()}-${current.getMonth()}-${current.getDate()}`;
 
-      if (!workingDaysOfWeek.has(dayOfWeek)) {
+      // Compute day-of-week in COMPANY TIMEZONE
+      const dayOfWeekStr = formatInTimeZone(current, timezone, "i"); // ISO weekday 1-7
+      // Convert ISO (Mon=1..Sun=7) → JS getDay() (Sun=0..Sat=6)
+      const isoDay = parseInt(dayOfWeekStr, 10);
+      const jsDay = isoDay === 7 ? 0 : isoDay;
+
+      // Compute date key in COMPANY TIMEZONE
+      const dateKey = formatInTimeZone(current, timezone, "yyyy-MM-dd");
+
+      if (!workingDayIndexSet.has(jsDay)) {
         weekendDays++;
       } else if (holidayDates.has(dateKey)) {
         holidayDays++;
@@ -117,7 +242,7 @@ class LeaveBalanceService {
     leaveTypeId: number,
     startDate: Date,
     endDate: Date,
-    isHalfDay: boolean = false
+    isHalfDay: boolean = false,
   ): Promise<BalanceCheckResult> {
     const year = startDate.getFullYear();
 
@@ -126,22 +251,37 @@ class LeaveBalanceService {
 
     // Get current balance
     const balance = await storage.getLeaveBalanceForEmployee(
-      employeeId, companyId, leaveTypeId, year
+      employeeId,
+      companyId,
+      leaveTypeId,
+      year,
     );
 
     // Calculate working days requested
-    const dayCalc = await this.calculateWorkingDays(startDate, endDate, companyId, isHalfDay);
+    const dayCalc = await this.calculateWorkingDays(
+      startDate,
+      endDate,
+      companyId,
+      isHalfDay,
+    );
     const requestedDays = dayCalc.workingDays;
 
     // If no balance record exists, check if policy allows it
     const available = balance
-      ? (balance.totalAccrued + balance.frontLoadedAmount + balance.carriedOver + balance.adjustment) - balance.used - balance.forfeited
+      ? balance.totalAccrued +
+        balance.frontLoadedAmount +
+        balance.carriedOver +
+        balance.adjustment -
+        balance.used -
+        balance.forfeited
       : 0;
 
-    const allowNegative = policy?.allowNegativeBalance ?? false;
-    const negativeLimit = policy?.negativeBalanceLimit ?? 0;
+    const allowNegative = (policy as any)?.allowNegativeBalance ?? false;
+    const negativeLimit = (policy as any)?.negativeBalanceLimit ?? 0;
 
-    const effectiveAvailable = allowNegative ? available + negativeLimit : available;
+    const effectiveAvailable = allowNegative
+      ? available + negativeLimit
+      : available;
     const shortfall = Math.max(0, requestedDays - effectiveAvailable);
 
     return {
@@ -155,255 +295,69 @@ class LeaveBalanceService {
   }
 
   /**
-   * Deduct balance when a leave is approved.
+   * Adjust balance after leave is approved (decrement available).
    */
   async deductBalance(
     employeeId: number,
     companyId: string,
     leaveTypeId: number,
     days: number,
-    year: number
-  ): Promise<LeaveBalance> {
+    year: number,
+  ): Promise<void> {
     const balance = await storage.getLeaveBalanceForEmployee(
-      employeeId, companyId, leaveTypeId, year
+      employeeId,
+      companyId,
+      leaveTypeId,
+      year,
     );
 
     if (!balance) {
-      // Create a new balance with negative usage if allowed
-      return await storage.createLeaveBalance({
+      // Initialise a balance record if none exists
+      await (storage as any).createLeaveBalance({
         employeeId,
         companyId,
         leaveTypeId,
         year,
         totalAccrued: 0,
         frontLoadedAmount: 0,
-        used: days,
         carriedOver: 0,
-        forfeited: 0,
         adjustment: 0,
-        lastAccrualDate: null,
+        used: days,
+        forfeited: 0,
       });
+      return;
     }
 
-    return await storage.updateLeaveBalance(balance.id, companyId, {
+    await (storage as any).updateLeaveBalance(balance.id, {
       used: balance.used + days,
     });
   }
 
   /**
-   * Restore balance when a leave is cancelled or rejected after approval.
+   * Adjust balance after leave is cancelled or rejected (increment available).
    */
   async restoreBalance(
     employeeId: number,
     companyId: string,
     leaveTypeId: number,
     days: number,
-    year: number
-  ): Promise<LeaveBalance> {
-    const balance = await storage.getLeaveBalanceForEmployee(
-      employeeId, companyId, leaveTypeId, year
-    );
-
-    if (!balance) {
-      throw new Error(`No leave balance found for employee ${employeeId}, type ${leaveTypeId}, year ${year}`);
-    }
-
-    return await storage.updateLeaveBalance(balance.id, companyId, {
-      used: Math.max(0, balance.used - days),
-    });
-  }
-
-  /**
-   * Front-load balance for an employee at start of year or hire.
-   * Used for front-loading leave allocation method.
-   */
-  async frontLoadBalance(
-    employeeId: number,
-    companyId: string,
-    leaveTypeId: number,
     year: number,
-    totalDays: number,
-    proRataFactor: number = 1.0
-  ): Promise<LeaveBalance> {
-    const amount = Math.round(totalDays * proRataFactor * 100) / 100; // 2 decimal precision
-
-    return await storage.upsertLeaveBalance(
-      employeeId, companyId, leaveTypeId, year,
-      { frontLoadedAmount: amount }
-    );
-  }
-
-  /**
-   * Add accrual to an employee's balance.
-   * Called by the accrual engine/cron.
-   */
-  async addAccrual(
-    employeeId: number,
-    companyId: string,
-    leaveTypeId: number,
-    year: number,
-    accrualAmount: number
-  ): Promise<LeaveBalance> {
+  ): Promise<void> {
     const balance = await storage.getLeaveBalanceForEmployee(
-      employeeId, companyId, leaveTypeId, year
+      employeeId,
+      companyId,
+      leaveTypeId,
+      year,
     );
 
-    if (!balance) {
-      return await storage.createLeaveBalance({
-        employeeId,
-        companyId,
-        leaveTypeId,
-        year,
-        totalAccrued: accrualAmount,
-        frontLoadedAmount: 0,
-        used: 0,
-        carriedOver: 0,
-        forfeited: 0,
-        adjustment: 0,
-        lastAccrualDate: new Date(),
-      });
-    }
+    if (!balance) return;
 
-    // Check accrual cap
-    const policy = await storage.getLeavePolicy(leaveTypeId, companyId);
-    let newAccrued = balance.totalAccrued + accrualAmount;
-    
-    if (policy?.accrualCap && newAccrued > policy.accrualCap) {
-      newAccrued = policy.accrualCap;
-    }
-
-    return await storage.updateLeaveBalance(balance.id, companyId, {
-      totalAccrued: newAccrued,
-      lastAccrualDate: new Date(),
+    const newUsed = Math.max(0, balance.used - days);
+    await (storage as any).updateLeaveBalance(balance.id, {
+      used: newUsed,
     });
-  }
-
-  /**
-   * Process year-end carry-over for all employees in a company.
-   */
-  async processCarryOver(
-    companyId: string,
-    fromYear: number,
-    toYear: number
-  ): Promise<{ processed: number; carried: number; forfeited: number }> {
-    // Get all leave policies
-    const policies = await storage.getLeavePolicies(companyId);
-    
-    let processed = 0;
-    let totalCarried = 0;
-    let totalForfeited = 0;
-
-    for (const policy of policies) {
-      // Get all balances for this policy from the previous year
-      const balances = await storage.getLeaveBalances(companyId, {
-        leaveTypeId: policy.id,
-        year: fromYear,
-      });
-
-      for (const balance of balances) {
-        const remaining = (balance.totalAccrued + balance.frontLoadedAmount + balance.carriedOver + balance.adjustment) - balance.used - balance.forfeited;
-        
-        if (remaining <= 0) {
-          processed++;
-          continue;
-        }
-
-        // Calculate carry-over based on policy
-        let carryOver = 0;
-        let forfeit = 0;
-
-        if (policy.carryOverType === 'unlimited') {
-          carryOver = remaining;
-        } else if (policy.carryOverType === 'percentage') {
-          const pct = Number(policy.carryOverValue) || 0;
-          carryOver = Math.round(remaining * (pct / 100) * 100) / 100;
-          if (policy.carryOverCap && carryOver > policy.carryOverCap) {
-            carryOver = policy.carryOverCap;
-          }
-        } else if (policy.carryOverType === 'fixed') {
-          const fixedVal = Number(policy.carryOverValue) || 0;
-          carryOver = Math.min(remaining, fixedVal);
-        } else {
-          // 'none' - no carry over
-          carryOver = 0;
-        }
-
-        forfeit = remaining - carryOver;
-
-        // Update old year balance forfeited
-        if (forfeit > 0) {
-          await storage.updateLeaveBalance(balance.id, companyId, {
-            forfeited: balance.forfeited + forfeit,
-          });
-        }
-
-        // Create or update new year balance with carry-over
-        if (carryOver > 0) {
-          await storage.upsertLeaveBalance(
-            balance.employeeId, companyId, policy.id, toYear,
-            { carriedOver: carryOver }
-          );
-        }
-
-        processed++;
-        totalCarried += carryOver;
-        totalForfeited += forfeit;
-      }
-    }
-
-    return { processed, carried: totalCarried, forfeited: totalForfeited };
-  }
-
-  /**
-   * Get full balance summary for an employee, including all leave types.
-   */
-  async getEmployeeBalanceSummary(
-    employeeId: number,
-    companyId: string,
-    year: number
-  ): Promise<Array<{
-    leaveTypeId: number;
-    leaveTypeName: string;
-    total: number;
-    used: number;
-    remaining: number;
-    carriedOver: number;
-    accrued: number;
-    frontLoaded: number;
-    adjustment: number;
-    forfeited: number;
-  }>> {
-    // Get all leave types for the company
-    const leaveTypes = await (storage as any).getLeaveTypes?.(companyId) || [];
-    const policies = await storage.getLeavePolicies(companyId);
-    const balances = await storage.getLeaveBalances(companyId, { employeeId, year });
-
-    const summary = [];
-
-    for (const lt of leaveTypes) {
-      const balance = balances.find((b: LeaveBalance) => b.leaveTypeId === lt.id);
-      const total = balance
-        ? balance.totalAccrued + balance.frontLoadedAmount + balance.carriedOver + balance.adjustment
-        : 0;
-      const used = balance?.used || 0;
-      const forfeited = balance?.forfeited || 0;
-
-      summary.push({
-        leaveTypeId: lt.id,
-        leaveTypeName: lt.name,
-        total,
-        used,
-        remaining: total - used - forfeited,
-        carriedOver: balance?.carriedOver || 0,
-        accrued: balance?.totalAccrued || 0,
-        frontLoaded: balance?.frontLoadedAmount || 0,
-        adjustment: balance?.adjustment || 0,
-        forfeited,
-      });
-    }
-
-    return summary;
   }
 }
 
 export const leaveBalanceService = new LeaveBalanceService();
+export default leaveBalanceService;
