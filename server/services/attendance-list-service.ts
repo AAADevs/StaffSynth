@@ -118,6 +118,7 @@ function computeStatus(
   if (m === "paidleave") return "Paid Leave";
   if (m === "absent") return "Absent";
   if (m === "halfday") return "Half Day";
+  if (m === "present") return "Present";
 
   // Active: today, has clock-in but no clock-out
   if (workDate === todayKey && hasClockIn && !hasClockOut) {

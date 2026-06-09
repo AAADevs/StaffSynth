@@ -15,7 +15,8 @@ async function safeUpsert(
     workDate: Date;
   },
   updateData: Partial<IAttendanceDay>,
-  session: ClientSession
+  session: ClientSession,
+  options?: { bypassLock?: boolean },
 ) {
   if (!session) {
     throw new Error(
@@ -28,7 +29,7 @@ async function safeUpsert(
     .session(session)
     .lean();
 
-  if (existing?.isLocked) {
+  if (existing?.isLocked && !options?.bypassLock) {
     return {
       acknowledged: true,
       locked: true,
@@ -79,7 +80,8 @@ async function safeUpsert(
 
 export async function upsertAttendanceDay(
   data: IAttendanceDay,
-  session: ClientSession
+  session: ClientSession,
+  options?: { bypassLock?: boolean },
 ) {
   return safeUpsert(
     {
@@ -88,7 +90,8 @@ export async function upsertAttendanceDay(
       workDate: data.workDate,
     },
     data,
-    session
+    session,
+    options,
   );
 }
 

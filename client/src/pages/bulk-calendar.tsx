@@ -29,6 +29,17 @@ const imgVector762 = "https://www.figma.com/api/mcp/asset/34297eae-4a39-4faf-9b0
 
 type AttendanceStatus = "present" | "absent" | "half_day" | "paid_leave" | null;
 
+/** Map GET list values ("Half Day", "Present", …) to calendar status keys. */
+function normalizeApiAttendanceStatus(raw: unknown): AttendanceStatus {
+  if (raw == null || raw === "") return null;
+  const normalized = String(raw).toLowerCase().trim().replace(/\s+/g, "_");
+  if (normalized === "present") return "present";
+  if (normalized === "half_day" || normalized === "halfday") return "half_day";
+  if (normalized === "absent") return "absent";
+  if (normalized === "paid_leave" || normalized === "paidleave") return "paid_leave";
+  return null;
+}
+
 interface DayAttendance {
   date: Date;
   status: AttendanceStatus;
@@ -208,11 +219,13 @@ export default function BulkCalendar() {
         ? new Date(Number(dateKeyParts[0]), Number(dateKeyParts[1]) - 1, Number(dateKeyParts[2]))
         : new Date(record.clockIn);
       
-      // Map attendanceStatus from record - check multiple possible field names
-      const status: AttendanceStatus = (record as any).attendanceStatus || 
-                                       (record as any).attendance_status || 
-                                       (record as any).status ||
-                                       "present";
+      // Map API status (title case or snake_case) to calendar keys
+      const status: AttendanceStatus =
+        normalizeApiAttendanceStatus(
+          (record as any).attendanceStatus ??
+            (record as any).attendance_status ??
+            (record as any).status,
+        ) ?? "present";
       
       // CRITICAL: "absent" should not exist in records (absence is derived at query-time)
       // Only show times for present/half_day/paid_leave
@@ -496,20 +509,22 @@ export default function BulkCalendar() {
           // Only allow paid_leave to be explicitly set (manual-only status)
           const recordData: any = {
             employeeId: selectedEmployeeId,
+            workDate: getDateKey(data.date),
             clockIn: data.status === "absent" ? null : clockInUTC.toISOString(),
             clockOut: data.status === "absent" ? null : (clockOutUTC ? clockOutUTC.toISOString() : null),
             biometricStatus: "manual",
             overrideReason: bulkReason.trim(),
           };
           
-          // Only set attendanceStatus if it's paid_leave (manual-only status)
           if (data.status === "paid_leave") {
             recordData.attendanceStatus = "paid_leave";
           } else if (data.status === "absent") {
             recordData.attendanceStatus = "absent";
-            recordData.workDate = getDateKey(data.date);
+          } else if (data.status === "half_day") {
+            recordData.attendanceStatus = "half_day";
+          } else if (data.status === "present") {
+            recordData.attendanceStatus = "present";
           }
-          // For other statuses (present, half_day), status will be derived from duration
           // For absent, it cannot be created (absence is derived at query-time)
           
           // If recordId exists, update the record; otherwise create new

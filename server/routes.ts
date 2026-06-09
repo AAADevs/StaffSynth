@@ -271,11 +271,15 @@ function statusToUpper(
 function statusToLower(
   status: string | undefined,
 ): "present" | "half_day" | "absent" | "paid_leave" {
-  const s = String(status || "").toUpperCase();
-  if (s === "PRESENT") return "present";
-  if (s === "HALF_DAY") return "half_day";
-  if (s === "PAID_LEAVE") return "paid_leave";
-  if (s === "ABSENT") return "absent";
+  const normalized = String(status || "")
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, "_");
+  if (normalized === "present") return "present";
+  if (normalized === "half_day" || normalized === "halfday") return "half_day";
+  if (normalized === "paid_leave" || normalized === "paidleave")
+    return "paid_leave";
+  if (normalized === "absent") return "absent";
   return "present";
 }
 
@@ -542,7 +546,12 @@ async function applyManualAttendanceOverride(
   await withTransaction(async (session) => {
     const { upsertAttendanceDay } =
       await import("./services/attendance-writer");
-    await upsertAttendanceDay(engineUpdate as any, session);
+    const writeResult = await upsertAttendanceDay(engineUpdate as any, session, {
+      bypassLock: true,
+    });
+    if ((writeResult as { locked?: boolean })?.locked) {
+      throw new Error("Attendance record is locked and could not be updated.");
+    }
   });
 
   const statusUpper = statusToUpper(status);
@@ -681,20 +690,22 @@ async function applyManualAttendanceOverride(
   const apiRecord = {
     id: (() => {
       const numericId = getNumericId(dayDoc);
-      return numericId !== null ? numericId : undefined;
+      if (numericId !== null) return numericId;
+      const mongoId = dayDoc?._id;
+      return mongoId != null ? String(mongoId) : undefined;
     })(),
     employeeId,
     companyId,
     workDate: new Date(`${workDateStr}T00:00:00.000Z`),
-    clockIn: dayDoc?.clockInUTC ?? null,
-    clockOut: dayDoc?.clockOutUTC ?? null,
-    attendanceStatus: statusToLower(dayDoc?.status),
+    clockIn: engineUpdate.clockIn ?? dayDoc?.clockIn ?? null,
+    clockOut: engineUpdate.clockOut ?? dayDoc?.clockOut ?? null,
+    attendanceStatus: statusToLower(engineUpdate.status ?? dayDoc?.status),
     source: "manual",
-    deviceId: dayDoc?.deviceId ?? null,
+    deviceId: dayDoc?.deviceId ?? engineUpdate.deviceId ?? null,
     isOverridden: dayDoc?.isOverridden === true,
     overriddenBy: dayDoc?.overriddenBy ?? null,
     overriddenAt: dayDoc?.overriddenAt ?? null,
-    overrideReason: dayDoc?.overrideReason ?? null,
+    overrideReason: dayDoc?.overrideReason ?? reason,
     employee,
   };
 
@@ -4549,10 +4560,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.put("/api/attendance/:id", isAuthenticated, async (req: any, res) => {
     try {
-      const id = parseInt(req.params.id, 10);
-      if (isNaN(id)) {
-        return res.status(400).json({ error: "Invalid attendance record ID" });
-      }
+      const rawId = String(req.params.id);
 
       const companyId = req.user?.companyId;
       if (!companyId) {
@@ -4573,10 +4581,31 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const { getAttendanceView } =
         await import("./repositories/attendance-view");
-      const day = (await getAttendanceView({
-        op: "findOne",
-        filters: { companyId, id },
-      })) as any;
+
+      // attendance-list-service exposes attendance_days _id as the client id (see DELETE handler)
+      const isMongoId = /^[a-f0-9]{24}$/i.test(rawId);
+      let day: any;
+      if (isMongoId) {
+        const mongoose = await import("mongoose");
+        if (!mongoose.Types.ObjectId.isValid(rawId)) {
+          return res
+            .status(400)
+            .json({ error: "Invalid attendance record ID" });
+        }
+        day = (await getAttendanceView({
+          op: "findOne",
+          filters: { companyId, _id: rawId },
+        })) as any;
+      } else {
+        const id = parseInt(rawId, 10);
+        if (isNaN(id)) {
+          return res.status(400).json({ error: "Invalid attendance record ID" });
+        }
+        day = (await getAttendanceView({
+          op: "findOne",
+          filters: { companyId, id },
+        })) as any;
+      }
 
       const bodyEmployeeId = req.body?.employeeId
         ? parseInt(String(req.body.employeeId), 10)
@@ -4585,7 +4614,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ? String(req.body.workDate)
         : undefined;
       const employeeId = bodyEmployeeId ?? day?.employeeId;
-      const workDate = bodyWorkDate ?? day?.workDate;
+      let workDate = bodyWorkDate ?? day?.workDate;
+      if (workDate != null && typeof workDate !== "string") {
+        const companySettings = await storage.getCompanySettings(companyId);
+        const tz = companySettings?.timezone || "UTC";
+        workDate = getDateKey(toZonedTime(new Date(workDate), tz));
+      }
 
       if (!employeeId || !workDate) {
         return res.status(404).json({ error: "Attendance record not found" });
