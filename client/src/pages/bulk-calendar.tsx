@@ -1,6 +1,13 @@
 import { useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Save, RefreshCw, Check, X, Briefcase, Sun, ChevronLeft, ChevronRight } from "lucide-react";
+import { Save, RefreshCw, Check, X, Briefcase, Sun, ChevronLeft, ChevronRight, Pencil } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -9,7 +16,7 @@ import { queryClient, apiRequest } from "@/lib/queryClient";
 import { invalidateAttendanceQueries } from "@/lib/attendance-sync";
 import { useAuth } from "@/hooks/useAuth";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
-import { fromCompanyTimezone, toCompanyTimezone } from "@/lib/timezone";
+import { toCompanyTimezone } from "@/lib/timezone";
 import type { EmployeeWithDepartment, AttendanceRecord } from "@shared/schema";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { AttendanceOverrideModal } from "@/components/attendance-override-modal";
@@ -45,7 +52,59 @@ interface DayAttendance {
   status: AttendanceStatus;
   timeIn: string;
   timeOut: string;
-  recordId?: number;
+  recordId?: string | number;
+}
+
+function parseRecordTime(raw: string | null | undefined): string {
+  if (!raw) return "";
+  if (raw.includes(" ")) return raw.split(" ")[1]?.substring(0, 5) ?? "";
+  const parsed = new Date(raw);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toTimeString().substring(0, 5);
+  }
+  return "";
+}
+
+function toApiAttendanceStatus(status: AttendanceStatus): string {
+  switch (status) {
+    case "absent":
+      return "ABSENT";
+    case "half_day":
+      return "HALF_DAY";
+    case "paid_leave":
+      return "PAID_LEAVE";
+    default:
+      return "PRESENT";
+  }
+}
+
+function buildDayUpsertPayload(
+  employeeId: string,
+  workDate: string,
+  status: AttendanceStatus,
+  timeIn: string,
+  timeOut: string,
+  overrideReason: string,
+) {
+  let checkIn: string | null = null;
+  let checkOut: string | null = null;
+
+  if (status === "half_day") {
+    checkIn = timeIn || "09:00";
+    checkOut = timeOut || "13:30";
+  } else if (status === "present") {
+    checkIn = timeIn || "09:00";
+    checkOut = timeOut || "17:00";
+  }
+
+  return {
+    employeeId,
+    workDate,
+    status: toApiAttendanceStatus(status),
+    checkIn,
+    checkOut,
+    overrideReason: overrideReason.trim() || undefined,
+  };
 }
 
 // Helper function to generate consistent date keys (avoid timezone issues)
@@ -73,8 +132,9 @@ function getWorkDateKey(record: AttendanceRecord, companyTimezone: string): stri
     }
   }
 
-  if (record.clockIn) {
-    const clockInUTC = new Date(record.clockIn);
+  const clockIn = record.clockIn ?? (record as { checkIn?: string }).checkIn;
+  if (clockIn) {
+    const clockInUTC = new Date(clockIn);
     const clockInLocal = companyTimezone !== "UTC"
       ? toCompanyTimezone(clockInUTC, companyTimezone)
       : clockInUTC;
@@ -100,7 +160,7 @@ export default function BulkCalendar() {
   const companyTimezone = useCompanyTimezone();
   const today = toCompanyTimezone(new Date(), companyTimezone);
   
-  const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
   const [currentMonth, setCurrentMonth] = useState(today.getMonth());
   const [currentYear, setCurrentYear] = useState(today.getFullYear());
   useEffect(() => {
@@ -116,6 +176,13 @@ export default function BulkCalendar() {
   const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
   const [overrideRecord, setOverrideRecord] = useState<AttendanceWithEmployee | null>(null);
   const [bulkReason, setBulkReason] = useState<string>("");
+  const [editingDayKey, setEditingDayKey] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState<{
+    status: AttendanceStatus;
+    timeIn: string;
+    timeOut: string;
+  } | null>(null);
+  const [editReason, setEditReason] = useState("");
 
   // Fetch current user to check if super admin
   const { data: currentUser } = useQuery<any>({
@@ -140,19 +207,21 @@ export default function BulkCalendar() {
     queryFn: async () => {
       if (!selectedEmployeeId) return [];
       
+      const apiMonth = currentMonth + 1;
       const response = await apiRequest(
         "GET",
-        `/api/attendance?employeeId=${selectedEmployeeId}&month=${currentMonth}&year=${currentYear}`
+        `/api/attendance?employeeId=${selectedEmployeeId}&month=${apiMonth}&year=${currentYear}&limit=31`
       );
-      
-      if (!response.ok) {
-        const error = await response.json().catch(() => ({ error: "Failed to fetch attendance records" }));
-        throw new Error(error.error || "Failed to fetch attendance records");
-      }
-      
+
       const data = await response.json();
-      // Handle paginated response - extract records array if it exists
-      return Array.isArray(data) ? data : (data.records || []);
+      const records = Array.isArray(data)
+        ? data
+        : data.data ?? data.records ?? [];
+      return records.map((record: AttendanceRecord & { checkIn?: string; checkOut?: string }) => ({
+        ...record,
+        clockIn: record.clockIn ?? record.checkIn ?? null,
+        clockOut: record.clockOut ?? record.checkOut ?? null,
+      }));
     },
     enabled: !!selectedEmployeeId,
   });
@@ -238,19 +307,22 @@ export default function BulkCalendar() {
         timeIn = "";
         timeOut = "";
       } else {
-        // For present/half_day, show actual times in company timezone
-        if (record.clockIn) {
-          const clockInUTC = new Date(record.clockIn);
+        const rawIn = record.clockIn ?? (record as { checkIn?: string }).checkIn;
+        const rawOut = record.clockOut ?? (record as { checkOut?: string }).checkOut;
+        if (rawIn?.includes(" ")) {
+          timeIn = parseRecordTime(rawIn);
+        } else if (rawIn) {
           const clockInLocal = companyTimezone !== "UTC"
-            ? toCompanyTimezone(clockInUTC, companyTimezone)
-            : clockInUTC;
+            ? toCompanyTimezone(new Date(rawIn), companyTimezone)
+            : new Date(rawIn);
           timeIn = clockInLocal.toTimeString().substring(0, 5);
         }
-        if (record.clockOut) {
-          const clockOutUTC = new Date(record.clockOut);
+        if (rawOut?.includes(" ")) {
+          timeOut = parseRecordTime(rawOut);
+        } else if (rawOut) {
           const clockOutLocal = companyTimezone !== "UTC"
-            ? toCompanyTimezone(clockOutUTC, companyTimezone)
-            : clockOutUTC;
+            ? toCompanyTimezone(new Date(rawOut), companyTimezone)
+            : new Date(rawOut);
           timeOut = clockOutLocal.toTimeString().substring(0, 5);
         } else {
           timeOut = "";
@@ -291,6 +363,108 @@ export default function BulkCalendar() {
   const isWeekend = (date: Date): boolean => {
     const day = date.getDay();
     return day === 0 || day === 6; // 0 = Sunday, 6 = Saturday
+  };
+
+  const applyStatusToDay = (date: Date, status: AttendanceStatus) => {
+    if (!status) return;
+
+    if (isWeekend(date) && !isSuperAdmin) {
+      toast({
+        title: "Weekend Editing Restricted",
+        description: "Only super admins can edit weekend attendance. Please contact your administrator.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    if (status === "absent" && !isAdminOrSuperAdmin) {
+      toast({
+        title: "Access Restricted",
+        description: "Only Admin or Super Admin can mark attendance as absent.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const dateKey = getDateKey(date);
+    const currentData = attendanceData.get(dateKey);
+    const newMap = new Map(attendanceData);
+
+    if (status === "absent" || status === "paid_leave") {
+      newMap.set(dateKey, {
+        date,
+        status,
+        timeIn: "",
+        timeOut: "",
+        recordId: currentData?.recordId,
+      });
+    } else if (status === "half_day") {
+      newMap.set(dateKey, {
+        date,
+        status,
+        timeIn: currentData?.timeIn || "09:00",
+        timeOut: currentData?.timeOut || "13:30",
+        recordId: currentData?.recordId,
+      });
+    } else {
+      newMap.set(dateKey, {
+        date,
+        status: "present",
+        timeIn: currentData?.timeIn || "09:00",
+        timeOut: currentData?.timeOut || "17:00",
+        recordId: currentData?.recordId,
+      });
+    }
+
+    setAttendanceData(newMap);
+  };
+
+  const applyBulkStatus = (status: AttendanceStatus) => {
+    if (!status) return;
+
+    if (status === "absent" && !isAdminOrSuperAdmin) {
+      toast({
+        title: "Access Restricted",
+        description: "Only Admin or Super Admin can mark attendance as absent.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setSelectedBulkStatus(status);
+    const newMap = new Map(attendanceData);
+    calendarDays.forEach((day) => {
+      if (day && (!isWeekend(day) || isSuperAdmin)) {
+        const dateKey = getDateKey(day);
+        const currentData = attendanceData.get(dateKey);
+        if (status === "absent" || status === "paid_leave") {
+          newMap.set(dateKey, {
+            date: day,
+            status,
+            timeIn: "",
+            timeOut: "",
+            recordId: currentData?.recordId,
+          });
+        } else if (status === "half_day") {
+          newMap.set(dateKey, {
+            date: day,
+            status,
+            timeIn: currentData?.timeIn || "09:00",
+            timeOut: currentData?.timeOut || "13:30",
+            recordId: currentData?.recordId,
+          });
+        } else {
+          newMap.set(dateKey, {
+            date: day,
+            status: "present",
+            timeIn: currentData?.timeIn || "09:00",
+            timeOut: currentData?.timeOut || "17:00",
+            recordId: currentData?.recordId,
+          });
+        }
+      }
+    });
+    setAttendanceData(newMap);
   };
 
   const cycleStatus = (date: Date) => {
@@ -360,22 +534,110 @@ export default function BulkCalendar() {
     setAttendanceData(newMap);
   };
 
-  const handleTimeChange = (date: Date, field: 'timeIn' | 'timeOut', value: string) => {
-    const dateKey = getDateKey(date);
-    const currentData = attendanceData.get(dateKey) || {
-      date,
-      status: null,
-      timeIn: "",
-      timeOut: "",
-    };
-    
-    const newMap = new Map(attendanceData);
-    newMap.set(dateKey, {
-      ...currentData,
-      [field]: value,
-    });
-    setAttendanceData(newMap);
+  const handleDayClick = (date: Date) => {
+    if (selectedBulkStatus) {
+      applyStatusToDay(date, selectedBulkStatus);
+      return;
+    }
+    cycleStatus(date);
   };
+
+  const openDayEditModal = (date: Date) => {
+    const dateKey = getDateKey(date);
+    const dayData = attendanceData.get(dateKey);
+    if (!dayData?.status) return;
+
+    setEditingDayKey(dateKey);
+    setEditReason(bulkReason);
+    setEditForm({
+      status: dayData.status,
+      timeIn: dayData.timeIn || "09:00",
+      timeOut:
+        dayData.timeOut ||
+        (dayData.status === "half_day" ? "13:30" : "17:00"),
+    });
+  };
+
+  const saveDayMutation = useMutation({
+    mutationFn: async () => {
+      if (!editingDayKey || !editForm?.status || !selectedEmployeeId) {
+        throw new Error("Missing day or employee selection.");
+      }
+
+      if (editForm.status === "absent" && !isAdminOrSuperAdmin) {
+        throw new Error("Only Admin or Super Admin can mark attendance as absent.");
+      }
+
+      const currentData = attendanceData.get(editingDayKey);
+      const needsReason = Boolean(currentData?.recordId) || editForm.status === "absent";
+      if (needsReason && editReason.trim().length < 5) {
+        throw new Error("Reason is required (min 5 chars) for audit compliance.");
+      }
+
+      const payload = buildDayUpsertPayload(
+        selectedEmployeeId,
+        editingDayKey,
+        editForm.status,
+        editForm.timeIn,
+        editForm.timeOut,
+        editReason,
+      );
+
+      const response = await apiRequest("POST", "/api/attendance/upsert", payload);
+      return response.json();
+    },
+    onSuccess: async (result: { data?: { id?: string } }) => {
+      if (!editingDayKey || !editForm?.status) return;
+
+      const [year, month, day] = editingDayKey.split("-").map(Number);
+      const date = new Date(year, month - 1, day);
+      const currentData = attendanceData.get(editingDayKey);
+      const newMap = new Map(attendanceData);
+
+      if (editForm.status === "absent" || editForm.status === "paid_leave") {
+        newMap.set(editingDayKey, {
+          date,
+          status: editForm.status,
+          timeIn: "",
+          timeOut: "",
+          recordId: result.data?.id ?? currentData?.recordId,
+        });
+      } else if (editForm.status === "half_day") {
+        newMap.set(editingDayKey, {
+          date,
+          status: "half_day",
+          timeIn: editForm.timeIn || "09:00",
+          timeOut: editForm.timeOut || "13:30",
+          recordId: result.data?.id ?? currentData?.recordId,
+        });
+      } else {
+        newMap.set(editingDayKey, {
+          date,
+          status: "present",
+          timeIn: editForm.timeIn || "09:00",
+          timeOut: editForm.timeOut || "17:00",
+          recordId: result.data?.id ?? currentData?.recordId,
+        });
+      }
+
+      setAttendanceData(newMap);
+      setEditingDayKey(null);
+      setEditForm(null);
+      setEditReason("");
+      await invalidateAttendanceQueries(queryClient);
+      toast({
+        title: "Saved",
+        description: "Attendance record saved successfully.",
+      });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Save Failed",
+        description: error.message || "Could not save attendance record",
+        variant: "destructive",
+      });
+    },
+  });
 
   const autoSyncMutation = useMutation({
     mutationFn: async () => {
@@ -440,144 +702,31 @@ export default function BulkCalendar() {
       if (requiresReason && bulkReason.trim().length < 5) {
         throw new Error("Reason is required (min 5 chars) for audit compliance.");
       }
-      
-      // Save each record individually using the single record endpoint
-      const results = {
-        created: 0,
-        updated: 0,
-        failed: 0,
-        errors: [] as string[],
-      };
-      
-      // Sort by date for consistent processing
+
       recordsToSave.sort((a, b) => a.date.getTime() - b.date.getTime());
-      
-      for (const data of recordsToSave) {
-        try {
-          if (data.status === "absent" && !isAdminOrSuperAdmin) {
-            results.failed++;
-            results.errors.push(`Only Admin or Super Admin can mark absent for ${getDateKey(data.date)}.`);
-            continue;
-          }
-          
-          // Prepare time values
-          let timeIn: string;
-          let timeOut: string | null = null;
-          
-          if (data.status === "absent") {
-            timeIn = "00:00";
-            timeOut = null;
-          } else if (data.status === "paid_leave") {
-            timeIn = "00:00";
-            timeOut = null;
-          } else if (data.status === "half_day") {
-            timeIn = data.timeIn || "09:00";
-            timeOut = data.timeOut || "13:30";
-          } else {
-            // present (default)
-            timeIn = data.timeIn || "09:00";
-            timeOut = data.timeOut || "17:00";
-          }
-          
-          // Use local date components to create date in company timezone
-          const date = data.date;
-          const year = date.getFullYear();
-          const month = date.getMonth();
-          const day = date.getDate();
-          
-          // Parse time components
-          const [hours, minutes] = timeIn.split(':');
-          
-          // Create date in company timezone
-          const clockInDate = new Date(year, month, day, parseInt(hours), parseInt(minutes), 0);
-          const clockOutDate = timeOut 
-            ? (() => {
-                const [outHours, outMinutes] = timeOut.split(':');
-                return new Date(year, month, day, parseInt(outHours), parseInt(outMinutes), 0);
-              })()
-            : null;
-          
-          // Convert from company timezone to UTC for storage
-          const clockInUTC = companyTimezone !== "UTC" 
-            ? fromCompanyTimezone(clockInDate, companyTimezone)
-            : clockInDate;
-          const clockOutUTC = clockOutDate && companyTimezone !== "UTC"
-            ? fromCompanyTimezone(clockOutDate, companyTimezone)
-            : clockOutDate;
-          
-          // CRITICAL: Remove attendanceStatus from payload - it will be derived from clockIn/clockOut duration
-          // Only allow paid_leave to be explicitly set (manual-only status)
-          const recordData: any = {
-            employeeId: selectedEmployeeId,
-            workDate: getDateKey(data.date),
-            clockIn: data.status === "absent" ? null : clockInUTC.toISOString(),
-            clockOut: data.status === "absent" ? null : (clockOutUTC ? clockOutUTC.toISOString() : null),
-            biometricStatus: "manual",
-            overrideReason: bulkReason.trim(),
-          };
-          
-          if (data.status === "paid_leave") {
-            recordData.attendanceStatus = "paid_leave";
-          } else if (data.status === "absent") {
-            recordData.attendanceStatus = "absent";
-          } else if (data.status === "half_day") {
-            recordData.attendanceStatus = "half_day";
-          } else if (data.status === "present") {
-            recordData.attendanceStatus = "present";
-          }
-          // For absent, it cannot be created (absence is derived at query-time)
-          
-          // If recordId exists, update the record; otherwise create new
-          if (data.recordId) {
-            // Check if existing record is biometric or system-generated - if so, require override modal
-            // First, fetch the existing record to check if it's biometric/system
-            const existingRecordResponse = await apiRequest("GET", `/api/attendance?employeeId=${selectedEmployeeId}`);
-            if (existingRecordResponse.ok) {
-              const existingRecords = await existingRecordResponse.json();
-              const existingRecord = existingRecords.records?.find((r: any) => r.id === data.recordId);
-              
-              if (existingRecord) {
-                const isBiometric = existingRecord.source === 'biometric' || 
-                                   (existingRecord.biometricStatus === 'success' && existingRecord.deviceId && existingRecord.deviceLogHash);
-                const isSystemGenerated = existingRecord.source === 'system';
-                
-                if (isBiometric || isSystemGenerated) {
-                  results.failed++;
-                  results.errors.push(`Record ${data.recordId} requires override. Use the attendance log edit to create an override.`);
-                  continue;
-                }
-              }
-            }
-            
-            const response = await apiRequest("PUT", `/api/attendance/${data.recordId}`, recordData);
-            if (response.ok) {
-              results.updated++;
-            } else {
-              const error = await response.json();
-              results.failed++;
-              results.errors.push(`Failed to update record ${data.recordId}: ${error.error || "Unknown error"}`);
-            }
-          } else {
-            const response = await apiRequest("POST", "/api/attendance", recordData);
-            if (response.ok) {
-              results.created++;
-            } else {
-              const error = await response.json();
-              results.failed++;
-              results.errors.push(`Failed to create record for ${getDateKey(data.date)}: ${error.error || "Unknown error"}`);
-            }
-          }
-        } catch (error: any) {
-          results.failed++;
-          results.errors.push(`Error saving ${getDateKey(data.date)}: ${error.message || "Unknown error"}`);
+
+      const updates = recordsToSave.map((data) => {
+        if (data.status === "absent" && !isAdminOrSuperAdmin) {
+          throw new Error(`Only Admin or Super Admin can mark absent for ${getDateKey(data.date)}.`);
         }
-      }
-      
-      if (results.failed > 0) {
-        throw new Error(`Failed to save ${results.failed} record(s). ${results.errors.join("; ")}`);
-      }
-      
-      return results;
+
+        return buildDayUpsertPayload(
+          selectedEmployeeId,
+          getDateKey(data.date),
+          data.status,
+          data.timeIn,
+          data.timeOut,
+          bulkReason,
+        );
+      });
+
+      const response = await apiRequest("POST", "/api/attendance/bulk-update", { updates });
+      const result = await response.json();
+
+      return {
+        created: 0,
+        updated: result.updatedCount ?? updates.length,
+      };
     },
     onSuccess: async (response: any) => {
       // Invalidate all attendance-related queries to ensure sync across the system
@@ -613,7 +762,7 @@ export default function BulkCalendar() {
 
   const repairMutation = useMutation({
     mutationFn: async () => {
-      const res = await apiRequest("POST", "/api/attendance/repair", { daysBack: 30, dryRun: false });
+      const res = await apiRequest("POST", "/api/attendance/repair-history");
       if (!res.ok) {
         const error = await res.json().catch(() => ({ error: "Failed to repair attendance" }));
         throw new Error(error.error || "Failed to repair attendance");
@@ -638,10 +787,10 @@ export default function BulkCalendar() {
 
   const monthName = new Date(currentYear, currentMonth).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
   const weekDays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const selectedEmployee = employees?.find(e => e.id === selectedEmployeeId);
+  const selectedEmployee = employees?.find((e) => String(e.id) === String(selectedEmployeeId));
 
   return (
-    <div className="h-full w-full bg-[#050814] relative overflow-hidden">
+    <div className="w-full bg-[#050814] relative">
       {/* Background gradient blurs */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
         <div className="absolute bg-[rgba(47,140,255,0.2)] blur-[120px] rounded-full w-[384px] h-[384px] -left-48 top-60" />
@@ -650,10 +799,10 @@ export default function BulkCalendar() {
       </div>
 
       {/* Main Content */}
-      <div className="relative h-full w-full flex flex-col">
+      <div className="relative w-full flex flex-col">
 
         {/* Content Area */}
-        <div className="flex-1 overflow-auto px-8 pt-8 pb-8">
+        <div className="px-0 pt-0 pb-4">
           <div className="space-y-6 w-full relative bg-transparent">
             {/* Action Buttons */}
             {selectedEmployeeId && (
@@ -714,7 +863,7 @@ export default function BulkCalendar() {
                 </p>
           <Select
             value={selectedEmployeeId?.toString() || ""}
-            onValueChange={(value) => setSelectedEmployeeId(parseInt(value))}
+            onValueChange={(value) => setSelectedEmployeeId(value || null)}
             data-testid="select-employee"
           >
                   <SelectTrigger className="bg-[rgba(14,22,42,0.6)] h-[50px] rounded-[10px] border-[rgba(38,52,83,0.5)] text-[#f9faff] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]">
@@ -749,32 +898,15 @@ export default function BulkCalendar() {
                   <div className="h-[112px] relative w-full flex gap-3">
                     {/* Present Button */}
                     <button
-                      onClick={() => {
-                        setSelectedBulkStatus("present");
-                        // Apply to all calendar days
-                        const newMap = new Map(attendanceData);
-                        calendarDays.forEach((day) => {
-                          if (day && (!isWeekend(day) || isSuperAdmin)) {
-                            const dateKey = getDateKey(day);
-                            const currentData = attendanceData.get(dateKey);
-                            newMap.set(dateKey, {
-                              date: day,
-                              status: "present",
-                              timeIn: currentData?.timeIn || "09:00",
-                              timeOut: currentData?.timeOut || "17:00",
-                              recordId: currentData?.recordId,
-                            });
-                          }
-                        });
-                        setAttendanceData(newMap);
-                      }}
-                      className="relative h-[112px] overflow-clip rounded-[14px] flex-1"
+                      type="button"
+                      onClick={() => applyBulkStatus("present")}
+                      className="relative h-[112px] overflow-clip rounded-[14px] flex-1 cursor-pointer"
                     >
-                      <div className="absolute bg-[rgba(14,22,42,0.6)] h-full left-0 rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] top-0 w-full" />
+                      <div className="absolute inset-0 pointer-events-none bg-[rgba(14,22,42,0.6)] rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]" />
                       {selectedBulkStatus === "present" && (
-                        <div className="absolute bg-gradient-to-b from-[rgba(47,140,255,0.5)] h-full left-0 opacity-20 rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] to-[rgba(118,180,255,0.5)] top-0 w-full" />
+                        <div className="absolute inset-0 pointer-events-none bg-gradient-to-b from-[rgba(47,140,255,0.5)] opacity-20 rounded-[14px] to-[rgba(118,180,255,0.5)]" />
                       )}
-                      <div className="absolute flex flex-col gap-[12px] h-[80px] items-center left-[16px] top-[16px] w-full">
+                      <div className="absolute inset-0 pointer-events-none flex flex-col gap-[12px] items-center justify-center px-4">
                         <div className="bg-gradient-to-b flex-1 from-[rgba(47,140,255,0.5)] min-h-0 min-w-0 relative rounded-[10px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] w-[48.96px]">
                           <div className="bg-clip-padding border-0 border-transparent border-solid flex flex-col h-full items-start pb-0 pt-[2.04px] px-[2.04px] relative w-full">
                             <div className="bg-[rgba(8,13,31,0.8)] flex h-[44.88px] items-center justify-center relative rounded-[10px] w-full">
@@ -801,39 +933,16 @@ export default function BulkCalendar() {
 
                     {/* Absent Button */}
                     <button
-                      onClick={() => {
-                        if (!isAdminOrSuperAdmin) {
-                          toast({
-                            title: "Access Restricted",
-                            description: "Only Admin or Super Admin can mark attendance as absent.",
-                            variant: "destructive",
-                          });
-                          return;
-                        }
-                        setSelectedBulkStatus("absent");
-                        const newMap = new Map(attendanceData);
-                        calendarDays.forEach((day) => {
-                          if (day && (!isWeekend(day) || isSuperAdmin)) {
-                            const dateKey = getDateKey(day);
-                            newMap.set(dateKey, {
-                              date: day,
-                              status: "absent",
-                              timeIn: "",
-                              timeOut: "",
-                              recordId: attendanceData.get(dateKey)?.recordId,
-                            });
-                          }
-                        });
-                        setAttendanceData(newMap);
-                      }}
-                      className={`relative h-[112px] overflow-clip rounded-[14px] flex-1 ${!isAdminOrSuperAdmin ? "opacity-60 cursor-not-allowed" : ""}`}
+                      type="button"
+                      onClick={() => applyBulkStatus("absent")}
+                      className={`relative h-[112px] overflow-clip rounded-[14px] flex-1 ${!isAdminOrSuperAdmin ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}
                       disabled={!isAdminOrSuperAdmin}
                     >
-                      <div className="absolute bg-[rgba(14,22,42,0.6)] h-full left-0 rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] top-0 w-full" />
+                      <div className="absolute inset-0 pointer-events-none bg-[rgba(14,22,42,0.6)] rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]" />
                       {selectedBulkStatus === "absent" && (
-                        <div className="absolute bg-gradient-to-b from-[rgba(255,63,191,0.2)] h-full left-0 opacity-20 rounded-[14px] to-[rgba(255,123,212,0.2)] top-0 w-full" />
+                        <div className="absolute inset-0 pointer-events-none bg-gradient-to-b from-[rgba(255,63,191,0.2)] opacity-20 rounded-[14px] to-[rgba(255,123,212,0.2)]" />
                       )}
-                      <div className="absolute flex flex-col gap-[12px] h-[80px] items-center left-[16px] top-[16px] w-full">
+                      <div className="absolute inset-0 pointer-events-none flex flex-col gap-[12px] items-center justify-center px-4">
                         <div className="bg-gradient-to-b flex-1 from-[rgba(255,63,191,0.5)] min-h-0 min-w-0 relative rounded-[10px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] w-[48px]">
                           <div className="bg-clip-padding border-0 border-transparent border-solid flex flex-col h-full items-start pb-0 pt-[2px] px-[2px] relative w-full">
                             <div className="bg-[rgba(8,13,31,0.8)] flex h-[44px] items-center justify-center relative rounded-[10px] w-full">
@@ -860,30 +969,15 @@ export default function BulkCalendar() {
 
                     {/* Paid Leave Button */}
                     <button
-                      onClick={() => {
-                        setSelectedBulkStatus("paid_leave");
-                        const newMap = new Map(attendanceData);
-                        calendarDays.forEach((day) => {
-                          if (day && (!isWeekend(day) || isSuperAdmin)) {
-                            const dateKey = getDateKey(day);
-                            newMap.set(dateKey, {
-                              date: day,
-                              status: "paid_leave",
-                              timeIn: "",
-                              timeOut: "",
-                              recordId: attendanceData.get(dateKey)?.recordId,
-                            });
-                          }
-                        });
-                        setAttendanceData(newMap);
-                      }}
-                      className="relative h-[112px] overflow-clip rounded-[14px] flex-1"
+                      type="button"
+                      onClick={() => applyBulkStatus("paid_leave")}
+                      className="relative h-[112px] overflow-clip rounded-[14px] flex-1 cursor-pointer"
                     >
-                      <div className="absolute bg-[rgba(14,22,42,0.6)] h-full left-0 rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] top-0 w-full" />
+                      <div className="absolute inset-0 pointer-events-none bg-[rgba(14,22,42,0.6)] rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]" />
                       {selectedBulkStatus === "paid_leave" && (
-                        <div className="absolute bg-gradient-to-b from-[rgba(178,76,255,0.2)] h-full left-0 opacity-20 rounded-[14px] to-[rgba(208,140,255,0.2)] top-0 w-full" />
+                        <div className="absolute inset-0 pointer-events-none bg-gradient-to-b from-[rgba(178,76,255,0.2)] opacity-20 rounded-[14px] to-[rgba(208,140,255,0.2)]" />
                       )}
-                      <div className="absolute flex flex-col gap-[12px] h-[80px] items-center left-[16px] top-[16px] w-full">
+                      <div className="absolute inset-0 pointer-events-none flex flex-col gap-[12px] items-center justify-center px-4">
                         <div className="bg-gradient-to-b flex-1 from-[rgba(178,76,255,0.5)] min-h-0 min-w-0 relative rounded-[10px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] w-[48px]">
                           <div className="bg-clip-padding border-0 border-transparent border-solid flex flex-col h-full items-start pb-0 pt-[2px] px-[2px] relative w-full">
                             <div className="bg-[rgba(8,13,31,0.8)] flex h-[44px] items-center justify-center relative rounded-[10px] w-full">
@@ -910,31 +1004,15 @@ export default function BulkCalendar() {
 
                     {/* Half Day Button */}
                     <button
-                      onClick={() => {
-                        setSelectedBulkStatus("half_day");
-                        const newMap = new Map(attendanceData);
-                        calendarDays.forEach((day) => {
-                          if (day && (!isWeekend(day) || isSuperAdmin)) {
-                            const dateKey = getDateKey(day);
-                            const currentData = attendanceData.get(dateKey);
-                            newMap.set(dateKey, {
-                              date: day,
-                              status: "half_day",
-                              timeIn: currentData?.timeIn || "09:00",
-                              timeOut: currentData?.timeOut || "13:00",
-                              recordId: currentData?.recordId,
-                            });
-                          }
-                        });
-                        setAttendanceData(newMap);
-                      }}
-                      className="relative h-[112px] overflow-clip rounded-[14px] flex-1"
+                      type="button"
+                      onClick={() => applyBulkStatus("half_day")}
+                      className="relative h-[112px] overflow-clip rounded-[14px] flex-1 cursor-pointer"
                     >
-                      <div className="absolute bg-[rgba(14,22,42,0.6)] h-full left-0 rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] top-0 w-full" />
+                      <div className="absolute inset-0 pointer-events-none bg-[rgba(14,22,42,0.6)] rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]" />
                       {selectedBulkStatus === "half_day" && (
-                        <div className="absolute bg-gradient-to-b from-[rgba(234,179,8,0.2)] h-full left-0 opacity-20 rounded-[14px] to-[rgba(250,204,21,0.2)] top-0 w-full" />
+                        <div className="absolute inset-0 pointer-events-none bg-gradient-to-b from-[rgba(234,179,8,0.2)] opacity-20 rounded-[14px] to-[rgba(250,204,21,0.2)]" />
                       )}
-                      <div className="absolute flex flex-col gap-[12px] h-[80px] items-center left-[16px] top-[16px] w-full">
+                      <div className="absolute inset-0 pointer-events-none flex flex-col gap-[12px] items-center justify-center px-4">
                         <div className="bg-gradient-to-b flex-1 from-[rgba(234,179,8,0.5)] min-h-0 min-w-0 relative rounded-[10px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] w-[48px]">
                           <div className="bg-clip-padding border-0 border-transparent border-solid flex flex-col h-full items-start pb-0 pt-[2px] px-[2px] relative w-full">
                             <div className="bg-[rgba(8,13,31,0.8)] flex h-[44px] items-center justify-center relative rounded-[10px] w-full">
@@ -966,9 +1044,9 @@ export default function BulkCalendar() {
 
             {/* Calendar */}
             {selectedEmployeeId && (
-              <div className="relative overflow-clip rounded-2xl">
-                <div className="absolute bg-[rgba(8,13,31,0.6)] h-full left-0 top-0 w-full" />
-                <div className="absolute border border-[rgba(38,52,83,0.5)] border-solid h-full left-0 rounded-2xl top-0 w-full" />
+              <div className="relative overflow-visible rounded-2xl">
+                <div className="absolute bg-[rgba(8,13,31,0.6)] h-full left-0 top-0 w-full rounded-2xl" />
+                <div className="absolute border border-[rgba(38,52,83,0.5)] border-solid h-full left-0 rounded-2xl top-0 w-full pointer-events-none" />
                 <div className="relative flex flex-col gap-8 p-8">
                   {/* Calendar Header */}
                   <div className="flex items-center justify-between h-10">
@@ -1056,7 +1134,7 @@ export default function BulkCalendar() {
                       <div className="grid grid-cols-7 gap-3">
                   {calendarDays.map((day, index) => {
                     if (!day) {
-                      return <div key={`empty-${index}`} className="aspect-square" />;
+                      return <div key={`empty-${index}`} className="h-[154px]" />;
                     }
 
                     const dateKey = getDateKey(day);
@@ -1067,9 +1145,7 @@ export default function BulkCalendar() {
 
                     // Get status badge info
                     const getStatusBadge = () => {
-                      const effectiveStatus = status?.toLowerCase() || (!isWeekendDay ? "absent" : null);
-
-                      console.log({status})
+                      const effectiveStatus = status?.toLowerCase() ?? null;
                       if (!effectiveStatus) return null;
                       
                       if (effectiveStatus.toLocaleLowerCase() === "present") {
@@ -1124,85 +1200,75 @@ export default function BulkCalendar() {
                     const dayNumber = day.getDate();
 
                     return (
-                      <div className="group relative overflow-visible" key={dateKey}>
+                      <div className="group relative h-[154px]" key={dateKey}>
                         <button
-                          onClick={() => cycleStatus(day)}
+                          type="button"
+                          onClick={() => handleDayClick(day)}
                           disabled={!canEdit}
-                          className="relative overflow-hidden rounded-[14px] h-[154px] w-full border border-[rgba(38,52,83,0.5)] hover:opacity-80 transition-opacity"
+                          className="relative overflow-hidden rounded-[14px] h-full w-full border border-[rgba(38,52,83,0.5)] hover:opacity-80 transition-opacity cursor-pointer"
                           data-testid={`button-status-${dateKey}`}
                         >
                           {/* Base background */}
-                          <div className="absolute bg-[rgba(14,22,42,0.6)] left-0 rounded-[14px] size-[154px] top-0" />
+                          <div className="absolute inset-0 pointer-events-none bg-[rgba(14,22,42,0.6)] rounded-[14px]" />
                         
                         {/* Subtle gradient for default days */}
                         {!status && (
                           <div 
-                            className="absolute left-0 rounded-[14px] size-[154px] top-0" 
+                            className="absolute inset-0 pointer-events-none rounded-[14px]" 
                             style={{ backgroundImage: "linear-gradient(135deg, rgba(47, 140, 255, 0.01) 0%, rgba(0, 0, 0, 0) 100%)" }}
                           />
                         )}
                         
                         {/* Weekend overlay */}
                         {isWeekendDay && (
-                          <div className="absolute bg-[rgba(255,63,191,0.05)] left-0 rounded-[14px] size-[154px] top-0" />
+                          <div className="absolute inset-0 pointer-events-none bg-[rgba(255,63,191,0.05)] rounded-[14px]" />
                         )}
                         
                         {/* Status gradient overlay */}
                         {statusBadge && (
-                          <div className={`absolute ${statusBadge.gradient} left-0 rounded-[14px] size-[154px] top-0`} />
+                          <div className={`absolute inset-0 pointer-events-none rounded-[14px] ${statusBadge.gradient}`} />
+                        )}
+
+                        {statusBadge && (
+                          <p className="absolute top-3 left-3 pointer-events-none font-['Aeonik',sans-serif] text-sm font-medium text-[#f9faff] z-[1]">
+                            {dayNumber}
+                          </p>
                         )}
                         
                         {/* Status badge - different layout for Present/Half Day vs Absent/Paid Leave */}
                         {statusBadge ? (
                           <>
                             {statusBadge.showTimes ? (
-                              /* Top-left badge for Present and Half Day */
-                              <>
-                                <div className="absolute content-stretch flex gap-[15px] items-center justify-center left-[15px] top-[14px]">
-                                  <div className="bg-[rgba(0,0,0,0)] content-stretch flex flex-col items-center justify-center p-[2.04px] relative rounded-[8px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] shrink-0 size-[32px]">
-                                    <div className="content-stretch flex items-center justify-center relative rounded-[8px] shrink-0 size-[30px]">
-                                      {status && !iconErrors[status] ? (
-                                        <img
-                                          alt={statusBadge.text}
-                                          className="block max-w-none size-[18px]"
-                                          src={statusBadge.icon}
-                                          onError={() => status && setIconErrors((prev) => ({ ...prev, [status]: true }))}
-                                        />
-                                      ) : (
-                                        <div className="size-[18px] flex items-center justify-center">
-                                          {statusBadge.iconFallback}
-                                        </div>
-                                      )}
-                                    </div>
+                              <div className="absolute inset-x-0 top-8 bottom-10 pointer-events-none flex flex-col items-center justify-center gap-2 px-2">
+                                <div className="flex items-center gap-2">
+                                  <div className="flex size-7 items-center justify-center rounded-lg bg-[rgba(0,0,0,0.2)]">
+                                    {status && !iconErrors[status] ? (
+                                      <img
+                                        alt={statusBadge.text}
+                                        className="size-[16px]"
+                                        src={statusBadge.icon}
+                                        onError={() => status && setIconErrors((prev) => ({ ...prev, [status]: true }))}
+                                      />
+                                    ) : (
+                                      statusBadge.iconFallback
+                                    )}
                                   </div>
-                                  <p className="font-['Aeonik',sans-serif] leading-[28px] not-italic relative shrink-0 text-[#f9faff] text-[16px] text-center">
+                                  <p className="font-['Aeonik',sans-serif] text-[#f9faff] text-[13px]">
                                     {statusBadge.text}
                                   </p>
                                 </div>
-                                
-                                {/* Clock-in/Clock-out times (for Present and Half Day) - hide on hover when inputs show */}
-                                <div className="absolute content-stretch flex flex-col gap-[10px] items-start left-1/2 top-[66px] translate-x-[-50%] w-[125px] opacity-100 group-hover:opacity-0 group-hover:pointer-events-none transition-opacity duration-200">
-                                  <div className="content-stretch flex flex-col font-['Aeonik',sans-serif] items-start leading-[16px] not-italic relative shrink-0 w-[58px] whitespace-pre-wrap">
-                                    <p className="relative shrink-0 text-[#c4ffd0] text-[10px] w-full">
-                                      Clock-in
-                                    </p>
-                                    <p className="relative shrink-0 text-[#f9faff] text-[14px] w-full">
-                                      {dayData?.timeIn ? formatTime12Hour(dayData.timeIn) : "--:-- --"}
-                                    </p>
-                                  </div>
-                                  <div className="content-stretch flex flex-col font-['Aeonik',sans-serif] items-start leading-[16px] not-italic relative shrink-0 w-[56px] whitespace-pre-wrap">
-                                    <p className="relative shrink-0 text-[#92c3ff] text-[10px] w-full">
-                                      Clock-out
-                                    </p>
-                                    <p className="relative shrink-0 text-[#f9faff] text-[14px] w-full">
-                                      {dayData?.timeOut ? formatTime12Hour(dayData.timeOut) : "--:-- --"}
-                                    </p>
-                                  </div>
+                                <div className="text-center space-y-0.5">
+                                  <p className="text-[10px] text-[#c4ffd0]">In · Out</p>
+                                  <p className="text-[11px] text-[#f9faff] leading-tight whitespace-nowrap">
+                                    {dayData?.timeIn ? formatTime12Hour(dayData.timeIn) : "--:--"}
+                                    <span className="text-[#8a90a3] mx-1">→</span>
+                                    {dayData?.timeOut ? formatTime12Hour(dayData.timeOut) : "--:--"}
+                                  </p>
                                 </div>
-                              </>
+                              </div>
                             ) : (
                               /* Centered badge for Absent/Paid Leave - single display */
-                              <div className="absolute content-stretch flex gap-[10px] items-center justify-center left-1/2 top-1/2 translate-x-[-50%] translate-y-[-50%]">
+                              <div className="absolute pointer-events-none content-stretch flex gap-[10px] items-center justify-center left-1/2 top-1/2 translate-x-[-50%] translate-y-[-50%]">
                                 <div className="bg-[rgba(0,0,0,0)] content-stretch flex flex-col items-center justify-center p-[2.4px] relative rounded-[10px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] shrink-0 size-[32px]">
                                   <div className="content-stretch flex items-center justify-center relative rounded-[10px] shrink-0 size-[30px]">
                                     {status && !iconErrors[status] ? (
@@ -1227,78 +1293,27 @@ export default function BulkCalendar() {
                           </>
                         ) : (
                           /* Default day number display */
-                          <div className="absolute h-[28px] left-1/2 top-[63px] translate-x-[-50%]">
-                            <p className="absolute font-['Aeonik',sans-serif] leading-[28px] left-1/2 not-italic text-[#8a90a3] text-[18px] text-center top-0 translate-x-[-50%]">
+                          <div className="absolute pointer-events-none inset-0 flex items-center justify-center">
+                            <p className="font-['Aeonik',sans-serif] text-[#8a90a3] text-[18px]">
                               {dayNumber}
                             </p>
                           </div>
                         )}
                       </button>
-                      
-                      {/* Time input fields (editable) - shown on hover/click for Present/Half Day, replaces formatted display */}
-                      {statusBadge?.showTimes && dayData && (
-                        <div className="absolute content-stretch flex flex-col gap-[10px] items-start left-1/2 top-[66px] translate-x-[-50%] w-[125px] opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-20 pointer-events-none group-hover:pointer-events-auto">
-                          <div className="content-stretch flex flex-col font-['Aeonik',sans-serif] items-start leading-[16px] not-italic relative shrink-0 w-[58px] whitespace-pre-wrap">
-                            <p className="relative shrink-0 text-[#c4ffd0] text-[10px] w-full">
-                              Clock-in
-                            </p>
-                            <Input
-                              type="time"
-                              value={dayData.timeIn || ""}
-                              onChange={(e) => handleTimeChange(day, 'timeIn', e.target.value)}
-                              className="h-[28px] w-[58px] text-xs bg-[rgba(8,13,31,0.98)] border-[rgba(38,52,83,0.6)] text-[#f9faff] rounded-md px-2 shadow-xl border"
-                              placeholder="09:00"
-                              disabled={!canEdit}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                const inputContainer = e.currentTarget.parentElement?.parentElement;
-                                if (inputContainer) {
-                                  inputContainer.classList.remove('opacity-0');
-                                  inputContainer.classList.add('opacity-100', 'pointer-events-auto');
-                                }
-                              }}
-                              onFocus={(e) => {
-                                e.stopPropagation();
-                                const inputContainer = e.currentTarget.parentElement?.parentElement;
-                                if (inputContainer) {
-                                  inputContainer.classList.remove('opacity-0');
-                                  inputContainer.classList.add('opacity-100', 'pointer-events-auto');
-                                }
-                              }}
-                              data-testid={`input-timein-${dateKey}`}
-                            />
-                          </div>
-                          <div className="content-stretch flex flex-col font-['Aeonik',sans-serif] items-start leading-[16px] not-italic relative shrink-0 w-[56px] whitespace-pre-wrap">
-                            <p className="relative shrink-0 text-[#92c3ff] text-[10px] w-full">
-                              Clock-out
-                            </p>
-                            <Input
-                              type="time"
-                              value={dayData.timeOut || ""}
-                              onChange={(e) => handleTimeChange(day, 'timeOut', e.target.value)}
-                              className="h-[28px] w-[56px] text-xs bg-[rgba(8,13,31,0.98)] border-[rgba(38,52,83,0.6)] text-[#f9faff] rounded-md px-2 shadow-xl border"
-                              placeholder="17:00"
-                              disabled={!canEdit}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                const inputContainer = e.currentTarget.parentElement?.parentElement;
-                                if (inputContainer) {
-                                  inputContainer.classList.remove('opacity-0');
-                                  inputContainer.classList.add('opacity-100', 'pointer-events-auto');
-                                }
-                              }}
-                              onFocus={(e) => {
-                                e.stopPropagation();
-                                const inputContainer = e.currentTarget.parentElement?.parentElement;
-                                if (inputContainer) {
-                                  inputContainer.classList.remove('opacity-0');
-                                  inputContainer.classList.add('opacity-100', 'pointer-events-auto');
-                                }
-                              }}
-                              data-testid={`input-timeout-${dateKey}`}
-                            />
-                          </div>
-                        </div>
+
+                      {statusBadge && canEdit && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openDayEditModal(day);
+                          }}
+                          className="absolute bottom-2 right-2 z-10 flex size-7 items-center justify-center rounded-lg bg-[rgba(8,13,31,0.95)] border border-[rgba(38,52,83,0.6)] text-[#76b4ff] hover:text-[#f9faff] hover:border-[#76b4ff] transition-colors pointer-events-auto"
+                          title="Edit day"
+                          data-testid={`button-edit-day-${dateKey}`}
+                        >
+                          <Pencil className="size-3.5" />
+                        </button>
                       )}
                     </div>
                     );
@@ -1318,7 +1333,7 @@ export default function BulkCalendar() {
         onOpenChange={setShowSyncConfirm}
         onConfirm={() => autoSyncMutation.mutate()}
         title="Auto Sync Attendance"
-        description={`Are you sure you want to sync attendance data from the biometric device for ${employees?.find(e => e.id === selectedEmployeeId)?.firstName} ${employees?.find(e => e.id === selectedEmployeeId)?.lastName} for ${new Date(currentYear, currentMonth).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}? This will fetch all records from the device.`}
+        description={`Are you sure you want to sync attendance data from the biometric device for ${selectedEmployee?.firstName} ${selectedEmployee?.lastName} for ${new Date(currentYear, currentMonth).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}? This will fetch all records from the device.`}
         confirmText="Sync Now"
       />
       
@@ -1327,7 +1342,7 @@ export default function BulkCalendar() {
         onOpenChange={setShowSaveConfirm}
         onConfirm={() => saveMutation.mutate()}
         title="Save Bulk Attendance"
-        description={`Are you sure you want to save ${Array.from(attendanceData.values()).filter(d => d.status).length} attendance records for ${employees?.find(e => e.id === selectedEmployeeId)?.firstName} ${employees?.find(e => e.id === selectedEmployeeId)?.lastName}? This will create or update multiple attendance records.`}
+        description={`Are you sure you want to save ${Array.from(attendanceData.values()).filter(d => d.status).length} attendance records for ${selectedEmployee?.firstName} ${selectedEmployee?.lastName}? This will create or update multiple attendance records.`}
         confirmText="Save Records"
       />
 
@@ -1339,6 +1354,145 @@ export default function BulkCalendar() {
         description="This will recompute attendance days from biometric logs for the last 30 days. Manual overrides are preserved."
         confirmText="Recompute Now"
       />
+
+      <Dialog
+        open={!!editingDayKey}
+        onOpenChange={(open) => {
+          if (!open) {
+            setEditingDayKey(null);
+            setEditForm(null);
+            setEditReason("");
+          }
+        }}
+      >
+        <DialogContent className="bg-[rgba(8,13,31,0.98)] border-[rgba(38,52,83,0.5)] text-[#f9faff] sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              Edit Attendance
+              {editingDayKey && (
+                <span className="block text-sm font-normal text-[#c3c8d9] mt-1">
+                  {new Date(
+                    Number(editingDayKey.split("-")[0]),
+                    Number(editingDayKey.split("-")[1]) - 1,
+                    Number(editingDayKey.split("-")[2]),
+                  ).toLocaleDateString("en-US", {
+                    weekday: "long",
+                    month: "long",
+                    day: "numeric",
+                    year: "numeric",
+                  })}
+                </span>
+              )}
+            </DialogTitle>
+          </DialogHeader>
+
+          {editForm && (
+            <div className="space-y-5 py-2">
+              <div className="space-y-2">
+                <p className="text-xs text-[#c3c8d9]">Status</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { value: "present", label: "Present" },
+                      { value: "absent", label: "Absent" },
+                      { value: "paid_leave", label: "Paid Leave" },
+                      { value: "half_day", label: "Half Day" },
+                    ] as const
+                  ).map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      disabled={option.value === "absent" && !isAdminOrSuperAdmin}
+                      onClick={() =>
+                        setEditForm((prev) =>
+                          prev ? { ...prev, status: option.value } : prev,
+                        )
+                      }
+                      className={`h-10 rounded-[10px] text-sm transition-colors ${
+                        editForm.status === option.value
+                          ? "bg-[rgba(47,140,255,0.25)] border border-[#76b4ff] text-[#f9faff]"
+                          : "bg-[rgba(14,22,42,0.6)] border border-[rgba(38,52,83,0.5)] text-[#c3c8d9] hover:text-[#f9faff]"
+                      } ${option.value === "absent" && !isAdminOrSuperAdmin ? "opacity-50 cursor-not-allowed" : ""}`}
+                      style={{ fontFamily: "'Aeonik', sans-serif" }}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {(editForm.status === "present" || editForm.status === "half_day") && (
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <label className="text-xs text-[#c4ffd0]">Clock-in</label>
+                    <Input
+                      type="time"
+                      value={editForm.timeIn}
+                      onChange={(e) =>
+                        setEditForm((prev) =>
+                          prev ? { ...prev, timeIn: e.target.value } : prev,
+                        )
+                      }
+                      className="h-11 bg-[rgba(14,22,42,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-xs text-[#92c3ff]">Clock-out</label>
+                    <Input
+                      type="time"
+                      value={editForm.timeOut}
+                      onChange={(e) =>
+                        setEditForm((prev) =>
+                          prev ? { ...prev, timeOut: e.target.value } : prev,
+                        )
+                      }
+                      className="h-11 bg-[rgba(14,22,42,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <label className="text-xs text-[#c3c8d9]">
+                  Reason {(editingDayKey && attendanceData.get(editingDayKey)?.recordId) || editForm.status === "absent"
+                    ? "(required)"
+                    : "(optional)"}
+                </label>
+                <textarea
+                  value={editReason}
+                  onChange={(e) => setEditReason(e.target.value)}
+                  rows={2}
+                  placeholder="Reason for this change..."
+                  className="w-full rounded-[10px] bg-[rgba(14,22,42,0.6)] border border-[rgba(38,52,83,0.5)] text-sm text-[#f9faff] px-3 py-2 resize-none"
+                />
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setEditingDayKey(null);
+                setEditForm(null);
+                setEditReason("");
+              }}
+              className="border-[rgba(38,52,83,0.5)] bg-transparent text-[#c3c8d9] hover:text-[#f9faff]"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={() => saveDayMutation.mutate()}
+              disabled={saveDayMutation.isPending}
+              className="bg-[#2f8cff] hover:bg-[#2578d9] text-white"
+            >
+              {saveDayMutation.isPending ? "Saving..." : "Save"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Attendance Override Modal */}
       <AttendanceOverrideModal

@@ -82,8 +82,13 @@ try {
 // #endregion
 
 if (!databaseUrl) {
-  throw new Error(
-    "MONGODB_URI must be set. Did you forget to provision a database?",
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "MONGODB_URI must be set. Did you forget to provision a database?",
+    );
+  }
+  console.warn(
+    "[DEV MODE] MONGODB_URI not set — skipping MongoDB (API data comes from PG backend if configured).",
   );
 }
 
@@ -98,7 +103,7 @@ if (hasNonSrvUri && !hasSrvUri) {
 
 // In local/development environment, ensure we use "test" database
 // In production, ensure we use "staffsynth" database
-if (process.env.NODE_ENV === 'development' || process.env.NODE_ENV !== 'production') {
+if (databaseUrl && (process.env.NODE_ENV === 'development' || process.env.NODE_ENV !== 'production')) {
   // Development: Use "test" database
   // Parse the connection string and ensure it uses "test" database
   try {
@@ -133,7 +138,7 @@ if (process.env.NODE_ENV === 'development' || process.env.NODE_ENV !== 'producti
       }
     }
   }
-} else if (process.env.NODE_ENV === 'production') {
+} else if (databaseUrl && process.env.NODE_ENV === 'production') {
   // Production: Use "staffsynth" database
   try {
     const url = new URL(databaseUrl);
@@ -175,6 +180,9 @@ export let isMongoReady = false;
 
 // MongoDB connection with retry logic
 export const connectDB = async () => {
+  if (!databaseUrl) {
+    return;
+  }
   // #region agent log
   fetch('http://127.0.0.1:7242/ingest/d69a7e8f-bedc-4822-90ce-ce6aa1125ccf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'server/db.ts:connectDB',message:'connectDB entry',data:{isConnected,readyState:mongoose.connection.readyState,hasPromise:Boolean(connectionPromise)},timestamp:Date.now(),sessionId:'debug-session',runId:'pre-fix',hypothesisId:'H3'})}).catch(()=>{});
   // #endregion

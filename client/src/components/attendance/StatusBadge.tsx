@@ -251,13 +251,13 @@ function BadgePill({
   gradient = false,
   gradientColor = "",
 }: BadgePillProps) {
+  const rootClass = `relative h-[28px] inline-flex items-center justify-center max-w-full ${className}`;
+
   if (gradient && gradientColor) {
     return (
-      <div
-        className={`relative h-[28px] inline-flex items-center justify-center whitespace-nowrap ${className}`}
-      >
+      <div className={rootClass}>
         <div
-          className="relative overflow-hidden rounded-full flex items-center justify-center px-[13px] py-[7px] whitespace-nowrap h-full"
+          className="relative overflow-hidden rounded-full flex items-center justify-center px-[11px] py-[5px] whitespace-nowrap h-full max-w-full"
           style={{ background: bg }}
         >
           <div
@@ -289,21 +289,20 @@ function BadgePill({
   }
 
   return (
-    <div
-      className={`relative h-[28px] inline-flex items-center justify-center whitespace-nowrap ${className}`}
-    >
+    <div className={rootClass}>
       <div
-        className="relative flex items-center justify-center px-[13px] py-[7px] rounded-full h-full"
+        className="relative flex items-center justify-center px-[11px] py-[5px] rounded-full h-full max-w-full overflow-hidden"
         style={{
           background: bg,
           border: border ? `1px solid ${border}` : undefined,
         }}
       >
         <p
-          className="text-xs"
+          className="text-[11px] leading-none truncate"
           style={{
             color: textColor,
             fontFamily: "'Aeonik', sans-serif",
+            fontWeight: 500,
           }}
         >
           {label}

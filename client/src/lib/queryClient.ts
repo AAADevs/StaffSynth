@@ -1,30 +1,11 @@
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
 import { logger } from "./logger";
+import { parseApiErrorResponse } from "./api-errors";
 
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
-    // Try to parse as JSON first, fallback to text
-    let errorMessage = res.statusText;
-    try {
-      const contentType = res.headers.get("content-type");
-      if (contentType && contentType.includes("application/json")) {
-        const errorData = await res.json();
-        errorMessage = errorData.error || errorData.message || JSON.stringify(errorData);
-      } else {
-        const text = await res.text();
-        // If it's HTML, extract just the error message
-        if (text.includes("<!DOCTYPE") || text.includes("<html")) {
-          const match = text.match(/<pre>(.*?)<\/pre>/i) || text.match(/Cannot (.*?)$/i);
-          errorMessage = match ? match[1] : `${res.status} ${res.statusText}`;
-        } else {
-          errorMessage = text || res.statusText;
-        }
-      }
-    } catch {
-      // If parsing fails, use status text
-      errorMessage = res.statusText;
-    }
-    throw new Error(`${res.status}: ${errorMessage}`);
+    const errorMessage = await parseApiErrorResponse(res);
+    throw new Error(errorMessage);
   }
 }
 

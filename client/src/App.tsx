@@ -153,7 +153,7 @@ function AuthenticatedLayout() {
   const primaryDevice = devices.find(d => d.isActive) || devices[0];
   const isDeviceOnline = primaryDevice?.isOnline ?? false;
 
-  const isHrDashboard = location === "/";
+  const isFullScreenPage = location === "/" || location === "/attendance";
   const [bellAnchor, setBellAnchor] = useState<HTMLDivElement | null>(null);
   const setBellAnchorRef = useCallback((node: HTMLDivElement | null) => {
     setBellAnchor(node);
@@ -363,7 +363,7 @@ function AuthenticatedLayout() {
                 </div>
               </div>
         </header>
-        {isHrDashboard ? (
+        {isFullScreenPage ? (
           <main className="flex-1 overflow-hidden relative min-h-0">
             <Router />
           </main>

@@ -32,6 +32,36 @@ function safeFormatTime(
 }
 
 
+function resolveWorkDate(record: AttendanceWithEmployee): string | null {
+  const rec = record as unknown as {
+    workDate?: string | null;
+    clockIn?: string | Date | null;
+    checkIn?: string | null;
+  };
+  if (rec.workDate) return String(rec.workDate).slice(0, 10);
+
+  const clockInRaw = rec.clockIn ?? rec.checkIn;
+  if (!clockInRaw) return null;
+
+  if (typeof clockInRaw === "string") {
+    const datePart = clockInRaw.slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(datePart)) return datePart;
+    const spaceMatch = clockInRaw.match(/^(\d{4}-\d{2}-\d{2})\s/);
+    if (spaceMatch) return spaceMatch[1];
+  }
+
+  try {
+    const parsed = clockInRaw instanceof Date ? clockInRaw : new Date(clockInRaw);
+    if (!isNaN(parsed.getTime())) {
+      return format(parsed, "yyyy-MM-dd");
+    }
+  } catch {
+    // ignore
+  }
+
+  return null;
+}
+
 // Format workDate (YYYY-MM-DD) without timezone shifting
 function formatWorkDateDisplay(
   value?: string | Date | null,
@@ -69,6 +99,70 @@ interface AttendanceTableProps {
   onDelete?: (recordId: number) => void;
   // Device map for device names (deviceId -> deviceName)
   deviceMap?: Map<string | number, string>;
+}
+
+function SkeletonTableRow({
+  gridTemplateColumns,
+  isAttendanceVariant,
+  rowIndex,
+  compact = false,
+  className = "",
+}: {
+  gridTemplateColumns: string;
+  isAttendanceVariant: boolean;
+  rowIndex: number;
+  compact?: boolean;
+  className?: string;
+}) {
+  const textHeight = compact ? "h-3" : "h-4";
+  const avatarSize = compact ? "h-7 w-7" : "h-8 w-8";
+  const actionSize = compact ? "h-7 w-7" : "h-8 w-8";
+  const rowBg =
+    rowIndex % 2 === 0 ? "bg-[rgba(38,52,83,0.7)]" : "bg-[rgba(20,27,43,0.7)]";
+
+  return (
+    <div
+      className={`h-[44px] grid gap-x-2 px-4 items-center min-w-[960px] w-full ${rowBg} ${className}`}
+      style={{ gridTemplateColumns }}
+    >
+      <div className="flex items-center justify-center">
+        <Skeleton className={`${avatarSize} rounded-full shrink-0`} />
+      </div>
+      <div className="min-w-0 flex items-center">
+        <Skeleton className={`${textHeight} w-full max-w-[128px]`} />
+      </div>
+      <div className="min-w-0 flex items-center">
+        <Skeleton className={`${textHeight} w-full max-w-[68px]`} />
+      </div>
+      <div className="min-w-0 flex items-center">
+        <Skeleton className={`${textHeight} w-full max-w-[56px]`} />
+      </div>
+      <div className="min-w-0 flex items-center">
+        <Skeleton className={`${textHeight} w-full max-w-[68px]`} />
+      </div>
+      {isAttendanceVariant && (
+        <div className="min-w-0 flex items-center">
+          <Skeleton className={`${textHeight} w-full max-w-[76px]`} />
+        </div>
+      )}
+      <div className="min-w-0 flex items-center">
+        <Skeleton className={`${compact ? "h-6" : "h-7"} w-full max-w-[92px] rounded-full`} />
+      </div>
+      {isAttendanceVariant && (
+        <>
+          <div className="flex items-center justify-center w-10 shrink-0">
+            <Skeleton className={`${actionSize} rounded-full shrink-0`} />
+          </div>
+          <div className="flex items-center justify-center w-10 shrink-0">
+            <Skeleton className={`${actionSize} rounded-full shrink-0`} />
+          </div>
+          <div className="min-w-0 flex items-center">
+            <Skeleton className={`${textHeight} w-full max-w-[60px]`} />
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
 export function AttendanceTable({
@@ -238,8 +332,8 @@ export function AttendanceTable({
       // Dashboard: Avatar, Employee, Clock In, Work Hours, Clock Out, Status
       return "32px 30% 16% 14% 16% 12%";
     } else {
-      // Attendance: Avatar, Employee, Clock In, Work Hours, Clock Out, Status, Edit, Delete, Device
-      return "32px 22% 14% 12% 14% 12% 6% 6% 14%";
+      // Attendance: fixed widths for action columns; minmax so Status badge doesn't overlap Edit
+      return "32px minmax(110px, 1.5fr) minmax(72px, 0.75fr) minmax(64px, 0.65fr) minmax(72px, 0.75fr) minmax(84px, 0.7fr) minmax(104px, 0.85fr) 40px 40px minmax(72px, 0.7fr)";
     }
   }, [variant]);
 
@@ -248,10 +342,10 @@ export function AttendanceTable({
   return (
     <div className="relative w-full h-full flex flex-col" style={{ fontFamily: "'Aeonik', sans-serif" }}>
       {/* Table Header */}
-      <div className="relative bg-[#080d1f] h-16 z-10 flex-shrink-0 overflow-x-hidden">
+      <div className="relative bg-[#080d1f] h-16 z-10 flex-shrink-0 overflow-x-auto">
         <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)]" />
         <div 
-          className="relative h-full grid gap-0 px-4 items-center"
+          className="relative h-full grid gap-x-2 px-4 items-center min-w-[960px]"
           style={{ gridTemplateColumns }}
         >
           {/* Avatar column header - empty (32px fixed) */}
@@ -276,7 +370,13 @@ export function AttendanceTable({
           <div className="text-[#c3c8d9] text-[14px] leading-[24px]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
             Clock out
           </div>
-          
+
+          {/* Date - attendance only */}
+          {isAttendanceVariant && (
+            <div className="text-[#c3c8d9] text-[14px] leading-[24px]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+              Date
+            </div>
+          )}
           
           {/* Status - for both dashboard and attendance */}
           <div className="text-[#c3c8d9] text-[14px] leading-[24px]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
@@ -285,14 +385,14 @@ export function AttendanceTable({
           
           {/* Edit - only for attendance */}
           {isAttendanceVariant && (
-            <div className="text-[#c3c8d9] text-[14px] leading-[24px]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+            <div className="text-[#c3c8d9] text-[14px] leading-[24px] w-10 shrink-0 text-center" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
               Edit
             </div>
           )}
           
           {/* Delete - only for attendance */}
           {isAttendanceVariant && (
-            <div className="text-[#c3c8d9] text-[14px] leading-[24px]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+            <div className="text-[#c3c8d9] text-[14px] leading-[24px] w-10 shrink-0 text-center" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
               Delete
             </div>
           )}
@@ -308,28 +408,16 @@ export function AttendanceTable({
 
       {/* Table Body */}
       <div className="relative flex-1 min-h-0 flex flex-col z-10">
-        <div className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 pb-4" style={{ scrollbarWidth: 'thin' }}>
+        <div className="flex-1 overflow-y-auto overflow-x-auto min-h-0 pb-4" style={{ scrollbarWidth: 'thin' }}>
           {isLoading && sortedRecords.length === 0 ? (
             <div className="space-y-0">
-              {[...Array(8)].map((_, i) => (
-                <div 
-                  key={i} 
-                  className={`h-[44px] grid gap-0 px-4 items-center ${
-                    i % 2 === 0 ? "bg-[rgba(38,52,83,0.7)]" : "bg-[rgba(20,27,43,0.7)]"
-                  }`}
-                  style={{ gridTemplateColumns }}
-                >
-                  <Skeleton className="h-8 w-8 rounded-full" />
-                  <Skeleton className="h-4 w-24" />
-                  <Skeleton className="h-4 w-20" />
-                  <Skeleton className="h-4 w-16" />
-                  <Skeleton className="h-4 w-20" />
-                  <Skeleton className="h-4 w-16" />
-                  <Skeleton className="h-4 w-20" />
-                  {isAttendanceVariant && <Skeleton className="h-4 w-8" />}
-                  {isAttendanceVariant && <Skeleton className="h-4 w-8" />}
-                  {isAttendanceVariant && <Skeleton className="h-4 w-16" />}
-                </div>
+              {[...Array(10)].map((_, i) => (
+                <SkeletonTableRow
+                  key={i}
+                  gridTemplateColumns={gridTemplateColumns}
+                  isAttendanceVariant={isAttendanceVariant}
+                  rowIndex={i}
+                />
               ))}
             </div>
           ) : sortedRecords.length > 0 ? (
@@ -364,7 +452,7 @@ export function AttendanceTable({
               const isHalfDay = normalizedStatus === "half_day" || (hoursWorked >= 4.5 && hoursWorked < 6);
               const isUrgency = normalizedStatus === "urgency";
               const isClockedOut = record.clockOut !== null && record.clockOut !== undefined;
-              const workDateForDisplay = (record as any).workDate || null;
+              const workDateForDisplay = resolveWorkDate(record);
 
               // Action button visibility (only for attendance variant)
               // STEP 6: Edit button visible only for admin/super-admin
@@ -380,7 +468,7 @@ export function AttendanceTable({
               return (
                 <div
                   key={rowKey}
-                  className={`h-[44px] grid gap-0 px-4 items-center ${
+                  className={`h-[44px] grid gap-x-2 px-4 items-center min-w-[960px] ${
                     isEven ? "bg-[rgba(38,52,83,0.7)]" : "bg-[rgba(20,27,43,0.7)]"
                   }`}
                   style={{ gridTemplateColumns }}
@@ -433,35 +521,12 @@ export function AttendanceTable({
 
                   {/* Clock in Column - left aligned */}
                   <div className="flex items-center justify-start">
-                    <div className="flex flex-col">
-                      <p 
-                        className="text-[12px] leading-[16px] text-[#f9faff]"
-                        style={{ fontFamily: "'Aeonik', sans-serif" }}
-                      >
-                        {(() => {
-                          if (isAbsentOrLeave) {
-                            return "—";
-                          }
-                          return safeFormatTime(record.clockIn, companyTimezone);
-                        })()}
-                      </p>
-                      {!isAbsentOrLeave && record.clockIn && (
-                        <p
-                          className="text-[11px] leading-[14px] text-[#8a90a3]"
-                          style={{ fontFamily: "'Aeonik', sans-serif" }}
-                        >
-                          {formatWorkDateDisplay(workDateForDisplay)}
-                        </p>
-                      )}
-                      {isAbsentOrLeave && (
-                        <p
-                          className="text-[11px] leading-[14px] text-[#8a90a3]"
-                          style={{ fontFamily: "'Aeonik', sans-serif" }}
-                        >
-                          {formatWorkDateDisplay(workDateForDisplay)}
-                        </p>
-                      )}
-                    </div>
+                    <p 
+                      className="text-[12px] leading-[24px] text-[#f9faff]"
+                      style={{ fontFamily: "'Aeonik', sans-serif" }}
+                    >
+                      {isAbsentOrLeave ? "—" : safeFormatTime(record.clockIn ?? (record as any).checkIn, companyTimezone)}
+                    </p>
                   </div>
 
                   {/* Work Hours Column - left aligned */}
@@ -529,45 +594,36 @@ export function AttendanceTable({
 
                   {/* Clock out Column - left aligned */}
                   <div className="flex items-center justify-start">
-                    <div className="flex flex-col">
-                      <p 
-                        className="text-[12px] leading-[16px] text-[#f9faff]"
-                        style={{ fontFamily: "'Aeonik', sans-serif" }}
-                      >
-                        {(() => {
-                          if (isActive || isAbsentOrLeave) {
-                            return "—";
-                          }
-                          return safeFormatTime(record.clockOut, companyTimezone);
-                        })()}
-                      </p>
-                      {!isAbsentOrLeave && record.clockOut && (
-                        <p
-                          className="text-[11px] leading-[14px] text-[#8a90a3]"
-                          style={{ fontFamily: "'Aeonik', sans-serif" }}
-                        >
-                          {formatWorkDateDisplay(workDateForDisplay)}
-                        </p>
-                      )}
-                      {isAbsentOrLeave && (
-                        <p
-                          className="text-[11px] leading-[14px] text-[#8a90a3]"
-                          style={{ fontFamily: "'Aeonik', sans-serif" }}
-                        >
-                          {formatWorkDateDisplay(workDateForDisplay)}
-                        </p>
-                      )}
-                    </div>
+                    <p 
+                      className="text-[12px] leading-[24px] text-[#f9faff]"
+                      style={{ fontFamily: "'Aeonik', sans-serif" }}
+                    >
+                      {isActive || isAbsentOrLeave
+                        ? "—"
+                        : safeFormatTime(record.clockOut ?? (record as any).checkOut, companyTimezone)}
+                    </p>
                   </div>
 
+                  {/* Date Column - attendance only */}
+                  {isAttendanceVariant && (
+                    <div className="flex items-center justify-start">
+                      <p
+                        className="text-[12px] leading-[24px] text-[#f9faff]"
+                        style={{ fontFamily: "'Aeonik', sans-serif" }}
+                      >
+                        {formatWorkDateDisplay(workDateForDisplay)}
+                      </p>
+                    </div>
+                  )}
+
                   {/* Status Column - for both dashboard and attendance, no wrapping */}
-                  <div className="flex items-center justify-start gap-2">
-                    <StatusBadge record={record} />
+                  <div className="flex items-center justify-start min-w-0 overflow-hidden">
+                    <StatusBadge record={record} className="max-w-full shrink" />
                   </div>
 
                   {/* Edit Column - only for attendance */}
                   {isAttendanceVariant && (
-                    <div className="flex items-center justify-center">
+                    <div className="flex items-center justify-center w-10 shrink-0">
                       <button
                         onClick={() => canEdit && onEdit?.(record)}
                         disabled={!canEdit}
@@ -597,7 +653,7 @@ export function AttendanceTable({
 
                   {/* Delete Column - only for attendance */}
                   {isAttendanceVariant && (
-                    <div className="flex items-center justify-center">
+                    <div className="flex items-center justify-center w-10 shrink-0">
                       <button
                         onClick={() => canDelete && onDelete?.(record.id)}
                         disabled={!canDelete}
@@ -668,23 +724,16 @@ export function AttendanceTable({
           )}
           {/* show lightweight skeleton rows on top while fetching next page but keep existing rows */}
           {isFetching && sortedRecords.length > 0 && (
-            <div className="absolute inset-x-0 top-16 z-20 pointer-events-none">
-              {[...Array(3)].map((_, i) => (
-                <div
+            <div className="space-y-0 opacity-60">
+              {[...Array(2)].map((_, i) => (
+                <SkeletonTableRow
                   key={`fetch-skel-${i}`}
-                  className={`h-[44px] grid gap-0 px-4 items-center ${
-                    i % 2 === 0 ? "bg-[rgba(38,52,83,0.08)]" : "bg-[rgba(20,27,43,0.04)]"
-                  }`} 
-                  style={{ gridTemplateColumns }}
-                >
-                  <Skeleton className="h-6 w-6 rounded-full" />
-                  <Skeleton className="h-3 w-28" />
-                  <Skeleton className="h-3 w-20" />
-                  <Skeleton className="h-3 w-16" />
-                  <Skeleton className="h-3 w-20" />
-                  <Skeleton className="h-3 w-16" />
-                  <Skeleton className="h-3 w-20" />
-                </div>
+                  gridTemplateColumns={gridTemplateColumns}
+                  isAttendanceVariant={isAttendanceVariant}
+                  rowIndex={i}
+                  compact
+                  className={i % 2 === 0 ? "!bg-[rgba(38,52,83,0.35)]" : "!bg-[rgba(20,27,43,0.35)]"}
+                />
               ))}
             </div>
           )}

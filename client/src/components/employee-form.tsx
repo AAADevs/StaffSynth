@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
@@ -23,27 +23,114 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
-import { insertEmployeeSchema, type Employee, type Department, type Shift } from "@shared/schema";
+import { type Employee, type Department, type Shift } from "@shared/schema";
 import { z } from "zod";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { EmployeePhotoUploader } from "@/components/employee-photo-uploader";
+import {
+  isValidPhoneNumber,
+  PHONE_INPUT_MAX_LENGTH,
+  PHONE_VALIDATION_MESSAGE,
+} from "@/lib/phone";
 
-const formSchema = insertEmployeeSchema.extend({
-  departmentId: z.coerce.number().optional(),
-  shiftId: z.coerce.number().optional(),
-  basicSalary: z.coerce.number().min(0).default(0),
-  medicalAllowance: z.coerce.number().min(0).default(0),
-  transportationAllowance: z.coerce.number().min(0).default(0),
-  hourlyRate: z.coerce.number().min(0).optional(),
-  overtimeHourlyRate: z.coerce.number().min(0).optional(),
-  overtimeRate: z.coerce.number().min(1).default(1.5),
-  monthlyTaxDeduction: z.coerce.number().min(0).optional(),
-  isExemptEmployee: z.boolean().default(false),
-  currency: z.string().default("PKR"),
-  photoUrl: z.string().default(""),
-});
+/** Aligned with staffsynth PG backend createEmployeeSchema */
+const formSchema = z
+  .object({
+    employeeId: z
+      .string()
+      .trim()
+      .min(1, "Employee ID is required")
+      .max(50, "Employee ID must be 50 characters or less"),
+    firstName: z
+      .string()
+      .trim()
+      .min(1, "First name is required")
+      .max(100, "First name is too long"),
+    lastName: z
+      .string()
+      .trim()
+      .min(1, "Last name is required")
+      .max(100, "Last name is too long"),
+    email: z
+      .string()
+      .trim()
+      .min(1, "Email is required")
+      .email("Please enter a valid email address"),
+    phone: z
+      .string()
+      .trim()
+      .optional()
+      .refine(isValidPhoneNumber, PHONE_VALIDATION_MESSAGE),
+    departmentId: z
+      .string({ required_error: "Please select a department" })
+      .uuid("Please select a valid department"),
+    shiftId: z
+      .string({ required_error: "Please select a shift" })
+      .uuid("Please select a valid shift"),
+    position: z.string().trim().optional(),
+    status: z.enum(["active", "inactive", "on_leave"], {
+      required_error: "Please select a status",
+    }),
+    biometricId: z.string().trim().optional(),
+    basicSalary: z.coerce.number().min(0, "Basic salary cannot be negative").default(0),
+    medicalAllowance: z.coerce.number().min(0, "Medical allowance cannot be negative").default(0),
+    transportationAllowance: z.coerce
+      .number()
+      .min(0, "Transportation allowance cannot be negative")
+      .default(0),
+    hourlyRate: z.coerce.number().min(0).optional(),
+    overtimeHourlyRate: z.coerce.number().min(0).optional(),
+    overtimeRate: z.coerce.number().min(1, "Overtime multiplier must be at least 1").default(1.5),
+    monthlyTaxDeduction: z.coerce.number().min(0).optional(),
+    isExemptEmployee: z.boolean().default(false),
+    currency: z.string().default("PKR"),
+    photoUrl: z.string().default(""),
+    salaryType: z.enum(["MONTHLY", "HOURLY"]).default("MONTHLY"),
+  })
+  .superRefine((data, ctx) => {
+    if (data.salaryType === "HOURLY" && (data.hourlyRate == null || data.hourlyRate <= 0)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Hourly rate is required for hourly employees",
+        path: ["hourlyRate"],
+      });
+    }
+  });
+
+function toApiPayload(data: FormValues) {
+  return {
+    employeeId: data.employeeId.trim(),
+    firstName: data.firstName.trim(),
+    lastName: data.lastName.trim(),
+    email: data.email.trim(),
+    phone: data.phone?.trim() || "",
+    departmentId: data.departmentId,
+    shiftId: data.shiftId,
+    position: data.position?.trim() || "",
+    status: data.status === "on_leave" ? "inactive" : data.status,
+    biometricId: data.biometricId?.trim() || undefined,
+    salaryType: data.salaryType || "MONTHLY",
+    basicSalary: data.basicSalary || 0,
+    medicalAllowance: data.medicalAllowance || 0,
+    transportationAllowance: data.transportationAllowance || 0,
+    overtimeRate: data.overtimeRate || 1.5,
+    currency: data.currency || "PKR",
+    isExemptEmployee: data.isExemptEmployee ?? false,
+    hourlyRate: data.salaryType === "HOURLY" ? data.hourlyRate : undefined,
+    overtimeHourlyRate: data.overtimeHourlyRate || undefined,
+    monthlyTaxDeduction: data.monthlyTaxDeduction || undefined,
+  };
+}
 
 type FormValues = z.infer<typeof formSchema>;
+type EmployeeFormStatus = FormValues["status"];
+
+function normalizeEmployeeStatus(status?: string | null): EmployeeFormStatus {
+  if (status === "active" || status === "inactive" || status === "on_leave") {
+    return status;
+  }
+  return "active";
+}
 
 type EmployeeFormProps = {
   employee?: Employee;
@@ -99,17 +186,17 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
   };
 
   const form = useForm<FormValues>({
-    resolver: zodResolver(formSchema),
+    resolver: zodResolver(formSchema) as Resolver<FormValues>,
     defaultValues: {
       employeeId: employee?.employeeId || "",
       firstName: employee?.firstName || "",
       lastName: employee?.lastName || "",
       email: employee?.email || "",
       phone: employee?.phone || "",
-      departmentId: employee?.departmentId || undefined,
-      shiftId: employee?.shiftId || undefined,
+      departmentId: employee?.departmentId ? String(employee.departmentId) : undefined,
+      shiftId: employee?.shiftId ? String(employee.shiftId) : undefined,
       position: employee?.position || "",
-      status: employee?.status || "active",
+      status: normalizeEmployeeStatus(employee?.status),
       biometricId: employee?.biometricId || "",
       basicSalary: typeof employee?.basicSalary === "number" ? employee.basicSalary : 0,
       medicalAllowance: typeof employee?.medicalAllowance === "number" ? employee.medicalAllowance : 0,
@@ -153,10 +240,10 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
         lastName: employee.lastName || "",
         email: employee.email || "",
         phone: employee.phone || "",
-        departmentId: employee.departmentId || undefined,
-        shiftId: employee.shiftId || undefined,
+        departmentId: employee.departmentId ? String(employee.departmentId) : undefined,
+        shiftId: employee.shiftId ? String(employee.shiftId) : undefined,
         position: employee.position || "",
-        status: employee.status || "active",
+        status: normalizeEmployeeStatus(employee.status),
         biometricId: employee.biometricId || "",
         basicSalary: typeof employee.basicSalary === "number" ? employee.basicSalary : 0,
         medicalAllowance: typeof employee.medicalAllowance === "number" ? employee.medicalAllowance : 0,
@@ -178,21 +265,13 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
   }, [employee?.id, companySettings?.defaultCurrency]); // Only reset when employee ID or default currency changes
 
   async function mutationFn(data: FormValues) {
-      if (isEditing) {
-        const res = await apiRequest("PATCH", `/api/employees/${employee.id}`, data);
-      if (!res.ok) {
-        const errorText = await res.text();
-        throw new Error(errorText || "Failed to update employee");
-      }
+    const payload = toApiPayload(data);
+    if (isEditing) {
+      const res = await apiRequest("PATCH", `/api/employees/${employee.id}`, payload);
       return await res.json();
-      } else {
-        const res = await apiRequest("POST", "/api/employees", data);
-      if (!res.ok) {
-        const errorText = await res.text();
-        throw new Error(errorText || "Failed to create employee");
-      }
-      return await res.json();
-      }
+    }
+    const res = await apiRequest("POST", "/api/employees", payload);
+    return await res.json();
   }
 
   const mutation = useMutation({
@@ -206,11 +285,17 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
       });
       onSuccess?.();
     },
-    onError: (error: any) => {
+    onError: (error: Error) => {
       console.error("Employee mutation error:", error);
+      const message = error.message || `Failed to ${isEditing ? "update" : "create"} employee`;
+      const isValidation =
+        message.includes("required") ||
+        message.includes("valid") ||
+        message.includes("select") ||
+        message.includes("already exists");
       toast({
-        title: "Error",
-        description: error.message || `Failed to ${isEditing ? "update" : "create"} employee`,
+        title: isValidation ? "Please check the form" : "Could not save employee",
+        description: message,
         variant: "destructive",
       });
     },
@@ -239,29 +324,16 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
   });
 
   const onSubmit = (data: FormValues) => {
-    // Clean up data for backend - ensure proper numeric values
-    const cleanedData = {
-      ...data,
-      // Convert any remaining string values to numbers and ensure proper defaults
-      basicSalary: data.basicSalary || 0,
-      medicalAllowance: data.medicalAllowance || 0,
-      transportationAllowance: data.transportationAllowance || 0,
-      overtimeRate: data.overtimeRate || 1.5,
-      
-      // Handle optional numeric fields - ensure they're numbers or undefined
-      hourlyRate: data.hourlyRate || undefined,
-      overtimeHourlyRate: data.overtimeHourlyRate || undefined,
-      
-      // Ensure other fields have proper defaults
-      currency: data.currency || "PKR",
-      salaryType: data.salaryType || "MONTHLY",
-      monthlyTaxDeduction: data.monthlyTaxDeduction || undefined,
-      isExemptEmployee: data.isExemptEmployee ?? false,
-      photoUrl: data.photoUrl || "",
-    };
-    
-    setPendingData(cleanedData);
+    setPendingData(data);
     setShowConfirm(true);
+  };
+
+  const onInvalid = () => {
+    toast({
+      title: "Please fix the highlighted fields",
+      description: "Some required fields are missing or invalid. Check the form and try again.",
+      variant: "destructive",
+    });
   };
 
   const watchedFirstName = form.watch("firstName");
@@ -281,7 +353,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
 
   return (
     <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="relative w-full pb-[160px]" style={{ minHeight: `${dividerTop + 200}px` }}>
+      <form onSubmit={form.handleSubmit(onSubmit, onInvalid)} className="relative w-full pb-[160px]" style={{ minHeight: `${dividerTop + 200}px` }}>
         {/* Profile Photo Section - top: 92px */}
         <FormField
           control={form.control}
@@ -490,9 +562,12 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
               </FormLabel>
                 <FormControl>
                 <Input 
-                  placeholder="+1 234 567 8900" 
+                  placeholder="03001234567" 
                   {...field} 
-                  value={field.value ?? ""} 
+                  value={field.value ?? ""}
+                  maxLength={PHONE_INPUT_MAX_LENGTH}
+                  inputMode="tel"
+                  autoComplete="tel"
                   data-testid="input-phone"
                   className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
@@ -510,11 +585,11 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
             render={({ field }) => (
             <FormItem className="absolute left-[32px] top-[472px] w-[225px]">
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Department (optional)
+                Department <span className="text-[#ff3e7a]">*</span>
               </FormLabel>
                 <Select
-                  onValueChange={(value) => field.onChange(value ? parseInt(value) : undefined)}
-                value={field.value?.toString()}
+                  onValueChange={field.onChange}
+                  value={field.value ?? ""}
                 >
                   <FormControl>
                   <SelectTrigger 
@@ -533,7 +608,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                     ))}
                   </SelectContent>
                 </Select>
-                <FormMessage />
+                <FormMessage className="text-[#ff3e7a] text-[11px] mt-1" />
               </FormItem>
             )}
           />
@@ -545,11 +620,11 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
             render={({ field }) => (
             <FormItem className="absolute left-[267px] top-[472px] w-[225px]">
               <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Shift (optional)
+                Shift <span className="text-[#ff3e7a]">*</span>
               </FormLabel>
                 <Select
-                  onValueChange={(value) => field.onChange(value ? parseInt(value) : undefined)}
-                value={field.value?.toString()}
+                  onValueChange={field.onChange}
+                  value={field.value ?? ""}
                 >
                   <FormControl>
                   <SelectTrigger 
@@ -568,7 +643,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                     ))}
                   </SelectContent>
                 </Select>
-                <FormMessage />
+                <FormMessage className="text-[#ff3e7a] text-[11px] mt-1" />
               </FormItem>
             )}
           />

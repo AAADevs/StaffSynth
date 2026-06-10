@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "path";
 import { removeConsole } from "./vite-plugin-remove-console";
@@ -14,48 +14,58 @@ console.warn = (...args: any[]) => {
   originalWarn.apply(console, args);
 };
 
-export default defineConfig({
-  plugins: [
-    react(),
-    removeConsole(), // Remove console statements in production
-  ],
-  resolve: {
-    alias: {
-      "@": path.resolve(import.meta.dirname, "client", "src"),
-      "@shared": path.resolve(import.meta.dirname, "shared"),
-      "@assets": path.resolve(import.meta.dirname, "attached_assets"),
-    },
-  },
-  root: path.resolve(import.meta.dirname, "client"),
-  build: {
-    outDir: path.resolve(import.meta.dirname, "dist/public"),
-    emptyOutDir: true,
-    sourcemap: false, // Disable source maps in production for security
-    minify: 'esbuild', // Minify code to obfuscate
-    rollupOptions: {
-      output: {
-        // Obfuscate chunk names
-        chunkFileNames: 'assets/[hash].js',
-        entryFileNames: 'assets/[hash].js',
-        assetFileNames: 'assets/[hash].[ext]',
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, import.meta.dirname, "");
+  const apiTarget = env.VITE_API_URL || env.PG_BACKEND_URL || "http://localhost:5000";
+  const port = parseInt(env.PORT || "3000", 10);
+
+  return {
+    plugins: [
+      react(),
+      removeConsole(), // Remove console statements in production
+    ],
+    resolve: {
+      alias: {
+        "@": path.resolve(import.meta.dirname, "client", "src"),
+        "@shared": path.resolve(import.meta.dirname, "shared"),
+        "@assets": path.resolve(import.meta.dirname, "attached_assets"),
       },
     },
-  },
-  server: {
-     proxy: {
-      // Any request starting with /pg-api will go to your second server
-      '/pg-api': {
-        target: 'http://localhost:5000',
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/pg-api/, ''), // Removes /pg-api before sending to server
+    root: path.resolve(import.meta.dirname, "client"),
+    build: {
+      outDir: path.resolve(import.meta.dirname, "dist/public"),
+      emptyOutDir: true,
+      sourcemap: false, // Disable source maps in production for security
+      minify: 'esbuild', // Minify code to obfuscate
+      rollupOptions: {
+        output: {
+          // Obfuscate chunk names
+          chunkFileNames: 'assets/[hash].js',
+          entryFileNames: 'assets/[hash].js',
+          assetFileNames: 'assets/[hash].[ext]',
+        },
       },
     },
-    hmr: {
-      overlay: false
+    server: {
+      port,
+      strictPort: true,
+      proxy: {
+        "/api": {
+          target: apiTarget,
+          changeOrigin: true,
+        },
+        "/uploads": {
+          target: apiTarget,
+          changeOrigin: true,
+        },
+      },
+      hmr: {
+        overlay: false
+      },
+      fs: {
+        strict: true,
+        deny: ["**/.*"],
+      },
     },
-    fs: {
-      strict: true,
-      deny: ["**/.*"],
-    },
-  },
+  };
 });

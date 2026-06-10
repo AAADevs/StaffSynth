@@ -94,11 +94,45 @@ export function buildAttendanceListQueryKey(options: AttendanceListQueryOptions 
   ] as const;
 }
 
+function normalizeAttendanceRecord(record: Record<string, unknown>): AttendanceWithEmployee {
+  const employee = record.employee as AttendanceWithEmployee["employee"] | undefined;
+  const nestedEmployee = record.employee as { firstName?: string; lastName?: string } | undefined;
+
+  return {
+    ...(record as AttendanceWithEmployee),
+    clockIn: (record.clockIn as string | Date | null | undefined) ?? (record.checkIn as string | null) ?? null,
+    clockOut: (record.clockOut as string | Date | null | undefined) ?? (record.checkOut as string | null) ?? null,
+    workDate: (record.workDate as string | undefined) ?? undefined,
+    attendanceStatus: (record.attendanceStatus as string | undefined) ?? (record.status as string | undefined),
+    employee: employee ?? (nestedEmployee
+      ? {
+          firstName: nestedEmployee.firstName ?? "",
+          lastName: nestedEmployee.lastName ?? "",
+        } as AttendanceWithEmployee["employee"]
+      : undefined),
+    employeeName: (record.employeeName as string | undefined)
+      ?? (nestedEmployee ? `${nestedEmployee.firstName ?? ""} ${nestedEmployee.lastName ?? ""}`.trim() : undefined),
+  };
+}
+
 export async function fetchAttendanceList(options: AttendanceListQueryOptions = {}): Promise<AttendanceListResponse> {
   const url = buildAttendanceListUrl(options);
   const res = await apiRequest("GET", url);
   if (!res.ok) throw new Error("Failed to fetch attendance list");
-  return (await res.json()) as AttendanceListResponse;
+
+  const raw = await res.json();
+  const records = (raw.records ?? raw.data ?? []).map((record: Record<string, unknown>) =>
+    normalizeAttendanceRecord(record),
+  );
+
+  return {
+    records,
+    total: raw.total ?? raw.meta?.total ?? records.length,
+    page: raw.page ?? raw.meta?.page,
+    limit: raw.limit ?? raw.meta?.limit,
+    totalPages: raw.totalPages ?? raw.meta?.totalPages,
+    hasMore: raw.hasMore,
+  };
 }
 
 export async function prefetchAttendanceList(

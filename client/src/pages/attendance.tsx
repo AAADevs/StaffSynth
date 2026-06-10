@@ -1,7 +1,5 @@
-import { useState } from "react";
-import { AttendanceHeader } from "@/components/attendance/AttendanceHeader";
-import { AttendanceTable } from "@/components/attendance/AttendanceTable";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -13,120 +11,7 @@ import {
   DialogTitle,
   DialogClose,
 } from "@/components/ui/dialog";
-
-function AttendancePage() {
-  const { toast } = useToast();
-  const queryClient = useQueryClient();
-  
-  // 1. State for Filters
-  const [filters, setFilters] = useState({ 
-    status: 'all', 
-    period: 'all', 
-    employeeId: null 
-  });
-
-  // 2. State for Modals
-  const [isExportDialogOpen, setIsExportDialogOpen] = useState(false);
-
-  // 3. Sync Mutation (Triggering your ZKService from the frontend)
-      const syncMutation = useMutation({
-        mutationFn: async () => {
-          // 1. Get the token from storage
-          // const token = localStorage.getItem("auth_token"); 
-          const token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImMzOWExYjAwLWQyMDMtNGE5NS04YTRjLTc2NGE4Njc0MzVlMiIsInRlbmFudElkIjoiZGVmYXVsdC10ZW5hbnQtaWQiLCJlbWFpbCI6ImFkbWluQHN0YWZmc3ludGguY29tIiwiaWF0IjoxNzc3OTY3MjE4LCJleHAiOjE3NzgwNTM2MTh9.L_bbknZ5Bx8_okAu40EWxhkxhXWCQi2IAUkiE11yUow"
-
-          // 2. Prepare the dates (Formatted as YYYY-MM-DD for your specific backend logic)
-          const today = new Date().toISOString().split('T')[0];
-
-          // 3. Make the request with the JWT
-          const res = await fetch(
-            `/pg-api/attendance?startDate=${today}&endDate=${today}&sync=true`, 
-            {
-              method: "GET",
-              headers: {
-                "Accept": "application/json",
-                "Content-Type": "application/json",
-                // 4. Add the Bearer token
-                "Authorization": `Bearer ${token}`
-              }
-            }
-          );
-
-          if (!res.ok) {
-            console.log(res, "==== error")
-            const errorData = await res.json();
-            throw new Error(errorData.message || "Failed to sync attendance");
-          }
-
-          return await res.json(); 
-        },
-        onSuccess: (data) => {
-          console.log("✅ API Response Data:", data); 
-          queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
-          toast({ title: "Success", description: "Attendance synced successfully." });
-        }
-      });
-
-      console.log(syncMutation)
-  return (
-    <div className="p-6 space-y-6 max-w-7-xl mx-auto">
-     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Section: Attendance Log */}
-        <div className="lg:col-span-8 space-y-4">
-          <div className="flex items-center justify-between bg-[#1a1d2b] p-4 rounded-xl border border-slate-800">
-            <h2 className="text-lg font-medium text-white">Attendance Log</h2>
-            <div className="flex gap-2">
-               <Button variant="ghost" className="text-slate-400 border border-slate-800 bg-[#252839]">
-                 All employees
-               </Button>
-               <Button className="bg-purple-600 hover:bg-purple-700 text-white gap-2">
-                 <CalendarIcon className="h-4 w-4" /> Attendance Calendar
-               </Button>
-               <Button variant="outline" size="icon" className="border-slate-800 bg-[#252839] text-white">
-                 <Filter className="h-4 w-4" />
-               </Button>
-               <Button variant="outline" size="icon" className="border-slate-800 bg-[#252839] text-white">
-                 <Download className="h-4 w-4" />
-               </Button>
-            </div>
-          </div>
-
-          <div className="bg-[#1a1d2b] rounded-xl border border-slate-800 overflow-hidden">
-            {/* <AttendanceTable /> */}
-          </div>
-        </div>
-
-        {/* Right Section: Employee Overview */}
-        <div className="lg:col-span-4">
-          <div className="bg-[#1a1d2b] rounded-xl border border-slate-800 p-6 sticky top-8">
-            <div className="flex items-center gap-3 mb-6">
-              {/* <Users className="text-purple-500 h-6 w-6" /> */}
-              <div>
-                <h3 className="text-white font-medium">Employee overview</h3>
-                <p className="text-xs text-slate-500">Click the employee name to show heatmap</p>
-              </div>
-            </div>
-            
-            {/* Heatmap & Employee List items go here */}
-            <div className="space-y-4">
-               {/* Example Item */}
-               <div className="flex items-center justify-between p-3 bg-[#252839] rounded-lg">
-                 <div className="flex items-center gap-3">
-                   <div className="h-8 w-8 rounded-full bg-green-500 flex items-center justify-center text-xs">MA</div>
-                   <span className="text-sm text-slate-300">Muhammad Arsalan</span>
-                 </div>
-                 <span className="text-[10px] px-2 py-0.5 bg-orange-500/20 text-orange-500 rounded border border-orange-500/30">Inactive</span>
-               </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-import { useEffect, useMemo, useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { AttendanceTable } from "@/components/attendance/AttendanceTable";
 import { useLocation } from "wouter";
 import { Calendar, Download, Filter, Clock, User, Pencil, Trash2, ArrowRight, ArrowLeft, X, Check, Users as UsersIcon, Activity as ActivityIcon, CalendarIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -907,14 +792,12 @@ export default function Attendance() {
   };
 
   return (
-    <div className="w-[calc(100%+2rem)] -mx-2 max-w-none">
-      <AttendancePage />
+    <div className="h-full w-full flex flex-col overflow-hidden px-6 py-4">
       {/* Main Container with Two Columns */}
-      <div className="flex gap-6 items-start w-full justify-between">
+      <div className="flex flex-1 min-h-0 gap-6 items-stretch w-full">
         {/* Left: Attendance Log Container */}
         <div
-          className="flex-1 relative rounded-[20px] border border-[rgba(38,52,83,0.6)] bg-[rgba(8,13,31,0.7)] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-hidden min-w-0"
-          style={{ height: '700px', minWidth: 0 }}
+          className="flex-1 relative rounded-[20px] border border-[rgba(38,52,83,0.6)] bg-[rgba(8,13,31,0.7)] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-hidden min-w-0 h-full"
         >
         {/* Background blur effect */}
         <div className="absolute bg-[rgba(178,76,255,0.1)] blur-[100px] filter left-0 rounded-full w-[256px] h-[256px] top-[116px] pointer-events-none" />
@@ -1341,12 +1224,7 @@ export default function Attendance() {
 
         {/* Right: Employee Overview Container */}
         <div 
-          className="relative w-[380px] rounded-2xl bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] transition-all duration-300 flex-shrink-0 ml-auto"
-          style={{
-            height: '700px',
-            overflow: expandedEmployeeId ? 'auto' : 'hidden',
-            marginRight: '-78px', // Negative margin to push it further right
-          }}
+          className="relative w-[360px] rounded-2xl bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] transition-all duration-300 flex-shrink-0 h-full min-h-0 overflow-hidden"
         >
           {/* -45 degree static light sweep on border only */}
           <div
