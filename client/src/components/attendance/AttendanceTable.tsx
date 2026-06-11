@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { Link } from "wouter";
 import { format } from "date-fns";
 import { formatInCompanyTimezone } from "@/lib/timezone";
+import { formatNaiveDateTimeTime } from "@/lib/shift-times";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { useAuth } from "@/hooks/useAuth";
 import { Pencil, Trash2, Clock as ClockIcon } from "lucide-react";
@@ -18,6 +19,11 @@ function safeFormatTime(
   if (!value) return fallback;
 
   try {
+    if (typeof value === "string") {
+      const naiveTime = formatNaiveDateTimeTime(value);
+      if (naiveTime) return naiveTime;
+    }
+
     const date = value instanceof Date ? value : new Date(value);
     if (isNaN(date.getTime())) return fallback;
 

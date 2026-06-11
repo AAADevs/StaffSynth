@@ -69,9 +69,8 @@ export async function processEmployeePunch(
 
   const tz = options.employeeTimezone || 'UTC';
 
-  const dayKey = getDayKey(punchTimestamp, tz);
-
-  const workDate = getWorkDate(dayKey, tz);
+  const workDate =
+    options.workDate ?? getWorkDate(getDayKey(punchTimestamp, tz), tz);
 
   const attendance: IAttendanceDay = {
     companyId,

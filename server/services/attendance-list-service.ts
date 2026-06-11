@@ -25,6 +25,7 @@ import {
   buildShiftConfig,
   type ShiftConfig,
 } from "./shift-punch-classifier";
+import { resolveLogicalWorkDateKey } from "./shift-window-service";
 
 /* ======================================================
    TYPES
@@ -246,10 +247,23 @@ export async function getAttendanceListResponse(
     const empId = Number(punch.employeeId);
     if (!Number.isFinite(empId)) continue;
 
-    const workDateKey = formatInTimeZone(
-      punch.punchTimeUTC,
+    const employee = employeeMap.get(empId);
+    const shift = employee?.shift;
+    const shiftConfig: ShiftConfig = buildShiftConfig(shift, {
+      defaultShiftStartTime: (settings as any)?.defaultShiftStartTime,
+      defaultShiftEndTime: (settings as any)?.defaultShiftEndTime,
+    });
+
+    const workDateKey = resolveLogicalWorkDateKey(
+      new Date(punch.punchTimeUTC),
       tz,
-      "yyyy-MM-dd",
+      {
+        startTime: shiftConfig.startTime,
+        endTime: shiftConfig.endTime,
+        crossesMidnight: shiftConfig.crossesMidnight,
+        earlyClockInBuffer: shiftConfig.earlyClockInBuffer,
+        lateClockOutBuffer: shiftConfig.lateClockOutBuffer,
+      },
     );
     const key = `${empId}::${workDateKey}`;
 

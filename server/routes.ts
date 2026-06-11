@@ -2,7 +2,7 @@ import type { Express } from "express";
 import express from "express";
 import { createServer, type Server } from "http";
 import * as crypto from "crypto";
-import { fromZonedTime, toZonedTime } from "date-fns-tz";
+import { formatInTimeZone, fromZonedTime, toZonedTime } from "date-fns-tz";
 import { getDateKey, type DateKey } from "./utils/date-key";
 import {
   storage,
@@ -390,15 +390,17 @@ async function applyManualAttendanceOverride(
     return (valid[from] || []).includes(to);
   };
 
-  const workDateStr: DateKey = getDateKey(
-    toZonedTime(workDateAnchor, timezone),
-  );
+  const workDateStr: DateKey = formatInTimeZone(
+    window.workDate,
+    timezone,
+    "yyyy-MM-dd",
+  ) as DateKey;
   const filters = { companyId, employeeId, workDate: workDateStr };
   const results = (await getAttendanceView(filters)) as any[];
   const existingDay = results && results.length > 0 ? results[0] : undefined; // Fetch first matching record
   const existingEngine = (await getAttendanceView({
     op: "findOne",
-    filters: { companyId, employeeId, workDate: window.shiftStart },
+    filters: { companyId, employeeId, workDate: window.workDate },
   })) as any;
 
   let clockInUTC =
@@ -525,7 +527,7 @@ async function applyManualAttendanceOverride(
   const engineUpdate = {
     companyId,
     employeeId,
-    workDate: window.shiftStart,
+    workDate: window.workDate,
     state: toState,
     clockIn: status === "absent" || status === "paid_leave" ? null : clockInUTC,
     clockOut:
@@ -599,7 +601,7 @@ async function applyManualAttendanceOverride(
 
   const dayDoc = (await getAttendanceView({
     op: "findOne",
-    filters: { companyId, employeeId, workDate: window.shiftStart },
+    filters: { companyId, employeeId, workDate: window.workDate },
   })) as any;
 
   const afterSnapshot = {

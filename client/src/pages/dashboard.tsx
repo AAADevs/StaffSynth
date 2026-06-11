@@ -14,6 +14,7 @@ import { useAttendanceList, useAttendanceCursorList } from "@/hooks/useAttendanc
 import { AttendanceHeatmap } from "@/components/attendance-heatmap";
 import { AttendanceTable } from "@/components/attendance/AttendanceTable";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { asApiArray } from "@/lib/api-normalize";
 
 // Figma asset URLs (exact from Figma design)
 const imgIcon1 = "https://www.figma.com/api/mcp/asset/4bcdbaaa-73c9-437c-97a2-2365b26043f7";
@@ -109,7 +110,8 @@ export default function HrManagementDashboard() {
     queryFn: async () => {
       const res = await apiRequest("GET", `/api/attendance/recent?limit=${recentAttendanceLimit}`);
       if (!res.ok) throw new Error("Failed to fetch recent attendance (50)");
-      return await res.json();
+      const json = await res.json();
+      return asApiArray<AttendanceWithEmployee>(json);
     },
     refetchOnWindowFocus: true,
   });
@@ -312,6 +314,7 @@ export default function HrManagementDashboard() {
   ];
 
   return (
+    <ErrorBoundary>
     <div className="h-full w-full bg-[#050814] flex flex-col overflow-hidden">
       {/* Background gradient blurs */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
@@ -491,7 +494,8 @@ export default function HrManagementDashboard() {
                                     />
                                   ) : (
                                     <div className="w-full h-full bg-gradient-to-br from-green-400 to-green-600 flex items-center justify-center text-white font-semibold text-sm" style={{ fontFamily: "'Aeonik'" }}>
-                                      {employee.firstName[0]}{employee.lastName[0]}
+                                      {(employee.firstName?.[0] ?? "").toUpperCase()}
+                                      {(employee.lastName?.[0] ?? "").toUpperCase()}
                                     </div>
                                   )}
                                 </div>
@@ -710,5 +714,6 @@ export default function HrManagementDashboard() {
         </div>
       </div>
     </div>
+    </ErrorBoundary>
   );
 }

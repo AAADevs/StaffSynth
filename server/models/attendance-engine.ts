@@ -227,6 +227,8 @@ export interface ProcessPunchOptions {
   shiftWindow: ShiftWindow;
   employeeTimezone: string;
   source: PunchSource;
+  /** Logical shift work date (local midnight UTC). Required for overnight shifts. */
+  workDate?: Date;
   deviceId?: string | null;
   manualOverride?: boolean;
 }

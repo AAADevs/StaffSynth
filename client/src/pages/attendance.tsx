@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
+import { asApiArray } from "@/lib/api-normalize";
 import { useToast } from "@/hooks/use-toast";
 import {
   Dialog,
@@ -44,7 +45,8 @@ import { format } from "date-fns";
 import { toCompanyTimezone, fromCompanyTimezone } from "@/lib/timezone";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { buildAttendanceListQueryKey, useAttendanceCursorList } from "@/hooks/useAttendanceList";
-import type { AttendanceWithEmployee, Employee } from "@shared/schema";
+import type { AttendanceWithEmployee, Employee, EmployeeWithDepartment } from "@shared/schema";
+import { getShiftTimeDefaults } from "@/lib/shift-times";
 import { AttendanceHeatmap } from "@/components/attendance-heatmap";
 import { AttendanceOverrideModal } from "@/components/attendance-override-modal";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -204,7 +206,7 @@ export default function Attendance() {
   const distinctStatuses = getDistinctAttendanceStatuses(attendance);
 
   // Fetch employees for Employee Overview
-  const { data: employees } = useQuery<Employee[]>({
+  const { data: employees } = useQuery<EmployeeWithDepartment[]>({
     queryKey: ["/api/employees"],
     queryFn: async () => {
       const res = await apiRequest("GET", "/api/employees");
@@ -213,13 +215,21 @@ export default function Attendance() {
     },
   });
 
+  const editShiftTimes = useMemo(() => {
+    if (!editingRecord) return getShiftTimeDefaults();
+    const emp = employees?.find(
+      (e) => String(e.id) === String(editingRecord.employeeId),
+    );
+    return getShiftTimeDefaults(emp);
+  }, [editingRecord, employees]);
+
   // Fetch recent punches for Employee Overview
   const { data: recentPunches = [] } = useQuery<AttendanceWithEmployee[]>({
     queryKey: ["/api/attendance/recent", recentAttendanceLimit],
     queryFn: async () => {
       const res = await apiRequest("GET", `/api/attendance/recent?limit=${recentAttendanceLimit}`);
       if (!res.ok) throw new Error("Failed to fetch recent attendance");
-      return await res.json();
+      return asApiArray<AttendanceWithEmployee>(await res.json());
     },
     refetchOnWindowFocus: true,
   });
@@ -590,12 +600,14 @@ export default function Attendance() {
   const parseLocalDateTime = (dateTimeStr: string): Date => {
     if (!dateTimeStr) {
       const today = toCompanyTimezone(new Date(), companyTimezone);
-      today.setHours(9, 0, 0, 0);
+      today.setHours(editShiftTimes.startHour, editShiftTimes.startMinute, 0, 0);
       return today;
     }
     const [datePart, timePart] = dateTimeStr.split('T');
     const [year, month, day] = datePart.split('-').map(Number);
-    const [hours, minutes] = timePart ? timePart.split(':').map(Number) : [9, 0];
+    const [hours, minutes] = timePart
+      ? timePart.split(':').map(Number)
+      : [editShiftTimes.startHour, editShiftTimes.startMinute];
     return new Date(year, month - 1, day, hours, minutes);
   };
 
@@ -1494,7 +1506,12 @@ export default function Attendance() {
                           selected={clockInDateValue}
                           onChange={(date) => {
                             if (date) {
-                              const updated = updateDateOnly(editFormData.clockIn, date, 9, 0);
+                              const updated = updateDateOnly(
+                                editFormData.clockIn,
+                                date,
+                                editShiftTimes.startHour,
+                                editShiftTimes.startMinute,
+                              );
                               setEditFormData({ ...editFormData, clockIn: updated });
                             } else {
                               setEditFormData({ ...editFormData, clockIn: "" });
@@ -1523,7 +1540,7 @@ export default function Attendance() {
                             } else {
                               // If cleared, set to today with default time
                               const today = toCompanyTimezone(new Date(), companyTimezone);
-                              today.setHours(9, 0, 0, 0);
+                              today.setHours(editShiftTimes.startHour, editShiftTimes.startMinute, 0, 0);
                               const updated = formatLocalDateTime(today);
                               setEditFormData({ ...editFormData, clockIn: updated });
                             }

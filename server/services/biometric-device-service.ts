@@ -325,6 +325,7 @@ async function resolveProcessOptions(
       shiftWindow,
       employeeTimezone,
       source: 'biometric',
+      workDate: window.workDate,
     };
   } catch {
     return null;

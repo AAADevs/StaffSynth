@@ -171,6 +171,7 @@ export async function ingestPunch(
             description: s.description ?? null,
             startTime: s.startTime,
             endTime: s.endTime,
+            crossesMidnight: (s as any).crossesMidnight ?? false,
             daysOfWeek: s.daysOfWeek,
             clockInLateMargin: s.clockInLateMargin ?? null,
             clockOutEarlyMargin: s.clockOutEarlyMargin ?? null,
@@ -208,13 +209,7 @@ export async function ingestPunch(
         filters: {
           companyId: input.companyId,
           employeeId: employee.id,
-          workDate: (() => {
-            // Compute workDate the same way attendance-punch-processor does:
-            // midnight of the punch day in company timezone, expressed as UTC.
-            const dayKey = formatInTimeZone(input.punchTimeUTC, tz, 'yyyy-MM-dd');
-            const [y, m, d] = dayKey.split('-').map(Number);
-            return fromZonedTime(new Date(y, m - 1, d, 0, 0, 0, 0), tz);
-          })(),
+          workDate: sw.workDate,
         },
       }) as IAttendanceDay | null;
 
@@ -249,6 +244,7 @@ export async function ingestPunch(
             shiftWindow,
             source: "biometric",
             employeeTimezone: tz,
+            workDate: sw.workDate,
           },
           currentDay,
           {

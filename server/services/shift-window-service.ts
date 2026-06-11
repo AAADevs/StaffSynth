@@ -1,7 +1,11 @@
 /**
  * Shift Window Service
- * Determines shift windows for attendance grouping
- * Groups attendance by shift boundaries instead of calendar dates
+ * Determines shift windows for attendance grouping.
+ * Groups attendance by shift boundaries instead of calendar dates.
+ *
+ * Night shifts (e.g. 21:00 → 05:00) use the shift START calendar day as the
+ * logical work date. Punches after midnight (e.g. 03:00) stay under that
+ * same work date — they are not split onto the next calendar day.
  */
 
 import { storage } from '../storage';
@@ -9,14 +13,24 @@ import { policyResolverService } from './policy-resolver-service';
 import type { Shift } from '@shared/schema';
 import { fromZonedTime, formatInTimeZone } from 'date-fns-tz';
 import { getDateKey } from '../utils/date-key';
+import { DEFAULT_BUFFERS } from './shift-punch-classifier';
 
 export interface ShiftWindow {
   shiftStart: Date;
   shiftEnd: Date;
   windowKey: string;
-  shiftStartDatetime: Date; // Actual datetime for shift start
-  shiftEndDatetime: Date; // Actual datetime for shift end
-  workDate: Date; // Policy-resolved work date (not calendar date)
+  shiftStartDatetime: Date;
+  shiftEndDatetime: Date;
+  /** Policy-resolved work date = local midnight of the shift anchor day (UTC) */
+  workDate: Date;
+}
+
+export interface ShiftTimingInput {
+  startTime: string;
+  endTime: string;
+  crossesMidnight?: boolean;
+  earlyClockInBuffer?: number;
+  lateClockOutBuffer?: number;
 }
 
 /** Normalize time string to "HH:MM:SS" format */
@@ -26,9 +40,117 @@ function normalizeTimeStr(t: string): string {
   return t.slice(0, 8);
 }
 
+function timeToMinutes(time: string): number {
+  const [h, m] = normalizeTimeStr(time).split(':').map((v) => parseInt(v, 10));
+  return h * 60 + m;
+}
+
+function doesShiftCrossMidnightSync(startTime: string, endTime: string): boolean {
+  return timeToMinutes(endTime) <= timeToMinutes(startTime);
+}
+
+/** Previous calendar day string in company timezone (YYYY-MM-DD). */
+export function previousDateStr(dateStr: string, timezone: string): string {
+  const noon = fromZonedTime(`${dateStr}T12:00:00`, timezone);
+  return formatInTimeZone(
+    new Date(noon.getTime() - 86_400_000),
+    timezone,
+    'yyyy-MM-dd',
+  );
+}
+
+/** Build UTC shift bounds for a given anchor date (shift start day). */
+export function buildShiftWindowBounds(
+  anchorDateStr: string,
+  shiftStartTime: string,
+  shiftEndTime: string,
+  crossesMidnight: boolean,
+  timezone: string,
+): { windowStart: Date; windowEnd: Date } {
+  const windowStart = fromZonedTime(
+    `${anchorDateStr}T${normalizeTimeStr(shiftStartTime)}`,
+    timezone,
+  );
+
+  let windowEnd = fromZonedTime(
+    `${anchorDateStr}T${normalizeTimeStr(shiftEndTime)}`,
+    timezone,
+  );
+
+  if (crossesMidnight) {
+    windowEnd = new Date(windowEnd.getTime() + 86_400_000);
+  }
+
+  return { windowStart, windowEnd };
+}
+
+export function isPunchWithinShiftWindow(
+  punchUTC: Date,
+  windowStart: Date,
+  windowEnd: Date,
+  graceInMinutes: number,
+  graceOutMinutes: number,
+): boolean {
+  const start = new Date(windowStart.getTime() - graceInMinutes * 60_000);
+  const end = new Date(windowEnd.getTime() + graceOutMinutes * 60_000);
+  return punchUTC >= start && punchUTC <= end;
+}
+
+/**
+ * Resolve the logical work-date key (YYYY-MM-DD) for a punch.
+ * For overnight shifts, post-midnight punches map to the previous calendar day
+ * (the day the shift started).
+ */
+export function resolveLogicalWorkDateKey(
+  punchUTC: Date,
+  timezone: string,
+  timing: ShiftTimingInput,
+): string {
+  const punchDateStr = formatInTimeZone(punchUTC, timezone, 'yyyy-MM-dd');
+
+  const crossesMidnight =
+    timing.crossesMidnight === true
+      ? true
+      : doesShiftCrossMidnightSync(timing.startTime, timing.endTime);
+
+  if (!crossesMidnight) {
+    return punchDateStr;
+  }
+
+  const graceIn = timing.earlyClockInBuffer ?? DEFAULT_BUFFERS.earlyClockInBuffer;
+  const graceOut = timing.lateClockOutBuffer ?? DEFAULT_BUFFERS.lateClockOutBuffer;
+
+  const candidates = [punchDateStr, previousDateStr(punchDateStr, timezone)];
+
+  for (const anchor of candidates) {
+    const { windowStart, windowEnd } = buildShiftWindowBounds(
+      anchor,
+      timing.startTime,
+      timing.endTime,
+      true,
+      timezone,
+    );
+
+    if (isPunchWithinShiftWindow(punchUTC, windowStart, windowEnd, graceIn, graceOut)) {
+      return anchor;
+    }
+  }
+
+  return punchDateStr;
+}
+
+export function resolveLogicalWorkDate(
+  punchUTC: Date,
+  timezone: string,
+  timing: ShiftTimingInput,
+): Date {
+  const key = resolveLogicalWorkDateKey(punchUTC, timezone, timing);
+  return fromZonedTime(`${key}T00:00:00`, timezone);
+}
+
 class ShiftWindowService {
   /**
-   * Get shift window for a clock-in time.
+   * Get shift window for a punch time.
    * All returned Date values are true UTC timestamps.
    */
   async getShiftWindow(
@@ -36,56 +158,55 @@ class ShiftWindowService {
     shift: Shift | null,
     companyId: string,
     employeeId: number,
-    prefetchedSettings?: { timezone?: string } | null
+    prefetchedSettings?: { timezone?: string } | null,
   ): Promise<ShiftWindow> {
-    // Use pre-fetched settings if provided to avoid redundant DB lookup
     const settings = prefetchedSettings ?? await storage.getCompanySettings(companyId);
     const timezone = settings?.timezone || 'UTC';
 
     let shiftStartTime: string;
     let shiftEndTime: string;
+    let crossesMidnightFlag: boolean | undefined;
+    let graceIn = DEFAULT_BUFFERS.earlyClockInBuffer;
+    let graceOut = DEFAULT_BUFFERS.lateClockOutBuffer;
 
     if (shift) {
-      // Use employee's assigned shift
       shiftStartTime = shift.startTime;
       shiftEndTime = shift.endTime;
+      crossesMidnightFlag = shift.crossesMidnight ?? undefined;
+      graceIn = (shift as any).clockInLateMargin ?? graceIn;
+      graceOut = (shift as any).lateClockOutBuffer ?? (shift as any).clockOutEarlyMargin ?? graceOut;
     } else {
-      // Use company default shift boundaries
       const defaultShift = await policyResolverService.getDefaultShiftBoundaries(companyId);
       shiftStartTime = defaultShift.startTime;
       shiftEndTime = defaultShift.endTime;
     }
 
-    // Get the calendar date of the punch in company timezone (e.g. "2026-02-23")
-    const dateStr = formatInTimeZone(clockIn, timezone, 'yyyy-MM-dd');
+    const crossesMidnight =
+      crossesMidnightFlag === true
+        ? true
+        : crossesMidnightFlag === false
+          ? false
+          : await policyResolverService.doesShiftCrossMidnight(shiftStartTime, shiftEndTime);
 
-    // Convert shift times to UTC by treating them as company-timezone times.
-    // fromZonedTime("2026-02-23T09:15:00", "Asia/Karachi") → correct UTC timestamp.
-    const windowStart = fromZonedTime(
-      `${dateStr}T${normalizeTimeStr(shiftStartTime)}`,
-      timezone
+    const timing: ShiftTimingInput = {
+      startTime: shiftStartTime,
+      endTime: shiftEndTime,
+      crossesMidnight,
+      earlyClockInBuffer: graceIn,
+      lateClockOutBuffer: graceOut,
+    };
+
+    const anchorDateStr = resolveLogicalWorkDateKey(clockIn, timezone, timing);
+    const { windowStart, windowEnd } = buildShiftWindowBounds(
+      anchorDateStr,
+      shiftStartTime,
+      shiftEndTime,
+      crossesMidnight,
+      timezone,
     );
 
-    let windowEnd = fromZonedTime(
-      `${dateStr}T${normalizeTimeStr(shiftEndTime)}`,
-      timezone
-    );
-
-    // Check if shift crosses midnight — use stored flag if explicitly set, else auto-detect
-    const crossesMidnight = shift?.crossesMidnight === true
-      ? true
-      : await policyResolverService.doesShiftCrossMidnight(shiftStartTime, shiftEndTime);
-
-    if (crossesMidnight) {
-      // Add exactly 24 hours so end lands on the next calendar day
-      windowEnd = new Date(windowEnd.getTime() + 86_400_000);
-    }
-
-    // Generate window key
+    const workDate = fromZonedTime(`${anchorDateStr}T00:00:00`, timezone);
     const windowKey = `${employeeId}-${windowStart.toISOString()}`;
-
-    // Work date = company-timezone midnight of the shift day, expressed as UTC
-    const workDate = fromZonedTime(`${dateStr}T00:00:00`, timezone);
 
     return {
       shiftStart: windowStart,
@@ -97,79 +218,53 @@ class ShiftWindowService {
     };
   }
 
-  /**
-   * Get shift window key for grouping
-   */
   async getShiftWindowKey(
     clockIn: Date,
     shift: Shift | null,
     companyId: string,
     employeeId: number,
-    windowStart?: Date
+    windowStart?: Date,
   ): Promise<string> {
     if (windowStart) {
       return `${employeeId}-${windowStart.toISOString()}`;
     }
 
-    // Calculate window start if not provided
     const window = await this.getShiftWindow(clockIn, shift, companyId, employeeId);
     return window.windowKey;
   }
 
-  /**
-   * Check if a clock-out is in the same shift window as clock-in
-   */
   async isClockOutInSameWindow(
     clockIn: Date,
     clockOut: Date,
     shift: Shift | null,
     companyId: string,
-    employeeId: number
+    employeeId: number,
   ): Promise<boolean> {
     const window = await this.getShiftWindow(clockIn, shift, companyId, employeeId);
-
-    // Clock-out should be between window start and window end
     return clockOut >= window.shiftStart && clockOut <= window.shiftEnd;
   }
 
-  /**
-   * Get shift window key synchronously (fallback for cases where async is not needed)
-   */
   getShiftWindowKeySync(
     clockIn: Date,
     employeeId: number,
-    windowStart?: Date
+    windowStart?: Date,
   ): string {
     if (windowStart) {
       return `${employeeId}-${windowStart.toISOString()}`;
     }
 
-    // Fallback to date-based key
     const dateKey = getDateKey(clockIn);
     return `${employeeId}-${dateKey}`;
   }
 
-  /**
-   * Get a default shift window for a punch time when no shift is assigned.
-   * Uses standard 9 AM to 6 PM window in the company timezone.
-   * This is used by the unified ingestion pipeline as a fallback.
-   *
-   * @param punchTimeUTC Punch timestamp in UTC
-   * @param companyTimezone Company timezone (e.g., 'Asia/Karachi')
-   * @returns ProcessPunchOptions-compatible shift window
-   */
   getDefaultShiftWindow(
     punchTimeUTC: Date,
-    companyTimezone: string = 'UTC'
+    companyTimezone: string = 'UTC',
   ): { startUTC: Date; endUTC: Date; graceInMinutes: number; graceOutMinutes: number } {
     const DEFAULT_GRACE_MINUTES = 15;
-
-    // Get the calendar date of the punch in company timezone
     const dateStr = formatInTimeZone(punchTimeUTC, companyTimezone, 'yyyy-MM-dd');
-
-    // Convert 9 AM and 6 PM company-timezone times to real UTC timestamps
     const startUTC = fromZonedTime(`${dateStr}T09:00:00`, companyTimezone);
-    const endUTC   = fromZonedTime(`${dateStr}T18:00:00`, companyTimezone);
+    const endUTC = fromZonedTime(`${dateStr}T18:00:00`, companyTimezone);
 
     return {
       startUTC,

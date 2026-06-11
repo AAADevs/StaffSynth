@@ -138,8 +138,12 @@ export function NewSidebar() {
   const [location, setLocation] = useLocation();
   const { user } = useAuth();
   const [isCollapsed, setIsCollapsed] = useState(() => {
-    const saved = localStorage.getItem("sidebarCollapsed");
-    return saved ? JSON.parse(saved) : false;
+    try {
+      const saved = localStorage.getItem("sidebarCollapsed");
+      return saved ? JSON.parse(saved) : false;
+    } catch {
+      return false;
+    }
   });
   const [activeMode, setActiveMode] = useState(() => {
     return localStorage.getItem("sidebarMode") || "hr";

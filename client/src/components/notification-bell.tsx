@@ -15,8 +15,12 @@ export default function NotificationBell({ mountTarget, fallbackClassName }: Not
   const unread = useQuery({
     queryKey: ["notifications", "unread-count"],
     queryFn: async () => {
-      const res = await apiRequest("GET", "/api/notifications/unread-count");
-      return await res.json();
+      try {
+        const res = await apiRequest("GET", "/api/notifications/unread-count");
+        return await res.json();
+      } catch {
+        return { count: 0 };
+      }
     },
     staleTime: 30 * 1000,
     refetchInterval: 60 * 1000,

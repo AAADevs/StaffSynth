@@ -121,7 +121,10 @@ export async function fetchAttendanceList(options: AttendanceListQueryOptions = 
   if (!res.ok) throw new Error("Failed to fetch attendance list");
 
   const raw = await res.json();
-  const records = (raw.records ?? raw.data ?? []).map((record: Record<string, unknown>) =>
+  const list = Array.isArray(raw)
+    ? raw
+    : (raw.records ?? raw.data ?? []);
+  const records = list.map((record: Record<string, unknown>) =>
     normalizeAttendanceRecord(record),
   );
 

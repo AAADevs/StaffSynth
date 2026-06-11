@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Calendar, Clock, FileText, DollarSign, ArrowRight } from "lucide-react";
 import { useLocation } from "wouter";
+import { asApiArray } from "@/lib/api-normalize";
 
 interface LeaveBalanceSummary {
   leaveTypeId: number;
@@ -49,14 +50,29 @@ export default function EmployeeDashboard() {
 
   const { data: leaveBalance = [] } = useQuery<LeaveBalanceSummary[]>({
     queryKey: ["/api/my/leave-balance"],
+    queryFn: async () => {
+      const res = await fetch("/api/my/leave-balance", { credentials: "include" });
+      if (!res.ok) return [];
+      return asApiArray<LeaveBalanceSummary>(await res.json());
+    },
   });
 
   const { data: attendance = [] } = useQuery<AttendanceDay[]>({
     queryKey: ["/api/my/attendance"],
+    queryFn: async () => {
+      const res = await fetch("/api/my/attendance", { credentials: "include" });
+      if (!res.ok) return [];
+      return asApiArray<AttendanceDay>(await res.json());
+    },
   });
 
   const { data: leaveRequests = [] } = useQuery<LeaveRequest[]>({
     queryKey: ["/api/my/leave-requests"],
+    queryFn: async () => {
+      const res = await fetch("/api/my/leave-requests", { credentials: "include" });
+      if (!res.ok) return [];
+      return asApiArray<LeaveRequest>(await res.json());
+    },
   });
 
   const pendingLeaves = leaveRequests.filter(l => l.status === 'pending');

@@ -14,6 +14,7 @@ import { useCallback, useEffect, useState } from "react";
 import { startAttendanceEventSource, stopAttendanceEventSource } from "@/lib/attendance-events";
 import { invalidateAttendanceQueries } from "@/lib/attendance-sync";
 import { useToast } from "@/hooks/use-toast";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 
 import Landing from "@/pages/landing";
 import HrManagementDashboard from "@/pages/dashboard";
@@ -494,7 +495,9 @@ function App() {
     <QueryClientProvider client={queryClient}>
       <ThemeProvider defaultTheme="light">
         <TooltipProvider>
-          <AppContent />
+          <ErrorBoundary>
+            <AppContent />
+          </ErrorBoundary>
           <Toaster />
         </TooltipProvider>
       </ThemeProvider>

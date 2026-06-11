@@ -282,7 +282,14 @@ export function buildShiftConfig(
       dbShift?.endTime?.slice(0, 5) ||
       companyDefaults.defaultShiftEndTime ||
       DEFAULT_SHIFT.endTime,
-    crossesMidnight: dbShift?.crossesMidnight ?? false,
+    crossesMidnight:
+      dbShift?.crossesMidnight ??
+      timeStringToMinutes(
+        dbShift?.endTime?.slice(0, 5) || companyDefaults.defaultShiftEndTime || DEFAULT_SHIFT.endTime,
+      ) <=
+        timeStringToMinutes(
+          dbShift?.startTime?.slice(0, 5) || companyDefaults.defaultShiftStartTime || DEFAULT_SHIFT.startTime,
+        ),
     earlyClockInBuffer:
       dbShift?.earlyClockInBuffer ?? DEFAULT_BUFFERS.earlyClockInBuffer,
     lateClockInBuffer:

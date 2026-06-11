@@ -21,6 +21,7 @@ import type { EmployeeWithDepartment, AttendanceRecord } from "@shared/schema";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { AttendanceOverrideModal } from "@/components/attendance-override-modal";
 import type { AttendanceWithEmployee } from "@shared/schema";
+import { getShiftTimeDefaults } from "@/lib/shift-times";
 
 // Figma asset URLs - Updated from design context
 const imgIcon = "https://www.figma.com/api/mcp/asset/fd8d7eb8-a749-4247-816d-68e96f3898bc"; // Calendar prev icon
@@ -85,16 +86,17 @@ function buildDayUpsertPayload(
   timeIn: string,
   timeOut: string,
   overrideReason: string,
+  shiftDefaults = getShiftTimeDefaults(),
 ) {
   let checkIn: string | null = null;
   let checkOut: string | null = null;
 
   if (status === "half_day") {
-    checkIn = timeIn || "09:00";
-    checkOut = timeOut || "13:30";
+    checkIn = timeIn || shiftDefaults.start;
+    checkOut = timeOut || shiftDefaults.halfDayEnd;
   } else if (status === "present") {
-    checkIn = timeIn || "09:00";
-    checkOut = timeOut || "17:00";
+    checkIn = timeIn || shiftDefaults.start;
+    checkOut = timeOut || shiftDefaults.end;
   }
 
   return {
@@ -201,6 +203,16 @@ export default function BulkCalendar() {
   const { data: employees, isLoading: employeesLoading } = useQuery<EmployeeWithDepartment[]>({
     queryKey: ["/api/employees"],
   });
+
+  const selectedEmployee = useMemo(
+    () => employees?.find((e) => String(e.id) === String(selectedEmployeeId)),
+    [employees, selectedEmployeeId],
+  );
+
+  const shiftTimes = useMemo(
+    () => getShiftTimeDefaults(selectedEmployee),
+    [selectedEmployee],
+  );
 
   const { data: existingAttendance, isLoading: attendanceLoading } = useQuery<AttendanceRecord[]>({
     queryKey: ["/api/attendance", selectedEmployeeId, currentMonth, currentYear],
@@ -402,16 +414,16 @@ export default function BulkCalendar() {
       newMap.set(dateKey, {
         date,
         status,
-        timeIn: currentData?.timeIn || "09:00",
-        timeOut: currentData?.timeOut || "13:30",
+        timeIn: currentData?.timeIn || shiftTimes.start,
+        timeOut: currentData?.timeOut || shiftTimes.halfDayEnd,
         recordId: currentData?.recordId,
       });
     } else {
       newMap.set(dateKey, {
         date,
         status: "present",
-        timeIn: currentData?.timeIn || "09:00",
-        timeOut: currentData?.timeOut || "17:00",
+        timeIn: currentData?.timeIn || shiftTimes.start,
+        timeOut: currentData?.timeOut || shiftTimes.end,
         recordId: currentData?.recordId,
       });
     }
@@ -449,16 +461,16 @@ export default function BulkCalendar() {
           newMap.set(dateKey, {
             date: day,
             status,
-            timeIn: currentData?.timeIn || "09:00",
-            timeOut: currentData?.timeOut || "13:30",
+            timeIn: currentData?.timeIn || shiftTimes.start,
+            timeOut: currentData?.timeOut || shiftTimes.halfDayEnd,
             recordId: currentData?.recordId,
           });
         } else {
           newMap.set(dateKey, {
             date: day,
             status: "present",
-            timeIn: currentData?.timeIn || "09:00",
-            timeOut: currentData?.timeOut || "17:00",
+            timeIn: currentData?.timeIn || shiftTimes.start,
+            timeOut: currentData?.timeOut || shiftTimes.end,
             recordId: currentData?.recordId,
           });
         }
@@ -516,8 +528,8 @@ export default function BulkCalendar() {
       newMap.set(dateKey, {
         date,
         status: nextStatus,
-        timeIn: currentData?.timeIn || "09:00",
-        timeOut: currentData?.timeOut || "13:30", // 4.5 hours default
+        timeIn: currentData?.timeIn || shiftTimes.start,
+        timeOut: currentData?.timeOut || shiftTimes.halfDayEnd, // 4.5 hours default
         recordId: currentData?.recordId,
       });
     } else {
@@ -525,8 +537,8 @@ export default function BulkCalendar() {
       newMap.set(dateKey, {
         date,
         status: "present",
-        timeIn: currentData?.timeIn || "09:00",
-        timeOut: currentData?.timeOut || "17:00",
+        timeIn: currentData?.timeIn || shiftTimes.start,
+        timeOut: currentData?.timeOut || shiftTimes.end,
         recordId: currentData?.recordId,
       });
     }
@@ -551,10 +563,10 @@ export default function BulkCalendar() {
     setEditReason(bulkReason);
     setEditForm({
       status: dayData.status,
-      timeIn: dayData.timeIn || "09:00",
+      timeIn: dayData.timeIn || shiftTimes.start,
       timeOut:
         dayData.timeOut ||
-        (dayData.status === "half_day" ? "13:30" : "17:00"),
+        (dayData.status === "half_day" ? shiftTimes.halfDayEnd : shiftTimes.end),
     });
   };
 
@@ -581,6 +593,7 @@ export default function BulkCalendar() {
         editForm.timeIn,
         editForm.timeOut,
         editReason,
+        shiftTimes,
       );
 
       const response = await apiRequest("POST", "/api/attendance/upsert", payload);
@@ -606,16 +619,16 @@ export default function BulkCalendar() {
         newMap.set(editingDayKey, {
           date,
           status: "half_day",
-          timeIn: editForm.timeIn || "09:00",
-          timeOut: editForm.timeOut || "13:30",
+          timeIn: editForm.timeIn || shiftTimes.start,
+          timeOut: editForm.timeOut || shiftTimes.halfDayEnd,
           recordId: result.data?.id ?? currentData?.recordId,
         });
       } else {
         newMap.set(editingDayKey, {
           date,
           status: "present",
-          timeIn: editForm.timeIn || "09:00",
-          timeOut: editForm.timeOut || "17:00",
+          timeIn: editForm.timeIn || shiftTimes.start,
+          timeOut: editForm.timeOut || shiftTimes.end,
           recordId: result.data?.id ?? currentData?.recordId,
         });
       }
@@ -717,6 +730,7 @@ export default function BulkCalendar() {
           data.timeIn,
           data.timeOut,
           bulkReason,
+          shiftTimes,
         );
       });
 
@@ -787,7 +801,6 @@ export default function BulkCalendar() {
 
   const monthName = new Date(currentYear, currentMonth).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
   const weekDays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const selectedEmployee = employees?.find((e) => String(e.id) === String(selectedEmployeeId));
 
   return (
     <div className="w-full bg-[#050814] relative">
