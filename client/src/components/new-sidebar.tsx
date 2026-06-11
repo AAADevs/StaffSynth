@@ -76,12 +76,12 @@ const hrMenuItems = [
     icon: "",
     lucideIcon: ClipboardList,
   },
-  {
-    title: "Integrations",
-    url: "/integrations",
-    icon: imgIcon7,
-    lucideIcon: Plug,
-  },
+  // {
+  //   title: "Integrations",
+  //   url: "/integrations",
+  //   icon: imgIcon7,
+  //   lucideIcon: Plug,
+  // },
   { title: "Users", url: "/users", icon: imgIcon8, lucideIcon: UserCog },
 ];
 

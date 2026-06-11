@@ -317,6 +317,7 @@ export default function Employees() {
                     <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[1] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>ID</p>
                     <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[1.5] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>Contact</p>
                     <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[1.5] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>Department</p>
+                    <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[1.2] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>Shift</p>
                     <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[1] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>Salary Type</p>
                     <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[1.5] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>Total salary</p>
                     <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[1] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>Status</p>
@@ -393,6 +394,11 @@ export default function Employees() {
                         {/* Department Column */}
                         <p className="text-[14px] leading-[24px] text-[#f9faff] truncate flex-[1.5] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                           {employee.department?.name || "N/A"}
+                        </p>
+
+                        {/* Shift Column */}
+                        <p className="text-[14px] leading-[24px] text-[#f9faff] truncate flex-[1.2] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          {employee.shift?.name || "N/A"}
                         </p>
 
                         {/* Salary Type Column */}
