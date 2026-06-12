@@ -20,6 +20,7 @@ import Landing from "@/pages/landing";
 import HrManagementDashboard from "@/pages/dashboard";
 import Employees from "@/pages/employees";
 import Departments from "@/pages/departments";
+import DepartmentEmployees from "@/pages/department-employees";
 import Attendance from "@/pages/attendance";
 import BulkCalendar from "@/pages/bulk-calendar";
 import Shifts from "@/pages/shifts";
@@ -67,6 +68,7 @@ function Router() {
           {/* Admin routes */}
           <Route path="/" component={HrManagementDashboard} />
           <Route path="/employees" component={Employees} />
+          <Route path="/departments/:id" component={DepartmentEmployees} />
           <Route path="/departments" component={Departments} />
           <Route path="/attendance" component={Attendance} />
           <Route path="/bulk-calendar" component={BulkCalendar} />
@@ -155,6 +157,8 @@ function AuthenticatedLayout() {
   const isDeviceOnline = primaryDevice?.isOnline ?? false;
 
   const isFullScreenPage = location === "/" || location === "/attendance";
+  const isDepartmentPage =
+    location === "/departments" || /^\/departments\/[^/]+$/.test(location);
   const [bellAnchor, setBellAnchor] = useState<HTMLDivElement | null>(null);
   const setBellAnchorRef = useCallback((node: HTMLDivElement | null) => {
     setBellAnchor(node);
@@ -225,6 +229,14 @@ function AuthenticatedLayout() {
   };
 
   const currentPageInfo = (() => {
+    const departmentMatch = location.match(/^\/departments\/([^/]+)$/);
+    if (departmentMatch) {
+      return {
+        title: "Department Employees",
+        description: "View employees assigned to this department",
+      };
+    }
+
     const info = pageInfo[location] || { title: "", description: "" };
     // Override "/" title for employee role
     if (location === "/" && !isAdminRole(user?.role)) {
@@ -370,7 +382,13 @@ function AuthenticatedLayout() {
           </main>
         ) : (
           <main className="flex-1 overflow-auto min-h-0">
-            <div className="max-w-7xl mx-4 px-4 py-8">
+            <div
+              className={
+                isDepartmentPage
+                  ? "w-full px-6 py-8"
+                  : "max-w-7xl mx-4 px-4 py-8"
+              }
+            >
               <Router />
             </div>
           </main>

@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { useLocation } from "wouter";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import { Plus, Building, Pencil, Trash2, X } from "lucide-react";
@@ -30,6 +31,7 @@ import { useToast } from "@/hooks/use-toast";
 
 export default function Departments() {
   const { toast } = useToast();
+  const [, setLocation] = useLocation();
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
   const [editingDepartment, setEditingDepartment] = useState<Department | null>(null);
   const [deletingDepartment, setDeletingDepartment] = useState<Department | null>(null);
@@ -285,7 +287,7 @@ export default function Departments() {
   }
 
   return (
-    <div className="relative w-full" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+    <div className="relative w-full max-w-none" style={{ fontFamily: "'Aeonik', sans-serif" }}>
       {/* Header Section */}
       <div className="relative flex items-center justify-between mb-6">
         {/* Title */}
@@ -322,7 +324,16 @@ export default function Departments() {
           {departments.map((dept, index) => (
             <div
               key={dept.id}
-              className="relative min-h-[100px] py-4 overflow-hidden rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]"
+              role="button"
+              tabIndex={0}
+              onClick={() => setLocation(`/departments/${dept.id}`)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setLocation(`/departments/${dept.id}`);
+                }
+              }}
+              className="relative min-h-[100px] py-4 overflow-hidden rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] cursor-pointer hover:opacity-95 transition-opacity"
               style={{ backgroundColor: 'rgba(8,13,31,0.2)' }}
             >
               {/* Background blur effects */}
@@ -370,7 +381,10 @@ export default function Departments() {
                   
                   {/* Edit Button */}
                   <button
-                    onClick={() => setEditingDepartment(dept)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setEditingDepartment(dept);
+                    }}
                     className="w-[30px] h-[30px] rounded-full bg-[rgba(255,255,255,0.06)] border border-[rgba(255,255,255,0.1)] flex items-center justify-center hover:opacity-80 transition-opacity z-10"
                   >
                     <Pencil className="w-4 h-4 text-[#c3c8d9]" />
@@ -378,7 +392,10 @@ export default function Departments() {
                   
                   {/* Delete Button */}
                   <button
-                    onClick={() => setDeletingDepartment(dept)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDeletingDepartment(dept);
+                    }}
                     className="w-[30px] h-[30px] rounded-full bg-[rgba(255,62,122,0.06)] border border-[rgba(255,62,122,0.1)] flex items-center justify-center hover:opacity-80 transition-opacity z-10"
                   >
                     <Trash2 className="w-4 h-4 text-[#ff3e7a]" />
