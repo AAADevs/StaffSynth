@@ -4,7 +4,7 @@ import type { AttendanceWithEmployee } from "@shared/schema";
 import type { QueryClient } from "@tanstack/react-query";
 
 export type AttendanceFilters = {
-  employeeId?: number | null;
+  employeeId?: string | null;
   startDate?: string | null;
   endDate?: string | null;
   month?: number | null;
@@ -46,8 +46,13 @@ export function buildAttendanceListUrl(options: AttendanceListQueryOptions = {})
     params.set("page", String(page));
   }
 
-  if (filters.employeeId !== undefined && filters.employeeId !== null) {
-    params.set("employeeId", String(filters.employeeId));
+  if (
+    filters.employeeId !== undefined &&
+    filters.employeeId !== null &&
+    String(filters.employeeId).trim() !== "" &&
+    String(filters.employeeId) !== "all"
+  ) {
+    params.set("employeeId", String(filters.employeeId).trim());
   }
 
   if (filters.startDate) {

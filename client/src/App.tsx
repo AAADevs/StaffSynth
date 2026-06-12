@@ -159,6 +159,7 @@ function AuthenticatedLayout() {
   const isFullScreenPage = location === "/" || location === "/attendance";
   const isDepartmentPage =
     location === "/departments" || /^\/departments\/[^/]+$/.test(location);
+  const isWideContentPage = isDepartmentPage || location === "/payroll";
   const [bellAnchor, setBellAnchor] = useState<HTMLDivElement | null>(null);
   const setBellAnchorRef = useCallback((node: HTMLDivElement | null) => {
     setBellAnchor(node);
@@ -384,7 +385,7 @@ function AuthenticatedLayout() {
           <main className="flex-1 overflow-auto min-h-0">
             <div
               className={
-                isDepartmentPage
+                isWideContentPage
                   ? "w-full px-6 py-8"
                   : "max-w-7xl mx-4 px-4 py-8"
               }

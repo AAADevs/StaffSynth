@@ -1,88 +1,142 @@
-import React from 'react';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Input } from "@/components/ui/input";
+import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
+import { Users } from "lucide-react";
 
-const PayrollTable = ({ data = [], onSave = () => {} }: { data?: any[]; onSave?: (row: any) => void }) => {
-  return (
-    <div className="rounded-[20px] bg-[rgba(8,13,31,0.4)] border border-[rgba(38,52,83,0.3)] overflow-hidden">
-      <div className="p-6 border-b border-[rgba(38,52,83,0.3)]">
-        <h2 className="text-[#f9faff] text-lg font-medium" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-          Calculated Results
-        </h2>
-      </div>
-      
-      <Table>
-        <TableHeader className="bg-[rgba(14,22,42,0.5)]">
-          <TableRow className="border-b border-[rgba(38,52,83,0.3)] hover:bg-transparent">
-            <TableHead className="text-[#c3c8d9] text-xs uppercase py-4 px-6">Employee</TableHead>
-            <TableHead className="text-[#c3c8d9] text-xs uppercase text-center">Total Hours</TableHead>
-            <TableHead className="text-[#c3c8d9] text-xs uppercase">Basic Salary</TableHead>
-            <TableHead className="text-[#c3c8d9] text-xs uppercase">Medical</TableHead>
-            <TableHead className="text-[#c3c8d9] text-xs uppercase">Transport</TableHead>
-            <TableHead className="text-[#c3c8d9] text-xs uppercase">Hours Pay</TableHead>
-            <TableHead className="text-[#c3c8d9] text-xs uppercase">Gross Salary</TableHead>
-            <TableHead className="text-[#c3c8d9] text-xs uppercase">Tax</TableHead>
-            <TableHead className="text-[#c3c8d9] text-xs uppercase w-[100px]">Loan</TableHead>
-            <TableHead className="text-[#c3c8d9] text-xs uppercase w-[100px]">Advance</TableHead>
-            <TableHead className="text-[#c3c8d9] text-xs uppercase">Net Salary</TableHead>
-            <TableHead className="text-[#c3c8d9] text-xs uppercase text-right">Action</TableHead>
-          </TableRow>
-        </TableHeader>
-        
-        <TableBody>
-          {data.map((row) => (
-            <TableRow key={row.employeeId} className="border-b border-[rgba(38,52,83,0.15)] hover:bg-[rgba(255,255,255,0.02)] transition-colors">
-              {/* Employee Name */}
-              <TableCell className="py-4 px-6 text-[#f9faff] font-medium">{row.employeeName}</TableCell>
-              
-              {/* Total Hours */}
-              <TableCell className="text-center">
-                <div className="text-[#f9faff]">{row.totalHours}</div>
-                <div className="text-[10px] text-[#c3c8d9]">hrs</div>
-              </TableCell>
-
-              {/* Earnings Columns */}
-              <TableCell className="text-[#c3c8d9]">Rs {row.basicSalary}</TableCell>
-              <TableCell className="text-[#c3c8d9]">Rs {row.medical}</TableCell>
-              <TableCell className="text-[#c3c8d9]">Rs {row.transport}</TableCell>
-              <TableCell className="text-[#c3c8d9]">Rs {row.hoursPay}</TableCell>
-              <TableCell className="text-[#f9faff] font-semibold">Rs {row.grossSalary}</TableCell>
-              <TableCell className="text-[#ff4c4c]">Rs {row.tax}</TableCell>
-
-              {/* Deduction Inputs */}
-              <TableCell>
-                <Input 
-                  type="number" 
-                  defaultValue={0}
-                  className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] h-8 text-center" 
-                />
-              </TableCell>
-              <TableCell>
-                <Input 
-                  type="number" 
-                  defaultValue={0}
-                  className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] h-8 text-center" 
-                />
-              </TableCell>
-
-              {/* Net Result */}
-              <TableCell className="text-[#2f8cff] font-bold text-base">Rs {row.netSalary}</TableCell>
-
-              {/* Action */}
-              <TableCell className="text-right">
-                <button 
-                  onClick={() => onSave(row)}
-                  className="px-4 py-1.5 rounded-full text-xs font-medium text-[#f9faff] bg-gradient-to-r from-[#b24cff] to-[#ff3fbf] hover:opacity-80 transition-opacity"
-                >
-                  Save Record
-                </button>
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
-  );
+type PayrollRow = {
+  employeeId: string;
+  employeeName: string;
+  totalHours: string;
+  basicSalary: string;
+  medical: string;
+  transport: string;
+  hoursPay: string;
+  grossSalary: string;
+  tax: string;
+  netSalary: string;
 };
 
-export default PayrollTable;
+function formatRs(value: string | number) {
+  const num = Number(value || 0);
+  return `Rs ${num.toLocaleString("en-PK", { maximumFractionDigits: 0 })}`;
+}
+
+function getInitials(name: string) {
+  const parts = name.trim().split(/\s+/);
+  return `${parts[0]?.[0] ?? ""}${parts[1]?.[0] ?? ""}`.toUpperCase() || "EE";
+}
+
+const deductionInputClass =
+  "w-[88px] h-[36px] px-2 text-center text-[13px] text-[#f9faff] bg-[rgba(14,22,42,0.8)] border border-[rgba(38,52,83,0.5)] rounded-[8px] outline-none focus:border-[#b24cff] focus:ring-1 focus:ring-[#b24cff] shadow-[0px_8px_16px_-4px_rgba(0,0,0,0.3)]";
+
+export default function PayrollTable({
+  data = [],
+  onSave = () => {},
+}: {
+  data?: PayrollRow[];
+  onSave?: (row: PayrollRow) => void;
+}) {
+  return (
+    <div className="relative rounded-[14px] overflow-hidden">
+      <div className="relative bg-[#080d1f] min-h-[56px] overflow-hidden rounded-t-[14px]">
+        <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)]" />
+        <div className="absolute bg-[rgba(178,76,255,0.25)] blur-[80px] w-[120px] h-[120px] -left-6 top-0 pointer-events-none" />
+        <div className="absolute bg-[rgba(47,140,255,0.2)] blur-[80px] w-[160px] h-[80px] right-0 -top-4 pointer-events-none" />
+
+        <div className="relative overflow-x-auto">
+          <div className="flex items-center h-[56px] px-5 gap-3 min-w-[1200px] text-[12px] uppercase tracking-wide text-[#c3c8d9] font-medium">
+            <span className="w-[180px] flex-shrink-0">Employee</span>
+            <span className="w-[80px] flex-shrink-0 text-center">Hours</span>
+            <span className="w-[100px] flex-shrink-0">Basic</span>
+            <span className="w-[90px] flex-shrink-0">Medical</span>
+            <span className="w-[90px] flex-shrink-0">Transport</span>
+            <span className="w-[90px] flex-shrink-0">Hours Pay</span>
+            <span className="w-[100px] flex-shrink-0">Gross</span>
+            <span className="w-[80px] flex-shrink-0">Tax</span>
+            <span className="w-[100px] flex-shrink-0 text-center">Loan</span>
+            <span className="w-[100px] flex-shrink-0 text-center">Advance</span>
+            <span className="w-[110px] flex-shrink-0">Net Salary</span>
+            <span className="w-[120px] flex-shrink-0 text-right">Action</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="relative overflow-x-auto max-h-[560px] overflow-y-auto">
+        {data.length === 0 ? (
+          <div className="text-center py-16 bg-[rgba(38,52,83,0.4)]">
+            <Users className="h-12 w-12 text-[#c3c8d9] mx-auto mb-3 opacity-60" />
+            <p className="text-[#c3c8d9] text-sm">No payroll data yet</p>
+            <p className="text-[#c3c8d9]/70 text-xs mt-1">
+              Select a month and click Calculate Payroll
+            </p>
+          </div>
+        ) : (
+          data.map((row, index) => {
+            const isAlternate = index % 2 === 1;
+            return (
+              <div
+                key={row.employeeId}
+                className={`flex items-center px-5 gap-3 min-w-[1200px] min-h-[64px] border-b border-[rgba(38,52,83,0.2)] ${
+                  isAlternate ? "bg-[rgba(20,27,43,0.7)]" : "bg-[rgba(38,52,83,0.5)]"
+                } hover:bg-[rgba(255,255,255,0.02)] transition-colors`}
+              >
+                <div className="w-[180px] flex-shrink-0 flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#2f8cff] to-[#b24cff] flex items-center justify-center text-white text-xs font-semibold flex-shrink-0">
+                    {getInitials(row.employeeName)}
+                  </div>
+                  <p className="text-[14px] text-[#f9faff] font-medium truncate">
+                    {row.employeeName}
+                  </p>
+                </div>
+
+                <div className="w-[80px] flex-shrink-0 text-center">
+                  <p className="text-[14px] text-[#f9faff]">{row.totalHours}</p>
+                  <p className="text-[10px] text-[#c3c8d9]">hrs</p>
+                </div>
+
+                <p className="w-[100px] flex-shrink-0 text-[13px] text-[#c3c8d9] truncate">
+                  {formatRs(row.basicSalary)}
+                </p>
+                <p className="w-[90px] flex-shrink-0 text-[13px] text-[#c3c8d9] truncate">
+                  {formatRs(row.medical)}
+                </p>
+                <p className="w-[90px] flex-shrink-0 text-[13px] text-[#c3c8d9] truncate">
+                  {formatRs(row.transport)}
+                </p>
+                <p className="w-[90px] flex-shrink-0 text-[13px] text-[#c3c8d9] truncate">
+                  {formatRs(row.hoursPay)}
+                </p>
+                <p className="w-[100px] flex-shrink-0 text-[13px] text-[#f9faff] font-semibold truncate">
+                  {formatRs(row.grossSalary)}
+                </p>
+                <p className="w-[80px] flex-shrink-0 text-[13px] text-[#ff7bd4] truncate">
+                  {formatRs(row.tax)}
+                </p>
+
+                <div className="w-[100px] flex-shrink-0 flex justify-center">
+                  <input type="number" defaultValue={0} min={0} className={deductionInputClass} />
+                </div>
+                <div className="w-[100px] flex-shrink-0 flex justify-center">
+                  <input type="number" defaultValue={0} min={0} className={deductionInputClass} />
+                </div>
+
+                <p className="w-[110px] flex-shrink-0 text-[14px] text-[#2f8cff] font-semibold truncate">
+                  {formatRs(row.netSalary)}
+                </p>
+
+                <div className="w-[120px] flex-shrink-0 flex justify-end">
+                  <PurpleLiquidButton
+                    onClick={() => onSave(row)}
+                    height={32}
+                    borderRadius={10}
+                    className="text-[11px] px-3"
+                  >
+                    Save
+                  </PurpleLiquidButton>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+}

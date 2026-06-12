@@ -9,6 +9,7 @@
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { apiRequest } from "@/lib/queryClient";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,7 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Download, DollarSign, FileText, Loader2 } from "lucide-react";
 
 interface PayrollEntry {
-  id: number;
+  id: string | number;
   periodStart?: string;
   periodEnd?: string;
   periodStatus?: string;
@@ -34,22 +35,23 @@ interface PayrollEntry {
   status?: string;
   calculatedAt?: string;
   paidAt?: string;
+  month?: number;
+  year?: number;
 }
 
 export default function MyPayroll() {
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
-  const [downloadingId, setDownloadingId] = useState<number | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | number | null>(null);
 
   const { data: payrollEntries = [], isLoading } = useQuery<PayrollEntry[]>({
     queryKey: ["/api/my/payroll", { year: selectedYear }],
     queryFn: async () => {
-      const res = await fetch(`/api/my/payroll?year=${selectedYear}`);
-      if (!res.ok) throw new Error("Failed to fetch payroll");
-      return res.json();
+      const res = await apiRequest("GET", `/api/my/payroll?year=${selectedYear}`);
+      return await res.json();
     },
   });
 
-  const downloadSalarySlip = async (entryId: number) => {
+  const downloadSalarySlip = async (entryId: string | number) => {
     setDownloadingId(entryId);
     try {
       const res = await fetch(`/api/my/salary-slip/${entryId}/pdf`);
@@ -181,7 +183,9 @@ export default function MyPayroll() {
                         <p className="text-sm font-medium text-[#f9faff]">
                           {entry.periodStart && entry.periodEnd
                             ? `${new Date(entry.periodStart).toLocaleDateString()} - ${new Date(entry.periodEnd).toLocaleDateString()}`
-                            : `Payroll #${entry.id}`}
+                            : entry.month
+                              ? `${new Date(0, entry.month - 1).toLocaleString("en-US", { month: "long" })} ${entry.year ?? selectedYear}`
+                              : `Payroll #${entry.id}`}
                         </p>
                         {entry.paidAt && (
                           <p className="text-xs text-[#c3c8d9]">

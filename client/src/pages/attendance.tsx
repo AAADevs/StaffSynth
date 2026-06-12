@@ -71,7 +71,7 @@ export default function Attendance() {
       setTempFilterStatus(filterStatus);
     }
   }, [isFilterPopoverOpen, filterPeriod, filterStatus]);
-  const [filterEmployeeId, setFilterEmployeeId] = useState<number | null>(null);
+  const [filterEmployeeId, setFilterEmployeeId] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(12);
   const [editingRecord, setEditingRecord] = useState<AttendanceWithEmployee | null>(null);
@@ -84,7 +84,7 @@ export default function Attendance() {
     reason: string;
   } | null>(null);
   const [overrideRecord, setOverrideRecord] = useState<AttendanceWithEmployee | null>(null);
-  const [expandedEmployeeId, setExpandedEmployeeId] = useState<number | null>(null);
+  const [expandedEmployeeId, setExpandedEmployeeId] = useState<string | null>(null);
   const [customDateStart, setCustomDateStart] = useState<Date | null>(null);
   const [customDateEnd, setCustomDateEnd] = useState<Date | null>(null);
   const [isExportDialogOpen, setIsExportDialogOpen] = useState(false);
@@ -101,7 +101,7 @@ export default function Attendance() {
     const recordId = params.get("recordId");
     
     if (employeeId) {
-      setFilterEmployeeId(parseInt(employeeId));
+      setFilterEmployeeId(employeeId);
     }
     
     // Scroll to specific record if recordId is provided
@@ -171,7 +171,6 @@ export default function Attendance() {
     return { startDate: null, endDate: null };
   };
 
-  const effectiveAttendanceLimit = filterEmployeeId ? 10000 : pageSize;
   const attendanceFilters = {
     employeeId: filterEmployeeId,
     startDate: dateRange.startDate,
@@ -180,7 +179,7 @@ export default function Attendance() {
 
   const { data: attendanceData, isLoading, isFetching } = useAttendanceCursorList({
     filters: attendanceFilters,
-    limit: effectiveAttendanceLimit,
+    limit: pageSize,
     page: currentPage,
     source: "attendance",
   });
@@ -289,7 +288,7 @@ export default function Attendance() {
   // Auto-expand first employee's heatmap on initial load only
   useEffect(() => {
     if (employeesWithRecentPunches.length > 0 && !hasInitializedRef.current) {
-      setExpandedEmployeeId(employeesWithRecentPunches[0].id);
+      setExpandedEmployeeId(String(employeesWithRecentPunches[0].id));
       hasInitializedRef.current = true;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -447,7 +446,7 @@ export default function Attendance() {
       queryKey: buildAttendanceListQueryKey({
         filters: attendanceFilters,
         page: currentPage,
-        limit: effectiveAttendanceLimit,
+        limit: pageSize,
         source: "attendance",
       })
     });
@@ -458,7 +457,7 @@ export default function Attendance() {
   const attendanceQueryKey = buildAttendanceListQueryKey({
     filters: attendanceFilters,
     page: currentPage,
-    limit: effectiveAttendanceLimit,
+    limit: pageSize,
     source: "attendance",
   });
 
@@ -830,7 +829,7 @@ export default function Attendance() {
               {/* Employee Filter Dropdown */}
               <Select
                 value={filterEmployeeId ? String(filterEmployeeId) : "all"}
-                onValueChange={(value) => setFilterEmployeeId(value === "all" ? null : parseInt(value, 10))}
+                onValueChange={(value) => setFilterEmployeeId(value === "all" ? null : value)}
               >
                 <SelectTrigger
                   className="w-[220px] h-[40px] bg-[rgba(14,22,42,0.8)] border-[rgba(38,52,83,0.6)] text-[#f9faff] rounded-[14px]"
@@ -1301,7 +1300,7 @@ export default function Attendance() {
                   const inactiveLabel = lastClockOutDate
                     ? `Last active ${format(lastClockOutDate, "MMM dd, yyyy")}`
                     : "No recent activity";
-                  const isExpanded = expandedEmployeeId === employee.id;
+                  const isExpanded = expandedEmployeeId === String(employee.id);
                   const isActive = activeEmployeeIds.has(employee.id);
                   
                   return (
@@ -1338,8 +1337,10 @@ export default function Attendance() {
                               onClick={(e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
-                                const newValue = expandedEmployeeId === employee.id ? null : employee.id;
-                                setExpandedEmployeeId(newValue);
+                                const employeeKey = String(employee.id);
+                                setExpandedEmployeeId(
+                                  expandedEmployeeId === employeeKey ? null : employeeKey,
+                                );
                               }}
                             >
                               {employee.firstName} {employee.lastName}
