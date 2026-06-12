@@ -135,7 +135,7 @@ export default function PayrollPage() {
 
   return (
     <div className="relative w-full max-w-none" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-      <PayrollTabs />
+      <PayrollTabs activeTab="payroll" />
 
       <div className="relative bg-[rgba(8,13,31,0.6)] rounded-[16px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-hidden px-[25px] pb-6">
         <div className="absolute bg-[rgba(178,76,255,0.08)] blur-[100px] filter left-[-120px] rounded-full w-[400px] h-[400px] top-[80px] pointer-events-none" />

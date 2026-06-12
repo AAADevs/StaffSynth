@@ -14,9 +14,13 @@ type PayrollRow = {
   netSalary: string;
 };
 
-function formatRs(value: string | number) {
+function formatAmount(value: string | number) {
   const num = Number(value || 0);
-  return `Rs ${num.toLocaleString("en-PK", { maximumFractionDigits: 0 })}`;
+  return num.toLocaleString("en-PK", { maximumFractionDigits: 0 });
+}
+
+function formatNetSalary(value: string | number) {
+  return `Rs ${formatAmount(value)}`;
 }
 
 function getInitials(name: string) {
@@ -87,28 +91,28 @@ export default function PayrollTable({
                   </p>
                 </div>
 
-                <div className="w-[80px] flex-shrink-0 text-center">
-                  <p className="text-[14px] text-[#f9faff]">{row.totalHours}</p>
-                  <p className="text-[10px] text-[#c3c8d9]">hrs</p>
+                <div className="w-[80px] flex-shrink-0 flex flex-row items-baseline justify-center gap-1 leading-tight">
+                  <p className="text-[14px] text-[#f9faff] tabular-nums">{row.totalHours}</p>
+                  <p className="text-[10px] text-[#c3c8d9] tabular-nums">hrs</p>
                 </div>
 
-                <p className="w-[100px] flex-shrink-0 text-[13px] text-[#c3c8d9] truncate">
-                  {formatRs(row.basicSalary)}
+                <p className="w-[100px] flex-shrink-0 text-[13px] text-[#c3c8d9] truncate tabular-nums">
+                  {formatAmount(row.basicSalary)}
                 </p>
-                <p className="w-[90px] flex-shrink-0 text-[13px] text-[#c3c8d9] truncate">
-                  {formatRs(row.medical)}
+                <p className="w-[90px] flex-shrink-0 text-[13px] text-[#c3c8d9] truncate tabular-nums">
+                  {formatAmount(row.medical)}
                 </p>
-                <p className="w-[90px] flex-shrink-0 text-[13px] text-[#c3c8d9] truncate">
-                  {formatRs(row.transport)}
+                <p className="w-[90px] flex-shrink-0 text-[13px] text-[#c3c8d9] truncate tabular-nums">
+                  {formatAmount(row.transport)}
                 </p>
-                <p className="w-[90px] flex-shrink-0 text-[13px] text-[#c3c8d9] truncate">
-                  {formatRs(row.hoursPay)}
+                <p className="w-[90px] flex-shrink-0 text-[13px] text-[#c3c8d9] truncate tabular-nums">
+                  {formatAmount(row.hoursPay)}
                 </p>
-                <p className="w-[100px] flex-shrink-0 text-[13px] text-[#f9faff] font-semibold truncate">
-                  {formatRs(row.grossSalary)}
+                <p className="w-[100px] flex-shrink-0 text-[13px] text-[#f9faff] font-semibold truncate tabular-nums">
+                  {formatAmount(row.grossSalary)}
                 </p>
-                <p className="w-[80px] flex-shrink-0 text-[13px] text-[#ff7bd4] truncate">
-                  {formatRs(row.tax)}
+                <p className="w-[80px] flex-shrink-0 text-[13px] text-[#ff7bd4] truncate tabular-nums">
+                  {formatAmount(row.tax)}
                 </p>
 
                 <div className="w-[100px] flex-shrink-0 flex justify-center">
@@ -118,8 +122,8 @@ export default function PayrollTable({
                   <input type="number" defaultValue={0} min={0} className={deductionInputClass} />
                 </div>
 
-                <p className="w-[110px] flex-shrink-0 text-[14px] text-[#2f8cff] font-semibold truncate">
-                  {formatRs(row.netSalary)}
+                <p className="w-[110px] flex-shrink-0 text-[14px] text-[#2f8cff] font-semibold truncate tabular-nums">
+                  {formatNetSalary(row.netSalary)}
                 </p>
 
                 <div className="w-[120px] flex-shrink-0 flex justify-end">

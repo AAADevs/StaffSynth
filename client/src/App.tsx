@@ -29,6 +29,7 @@ import Integrations from "@/pages/integrations";
 import Settings from "@/pages/settings";
 import Users from "@/pages/users";
 import Payroll from "@/pages/payroll";
+import LoansAdvances from "@/pages/loans-advances";
 import AcceptInvitation from "@/pages/accept-invitation";
 import Onboarding from "@/pages/onboarding";
 import NotFound from "@/pages/not-found";
@@ -74,6 +75,7 @@ function Router() {
           <Route path="/bulk-calendar" component={BulkCalendar} />
           <Route path="/shifts" component={Shifts} />
           <Route path="/reports" component={Reports} />
+          <Route path="/payroll/loans" component={LoansAdvances} />
           <Route path="/payroll" component={Payroll} />
           <Route path="/integrations" component={Integrations} />
           <Route path="/users" component={Users} />
@@ -159,7 +161,8 @@ function AuthenticatedLayout() {
   const isFullScreenPage = location === "/" || location === "/attendance";
   const isDepartmentPage =
     location === "/departments" || /^\/departments\/[^/]+$/.test(location);
-  const isWideContentPage = isDepartmentPage || location === "/payroll";
+  const isWideContentPage =
+    isDepartmentPage || location === "/payroll" || location === "/payroll/loans";
   const [bellAnchor, setBellAnchor] = useState<HTMLDivElement | null>(null);
   const setBellAnchorRef = useCallback((node: HTMLDivElement | null) => {
     setBellAnchor(node);
@@ -210,6 +213,10 @@ function AuthenticatedLayout() {
     "/payroll": {
       title: "Payroll",
       description: "Manage payroll periods and calculations"
+    },
+    "/payroll/loans": {
+      title: "Loans & Advances",
+      description: "Manage employee loans and salary advances"
     },
     "/leave-management": {
       title: "Leave Management",
