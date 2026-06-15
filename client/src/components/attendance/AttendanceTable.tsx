@@ -442,8 +442,15 @@ export function AttendanceTable({
                 .map((part) => part[0]?.toUpperCase() || "")
                 .join("");
               
-              // STEP 3: Determine if record is Active (no clockOut)
-              const isActive = !record.clockOut || record.clockOut === null;
+              // Active = no real clock-out yet (including bogus in/out at same time)
+              const clockInValue = record.clockIn ?? (record as any).checkIn;
+              const clockOutValue = record.clockOut ?? (record as any).checkOut;
+              const isActive =
+                !clockOutValue ||
+                clockOutValue === null ||
+                (clockInValue &&
+                  clockOutValue &&
+                  String(clockInValue) === String(clockOutValue));
               const isAbsentOrLeave = normalizedStatus === "absent" || normalizedStatus === "paid_leave";
               
               // Only calculate duration if clockOut exists and not absent/leave

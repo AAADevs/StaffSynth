@@ -34,7 +34,12 @@ export function StatusBadge({ record, className = "" }: StatusBadgeProps) {
   const isOverride = r.isOverride === true || r.isOverridden === true;
   const sourceNormalized = String(r.source || "").toLowerCase();
   const isManualSource = sourceNormalized === "manual";
-  const hasClockOut = record.clockOut !== null && record.clockOut !== undefined;
+  const hasClockOut =
+    record.clockOut !== null &&
+    record.clockOut !== undefined &&
+    record.clockIn !== null &&
+    record.clockIn !== undefined &&
+    String(record.clockOut) !== String(record.clockIn);
   const hasClockIn = record.clockIn !== null && record.clockIn !== undefined;
 
   // Overtime: explicit flag from server, or computed minutes beyond shift
@@ -176,7 +181,7 @@ export function StatusBadge({ record, className = "" }: StatusBadgeProps) {
   }
 
   // Status string variants from server: "clockedIn" or fallback
-  if (normalizedStatus === "clockedin" || normalizedStatus === "clocked_in") {
+  if (normalizedStatus === "clockedin" || normalizedStatus === "clocked_in" || normalizedStatus === "active") {
     return (
       <BadgePill
         className={className}

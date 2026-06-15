@@ -633,7 +633,11 @@ export function BiometricDeviceManager() {
           </p>
         </div>
         <PurpleLiquidButton 
-          onClick={() => setIsDialogOpen(true)}
+          onClick={() => {
+            setEditingDevice(null);
+            form.reset();
+            setIsDialogOpen(true);
+          }}
           icon={Plus}
         >
           Add Device
@@ -876,7 +880,13 @@ export function BiometricDeviceManager() {
       {isDialogOpen && (
         <DeviceFormDialog
           open={isDialogOpen}
-          onOpenChange={setIsDialogOpen}
+          onOpenChange={(open) => {
+            setIsDialogOpen(open);
+            if (!open) {
+              setEditingDevice(null);
+              form.reset();
+            }
+          }}
           form={form}
           onSubmit={onSubmit}
           editingDevice={editingDevice}
