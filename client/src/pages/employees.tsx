@@ -313,8 +313,8 @@ export default function Employees() {
                   <div className="absolute bg-[rgba(178,76,255,0.4)] blur-[100px] filter left-[-19px] rounded-[10px] w-[137px] h-[137px] top-[55.5px]" />
                   <div className="absolute bg-[rgba(47,140,255,0.4)] blur-[100px] filter h-[92px] left-[806px] rounded-[10px] top-[-74px] w-[376px]" />
                   <div className="relative flex items-center h-full px-[20px] gap-4">
-                    <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[2] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>Employee</p>
                     <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[1] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>ID</p>
+                    <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[2] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>Employee</p>
                     <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[1.5] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>Contact</p>
                     <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[1.5] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>Department</p>
                     <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[1.2] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>Shift</p>
@@ -335,6 +335,13 @@ export default function Employees() {
                         className={`relative h-[44px] overflow-hidden flex items-center px-[20px] gap-4 ${isAlternate ? 'bg-[rgba(20,27,43,0.7)]' : 'bg-[rgba(38,52,83,0.7)]'}`}
                         data-testid={`row-employee-${employee.id}`}
                       >
+
+                         {/* ID Column */}
+                        <p className="text-[14px] leading-[24px] text-[#f9faff] truncate flex-[1] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          {employee.employeeId}
+                        </p>
+
+                        
                         {/* Employee Column */}
                         <div className="flex items-center gap-3 flex-[2] min-w-0">
                           <div className="w-[30px] h-[30px] rounded-full bg-white overflow-hidden flex-shrink-0">
@@ -367,11 +374,6 @@ export default function Employees() {
                             {employee.firstName} {employee.lastName}
                           </button>
                         </div>
-
-                        {/* ID Column */}
-                        <p className="text-[14px] leading-[24px] text-[#f9faff] truncate flex-[1] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                          {employee.employeeId}
-                        </p>
 
                         {/* Contact Column */}
                         <div className="flex-[1.5] min-w-0" style={{ lineHeight: '1.6' }}>
