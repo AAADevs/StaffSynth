@@ -162,7 +162,10 @@ function AuthenticatedLayout() {
   const isDepartmentPage =
     location === "/departments" || /^\/departments\/[^/]+$/.test(location);
   const isWideContentPage =
-    isDepartmentPage || location === "/payroll" || location === "/payroll/loans";
+    isDepartmentPage ||
+    location === "/employees" ||
+    location === "/payroll" ||
+    location === "/payroll/loans";
   const [bellAnchor, setBellAnchor] = useState<HTMLDivElement | null>(null);
   const setBellAnchorRef = useCallback((node: HTMLDivElement | null) => {
     setBellAnchor(node);
