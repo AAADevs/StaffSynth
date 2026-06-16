@@ -97,6 +97,19 @@ const formSchema = z
     }
   });
 
+/** Prisma Decimal / API string salaries → form numbers */
+function toFormNumber(value: unknown, fallback = 0): number {
+  if (value == null || value === "") return fallback;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function toOptionalFormNumber(value: unknown): number | undefined {
+  if (value == null || value === "") return undefined;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : undefined;
+}
+
 function toApiPayload(data: FormValues) {
   return {
     employeeId: data.employeeId.trim(),
@@ -136,6 +149,40 @@ type EmployeeFormProps = {
   employee?: Employee;
   onSuccess?: () => void;
 };
+
+function employeeToFormValues(
+  employee: Employee | undefined,
+  defaultCurrency = "PKR",
+): FormValues {
+  return {
+    employeeId: employee?.employeeId || "",
+    firstName: employee?.firstName || "",
+    lastName: employee?.lastName || "",
+    email: employee?.email || "",
+    phone: employee?.phone || "",
+    departmentId: employee?.departmentId ? String(employee.departmentId) : undefined,
+    shiftId: employee?.shiftId ? String(employee.shiftId) : undefined,
+    position: employee?.position || "",
+    status: normalizeEmployeeStatus(employee?.status),
+    biometricId: employee?.biometricId || "",
+    basicSalary: toFormNumber(employee?.basicSalary, 0),
+    medicalAllowance: toFormNumber(employee?.medicalAllowance, 0),
+    transportationAllowance: toFormNumber(employee?.transportationAllowance, 0),
+    hourlyRate: toOptionalFormNumber(employee?.hourlyRate),
+    overtimeHourlyRate: toOptionalFormNumber(employee?.overtimeHourlyRate),
+    salaryType:
+      employee?.salaryType && String(employee.salaryType).toUpperCase() === "HOURLY"
+        ? "HOURLY"
+        : "MONTHLY",
+    overtimeRate: toFormNumber(employee?.overtimeRate, 1.5),
+    monthlyTaxDeduction: toOptionalFormNumber(employee?.monthlyTaxDeduction),
+    isExemptEmployee:
+      employee?.isExemptEmployee ??
+      (employee?.position?.toLowerCase().includes("manager") ? true : false),
+    currency: employee?.currency || defaultCurrency,
+    photoUrl: employee?.photoUrl || "",
+  };
+}
 
 export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
   const { toast } = useToast();
@@ -187,29 +234,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema) as Resolver<FormValues>,
-    defaultValues: {
-      employeeId: employee?.employeeId || "",
-      firstName: employee?.firstName || "",
-      lastName: employee?.lastName || "",
-      email: employee?.email || "",
-      phone: employee?.phone || "",
-      departmentId: employee?.departmentId ? String(employee.departmentId) : undefined,
-      shiftId: employee?.shiftId ? String(employee.shiftId) : undefined,
-      position: employee?.position || "",
-      status: normalizeEmployeeStatus(employee?.status),
-      biometricId: employee?.biometricId || "",
-      basicSalary: typeof employee?.basicSalary === "number" ? employee.basicSalary : 0,
-      medicalAllowance: typeof employee?.medicalAllowance === "number" ? employee.medicalAllowance : 0,
-      transportationAllowance: typeof employee?.transportationAllowance === "number" ? employee.transportationAllowance : 0,
-      hourlyRate: typeof employee?.hourlyRate === "number" ? employee.hourlyRate : undefined,
-      overtimeHourlyRate: typeof employee?.overtimeHourlyRate === "number" ? employee.overtimeHourlyRate : undefined,
-      salaryType: employee?.salaryType && employee.salaryType.toUpperCase() === "HOURLY" ? "HOURLY" : "MONTHLY",
-      overtimeRate: typeof employee?.overtimeRate === "number" ? employee.overtimeRate : 1.5,
-      monthlyTaxDeduction: typeof employee?.monthlyTaxDeduction === "number" ? employee.monthlyTaxDeduction : undefined,
-      isExemptEmployee: employee?.isExemptEmployee ?? (employee?.position?.toLowerCase().includes("manager") ? true : false),
-      currency: employee?.currency || companySettings?.defaultCurrency || "PKR",
-      photoUrl: employee?.photoUrl || "",
-    },
+    defaultValues: employeeToFormValues(employee, companySettings?.defaultCurrency || "PKR"),
   });
 
   // Get current currency (from form or default from settings) - must be after form initialization
@@ -234,29 +259,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
   // Reset form when employee changes (for editing) or when company settings load
   useEffect(() => {
     if (employee) {
-      form.reset({
-        employeeId: employee.employeeId || "",
-        firstName: employee.firstName || "",
-        lastName: employee.lastName || "",
-        email: employee.email || "",
-        phone: employee.phone || "",
-        departmentId: employee.departmentId ? String(employee.departmentId) : undefined,
-        shiftId: employee.shiftId ? String(employee.shiftId) : undefined,
-        position: employee.position || "",
-        status: normalizeEmployeeStatus(employee.status),
-        biometricId: employee.biometricId || "",
-        basicSalary: typeof employee.basicSalary === "number" ? employee.basicSalary : 0,
-        medicalAllowance: typeof employee.medicalAllowance === "number" ? employee.medicalAllowance : 0,
-        transportationAllowance: typeof employee.transportationAllowance === "number" ? employee.transportationAllowance : 0,
-        hourlyRate: typeof employee.hourlyRate === "number" ? employee.hourlyRate : undefined,
-        overtimeHourlyRate: typeof employee.overtimeHourlyRate === "number" ? employee.overtimeHourlyRate : undefined,
-        salaryType: employee.salaryType && employee.salaryType.toUpperCase() === "HOURLY" ? "HOURLY" : "MONTHLY",
-        overtimeRate: typeof employee.overtimeRate === "number" ? employee.overtimeRate : 1.5,
-        monthlyTaxDeduction: typeof employee.monthlyTaxDeduction === "number" ? employee.monthlyTaxDeduction : undefined,
-        isExemptEmployee: employee.isExemptEmployee ?? (employee.position?.toLowerCase().includes("manager") ? true : false),
-        currency: employee.currency || companySettings?.defaultCurrency || "PKR",
-        photoUrl: employee.photoUrl || "",
-      });
+      form.reset(employeeToFormValues(employee, companySettings?.defaultCurrency || "PKR"));
     } else if (companySettings?.defaultCurrency && !form.getValues("currency")) {
       // Set default currency for new employees when settings load
       form.setValue("currency", companySettings.defaultCurrency);

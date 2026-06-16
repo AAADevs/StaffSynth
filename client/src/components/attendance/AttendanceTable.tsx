@@ -5,7 +5,7 @@ import { formatInCompanyTimezone } from "@/lib/timezone";
 import { formatNaiveDateTimeTime } from "@/lib/shift-times";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { useAuth } from "@/hooks/useAuth";
-import { Pencil, Trash2, Clock as ClockIcon } from "lucide-react";
+import { Pencil, Trash2, Clock as ClockIcon, Fingerprint, PenLine } from "lucide-react";
 import type { AttendanceWithEmployee } from "@shared/schema";
 import { StatusBadge } from "@/components/attendance/StatusBadge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -66,6 +66,34 @@ function resolveWorkDate(record: AttendanceWithEmployee): string | null {
   }
 
   return null;
+}
+
+function isManualAttendanceRecord(record: any): boolean {
+  const source = String(record?.source ?? "").toLowerCase();
+  return (
+    record?.isManual === true ||
+    record?.isManualEdit === true ||
+    source === "manual"
+  );
+}
+
+function getDeviceTooltip(
+  record: any,
+  deviceMap: Map<string | number, string>,
+): string {
+  if (isManualAttendanceRecord(record)) {
+    return "Manual attendance";
+  }
+
+  const deviceId = record?.deviceId?.toString();
+  const deviceName =
+    (deviceId ? deviceMap.get(deviceId) : null) ||
+    record?.device ||
+    record?.deviceName ||
+    record?.deviceModel ||
+    deviceId;
+
+  return deviceName ? String(deviceName) : "Biometric device";
 }
 
 // Format workDate (YYYY-MM-DD) without timezone shifting
@@ -694,32 +722,17 @@ export function AttendanceTable({
                     </div>
                   )}
 
-                  {/* Device Column - only for attendance, 1fr */}
+                  {/* Device Column - only for attendance */}
                   {isAttendanceVariant && (
-                    <div className="flex items-center justify-start overflow-hidden">
-                      <p 
-                        className="text-[12px] leading-[24px] text-[#f9faff] truncate"
-                        style={{ fontFamily: "'Aeonik', sans-serif" }}
-                        title={(() => {
-                          if (record.source === 'biometric') {
-                            const deviceId = record.deviceId?.toString();
-                            const deviceName = deviceId ? deviceMap.get(deviceId) : null;
-                            const deviceModel = (record as any).deviceModel;
-                            return deviceName || deviceModel || deviceId || "Manual";
-                          }
-                          return "Manual";
-                        })()}
-                      >
-                        {(() => {
-                          if (record.source === 'biometric') {
-                            const deviceId = record.deviceId?.toString();
-                            const deviceName = deviceId ? deviceMap.get(deviceId) : null;
-                            const deviceModel = (record as any).deviceModel;
-                            return deviceName || deviceModel || deviceId || "Manual";
-                          }
-                          return "Manual";
-                        })()}
-                      </p>
+                    <div
+                      className="flex items-center justify-center"
+                      title={getDeviceTooltip(record, deviceMap)}
+                    >
+                      {isManualAttendanceRecord(record) ? (
+                        <PenLine className="h-4 w-4 text-[#93c5fd]" aria-label="Manual attendance" />
+                      ) : (
+                        <Fingerprint className="h-4 w-4 text-[#10b981]" aria-label="Biometric punch" />
+                      )}
                     </div>
                   )}
                 </div>

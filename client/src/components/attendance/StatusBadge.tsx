@@ -155,12 +155,12 @@ export function StatusBadge({ record, className = "" }: StatusBadgeProps) {
     return (
       <BadgePill
         className={className}
-        bg="rgba(34,197,94,0.2)"
-        border="rgba(34,197,94,0.5)"
-        textColor="#86efac"
+        bg="rgba(47,140,255,0.2)"
+        border="rgba(47,140,255,0.4)"
+        textColor="#76b4ff"
         label="Overtime"
         gradient
-        gradientColor="34,197,94"
+        gradientColor="47,140,255"
       />
     );
   }
@@ -185,9 +185,9 @@ export function StatusBadge({ record, className = "" }: StatusBadgeProps) {
     return (
       <BadgePill
         className={className}
-        bg="rgba(47,140,255,0.2)"
-        border="rgba(47,140,255,0.4)"
-        textColor="#76b4ff"
+        bg="rgba(92,255,113,0.2)"
+        border="rgba(92,255,113,0.4)"
+        textColor="#c4ffd0"
         label="Clocked In"
       />
     );
