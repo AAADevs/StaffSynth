@@ -13,7 +13,6 @@ import { apiRequest } from "@/lib/queryClient";
 import { useCallback, useEffect, useState } from "react";
 import { startAttendanceEventSource, stopAttendanceEventSource } from "@/lib/attendance-events";
 import { invalidateAttendanceQueries } from "@/lib/attendance-sync";
-import { useToast } from "@/hooks/use-toast";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 
 import Landing from "@/pages/landing";
@@ -38,6 +37,7 @@ import MyAttendance from "@/pages/my-attendance";
 import MyLeaves from "@/pages/my-leaves";
 import MyPayroll from "@/pages/my-payroll";
 import LeaveManagement from "@/pages/leave-management";
+import AttendanceActivityLogs from "@/pages/attendance-activity-logs";
 
 // Helper to check if user has admin/manager role
 function isAdminRole(role?: string | null): boolean {
@@ -72,6 +72,7 @@ function Router() {
           <Route path="/departments/:id" component={DepartmentEmployees} />
           <Route path="/departments" component={Departments} />
           <Route path="/attendance" component={Attendance} />
+          <Route path="/attendance-logs" component={AttendanceActivityLogs} />
           <Route path="/bulk-calendar" component={BulkCalendar} />
           <Route path="/shifts" component={Shifts} />
           <Route path="/reports" component={Reports} />
@@ -161,9 +162,11 @@ function AuthenticatedLayout() {
   const isFullScreenPage = location === "/" || location === "/attendance";
   const isDepartmentPage =
     location === "/departments" || /^\/departments\/[^/]+$/.test(location);
+  const isActivityLogsPage = location === "/attendance-logs";
   const isWideContentPage =
     isDepartmentPage ||
     location === "/employees" ||
+    location === "/attendance-logs" ||
     location === "/payroll" ||
     location === "/payroll/loans";
   const [bellAnchor, setBellAnchor] = useState<HTMLDivElement | null>(null);
@@ -188,6 +191,10 @@ function AuthenticatedLayout() {
     "/attendance": {
       title: "Attendance Records",
       description: "Track and manage employee clock-in and clock-out records"
+    },
+    "/attendance-logs": {
+      title: "Activity Logs",
+      description: "Live audit trail of processed clock-ins and clock-outs",
     },
     "/bulk-calendar": {
       title: "Bulk Attendance Calendars",
@@ -392,12 +399,20 @@ function AuthenticatedLayout() {
             <Router />
           </main>
         ) : (
-          <main className="flex-1 overflow-auto min-h-0">
+          <main
+            className={`flex-1 min-h-0 ${
+              isActivityLogsPage
+                ? "overflow-hidden flex flex-col"
+                : "overflow-auto"
+            }`}
+          >
             <div
               className={
-                isWideContentPage
-                  ? "w-full px-6 py-8"
-                  : "max-w-7xl mx-4 px-4 py-8"
+                isActivityLogsPage
+                  ? "w-full px-6 py-6 flex-1 flex flex-col min-h-0"
+                  : isWideContentPage
+                    ? "w-full px-6 py-8"
+                    : "max-w-7xl mx-4 px-4 py-8"
               }
             >
               <Router />
@@ -412,7 +427,6 @@ function AuthenticatedLayout() {
 function AppContent() {
   const { isAuthenticated, isLoading } = useAuth();
   const [isInvitationRoute] = useRoute("/accept-invitation");
-  const { toast } = useToast();
 
   // Initialize Change Stream event source when authenticated
   useEffect(() => {
@@ -425,23 +439,6 @@ function AppContent() {
       };
     }
   }, [isAuthenticated, isInvitationRoute]);
-
-  // Show toast notification when a real-time biometric punch arrives
-  useEffect(() => {
-    if (!isAuthenticated || isInvitationRoute) return;
-
-    const handleBiometricPunch = (e: Event) => {
-      const data = (e as CustomEvent).detail;
-      toast({
-        title: data.action === "CLOCK_IN" ? "Employee Clocked In" : "Employee Clocked Out",
-        description: `Employee #${data.employeeId} punched at ${new Date().toLocaleTimeString()}`,
-        duration: 4000,
-      });
-    };
-
-    window.addEventListener("biometric-punch", handleBiometricPunch);
-    return () => window.removeEventListener("biometric-punch", handleBiometricPunch);
-  }, [isAuthenticated, isInvitationRoute, toast]);
 
   useEffect(() => {
     if (!isAuthenticated || isInvitationRoute) {

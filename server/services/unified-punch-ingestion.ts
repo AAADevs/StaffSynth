@@ -30,6 +30,10 @@ import {
 } from "./employee-lock";
 
 import { unifiedEventsService } from "./unified-events-service";
+import {
+  recordAttendanceActivity,
+  type ActivityLogSource,
+} from "./attendance-activity-log.service";
 
 /* ======================================================
    MODULE-LEVEL COMPANY SETTINGS CACHE (5-minute TTL)
@@ -59,6 +63,7 @@ export interface IngestPunchInput {
   punchTimeUTC: Date;
   source: PunchSource;
   rawPayload?: any;
+  activitySource?: ActivityLogSource;
 }
 
 export interface IngestPunchResult {
@@ -103,6 +108,15 @@ export async function ingestPunch(
       },
       session
     );
+
+    if (rawLog.isProcessed) {
+      return {
+        success: false,
+        rawLogId: rawLog._id.toString(),
+        employeeId: rawLog.employeeId ?? undefined,
+        rejectionReason: "DUPLICATE",
+      };
+    }
 
     const employee =
       await storage.findEmployeeByDeviceIdentifierForCompany(
@@ -317,11 +331,6 @@ export async function ingestPunch(
     punchResult.success &&
     (punchResult.action === 'CLOCK_IN' || punchResult.action === 'CLOCK_OUT')
   ) {
-    // console.log('[PUNCH SSE] Emitting attendance.updated', {
-    //   companyId: input.companyId,
-    //   employeeId: punchResult.employeeId,
-    //   action: punchResult.action,
-    // });
     unifiedEventsService.emit('attendance.updated', {
       type: 'attendance.updated',
       companyId: input.companyId,
@@ -329,6 +338,17 @@ export async function ingestPunch(
       action: punchResult.action,
       timestamp: new Date().toISOString(),
     });
+
+    if (punchResult.employeeId) {
+      await recordAttendanceActivity({
+        companyId: input.companyId,
+        employeeId: punchResult.employeeId,
+        deviceId: input.deviceId,
+        timestamp: input.punchTimeUTC,
+        action: punchResult.action,
+        source: input.activitySource ?? (input.source === 'pull' ? 'device_sync' : 'push'),
+      }).catch(() => undefined);
+    }
   }
 
   return punchResult;

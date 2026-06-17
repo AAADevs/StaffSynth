@@ -50,6 +50,7 @@ function scheduleInvalidation(queryClient: QueryClient, employeeId?: number) {
             route === "/api/attendance/active" ||
             route === "/api/attendance/recent" ||
             route === "/api/attendance/summary" ||
+            route === "/api/attendance/activity-logs" ||
             route === "/api/stats"
           ) {
             return true;
@@ -111,13 +112,6 @@ export function startAttendanceEventSource(queryClient: QueryClient): void {
             queryClient,
             data.employeeId != null ? Number(data.employeeId) : undefined
           );
-
-          // Immediately dispatch DOM event for toast notifications — no delay needed
-          if (data.action === "CLOCK_IN" || data.action === "CLOCK_OUT") {
-            window.dispatchEvent(
-              new CustomEvent("biometric-punch", { detail: data })
-            );
-          }
         }
 
         if (data.type === "EMPLOYEE_SYNC_UPDATED") {

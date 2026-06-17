@@ -23,6 +23,36 @@ const MAX_FUTURE_DRIFT_MS = 24 * 60 * 60 * 1000; // 24 hours max future drift
 const SAFE_CURSOR_WINDOW_MS = 24 * 60 * 60 * 1000; // 24 hours buffer to avoid hard-stop skips
 const CURSOR_DRIFT_RESET_MS = 2 * 60 * 60 * 1000; // Reset cursor if it drifts >2h ahead of device logs
 
+async function recordDeviceSyncLog(data: {
+  deviceId: number | string;
+  companyId: string;
+  status: "success" | "failed" | "partial";
+  recordsProcessed?: number;
+  recordsCreated?: number;
+  recordsUpdated?: number;
+  recordsFailed?: number;
+  errorMessage?: string;
+  duration?: number;
+}) {
+  try {
+    await storage.createDeviceSyncLog({
+      deviceId: String(data.deviceId),
+      companyId: data.companyId,
+      syncType: "attendance",
+      status: data.status,
+      recordsProcessed: data.recordsProcessed ?? 0,
+      recordsCreated: data.recordsCreated ?? 0,
+      recordsUpdated: data.recordsUpdated ?? 0,
+      recordsFailed: data.recordsFailed ?? 0,
+      errorMessage: data.errorMessage ?? null,
+      completedAt: new Date(),
+      duration: data.duration ?? 0,
+    });
+  } catch (logError: any) {
+    console.warn("[BIOMETRIC SYNC] Failed to write sync log:", logError?.message);
+  }
+}
+
 export interface SyncAttendanceLogsResult {
   success: boolean;
   created: number;
@@ -394,12 +424,21 @@ export async function syncAttendanceLogs(
       return { success: false, created: 0, skipped: 0, error, logsReceived: 0 };
     }
 
+    const companyId = String(device.companyId);
+
     // Validate IP if present
     if (device.ipAddress) {
       const ipRegex = /^((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/;
       if (!ipRegex.test(String(device.ipAddress))) {
         const error = "Invalid device IP address format";
         await updateDeviceSyncStatus(false, error);
+        await recordDeviceSyncLog({
+          deviceId,
+          companyId,
+          status: "failed",
+          errorMessage: error,
+          duration: Date.now() - syncStartTime,
+        });
         return { success: false, created: 0, skipped: 0, error, logsReceived: 0 };
       }
     }
@@ -407,6 +446,13 @@ export async function syncAttendanceLogs(
     if (!device.ipAddress || !device.port) {
       const error = "Device missing IP/port configuration";
       await updateDeviceSyncStatus(false, error);
+      await recordDeviceSyncLog({
+        deviceId,
+        companyId,
+        status: "failed",
+        errorMessage: error,
+        duration: Date.now() - syncStartTime,
+      });
       return { success: false, created: 0, skipped: 0, error, logsReceived: 0 };
     }
 
@@ -431,7 +477,6 @@ export async function syncAttendanceLogs(
     }
     mutexAcquired = true;
 
-    const companyId = String(device.companyId);
     const company = await storage.getCompanySettings(companyId).catch(() => null);
     const companyTimezone = company?.timezone || 'Asia/Karachi';
     const normalizedDeviceId = String(device.deviceId || deviceId);
@@ -456,6 +501,13 @@ export async function syncAttendanceLogs(
     if (fetchResult.error) {
       // Device connection failed - update status but don't throw
       await updateDeviceSyncStatus(false, fetchResult.error);
+      await recordDeviceSyncLog({
+        deviceId,
+        companyId,
+        status: "failed",
+        errorMessage: fetchResult.error,
+        duration: Date.now() - syncStartTime,
+      });
       return { success: false, created: 0, skipped: 0, error: fetchResult.error, logsReceived: 0 };
     }
     
@@ -467,6 +519,13 @@ export async function syncAttendanceLogs(
     if (rawLogs.length === 0) {
       await updateDeviceSyncStatus(true);
       const syncDurationMs = Date.now() - syncStartTime;
+      await recordDeviceSyncLog({
+        deviceId,
+        companyId,
+        status: "success",
+        recordsProcessed: 0,
+        duration: syncDurationMs,
+      });
       console.log(`[BIOMETRIC SYNC] No logs from device ${deviceName} (sync took ${syncDurationMs}ms)`);
       return { success: true, created: 0, skipped: 0, logsReceived: 0, syncDurationMs };
     }
@@ -522,6 +581,7 @@ export async function syncAttendanceLogs(
         deviceUserId,
         punchTimeUTC,
         source: 'pull' as const,
+        activitySource: 'device_sync',
         rawPayload: raw,
       };
 
@@ -664,6 +724,29 @@ export async function syncAttendanceLogs(
 
     // CRITICAL: Always update lastSyncAt on successful sync
     await updateDeviceSyncStatus(true);
+
+    const failedCount = batchResult
+      ? batchResult.results.filter((r) => !r.success && r.rejectionReason !== "DUPLICATE").length
+      : 0;
+    const duplicateCount = batchResult
+      ? batchResult.results.filter((r) => r.rejectionReason === "DUPLICATE").length
+      : 0;
+
+    await recordDeviceSyncLog({
+      deviceId,
+      companyId,
+      status:
+        failedCount > 0 && created === 0
+          ? "failed"
+          : failedCount > 0
+            ? "partial"
+            : "success",
+      recordsProcessed: logsReceived,
+      recordsCreated: created,
+      recordsUpdated: duplicateCount + Math.max(0, skipped - duplicateCount),
+      recordsFailed: failedCount,
+      duration: syncDurationMs,
+    });
     
       // Track sync for alert health monitoring
       recordSync(companyId);
@@ -698,6 +781,23 @@ export async function syncAttendanceLogs(
   } catch (error: any) {
     const errorMessage = error.message || "Device sync failed";
     console.error(`[BIOMETRIC SYNC] Fatal error for device ${deviceId}:`, errorMessage);
+
+    try {
+      const failedDevice = await storage.getBiometricDevice(deviceId).catch(() => null);
+      if (failedDevice?.companyId) {
+        await recordDeviceSyncLog({
+          deviceId,
+          companyId: String(failedDevice.companyId),
+          status: "failed",
+          recordsProcessed: logsReceived,
+          recordsCreated: created,
+          errorMessage: errorMessage,
+          duration: Date.now() - syncStartTime,
+        });
+      }
+    } catch {
+      // ignore logging failures
+    }
     
     // Update device status on failure
     try {

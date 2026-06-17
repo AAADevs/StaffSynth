@@ -3823,6 +3823,35 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.get("/api/attendance/activity-logs", isAuthenticated, async (req: any, res) => {
+    try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res
+          .status(400)
+          .json({ error: "User must be associated with a company" });
+      }
+
+      const limit = parseInt(String(req.query.limit ?? "50"), 10) || 50;
+      const cursor = req.query.cursor
+        ? parseInt(String(req.query.cursor), 10)
+        : undefined;
+
+      const { listAttendanceActivityLogs } = await import(
+        "./services/attendance-activity-log.service"
+      );
+
+      res.json(
+        await listAttendanceActivityLogs(companyId, {
+          limit,
+          cursor: Number.isFinite(cursor) ? cursor : undefined,
+        }),
+      );
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   // Lightweight attendance summary for dashboard
   app.get("/api/attendance/summary", isAuthenticated, async (req: any, res) => {
     try {
@@ -11410,6 +11439,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             deviceUserId,
             punchTimeUTC,
             source: "pull",
+            activitySource: "csv_upload",
             rawPayload: log,
           });
         }

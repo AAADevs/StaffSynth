@@ -20,6 +20,7 @@ import {
   ClipboardList,
   CalendarDays,
   Wallet,
+  ScrollText,
 } from "lucide-react";
 import { APP_LOGO } from "@/lib/constants";
 import { useAuth } from "@/hooks/useAuth";
@@ -61,6 +62,7 @@ const hrMenuItems = [
     icon: imgIcon4,
     lucideIcon: Calendar,
   },
+
   { title: "Shifts", url: "/shifts", icon: imgIcon10, lucideIcon: Timer },
   { title: "Reports", url: "/reports", icon: imgIcon5, lucideIcon: FileText },
   { title: "Payroll", url: "/payroll", icon: imgIcon6, lucideIcon: DollarSign },
@@ -83,6 +85,13 @@ const hrMenuItems = [
   //   lucideIcon: Plug,
   // },
   { title: "Users", url: "/users", icon: imgIcon8, lucideIcon: UserCog },
+
+  {
+    title: "Activity Logs",
+    url: "/attendance-logs",
+    icon: "",
+    lucideIcon: ScrollText,
+  },
 ];
 
 // Navigation menu items (Employee Self-Service)
@@ -365,6 +374,7 @@ export function NewSidebar() {
                 Employees: "w-[68.125px]",
                 Departments: "w-[81.063px]",
                 Attendance: "w-[72.031px]",
+                "Activity Logs": "w-[88px]",
                 Shifts: "w-[40px]",
                 Stats: "w-[31.875px]",
                 Reports: "w-[48.188px]",
@@ -382,6 +392,7 @@ export function NewSidebar() {
                 Employees: "left-[34.5px]",
                 Departments: "left-[41px]",
                 Attendance: "left-[36px]",
+                "Activity Logs": "left-[44px]",
                 Shifts: "left-[20.5px]",
                 Stats: "left-[16px]",
                 Reports: "left-[24.5px]",
