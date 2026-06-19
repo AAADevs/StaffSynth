@@ -506,6 +506,61 @@ export function AttendanceTable({
                 (record as any)._id
                 ?? `${String(record.id ?? "")}-${workDateKey}`;
 
+              if (
+                normalizedStatus === "holiday" ||
+                (record as any).recordType === "holiday"
+              ) {
+                return (
+                  <div
+                    key={rowKey}
+                    className="h-[44px] grid gap-x-2 px-4 items-center min-w-[960px] bg-[rgba(20,27,43,0.7)] border-y border-[rgba(139,92,246,0.12)]"
+                    style={{ gridTemplateColumns }}
+                    data-testid={`row-holiday-${record.id}`}
+                    data-record-id={record.id}
+                  >
+                    <div />
+                    <div />
+                    <div
+                      className="flex items-center justify-center min-w-0"
+                      style={{ gridColumn: isAttendanceVariant ? "3 / 6" : "3 / 5" }}
+                    >
+                      <span className="text-[12px] font-bold tracking-[0.08em] text-[#d084ff] uppercase truncate">
+                        {(record as any).holidayName || "HOLIDAY"}
+                      </span>
+                    </div>
+                    {isAttendanceVariant && (
+                      <div className="flex items-center justify-start">
+                        <p
+                          className="text-[12px] leading-[24px] text-[#f9faff]"
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
+                        >
+                          {formatWorkDateDisplay(workDateForDisplay)}
+                        </p>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-start min-w-0 overflow-hidden">
+                      <div className="relative h-[28px] inline-flex items-center justify-center max-w-full">
+                        <div className="relative flex items-center justify-center px-[11px] py-[5px] rounded-full h-full max-w-full overflow-hidden bg-[rgba(107,114,128,0.55)] border border-[rgba(255,255,255,0.2)]">
+                          <p
+                            className="text-[11px] leading-none truncate text-[#f9faff]"
+                            style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
+                          >
+                            Holiday
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                    {isAttendanceVariant && (
+                      <>
+                        <div className="w-10" />
+                        <div className="w-10" />
+                        <div />
+                      </>
+                    )}
+                  </div>
+                );
+              }
+
               return (
                 <div
                   key={rowKey}
