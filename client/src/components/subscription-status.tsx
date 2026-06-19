@@ -24,10 +24,15 @@ interface SubscriptionPlan {
   id: string;
   name: string;
   slug: string;
-  monthlyPrice: number;
+  monthlyPrice: number | string;
   userLimit: number;
   features: string[];
 }
+
+const formatMonthlyPrice = (price: number | string | null | undefined) => {
+  const numericPrice = Number(price);
+  return Number.isFinite(numericPrice) ? numericPrice.toFixed(2) : null;
+};
 
 export function SubscriptionStatus() {
   const { toast } = useToast();
@@ -122,6 +127,7 @@ export function SubscriptionStatus() {
   const subscriptionData = subscription || defaultSubscription;
   const isPaid = subscriptionData.planType === "paid";
   const isExpired = subscriptionData.status === "expired" || !subscriptionData.isActive;
+  const tier1MonthlyPrice = formatMonthlyPrice(tier1Plan?.monthlyPrice);
   
   // Calculate days remaining accurately from expiry date
   // Use backend value if available, otherwise calculate from expiry date
@@ -270,8 +276,8 @@ export function SubscriptionStatus() {
             <p className="text-xs font-medium text-[#f9faff] text-center leading-[24px] whitespace-nowrap" style={{ fontFamily: "'Aeonik'" }}>
               {upgradeMutation.isPending
                 ? "Processing..."
-                : tier1Plan?.monthlyPrice
-                  ? `Upgrade to Paid Plan - $${tier1Plan.monthlyPrice.toFixed(2)}/month`
+                : tier1MonthlyPrice
+                  ? `Upgrade to Paid Plan - $${tier1MonthlyPrice}/month`
                   : "Upgrade to Paid Plan"}
             </p>
           </div>

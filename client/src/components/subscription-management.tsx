@@ -11,11 +11,20 @@ interface SubscriptionPlan {
   name: string;
   slug: string;
   description?: string;
-  monthlyPrice: number;
+  monthlyPrice: number | string;
   userLimit: number;
   features: string[];
   isActive: boolean;
 }
+
+const getMonthlyPrice = (price: number | string | null | undefined) => {
+  const numericPrice = Number(price);
+  return Number.isFinite(numericPrice) ? numericPrice : 0;
+};
+
+const formatMonthlyPrice = (price: number | string | null | undefined) => {
+  return getMonthlyPrice(price).toFixed(2);
+};
 
 interface SubscriptionData {
   id: string;
@@ -128,7 +137,7 @@ export function SubscriptionManagement() {
   // Filter out Enterprise plan (isActive: false) and sort by price
   const displayPlans = (plans || [])
     .filter((plan) => plan.isActive && plan.slug !== "enterprise")
-    .sort((a, b) => a.monthlyPrice - b.monthlyPrice);
+    .sort((a, b) => getMonthlyPrice(a.monthlyPrice) - getMonthlyPrice(b.monthlyPrice));
 
   const handlePlanAction = (planSlug: string) => {
     if (planSlug === currentPlanSlug) {
@@ -272,7 +281,7 @@ export function SubscriptionManagement() {
                   {/* Price */}
                   <div className="flex items-baseline gap-2">
                     <p className="text-2xl font-bold text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                      ${plan.monthlyPrice.toFixed(2)}
+                      ${formatMonthlyPrice(plan.monthlyPrice)}
                     </p>
                     <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       /month
