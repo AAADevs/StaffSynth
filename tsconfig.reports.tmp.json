@@ -1,5 +1,0 @@
-{
-  "extends": "./tsconfig.json",
-  "include": ["client/src/pages/reports.tsx", "shared/**/*"],
-  "exclude": []
-}
