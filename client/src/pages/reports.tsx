@@ -1,27 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import {
-  FileText,
   Calendar,
-  TrendingUp,
   Users,
   Clock,
   Target,
   CheckCircle,
-  AlertCircle,
-  BarChart3,
   Activity,
 } from "lucide-react";
 import { StatCard } from "@/components/stat-card";
 import { Button } from "@/components/ui/button";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-} from "@/components/ui/card";
 import {
   Select,
   SelectContent,
@@ -36,7 +25,6 @@ import {
 } from "@/components/ui/popover";
 import { Calendar as CalendarComponent } from "@/components/ui/calendar";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Badge } from "@/components/ui/badge";
 import { format } from "date-fns";
 import {
   BarChart,
@@ -101,7 +89,6 @@ export default function Reports() {
     to: undefined,
   });
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
-  const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
 
   const modeOptions = [
     { value: "hr", label: "HR Management" },
@@ -133,6 +120,27 @@ export default function Reports() {
     presentToday: number;
     absentToday: number;
     activeSessions: number;
+  };
+
+  type SummaryRow = {
+    id: string | number;
+    name: string;
+    department?: string;
+    status?: string;
+    risk?: string;
+    presentDays?: number;
+    lateArrivals?: number;
+    anomalies?: number;
+    payableHours?: number;
+    overtime?: number;
+    deductions?: number;
+  };
+
+  type PayrollApiRow = Partial<SummaryRow>;
+  type HourChartPoint = {
+    name?: string;
+    date?: string;
+    hours?: number;
   };
 
   // Fetch overall stats (same as dashboard)
@@ -189,7 +197,6 @@ export default function Reports() {
   const overallData = !isEmployeeView ? reportData?.reportData : null;
   const payrollData = !isEmployeeView ? overallData?.payroll : null;
 
-  console.log({ overallData, isEmployeeView, employeeData, reportData });
   const hrSummaryRows = (employees || []).slice(0, 5).map((employee) => ({
     id: employee.id,
     name: `${employee.firstName} ${employee.lastName}`,
@@ -212,9 +219,15 @@ export default function Reports() {
       anomalies: 0,
     }));
 
-  const payrollSummaryRows =
+  const payrollSummaryRows: SummaryRow[] =
     Array.isArray(payrollData?.rows) && payrollData.rows.length > 0
-      ? payrollData.rows
+      ? payrollData.rows.map((row: PayrollApiRow) => ({
+          id: row.id ?? row.name ?? "payroll-row",
+          name: row.name ?? "Unknown",
+          payableHours: row.payableHours ?? 0,
+          overtime: row.overtime ?? 0,
+          deductions: row.deductions ?? 0,
+        }))
       : (employees || []).slice(0, 5).map((employee) => ({
           id: employee.id,
           name: `${employee.firstName} ${employee.lastName}`,
@@ -236,9 +249,9 @@ export default function Reports() {
     ? (employeeData?.attendance?.lateArrivals ?? 0)
     : (payrollData?.exceptions ?? overallData?.lateArrivals ?? 0);
   const payrollTrendData = isEmployeeView
-    ? (employeeData?.charts?.hours || []).map((item: any) => ({
+    ? ((employeeData?.charts?.hours || []) as HourChartPoint[]).map((item) => ({
         name: item.name || item.date,
-        hours: item.hours,
+        hours: item.hours ?? 0,
       }))
     : Array.isArray(payrollData?.trendData) && payrollData.trendData.length > 0
       ? payrollData.trendData
@@ -266,6 +279,12 @@ export default function Reports() {
     { name: "Deductions", value: Number(payrollData?.deductionEntries ?? 0) },
     { name: "Exceptions", value: Number(payrollExceptions || 0) },
   ];
+  const summaryRows: SummaryRow[] =
+    reportMode === "hr"
+      ? hrSummaryRows
+      : reportMode === "attendance"
+        ? attendanceSummaryRows
+        : payrollRows;
 
   // if (!overallData?.todayStats || !employeeData?.employeeName)
   //   return <>Loading...</>;
@@ -1205,7 +1224,7 @@ export default function Reports() {
                       style={{ fontFamily: "'Aeonik', sans-serif" }}
                     >
                       {isEmployeeView
-                        ? (100 - employeeData.stats?.attendanceRate ?? 0)
+                        ? 100 - (employeeData.stats?.attendanceRate ?? 0)
                         : (overallData?.attendanceRate ?? 0)}
                       %
                     </div>
@@ -1813,12 +1832,7 @@ export default function Reports() {
                         </tr>
                       </thead>
                       <tbody className="text-[#f9faff]">
-                        {(reportMode === "hr"
-                          ? hrSummaryRows
-                          : reportMode === "attendance"
-                            ? attendanceSummaryRows
-                            : payrollRows
-                        ).map((row: any) => (
+                        {summaryRows.map((row) => (
                           <tr
                             key={row.id}
                             className="border-t border-[rgba(38,52,83,0.4)] hover:bg-[rgba(14,22,42,0.6)] cursor-pointer"
@@ -1832,50 +1846,39 @@ export default function Reports() {
                             {reportMode === "hr" && (
                               <>
                                 <td className="px-4 py-3">
-                                  {(row as any).department}
+                                  {row.department}
                                 </td>
                                 <td className="px-4 py-3 capitalize">
-                                  {(row as any).status}
+                                  {row.status}
                                 </td>
-                                <td className="px-4 py-3">
-                                  {(row as any).risk}
-                                </td>
+                                <td className="px-4 py-3">{row.risk}</td>
                               </>
                             )}
                             {reportMode === "attendance" && (
                               <>
                                 <td className="px-4 py-3">
-                                  {(row as any).presentDays}
+                                  {row.presentDays}
                                 </td>
                                 <td className="px-4 py-3">
-                                  {(row as any).lateArrivals}
+                                  {row.lateArrivals}
                                 </td>
-                                <td className="px-4 py-3">
-                                  {(row as any).anomalies}
-                                </td>
+                                <td className="px-4 py-3">{row.anomalies}</td>
                               </>
                             )}
                             {reportMode === "payroll" && (
                               <>
                                 <td className="px-4 py-3">
-                                  {(row as any).payableHours}
+                                  {row.payableHours}
                                 </td>
+                                <td className="px-4 py-3">{row.overtime}</td>
                                 <td className="px-4 py-3">
-                                  {(row as any).overtime}
-                                </td>
-                                <td className="px-4 py-3">
-                                  {(row as any).deductions}
+                                  {row.deductions}
                                 </td>
                               </>
                             )}
                           </tr>
                         ))}
-                        {(reportMode === "hr"
-                          ? hrSummaryRows
-                          : reportMode === "attendance"
-                            ? attendanceSummaryRows
-                            : payrollRows
-                        ).length === 0 && (
+                        {summaryRows.length === 0 && (
                           <tr>
                             <td
                               colSpan={4}
