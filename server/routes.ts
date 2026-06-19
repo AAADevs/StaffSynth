@@ -2955,6 +2955,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         monthlySalary: validatedRaw.monthlySalary ?? undefined,
         salaryType: validatedRaw.salaryType ?? "monthly",
         overtimeRate: validatedRaw.overtimeRate ?? 1.5,
+        overtimeEligible: (validatedRaw as any).overtimeEligible ?? false,
         isExemptEmployee: (validatedRaw as any).isExemptEmployee ?? false,
         monthlyTaxDeduction: validatedRaw.monthlyTaxDeduction ?? undefined,
         currency: validatedRaw.currency ?? defaultCurrency,
@@ -3020,6 +3021,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       if ("overtimeRate" in req.body) {
         finalData.overtimeRate = validated.overtimeRate ?? 1.5;
+      }
+      if ("overtimeEligible" in req.body) {
+        finalData.overtimeEligible = (validated as any).overtimeEligible ?? false;
       }
       if ("monthlyTaxDeduction" in req.body) {
         finalData.monthlyTaxDeduction = validated.monthlyTaxDeduction ?? null;
@@ -12545,7 +12549,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // ============================================================================
 
   // Normalizes old-format employee documents to the current schema:
-  //   - Adds hireDate, overtimeHourlyRate, isExemptEmployee where missing
+  //   - Adds hireDate, overtimeHourlyRate, overtimeEligible, isExemptEmployee where missing
   //   - Uppercases salaryType ("monthly" → "MONTHLY")
   //   - Removes legacy bitrix24Id field
   // Idempotent — safe to run multiple times.
@@ -12578,6 +12582,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             $set: {
               hireDate: { $ifNull: ["$hireDate", null] },
               overtimeHourlyRate: { $ifNull: ["$overtimeHourlyRate", null] },
+              overtimeEligible: { $ifNull: ["$overtimeEligible", false] },
               isExemptEmployee: { $ifNull: ["$isExemptEmployee", false] },
               salaryType: {
                 $toUpper: { $ifNull: ["$salaryType", "MONTHLY"] },

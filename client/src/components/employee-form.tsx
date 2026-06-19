@@ -81,6 +81,7 @@ const formSchema = z
     hourlyRate: z.coerce.number().min(0).optional(),
     overtimeHourlyRate: z.coerce.number().min(0).optional(),
     overtimeRate: z.coerce.number().min(1, "Overtime multiplier must be at least 1").default(1.5),
+    overtimeEligible: z.boolean().default(false),
     monthlyTaxDeduction: z.coerce.number().min(0).optional(),
     isExemptEmployee: z.boolean().default(false),
     currency: z.string().default("PKR"),
@@ -127,6 +128,7 @@ function toApiPayload(data: FormValues) {
     medicalAllowance: data.medicalAllowance || 0,
     transportationAllowance: data.transportationAllowance || 0,
     overtimeRate: data.overtimeRate || 1.5,
+    overtimeEligible: data.overtimeEligible ?? false,
     currency: data.currency || "PKR",
     isExemptEmployee: data.isExemptEmployee ?? false,
     hourlyRate: data.salaryType === "HOURLY" ? data.hourlyRate : undefined,
@@ -175,6 +177,7 @@ function employeeToFormValues(
         ? "HOURLY"
         : "MONTHLY",
     overtimeRate: toFormNumber(employee?.overtimeRate, 1.5),
+    overtimeEligible: employee?.overtimeEligible ?? false,
     monthlyTaxDeduction: toOptionalFormNumber(employee?.monthlyTaxDeduction),
     isExemptEmployee:
       employee?.isExemptEmployee ??
@@ -252,7 +255,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
     }
   }, [position, form]);
 
-  const taxTop = 922 + 93 + (isHourly ? 93 + 93 : 0); // Added space for overtimeHourlyRate and overtimeRate
+  const overtimeEligibleTop = 922 + 93 + (isHourly ? 93 + 93 : 0);
+  const taxTop = overtimeEligibleTop + 75;
   const exemptTop = taxTop + 130; // Tax field has description text (~30px extra), so needs 130px not 93px
   const dividerTop = exemptTop + 75; // Exempt checkbox+text area is ~75px tall (no input box)
 
@@ -942,6 +946,33 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
               />
           </>
           )}
+
+        {/* Overtime Eligibility Checkbox - dynamic top */}
+          <FormField
+            control={form.control}
+            name="overtimeEligible"
+            render={({ field }) => (
+            <FormItem className="absolute left-[32px] w-[459px] flex flex-row items-start space-x-3 space-y-0" style={{ top: `${overtimeEligibleTop}px` }}>
+              <FormControl>
+                <Checkbox
+                  checked={field.value}
+                  onCheckedChange={field.onChange}
+                  data-testid="checkbox-overtime-eligible"
+                  className="mt-1"
+                />
+              </FormControl>
+              <div className="space-y-1 leading-none">
+                <FormLabel className="text-xs text-[#f9faff] leading-5" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  Assign Overtime
+                </FormLabel>
+                <p className="text-xs text-[#c3c8d9] leading-5" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  Enable this only if the employee should receive overtime badges and overtime pay.
+                </p>
+              </div>
+              <FormMessage />
+            </FormItem>
+            )}
+          />
 
         {/* Monthly Tax Deduction - dynamic top, left: 32px, width: 459px */}
           <FormField

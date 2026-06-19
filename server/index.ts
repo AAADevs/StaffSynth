@@ -1115,6 +1115,7 @@ async function killProcessOnPort(port: number): Promise<void> {
             $set: {
               hireDate:           { $ifNull: ["$hireDate", null] },
               overtimeHourlyRate: { $ifNull: ["$overtimeHourlyRate", null] },
+              overtimeEligible:   { $ifNull: ["$overtimeEligible", false] },
               isExemptEmployee:   { $ifNull: ["$isExemptEmployee", false] },
               salaryType: {
                 $toUpper: { $ifNull: ["$salaryType", "MONTHLY"] },

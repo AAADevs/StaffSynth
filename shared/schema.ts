@@ -49,6 +49,7 @@ export const employees = pgTable("employees", {
   monthlySalary: numeric("monthly_salary", { precision: 10, scale: 2 }), // Fixed monthly salary (deprecated - use basicSalary + allowances)
   salaryType: text("salary_type").default("MONTHLY"), // "MONTHLY" or "HOURLY" (uppercase)
   overtimeRate: numeric("overtime_rate", { precision: 10, scale: 2 }).default("1.5"), // Overtime multiplier (e.g., 1.5x)
+  overtimeEligible: boolean("overtime_eligible").default(false).notNull(), // Whether employee is assigned overtime eligibility
   monthlyTaxDeduction: numeric("monthly_tax_deduction", { precision: 10, scale: 2 }), // Optional monthly tax deduction (if empty, auto-calculated)
   isExemptEmployee: boolean("is_exempt_employee").default(false).notNull(), // Whether employee is exempt from overtime (managers default to true)
   currency: varchar("currency", { length: 3 }).default("PKR").notNull(), // Currency code: USD, PKR, AED, EUR
@@ -701,6 +702,7 @@ export const insertEmployeeSchema = createInsertSchema(employees).omit({
     const num = typeof val === 'string' ? parseFloat(val) : val;
     return isNaN(num) ? 1.5 : num;
   }),
+  overtimeEligible: z.boolean().optional().default(false),
   monthlyTaxDeduction: z.union([z.string(), z.number()]).optional().transform((val) => {
     if (val === undefined || val === null || val === "") return undefined;
     const num = typeof val === 'string' ? parseFloat(val) : val;

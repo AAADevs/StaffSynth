@@ -42,11 +42,16 @@ export function StatusBadge({ record, className = "" }: StatusBadgeProps) {
     String(record.clockOut) !== String(record.clockIn);
   const hasClockIn = record.clockIn !== null && record.clockIn !== undefined;
 
-  // Overtime: explicit flag from server, or computed minutes beyond shift
+  const canShowOvertime =
+    r.overtimeEligible === true ||
+    r.employee?.overtimeEligible === true;
+
+  // Overtime only shows when employee is explicitly assigned overtime.
   const isOvertime =
-    r.isOvertime === true ||
-    r.overtime === true ||
-    (typeof r.overtimeMinutes === "number" && r.overtimeMinutes > 0);
+    canShowOvertime &&
+    (r.isOvertime === true ||
+      r.overtime === true ||
+      (typeof r.overtimeMinutes === "number" && r.overtimeMinutes > 0));
 
   // ============================================================================
   // PRIORITY 1: Overridden (highest — admin used override workflow)

@@ -647,6 +647,11 @@ const EmployeeSchema = new mongoose.Schema(
       required: false,
       min: 1.0,
     },
+    overtimeEligible: {
+      type: Boolean,
+      default: false,
+      required: false,
+    },
     isExemptEmployee: {
       type: Boolean,
       default: false,
@@ -3983,6 +3988,7 @@ export class DatabaseStorage implements IStorage {
           (employee as any).overtimeRate,
           1.5,
         ),
+        overtimeEligible: (employee as any).overtimeEligible === true,
         currency: (employee as any).currency || "PKR",
       };
 
@@ -4084,6 +4090,7 @@ export class DatabaseStorage implements IStorage {
             "hourlyRate",
             "monthlySalary",
             "overtimeRate",
+            "overtimeEligible",
             "currency",
             "salaryType",
           ].includes(key)
@@ -4138,6 +4145,10 @@ export class DatabaseStorage implements IStorage {
         (employee as any).overtimeRate,
         1.5,
       );
+    }
+
+    if ("overtimeEligible" in employee) {
+      updateData.overtimeEligible = (employee as any).overtimeEligible === true;
     }
 
     if ("monthlyTaxDeduction" in employee) {
