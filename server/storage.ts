@@ -749,6 +749,7 @@ const DepartmentSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true },
   name: { type: String, required: true },
   description: { type: String },
+  isActive: { type: Boolean, default: true },
   companyId: { type: String, required: true }, // Multi-tenant: company association
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now },
@@ -3253,14 +3254,15 @@ export interface IStorage {
   deleteEmployee(id: number): Promise<void>;
 
   // Departments
-  getDepartments(): Promise<Department[]>;
-  getDepartment(id: number): Promise<Department | undefined>;
+  getDepartments(companyId?: string): Promise<Department[]>;
+  getDepartment(id: number, companyId?: string): Promise<Department | undefined>;
   createDepartment(department: InsertDepartment): Promise<Department>;
   updateDepartment(
     id: number,
     department: Partial<InsertDepartment>,
+    companyId?: string,
   ): Promise<Department>;
-  deleteDepartment(id: number): Promise<void>;
+  deleteDepartment(id: number, companyId?: string): Promise<void>;
 
   // Shifts
   getShifts(): Promise<Shift[]>;
@@ -4367,13 +4369,20 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Departments
-  async getDepartments(): Promise<Department[]> {
-    const departments = await DepartmentModel.find().sort({ name: 1 });
+  async getDepartments(companyId?: string): Promise<Department[]> {
+    const filter = companyId ? { companyId } : {};
+    const departments = await DepartmentModel.find(filter).sort({ name: 1 });
     return departments.map((dept) => toPlainObject<Department>(dept));
   }
 
-  async getDepartment(id: number): Promise<Department | undefined> {
-    const dept = await DepartmentModel.findOne({ id });
+  async getDepartment(
+    id: number,
+    companyId?: string,
+  ): Promise<Department | undefined> {
+    const dept = await DepartmentModel.findOne({
+      id,
+      ...(companyId ? { companyId } : {}),
+    });
     return toPlainObject<Department>(dept);
   }
 
@@ -4387,9 +4396,10 @@ export class DatabaseStorage implements IStorage {
   async updateDepartment(
     id: number,
     department: Partial<InsertDepartment>,
+    companyId?: string,
   ): Promise<Department> {
     const updated = await DepartmentModel.findOneAndUpdate(
-      { id },
+      { id, ...(companyId ? { companyId } : {}) },
       { ...department, updatedAt: new Date() },
       { new: true },
     );
@@ -4397,15 +4407,29 @@ export class DatabaseStorage implements IStorage {
     return toPlainObject<Department>(updated);
   }
 
-  async deleteDepartment(id: number): Promise<void> {
-    // Check if any employees are assigned to this department
-    const assignedEmployees = await EmployeeModel.findOne({ departmentId: id });
+  async deleteDepartment(id: number, companyId?: string): Promise<void> {
+    // Compatibility endpoint: departments are disabled, never physically deleted.
+    const assignedEmployees = await EmployeeModel.findOne({
+      departmentId: id,
+      status: "active",
+      ...(companyId ? { companyId } : {}),
+    });
     if (assignedEmployees) {
       throw new Error(
-        "Cannot delete department with assigned employees. Please reassign employees first.",
+        "Cannot disable department with assigned employees. Please delete or reassign employees first.",
       );
     }
-    await DepartmentModel.deleteOne({ id });
+    const updated = await DepartmentModel.findOneAndUpdate(
+      {
+        id,
+        ...(companyId ? { companyId } : {}),
+      },
+      { isActive: false, updatedAt: new Date() },
+      { new: true },
+    );
+    if (!updated) {
+      throw new Error("Department not found");
+    }
   }
 
   // Shifts

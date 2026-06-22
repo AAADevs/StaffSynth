@@ -608,7 +608,9 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                     </SelectTrigger>
                   </FormControl>
                 <SelectContent className="bg-[rgba(14,22,42,0.95)] border-[rgba(38,52,83,0.5)]">
-                    {departments.map((dept) => (
+                    {departments
+                      .filter((dept) => (dept as Department & { isActive?: boolean }).isActive !== false)
+                      .map((dept) => (
                     <SelectItem key={dept.id} value={dept.id.toString()} className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                         {dept.name}
                       </SelectItem>

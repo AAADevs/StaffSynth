@@ -2918,6 +2918,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Validate incoming data with Zod
       const validatedRaw = insertEmployeeSchema.parse(req.body);
 
+      if (validatedRaw.departmentId) {
+        const department = await storage.getDepartment(
+          validatedRaw.departmentId,
+          companyId,
+        );
+        if (!department) {
+          return res.status(400).json({ error: "Department not found" });
+        }
+        if ((department as any).isActive === false) {
+          return res
+            .status(400)
+            .json({ error: "Cannot assign employee to a disabled department." });
+        }
+      }
+
       // Get default currency from company settings
       const companySettings = await storage.getCompanySettings(companyId);
       const defaultCurrency = companySettings?.defaultCurrency || "PKR";
@@ -2997,6 +3012,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // The schema will handle type coercion (strings to numbers) automatically
       const validated = insertEmployeeSchema.partial().parse(req.body);
       console.log("Validated update data:", JSON.stringify(validated, null, 2));
+
+      if (validated.departmentId) {
+        const department = await storage.getDepartment(
+          validated.departmentId,
+          companyId,
+        );
+        if (!department) {
+          return res.status(400).json({ error: "Department not found" });
+        }
+        if ((department as any).isActive === false) {
+          return res
+            .status(400)
+            .json({ error: "Cannot assign employee to a disabled department." });
+        }
+      }
 
       // Ensure salary fields are properly handled - use validated values or keep existing defaults
       const finalData: any = { ...validated };
@@ -3085,8 +3115,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/departments", isAuthenticated, async (req: any, res) => {
     try {
       const companyId = req.user?.companyId;
-      // Note: getDepartments doesn't filter by companyId yet - departments are company-specific
-      const departments = await storage.getDepartments();
+      if (!companyId) {
+        return res
+          .status(400)
+          .json({ error: "User must be associated with a company" });
+      }
+      const departments = await storage.getDepartments(companyId);
       res.json(departments);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -3112,24 +3146,49 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch("/api/departments/:id", async (req, res) => {
+  app.patch("/api/departments/:id", isAuthenticated, async (req: any, res) => {
     try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res
+          .status(400)
+          .json({ error: "User must be associated with a company" });
+      }
       const id = parseInt(req.params.id, 10);
+      if (Number.isNaN(id)) {
+        return res.status(400).json({ error: "Invalid department ID" });
+      }
       const validated = insertDepartmentSchema.partial().parse(req.body);
-      const department = await storage.updateDepartment(id, validated);
+      const department = await storage.updateDepartment(id, validated, companyId);
       res.json(department);
     } catch (error: any) {
-      res.status(400).json({ error: error.message });
+      const status = error.message === "Department not found" ? 404 : 400;
+      res.status(status).json({ error: error.message });
     }
   });
 
-  app.delete("/api/departments/:id", async (req, res) => {
+  app.delete("/api/departments/:id", isAuthenticated, async (req: any, res) => {
     try {
+      const companyId = req.user?.companyId;
+      if (!companyId) {
+        return res
+          .status(400)
+          .json({ error: "User must be associated with a company" });
+      }
       const id = parseInt(req.params.id, 10);
-      await storage.deleteDepartment(id);
+      if (Number.isNaN(id)) {
+        return res.status(400).json({ error: "Invalid department ID" });
+      }
+      await storage.deleteDepartment(id, companyId);
       res.json({ success: true });
     } catch (error: any) {
-      res.status(500).json({ error: error.message });
+      const status =
+        error.message === "Department not found"
+          ? 404
+          : error.message.includes("assigned employees")
+            ? 409
+            : 500;
+      res.status(status).json({ error: error.message });
     }
   });
 

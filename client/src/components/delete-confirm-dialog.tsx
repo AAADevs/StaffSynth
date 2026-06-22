@@ -13,6 +13,7 @@ interface DeleteConfirmDialogProps {
   onReasonChange?: (value: string) => void;
   reasonRequired?: boolean;
   confirmDisabled?: boolean;
+  confirmLabel?: string;
 }
 
 export function DeleteConfirmDialog({
@@ -27,6 +28,7 @@ export function DeleteConfirmDialog({
   onReasonChange,
   reasonRequired = false,
   confirmDisabled = false,
+  confirmLabel = "Delete",
 }: DeleteConfirmDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -133,7 +135,7 @@ export function DeleteConfirmDialog({
                     pointerEvents: 'none'
                   }}
                 />
-                <span className="relative z-10">Delete</span>
+                <span className="relative z-10">{confirmLabel}</span>
               </button>
             </div>
           </div>
