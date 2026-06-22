@@ -3,7 +3,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
-import { Plus, Building, Pencil, Trash2, X } from "lucide-react";
+import { Plus, Building, Pencil, Power, RotateCcw, X } from "lucide-react";
 import { DialogClose } from "@/components/ui/dialog";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import {
@@ -34,7 +34,10 @@ export default function Departments() {
   const [, setLocation] = useLocation();
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
   const [editingDepartment, setEditingDepartment] = useState<Department | null>(null);
-  const [deletingDepartment, setDeletingDepartment] = useState<Department | null>(null);
+  const [disablingDepartment, setDisablingDepartment] = useState<Department | null>(null);
+
+  const isDepartmentActive = (department: Department) =>
+    (department as Department & { isActive?: boolean }).isActive !== false;
 
   const { data: departments, isLoading } = useQuery<Department[]>({
     queryKey: ["/api/departments"],
@@ -79,19 +82,40 @@ export default function Departments() {
     },
   });
 
-  const deleteMutation = useMutation({
+  const disableMutation = useMutation({
     mutationFn: async (id: number) => {
       await apiRequest("DELETE", `/api/departments/${id}`);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/departments"] });
       queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
-      toast({ title: "Department deleted successfully" });
-      setDeletingDepartment(null);
+      toast({ title: "Department disabled successfully" });
+      setDisablingDepartment(null);
     },
     onError: (error: Error) => {
       toast({
-        title: "Failed to delete department",
+        title: "Failed to disable department",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const enableMutation = useMutation({
+    mutationFn: async (id: number) => {
+      const res = await apiRequest("PATCH", `/api/departments/${id}`, {
+        isActive: true,
+      });
+      return await res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/departments"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
+      toast({ title: "Department enabled successfully" });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Failed to enable department",
         description: error.message,
         variant: "destructive",
       });
@@ -333,7 +357,7 @@ export default function Departments() {
                   setLocation(`/departments/${dept.id}`);
                 }
               }}
-              className="relative min-h-[100px] py-4 overflow-hidden rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] cursor-pointer hover:opacity-95 transition-opacity"
+              className={`relative min-h-[100px] py-4 overflow-hidden rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] cursor-pointer hover:opacity-95 transition-opacity ${!isDepartmentActive(dept) ? "opacity-60" : ""}`}
               style={{ backgroundColor: 'rgba(8,13,31,0.2)' }}
             >
               {/* Background blur effects */}
@@ -353,6 +377,11 @@ export default function Departments() {
                     style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500, fontSize: '20px', lineHeight: '24px' }}
                   >
                     {dept.name}
+                    {!isDepartmentActive(dept) && (
+                      <span className="ml-3 rounded-full bg-[rgba(255,62,122,0.12)] px-3 py-1 text-xs text-[#ff3e7a]">
+                        Disabled
+                      </span>
+                    )}
                   </p>
                   
                   {/* Description */}
@@ -390,16 +419,29 @@ export default function Departments() {
                     <Pencil className="w-4 h-4 text-[#c3c8d9]" />
                   </button>
                   
-                  {/* Delete Button */}
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setDeletingDepartment(dept);
-                    }}
-                    className="w-[30px] h-[30px] rounded-full bg-[rgba(255,62,122,0.06)] border border-[rgba(255,62,122,0.1)] flex items-center justify-center hover:opacity-80 transition-opacity z-10"
-                  >
-                    <Trash2 className="w-4 h-4 text-[#ff3e7a]" />
-                  </button>
+                  {isDepartmentActive(dept) ? (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDisablingDepartment(dept);
+                      }}
+                      className="w-[30px] h-[30px] rounded-full bg-[rgba(255,62,122,0.06)] border border-[rgba(255,62,122,0.1)] flex items-center justify-center hover:opacity-80 transition-opacity z-10"
+                      title="Disable department"
+                    >
+                      <Power className="w-4 h-4 text-[#ff3e7a]" />
+                    </button>
+                  ) : (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        enableMutation.mutate(dept.id);
+                      }}
+                      className="w-[30px] h-[30px] rounded-full bg-[rgba(74,222,128,0.08)] border border-[rgba(74,222,128,0.16)] flex items-center justify-center hover:opacity-80 transition-opacity z-10"
+                      title="Enable department"
+                    >
+                      <RotateCcw className="w-4 h-4 text-[#4ade80]" />
+                    </button>
+                  )}
                   
                   {/* Vertical Bar Indicator */}
                   <div className="w-[5px] h-[71px] bg-[#263453] rounded-[10px]" />
@@ -435,18 +477,19 @@ export default function Departments() {
         />
       )}
 
-      {/* Delete Confirmation */}
+      {/* Disable Confirmation */}
       <DeleteConfirmDialog
-        open={!!deletingDepartment}
-        onOpenChange={(open) => !open && setDeletingDepartment(null)}
+        open={!!disablingDepartment}
+        onOpenChange={(open) => !open && setDisablingDepartment(null)}
         onConfirm={() => {
-          if (deletingDepartment) {
-            deleteMutation.mutate(deletingDepartment.id);
+          if (disablingDepartment) {
+            disableMutation.mutate(disablingDepartment.id);
           }
         }}
-        title="Delete Department"
-        description={deletingDepartment ? `Are you sure you want to delete "${deletingDepartment.name}"? This action cannot be undone.` : ""}
-        itemName={deletingDepartment?.name}
+        title="Disable Department"
+        description={disablingDepartment ? `Before disabling "${disablingDepartment.name}", all active employees must be deleted or reassigned to another department. Historical records will remain available.` : ""}
+        itemName={disablingDepartment?.name}
+        confirmLabel="Disable"
       />
     </div>
   );
