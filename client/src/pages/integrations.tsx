@@ -79,10 +79,6 @@ type HealthStatus = {
     connected: boolean;
     latencyMs?: number;
   };
-  mongodb: {
-    connected: boolean;
-    readyState: number;
-  };
   metaApi: {
     reachable: boolean;
     latencyMs: number;

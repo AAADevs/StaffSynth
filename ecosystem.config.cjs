@@ -3,13 +3,13 @@ const path = require('path');
 module.exports = {
   apps: [{
     name: 'staffsynth',
-    script: path.join(__dirname, 'dist', 'index.js'),
-    cwd: __dirname, // Set working directory to project root
+    script: path.join(__dirname, 'backend', 'dist', 'server.js'),
+    cwd: path.join(__dirname, 'backend'),
     instances: 1,
     exec_mode: 'fork',
     env: {
       NODE_ENV: 'production',
-      PORT: 3000
+      PORT: 5000
     },
     error_file: path.join(__dirname, 'logs', 'pm2-error.log'),
     out_file: path.join(__dirname, 'logs', 'pm2-out.log'),

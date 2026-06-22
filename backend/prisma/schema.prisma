@@ -1,0 +1,799 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model TenantSetting {
+  id       String @id @default(uuid())
+  tenantId String @unique
+  tenant   Tenant @relation(fields: [tenantId], references: [id])
+
+  // Company Branding & Info (New from JSON)
+  companyName String? // "Shipsearch"
+  logoUrl     String? // Path to the logo
+  address     String? @default("")
+  city        String? @default("")
+  state       String? @default("")
+  country     String? @default("")
+  zipCode     String? @default("")
+  phone       String? @default("")
+  email       String? @default("")
+  website     String? @default("")
+  taxId       String? @default("")
+
+  // Preferences
+  timezone                  String   @default("Asia/Karachi")
+  currency                  String   @default("PKR") // Maps to defaultCurrency
+  dashboardComparisonPeriod String   @default("yesterday")
+  allowedStaticIps          String[] @default([]) // Array support for IPs
+
+  // Technical Settings
+  zktecoDevicePort Int @default(4370)
+
+  // Attendance Rules
+  duplicatePunchWindowMinutes Int   @default(2)
+  maxShiftDurationHours       Int   @default(16)
+  minHoursForHalfDay          Float @default(4.0)
+  minHoursForPresent          Float @default(6.0)
+  inactivityThresholdHours    Int   @default(24)
+
+  // Default Shift Times
+  defaultShiftStartTime String @default("09:00")
+  defaultShiftEndTime   String @default("18:00")
+
+  // Working Days (Matches your JSON structure)
+  workingDays Json? // { "monday": true, "tuesday": true, ... }
+
+  // First biometric/CSV import — notifications panel; after this, punches go to device logs only
+  initialAttendanceImportCompleted Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Tenant {
+  id                String             @id @default(uuid())
+  name              String
+  setupCompleted    Boolean            @default(false)
+  setupStep         Int                @default(0)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  users             User[]
+  employees         Employee[]
+  departments       Department[]
+  shifts            Shift[]
+  devices           Device[]
+  roles             RoleDefinition[]
+  holidays          Holiday[]
+  leaveApplications LeaveApplication[]
+  leavePolicies     LeavePolicy[]
+  leaveBalances     LeaveBalance[]
+  loans             Loan[]
+  payrolls          Payroll[]
+  subscriptions     Subscription[]
+  whatsAppIntegration WhatsAppIntegration?
+  whatsAppMessageLogs WhatsAppMessageLog[]
+  whatsAppUsages    WhatsAppUsage[]
+  integrationAuditLogs IntegrationAuditLog[]
+
+  settings TenantSetting?
+}
+
+model User {
+  id        String  @id @default(uuid())
+  email     String  @unique
+  password  String
+  name      String?
+  firstName String?
+  lastName  String?
+  role      Role    @default(USER)
+  isActive  Boolean @default(true)
+
+  customRoleId String?
+  customRole   RoleDefinition? @relation(fields: [customRoleId], references: [id])
+  tenantId     String
+  tenant       Tenant          @relation(fields: [tenantId], references: [id])
+  employeeId   String?         @unique // Optional link
+  employee     Employee?       @relation(fields: [employeeId], references: [id])
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  deletedAt    DateTime?
+}
+
+model RoleDefinition {
+  id          String       @id @default(uuid())
+  name        String // e.g., "Payroll Admin"
+  description String?
+  permissions Permission[]
+
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id])
+  users    User[] // Many-to-many: users assigned to this custom role
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([tenantId, name])
+}
+
+model Permission {
+  id          Int     @id @default(autoincrement())
+  resource    String // e.g., "employees"
+  action      String // e.g., "read"
+  description String?
+
+  roles RoleDefinition[] // Implicit many-to-many
+
+  @@unique([resource, action])
+}
+
+model Department {
+  id        String     @id @default(uuid())
+  name      String
+  isActive  Boolean    @default(true)
+  tenantId  String
+  tenant    Tenant     @relation(fields: [tenantId], references: [id])
+  employees Employee[]
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+}
+
+model Employee {
+  id           String    @id @default(uuid())
+  employeeId   String // CC021
+  firstName    String
+  lastName     String
+  email        String?
+  phone        String?
+  position     String?   @default("")
+  status       String    @default("active")
+  hireDate     DateTime?
+  biometricId  String? // Maps to "17" in your JSON
+  deviceUserId String? // Still useful for ZKTeco mapping
+
+  // Salary & Finance
+  salaryType              String  @default("MONTHLY") // MONTHLY
+  basicSalary             Decimal @default(0) // 6000
+  medicalAllowance        Decimal @default(0) // 600
+  transportationAllowance Decimal @default(0) // 2000
+  overtimeRate            Decimal @default(1.5) // 1.5
+  overtimeEligible        Boolean @default(false)
+  currency                String  @default("PKR") // PKR
+  isExemptEmployee        Boolean @default(false)
+
+  // Rates (can be nullable based on your JSON)
+  hourlyRate          Decimal?
+  overtimeHourlyRate  Decimal?
+  monthlySalary       Decimal?
+  monthlyTaxDeduction Decimal?
+
+  // Relations
+  departmentId  String
+  department    Department     @relation(fields: [departmentId], references: [id])
+  shiftId       String
+  shift         Shift          @relation(fields: [shiftId], references: [id])
+  tenantId      String
+  tenant        Tenant         @relation(fields: [tenantId], references: [id])
+  leaveBalances LeaveBalance[]
+  user          User? // Inverse relation
+
+  photoUrl  String? // Employee's profile picture
+  documents EmployeeDocument[]
+  attendances       Attendance[]
+  leaveApplications LeaveApplication[]
+  payrolls          Payroll[]
+  loans             Loan[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@unique([tenantId, employeeId])
+  @@unique([tenantId, deviceUserId])
+}
+
+model EmployeeDocument {
+  id           String   @id @default(uuid())
+  employeeId   String
+  documentType String   // e.g., "ID_CARD", "CONTRACT"
+  fileUrl      String
+  expiryDate   DateTime?
+  employee     Employee @relation(fields: [employeeId], references: [id])
+}
+
+model Loan {
+  id         String   @id @default(uuid())
+  employeeId String
+  employee   Employee @relation(fields: [employeeId], references: [id])
+  tenantId   String
+  tenant     Tenant   @relation(fields: [tenantId], references: [id])
+
+  type   LoanType @default(ADVANCE) // ADVANCE or LOAN
+  amount Decimal  @default(0)
+  reason String?
+
+  // Repayment details
+  installmentAmount Decimal @default(0)
+  totalInstallments Int     @default(1)
+  remainingBalance  Decimal @default(0)
+
+  status           LoanStatus @default(PENDING) // PENDING, APPROVED, REJECTED, COMPLETED
+  disbursementDate DateTime?
+
+  installments LoanInstallment[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model LoanInstallment {
+  id     String @id @default(uuid())
+  loanId String
+  loan   Loan   @relation(fields: [loanId], references: [id])
+
+  amount        Decimal
+  scheduledDate DateTime // When it should be deducted
+  paidDate      DateTime? // When it was actually deducted (linked to Payroll)
+  status        String    @default("PENDING") // PENDING, PAID, SKIPPED
+
+  payrollId String? // Link to the specific payroll record
+  payroll   Payroll? @relation(fields: [payrollId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Device {
+  id   String @id @default(uuid())
+  name String
+  ip   String
+  port Int    @default(4370)
+
+  // New fields from your Mongo model
+  deviceModel String? @default("K50")
+  deviceType  String? @default("ZKTeco")
+  protocol    String? @default("TCP/IP")
+  timeout     Int     @default(10000)
+  retryCount  Int     @default(3)
+  retryDelay  Int     @default(1000)
+  syncMode      String? @default("scheduled")
+  syncInterval  Int     @default(300)
+  pushDeviceId  String? @unique
+  pushSecret    String?
+  lastSyncError         String?
+  connectionStatus      String?   @default("unknown")
+  firmwareVersion       String?
+  serialNumber          String?
+  pushLastSeenAt        DateTime?
+  lastBackfillTriggeredAt DateTime?
+
+  // Auth and Security
+  adminPassword   String?
+  passcode        String?
+  passcodeEnabled Boolean @default(false)
+
+  isActive   Boolean   @default(true)
+  lastOnline DateTime?
+  tenantId   String
+  tenant     Tenant    @relation(fields: [tenantId], references: [id])
+
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  attendances  Attendance[]
+  syncLogs     DeviceSyncLog[]
+}
+
+model DeviceSyncLog {
+  id               String   @id @default(uuid())
+  deviceId         String
+  device           Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  tenantId         String
+  syncType         String   @default("attendance")
+  status           String   @default("success")
+  recordsProcessed Int      @default(0)
+  recordsCreated   Int      @default(0)
+  recordsUpdated   Int      @default(0)
+  recordsFailed    Int      @default(0)
+  errorMessage     String?
+  details          Json?
+  startedAt        DateTime @default(now())
+  completedAt      DateTime?
+  duration         Int?
+
+  @@index([tenantId, deviceId, startedAt])
+}
+
+model Notification {
+  id         String    @id @default(uuid())
+  tenantId   String
+  userId     String?
+  type       String
+  title      String
+  message    String
+  meta       Json?
+  priority   String    @default("normal")
+  dedupeHash String?
+  readAt     DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@unique([tenantId, dedupeHash])
+  @@index([tenantId, readAt, createdAt])
+}
+
+model Shift {
+  id          String  @id @default(uuid())
+  name        String
+  startTime   String // HH:mm:ss
+  endTime     String // HH:mm:ss
+  description String? @default("")
+
+  // New fields from your JSON
+  clockInLateMargin   Int      @default(0)
+  clockOutEarlyMargin Int      @default(0)
+  daysOfWeek          String[] // Stores ["monday", "tuesday", etc.]
+  crossesMidnight     Boolean  @default(false)
+
+  // Legacy/Calculated fields
+  gracePeriod  Int @default(30)
+  halfDayLimit Int @default(240)
+
+  // Relations (companyId in JSON maps to tenantId)
+  tenantId    String
+  tenant      Tenant       @relation(fields: [tenantId], references: [id])
+  employees   Employee[]
+  attendances Attendance[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Attendance {
+  id             String           @id @default(uuid())
+  employeeId     String
+  employee       Employee         @relation(fields: [employeeId], references: [id])
+  checkIn        String?
+  checkOut       String?
+  // Use a string like "2024-05-20" to avoid UTC day-flip issues
+  workDate       String
+  status         AttendanceStatus @default(PRESENT)
+  totalHours     Decimal          @default(0)
+  overrideReason String?
+  // Track which shift they were supposed to be on
+  shiftId        String?
+  shift          Shift?           @relation(fields: [shiftId], references: [id])
+  deviceId       String? // The foreign key
+  device         Device?          @relation(fields: [deviceId], references: [id])
+
+  isManualEdit      Boolean   @default(false)
+  updatedBy         String?
+  manuallyUpdatedAt DateTime? @updatedAt
+
+  source            String    @default("biometric")
+  isOverridden      Boolean   @default(false)
+  isOverride        Boolean   @default(false)
+  deviceLogHash     String?
+  biometricStatus   String?
+  flags             Json?
+  originalRecordId  String?
+
+  tenantId  String
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  overrideRequests AttendanceOverrideRequest[]
+
+  @@unique([employeeId, workDate])
+  @@index([tenantId, workDate])
+  @@index([tenantId, source])
+  @@index([tenantId, deletedAt])
+}
+
+model AttendanceOverrideRequest {
+  id                 String   @id @default(uuid())
+  attendanceRecordId String
+  attendance         Attendance @relation(fields: [attendanceRecordId], references: [id], onDelete: Cascade)
+  tenantId           String
+  employeeId         String
+  fromStatus         String   @default("absent")
+  toStatus           String   @default("paid_leave")
+  requestedBy        String
+  requestedByRole    String   @default("admin")
+  requestReason      String
+  status             String   @default("pending")
+  approvedBy         String?
+  approvedByRole     String?
+  approvalReason     String?
+  approvedAt         DateTime?
+  metadata           Json?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([tenantId, status])
+  @@index([attendanceRecordId])
+}
+
+model AttendanceAlert {
+  id            String   @id @default(uuid())
+  tenantId      String
+  type          String
+  severity      String   @default("warning")
+  message       String
+  data          Json?
+  acknowledged  Boolean  @default(false)
+  acknowledgedAt DateTime?
+  createdAt     DateTime @default(now())
+
+  @@index([tenantId, acknowledged, createdAt])
+}
+
+model ReconciliationReport {
+  id                String   @id @default(uuid())
+  tenantId          String
+  runAt             DateTime @default(now())
+  dateRangeStart    String
+  dateRangeEnd      String
+  stats             Json
+  mismatches        Json
+  autoFixesApplied  Int      @default(0)
+  errors            Json     @default("[]")
+
+  @@index([tenantId, runAt])
+}
+
+/// Immutable audit trail for manual attendance overrides (ported from Mongo attendance_manual_audits).
+model AttendanceManualAudit {
+  id         String   @id @default(uuid())
+  tenantId   String
+  employeeId String
+  workDate   String
+  before     Json
+  after      Json
+  adminId    String
+  reason     String
+  timestamp  DateTime @default(now())
+  requestId  String?
+
+  @@index([tenantId, employeeId, workDate])
+  @@index([tenantId, timestamp])
+}
+
+model AttendanceActivityLog {
+  id           String   @id @default(uuid())
+  tenantId     String
+  employeeId   String
+  deviceId     String?
+  action       String
+  punchTime    DateTime
+  source       String   @default("device_sync")
+  employeeName String?
+  deviceName   String?
+  dedupeHash   String
+  createdAt    DateTime @default(now())
+
+  @@unique([tenantId, dedupeHash])
+  @@index([tenantId, createdAt(sort: Desc)])
+}
+
+model RawPunch {
+  id                  String   @id @default(uuid())
+  employeeId          String   @default("")
+  deviceUserId        String
+  deviceId            String?
+  timestamp           DateTime
+  punchType           Int      @default(0)
+  direction           String?
+  deviceName          String?
+  tenantId            String
+  isProcessed         Boolean  @default(false)
+  isValid             Boolean  @default(true)
+  rejectedReason      String?
+  lastProcessingError String?
+  deviceLogHash       String?
+  receivedAt          DateTime @default(now())
+  createdAt           DateTime @default(now())
+
+  @@unique([deviceUserId, timestamp, tenantId])
+  @@index([tenantId, isValid, receivedAt])
+  @@index([tenantId, isProcessed])
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+  LEAVE
+  HALF_DAY
+  HOLIDAY
+  PAID_LEAVE
+}
+
+model LeavePolicy {
+  id   String @id @default(uuid())
+  name String // "Annual leaves"
+
+  // New fields from your requirement
+  isPaid              Boolean @default(true)
+  requiresApproval    Boolean @default(true)
+  isAccrued           Boolean @default(false)
+  accrualPerMonth     Decimal @default(0)
+  carryForwardPercent Int     @default(0)
+  maxDaysPerYear      Int     @default(0)
+
+  // Standard fields
+  type     LeaveType
+  isActive Boolean   @default(true)
+  tenantId String
+  tenant   Tenant    @relation(fields: [tenantId], references: [id])
+
+  applications LeaveApplication[]
+  balances     LeaveBalance[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model LeaveApplication {
+  id         String   @id @default(uuid())
+  employeeId String
+  employee   Employee @relation(fields: [employeeId], references: [id])
+
+  // Link to the specific policy used
+  leavePolicyId String
+  policy        LeavePolicy @relation(fields: [leavePolicyId], references: [id])
+
+  startDate DateTime
+  endDate   DateTime
+  totalDays Int // Calculated days requested
+  reason    String?
+  status    LeaveStatus @default(PENDING)
+
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// Track current available leave for each employee
+model LeaveBalance {
+  id            String      @id @default(uuid())
+  employeeId    String
+  employee      Employee    @relation(fields: [employeeId], references: [id])
+  leavePolicyId String
+  policy        LeavePolicy @relation(fields: [leavePolicyId], references: [id])
+
+  totalAllocated Decimal @default(0)
+  used           Decimal @default(0)
+  available      Decimal @default(0) // Calculated: allocated - used
+
+  year     Int // e.g., 2024
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([employeeId, leavePolicyId, year])
+}
+
+enum LeaveType {
+  SICK
+  CASUAL
+  ANNUAL
+  UNPAID
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum AccrualMethod {
+  FRONT_LOAD
+  ACCRUED
+}
+
+enum CarryOverType {
+  NONE
+  PERCENTAGE
+  FIXED_DAYS
+}
+
+model Payroll {
+  id               String            @id @default(uuid())
+  employeeId       String
+  employee         Employee          @relation(fields: [employeeId], references: [id])
+  month            Int
+  year             Int
+  totalHours       Decimal
+  presentDays      Int
+  absentDays       Int
+  leaveDays        Int
+  grossSalary      Decimal
+  netSalary        Decimal
+  tenantId         String
+  tenant           Tenant            @relation(fields: [tenantId], references: [id])
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  loanInstallments LoanInstallment[]
+ status           PayrollStatus?     @default(DRAFT)
+  approvedBy       String?           // Track which admin approved it
+  approvedAt       DateTime?
+  @@unique([employeeId, month, year])
+}
+
+model Holiday {
+  id   String @id @default(uuid())
+  name String // e.g., "Christmas" or "Eid-ul-Fitr"
+
+  startDate DateTime // The start date (2025-12-25 or 2026-05-17)
+  endDate   DateTime? // Optional: If null, it's a 1-day holiday. If set, it's a range.
+
+  isRecurring Boolean @default(false) // If true, ignore the year during checks
+
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId, startDate])
+}
+
+model SubscriptionPlan {
+  id                   String         @id @default(uuid())
+  name                 String
+  slug                 String         @unique
+  description          String?
+  userLimit            Int
+  adminLimit           Int            @default(1)
+  monthlyPrice         Decimal        @default(0)
+  features             String[]       @default([])
+  isActive             Boolean        @default(true)
+  isDefault            Boolean        @default(false)
+  whatsappEnabled      Boolean        @default(false)
+  whatsappMonthlyLimit Int            @default(1000)
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime       @updatedAt
+  subscriptions        Subscription[]
+}
+
+model Subscription {
+  id              String             @id @default(uuid())
+  tenantId        String
+  tenant          Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  planId          String
+  plan            SubscriptionPlan   @relation(fields: [planId], references: [id])
+  status          SubscriptionStatus @default(active)
+  startDate       DateTime
+  expiryDate      DateTime
+  cancelledAt     DateTime?
+  cancelledReason String?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  @@index([tenantId])
+  @@index([status])
+  @@index([expiryDate])
+}
+
+model WhatsAppIntegration {
+  id                    String    @id @default(uuid())
+  tenantId              String    @unique
+  tenant                Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  enabled               Boolean   @default(false)
+  provider              String    @default("meta")
+  phoneNumber           String?
+  businessAccountId     String?
+  groupJid              String?
+  notifyClockIn         Boolean   @default(true)
+  notifyClockOut        Boolean   @default(true)
+  notifyMissed          Boolean   @default(true)
+  notifyManualOverride  Boolean   @default(true)
+  templateApproved      Boolean   @default(false)
+  templateStatus        String    @default("pending")
+  rateLimitPerMinute    Int       @default(30)
+  webhookVerifyToken    String?
+  lastWebhookEvent      DateTime?
+  accessToken           String?
+  tokenExpiresAt        DateTime?
+  refreshTokenEncrypted String?
+  lastRotatedAt         DateTime?
+  tokenRotationEnabled  Boolean   @default(false)
+  webhookAllowedIps     String[]  @default([])
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+}
+
+model WhatsAppMessageLog {
+  id            String            @id @default(uuid())
+  tenantId      String
+  tenant        Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employeeId    String?
+  eventType     String
+  payload       Json?
+  apiResponse   Json?
+  metaMessageId String?
+  status        WhatsAppLogStatus
+  error         String?
+  retries       Int               @default(0)
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@index([tenantId, status, createdAt(sort: Desc)])
+  @@index([metaMessageId])
+}
+
+model WhatsAppUsage {
+  id                String   @id @default(uuid())
+  tenantId          String
+  tenant            Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  month             String
+  messagesSent      Int      @default(0)
+  conversationsUsed Int      @default(0)
+  lastResetAt       DateTime @default(now())
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@unique([tenantId, month])
+  @@index([month])
+}
+
+model IntegrationAuditLog {
+  id          String   @id @default(uuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  action      String
+  performedBy String?
+  details     Json?
+  ipAddress   String?
+  createdAt   DateTime @default(now())
+
+  @@index([tenantId, createdAt(sort: Desc)])
+}
+
+enum Role {
+  USER
+  ADMIN
+  SUPER_ADMIN
+  MANAGER
+}
+
+enum LoanType {
+  ADVANCE
+  LOAN
+  EQUIPMENT
+}
+
+enum LoanStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  ACTIVE
+  COMPLETED
+}
+
+enum PayrollStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+}
+
+enum SubscriptionStatus {
+  active
+  expired
+  cancelled
+  suspended
+}
+
+enum WhatsAppLogStatus {
+  success
+  failed
+  queued
+  skipped
+}

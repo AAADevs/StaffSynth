@@ -1,0 +1,1131 @@
+import { Response, NextFunction } from "express";
+import { AuthRequest } from "../../src/middlewares/auth.middleware";
+import { UserController } from "../user/user.controller";
+import { ReportsController } from "../reports/reports.controller";
+import { UserService } from "../user/user.service";
+import { TenantSettingService } from "../tenant/tenant-setting.service";
+import { DeviceService } from "../device/device.service";
+import { EmployeeService } from "../employee/employee.service";
+import { prisma } from "../../src/services/prisma.service";
+import { AttendanceStatus } from "@prisma/client";
+import { zkService } from "../../src/services/zk.service";
+import { runNightlyReconciliation } from "../../src/attendance/attendance-reconciliation.service";
+import { deviceManagerService } from "../device/device-manager.service";
+import { attendanceAdminService } from "../../src/attendance/attendance-admin.service";
+import { punchRejectionService } from "../../src/attendance/punch-rejection.service";
+import { getMyAttendance } from "../../src/attendance/my-attendance.service";
+import { HolidayService } from "../holiday/holiday.service";
+import { restoreActiveEmployeeAttendance } from "../employee/employee-archive.service";
+import { PayrollService } from "../payroll/payroll.service";
+import { LoanService } from "../loan/loan.service";
+import { LeaveService } from "../leave/leave.service";
+import { deleteTenantAndAllData } from "../tenant/tenant-delete.service";
+import {
+  listNotifications,
+  unreadNotificationCount,
+  markNotificationsRead,
+  markAllNotificationsRead,
+} from "../../src/notifications/notification.service";
+import { notificationEvents } from "../../src/notifications/notification-events.service";
+import {
+  mapUser,
+  mapCompanySettings,
+  mapBiometricDevice,
+  mapEmployees,
+  permissionsForRole,
+  assertLegacyTenantScope,
+  mapLeavePolicyToLegacy,
+  isSuperAdminRole,
+} from "./compat.mapper";
+
+const holidayService = new HolidayService();
+const loanService = new LoanService();
+const leaveService = new LeaveService();
+
+function mapHolidayToLegacy(
+  holiday: { id: string; name: string; startDate: Date; isRecurring: boolean; createdAt: Date },
+  tenantId: string,
+) {
+  return {
+    id: holiday.id,
+    companyId: tenantId,
+    name: holiday.name,
+    date: holiday.startDate.toISOString(),
+    isRecurring: holiday.isRecurring,
+    createdAt: holiday.createdAt.toISOString(),
+  };
+}
+
+const userController = new UserController();
+const reportsController = new ReportsController();
+const userService = new UserService();
+const settingService = new TenantSettingService();
+const deviceService = new DeviceService();
+const employeeService = new EmployeeService();
+
+export class CompatController {
+  /** GET /api/auth/user — legacy session-style current user */
+  async getAuthUser(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const userId = req.user?.id;
+      if (!userId) return res.status(401).json({ message: "Unauthorized" });
+
+      const user = await userService.getById(userId);
+      if (!user) return res.status(404).json({ message: "User not found" });
+
+      const tenant = await prisma.tenant.findUnique({ where: { id: user.tenantId } });
+      res.json(mapUser({ ...user, tenant }));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** GET /api/stats — dashboard stats (legacy shape) */
+  async getStats(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId!;
+      const today = new Date().toISOString().split("T")[0];
+
+      const [totalEmployees, todayAttendance] = await Promise.all([
+        prisma.employee.count({ where: { tenantId, status: "active", deletedAt: null } }),
+        prisma.attendance.findMany({
+          where: {
+            tenantId,
+            workDate: today,
+            employee: { deletedAt: null },
+          },
+        }),
+      ]);
+
+      const presentToday = todayAttendance.filter(
+        (a) => a.status === AttendanceStatus.PRESENT || a.status === AttendanceStatus.LATE || a.status === AttendanceStatus.HALF_DAY,
+      ).length;
+      const absentToday = todayAttendance.filter((a) => a.status === AttendanceStatus.ABSENT).length;
+      const activeSessions = todayAttendance.filter((a) => a.checkIn && !a.checkOut).length;
+
+      res.json({
+        totalEmployees,
+        presentToday,
+        absentToday,
+        activeSessions,
+        onLeaveToday: todayAttendance.filter((a) => a.status === AttendanceStatus.LEAVE || a.status === AttendanceStatus.PAID_LEAVE).length,
+        comparison: {
+          period: "yesterday",
+          label: "vs yesterday",
+          presentToday: presentToday,
+          absentToday: absentToday,
+          totalEmployees,
+          activeSessions,
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** GET /api/settings/company */
+  async getCompanySettings(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId!;
+      const [settings, tenant] = await Promise.all([
+        settingService.getByTenantId(tenantId),
+        prisma.tenant.findUnique({ where: { id: tenantId } }),
+      ]);
+      res.json(mapCompanySettings(settings, tenant?.name));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** PUT /api/settings/company/logo — legacy JSON body after object upload */
+  async updateCompanyLogo(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId!;
+      const { logoURL } = req.body;
+      if (!logoURL) {
+        return res.status(400).json({ error: "logoURL is required" });
+      }
+
+      let objectPath = String(logoURL);
+      if (objectPath.startsWith("http")) {
+        objectPath = new URL(objectPath).pathname;
+      }
+
+      await settingService.updateSettings(tenantId, { logoUrl: objectPath });
+      res.status(200).json({ objectPath });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** POST /api/photos/upload */
+  async uploadPhoto(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const file = (req as AuthRequest & { file?: Express.Multer.File }).file;
+      if (!file) {
+        return res.status(400).json({ error: "No file uploaded" });
+      }
+      const tenantId = req.tenantId!;
+      const filePath = `/uploads/tenants/${tenantId}/photos/${file.filename}`;
+      res.status(200).json({ filePath, url: filePath });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** POST /api/objects/upload */
+  async uploadObject(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const file = (req as AuthRequest & { file?: Express.Multer.File }).file;
+      if (!file) {
+        return res.status(400).json({ error: "No file uploaded" });
+      }
+      const tenantId = req.tenantId!;
+      const objectPath = `/uploads/tenants/${tenantId}/photos/${file.filename}`;
+      await settingService.updateSettings(tenantId, { logoUrl: objectPath });
+      res.status(200).json({ objectPath, uploadURL: objectPath });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** GET /api/company-holidays — legacy shape (date field, companyId) */
+  async getCompanyHolidays(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId!;
+      const holidays = await holidayService.getAll(tenantId);
+      res.json(holidays.map((h) => mapHolidayToLegacy(h, tenantId)));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** POST /api/company-holidays */
+  async createCompanyHoliday(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId!;
+      const { name, date, isRecurring } = req.body;
+      if (!name || !date) {
+        return res.status(400).json({ error: "name and date are required" });
+      }
+      const holiday = await holidayService.create(tenantId, {
+        name,
+        startDate: date,
+        endDate: date,
+        isRecurring: isRecurring ?? false,
+      });
+      res.json(mapHolidayToLegacy(holiday, tenantId));
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || "Failed to create holiday" });
+    }
+  }
+
+  /** PUT /api/company-holidays/:id */
+  async updateCompanyHoliday(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId!;
+      const { name, date, isRecurring } = req.body;
+      const holiday = await holidayService.update(tenantId, req.params.id as string, {
+        name,
+        date,
+        isRecurring,
+      });
+      res.json(mapHolidayToLegacy(holiday, tenantId));
+    } catch (error: any) {
+      if (error.message === "Holiday not found") {
+        return res.status(404).json({ error: error.message });
+      }
+      res.status(400).json({ error: error.message || "Failed to update holiday" });
+    }
+  }
+
+  /** DELETE /api/company-holidays/:id */
+  async deleteCompanyHoliday(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId!;
+      await holidayService.delete(tenantId, req.params.id as string);
+      res.json({ success: true });
+    } catch (error: any) {
+      if (error.message === "Holiday not found") {
+        return res.status(404).json({ error: error.message });
+      }
+      res.status(400).json({ error: error.message || "Failed to delete holiday" });
+    }
+  }
+
+  /** PUT /api/settings/company */
+  async updateCompanySettings(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId!;
+      const scopeError = assertLegacyTenantScope(req.body, tenantId);
+      if (scopeError) {
+        return res.status(403).json({ error: scopeError });
+      }
+
+      const updated = await settingService.updateSettings(tenantId, req.body);
+      const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
+      res.json(mapCompanySettings(updated, tenant?.name));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** GET /api/biometric-devices */
+  async getBiometricDevices(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const devices = await deviceService.getAll(req.tenantId!);
+      res.json(devices.map(mapBiometricDevice));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** POST /api/biometric-devices */
+  async createBiometricDevice(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId!;
+      const scopeError = assertLegacyTenantScope(req.body, tenantId);
+      if (scopeError) {
+        return res.status(403).json({ error: scopeError });
+      }
+
+      const device = await deviceService.create(req.body, tenantId);
+      res.status(201).json(mapBiometricDevice(device));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** GET /api/user/permissions */
+  async getUserPermissions(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const role = req.user?.role ?? "USER";
+      res.json(permissionsForRole(role));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** GET /api/users — plural alias for /api/user/all */
+  async getUsers(req: AuthRequest, res: Response, next: NextFunction) {
+    return userController.getUsers(req, res, next);
+  }
+
+  /** GET /api/employees with legacy shape */
+  async getEmployees(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const employees = await employeeService.getAll(req.tenantId!);
+      res.json(mapEmployees(employees as Record<string, unknown>[]));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** GET /api/reports — alias for hr-stats */
+  async getReports(req: AuthRequest, res: Response, next: NextFunction) {
+    return reportsController.getStats(req, res, next);
+  }
+
+  /** POST /api/device/sync-month — legacy bulk calendar auto-sync */
+  async syncMonth(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId!;
+      const devices = await prisma.device.findMany({
+        where: { tenantId, isActive: true },
+      });
+      for (const d of devices) {
+        zkService.fetchAttendance(d.id).catch(() => undefined);
+      }
+      res.json({
+        success: true,
+        message: `Sync started for ${devices.length} device(s)`,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** GET /api/device/status — legacy device health */
+  async getDeviceStatus(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const devices = await deviceService.getAll(req.tenantId!);
+      res.json({
+        devices: devices.map((d) => ({
+          id: d.id,
+          name: d.name,
+          isOnline: d.lastOnline
+            ? Date.now() - d.lastOnline.getTime() < 5 * 60_000
+            : false,
+          lastOnline: d.lastOnline,
+          syncMode: d.syncMode,
+        })),
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** POST /api/biometric-devices/:id/sync-attendance */
+  async syncDeviceAttendance(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const id = req.params.id as string;
+      zkService.fetchAttendance(id).catch(() => undefined);
+      res.json({ success: true, message: "Sync started in background" });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** POST /api/admin/reconciliation/run */
+  async runReconciliation(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const days = parseInt(String(req.body?.days ?? "7"), 10) || 7;
+      const result = await runNightlyReconciliation(req.tenantId!, days);
+      res.json({ success: true, ...result });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** GET /api/admin/reconciliation/summary */
+  async getReconciliationSummary(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const pending = await prisma.rawPunch.count({
+        where: { tenantId: req.tenantId!, isProcessed: false },
+      });
+      res.json({ pendingPunches: pending, status: pending > 0 ? "needs_attention" : "ok" });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  // --- Biometric device manager ---
+  async getDeviceDiagnostics(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const data = await deviceManagerService.getDiagnostics(req.tenantId!);
+      res.json(data);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getEmployeeSyncStatus(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      res.json(await deviceManagerService.getEmployeeSyncStatus(req.tenantId!));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async addDeviceUser(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      res.json(await deviceManagerService.addUserToDevice(req.tenantId!, req.body));
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  }
+
+  async removeDeviceUser(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      res.json(
+        await deviceManagerService.removeUserFromDevice(
+          req.tenantId!,
+          req.body.userId,
+          req.body.deviceId,
+        ),
+      );
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  }
+
+  async syncUsersFromLogs(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      res.json(await deviceManagerService.syncUsersFromLogs(req.tenantId!));
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  }
+
+  async syncEmployeesFromDevice(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      res.json(await deviceManagerService.syncEmployeesFromDevice(req.tenantId!));
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  }
+
+  async updateBiometricDevice(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId!;
+      const scopeError = assertLegacyTenantScope(req.body, tenantId);
+      if (scopeError) {
+        return res.status(403).json({ error: scopeError });
+      }
+
+      const id = req.params.id as string;
+      const device = await deviceService.update(id, tenantId, req.body);
+      res.json(mapBiometricDevice(device));
+    } catch (error: any) {
+      if (error.message === "Device not found") {
+        return res.status(404).json({ error: error.message });
+      }
+      next(error);
+    }
+  }
+
+  async deleteBiometricDevice(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const id = req.params.id as string;
+      const existing = await prisma.device.findFirst({
+        where: { id, tenantId: req.tenantId! },
+      });
+      if (!existing) return res.status(404).json({ error: "Device not found" });
+      await deviceService.delete(id, req.tenantId!);
+      res.json({ success: true });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async testDeviceConnection(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const result = await deviceManagerService.testConnection(
+        req.tenantId!,
+        req.params.id as string,
+      );
+      res.json(result);
+    } catch (error: any) {
+      res.status(500).json({ success: false, error: error.message, message: error.message });
+    }
+  }
+
+  async getBiometricDeviceStatus(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      res.json(
+        await deviceManagerService.getDeviceStatus(
+          req.tenantId!,
+          req.params.id as string,
+        ),
+      );
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  }
+
+  async getDeviceSyncLogs(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const limit = parseInt(String(req.query.limit ?? "100"), 10) || 100;
+      res.json(
+        await deviceManagerService.getSyncLogs(
+          req.tenantId!,
+          req.params.id as string,
+          limit,
+        ),
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async downloadDeviceLogsCsv(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const csv = await deviceManagerService.downloadLogsCsv(
+        req.tenantId!,
+        req.params.id as string,
+      );
+      res.setHeader("Content-Type", "text/csv");
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="device-logs-${req.params.id}.csv"`,
+      );
+      res.send(csv);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  }
+
+  async uploadDeviceLogs(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const settings = await settingService.getByTenantId(req.tenantId!);
+      const tz = settings?.timezone ?? "Asia/Karachi";
+      res.json(
+        await deviceManagerService.uploadLogs(
+          req.tenantId!,
+          req.params.id as string,
+          req.body.logs ?? [],
+          tz,
+          { finalize: req.body.finalize !== false },
+        ),
+      );
+    } catch (error: any) {
+      res.status(400).json({ error: error.message, errors: error.errors });
+    }
+  }
+
+  /** POST /api/admin/employees/reconcile-archives — restore attendance wrongly hidden for active employees */
+  async reconcileEmployeeArchives(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const result = await restoreActiveEmployeeAttendance(req.tenantId!);
+      res.json({ success: true, ...result });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  // --- Admin ops ---
+  async getReconciliationReports(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const limit = parseInt(String(req.query.limit ?? "10"), 10) || 10;
+      res.json(await attendanceAdminService.getReconciliationReports(req.tenantId!, limit));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async rebuildAttendance(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      res.json(
+        await attendanceAdminService.rebuildAttendance(
+          req.tenantId!,
+          req.body?.deviceId,
+        ),
+      );
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  }
+
+  async reprocessAttendance(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      res.json(
+        await attendanceAdminService.reprocessLastNDays(
+          req.tenantId!,
+          req.body?.daysBack ?? 7,
+          req.body?.deviceId,
+        ),
+      );
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  }
+
+  async dedupAttendance(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      res.json(await attendanceAdminService.dedupAttendanceDays(req.tenantId!));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async fixTimezoneOffset(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      res.json(await attendanceAdminService.fixTimezoneOffset(req.tenantId!));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getUnmappedDeviceUsers(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      res.json(await attendanceAdminService.getUnmappedDeviceUsers(req.tenantId!));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getMappingConflicts(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      res.json(await attendanceAdminService.getMappingConflicts(req.tenantId!));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async mapDeviceUser(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      res.json(
+        await attendanceAdminService.mapEmployeeBiometric(
+          req.tenantId!,
+          req.params.employeeId as string,
+          req.body.biometricId,
+        ),
+      );
+    } catch (error: any) {
+      if (error.status === 409) {
+        return res.status(409).json({
+          error: error.message,
+          conflictingEmployee: error.conflictingEmployee,
+        });
+      }
+      res.status(400).json({ error: error.message });
+    }
+  }
+
+  async getDeviceMappingStats(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      res.json(await attendanceAdminService.getMappingStats(req.tenantId!));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async reprocessDeviceMapping(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const start = req.body.startDate ?? "2026-02-14";
+      const end = req.body.endDate ?? "2026-02-16";
+      res.json(
+        await attendanceAdminService.reprocessMappingRange(
+          req.tenantId!,
+          start,
+          end,
+          req.body.deviceId,
+        ),
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async reprocessDevice(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      res.json(
+        await attendanceAdminService.reprocessDevice(
+          req.tenantId!,
+          req.params.id as string,
+        ),
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getRejections(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const hoursBack = parseInt(String(req.query.hoursBack ?? "24"), 10) || 24;
+      const limit = parseInt(String(req.query.limit ?? "100"), 10) || 100;
+      res.json(
+        await punchRejectionService.getRejections(
+          req.tenantId!,
+          hoursBack,
+          limit,
+          req.query.reason as string | undefined,
+        ),
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getRejectionStats(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const hoursBack = parseInt(String(req.query.hoursBack ?? "24"), 10) || 24;
+      res.json(await punchRejectionService.getRejectionStats(req.tenantId!, hoursBack));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getAlerts(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const limit = parseInt(String(req.query.limit ?? "50"), 10) || 50;
+      res.json(await punchRejectionService.getAlerts(req.tenantId!, limit));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async acknowledgeAlert(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const result = await punchRejectionService.acknowledgeAlert(
+        req.params.alertId as string,
+        req.tenantId!,
+      );
+      if (!result) return res.status(404).json({ error: "Alert not found" });
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async autoCloseSessions(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      res.json(await attendanceAdminService.autoCloseSessions(req.tenantId!));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async inactivityCheck(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId!;
+      const scopeError = assertLegacyTenantScope(req.body ?? {}, tenantId);
+      if (scopeError) {
+        return res.status(403).json({ error: scopeError });
+      }
+      res.json(await attendanceAdminService.inactivityCheck(tenantId));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  // --- My attendance ---
+  async getMyAttendance(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const user = await userService.getById(req.user!.id);
+      if (!user?.employeeId) {
+        return res.status(400).json({ error: "No employee linked to this user" });
+      }
+      const month = req.query.month
+        ? parseInt(String(req.query.month), 10)
+        : undefined;
+      const year = req.query.year
+        ? parseInt(String(req.query.year), 10)
+        : undefined;
+      const startDate = req.query.startDate
+        ? new Date(String(req.query.startDate))
+        : undefined;
+      const endDate = req.query.endDate
+        ? new Date(String(req.query.endDate))
+        : undefined;
+
+      const records = await getMyAttendance(req.tenantId!, user.employeeId, {
+        month,
+        year,
+        startDate,
+        endDate,
+      });
+      res.json(records);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** GET /api/my/payroll — employee self-service salary history */
+  async getMyPayroll(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const user = await userService.getById(req.user!.id);
+      if (!user?.employeeId) {
+        return res.status(400).json({ error: "No employee linked to this user" });
+      }
+
+      const year =
+        parseInt(String(req.query.year), 10) || new Date().getFullYear();
+      const payrollService = new PayrollService();
+      const data = await payrollService.getEmployeePayrollSummary(
+        req.tenantId!,
+        user.employeeId,
+        year,
+      );
+
+      const entries = data.history.map((record) => ({
+        id: record.id,
+        grossPay: Number(record.grossSalary || 0),
+        netPay: Number(record.netSalary || 0),
+        status: String(record.status || "DRAFT").toLowerCase(),
+        currency: "PKR",
+        periodStart: null,
+        periodEnd: null,
+        calculatedAt: record.createdAt,
+        month: record.month,
+        year: record.year,
+      }));
+
+      res.json(entries);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** GET /api/my/salary-slip/:id/pdf — download salary slip PDF */
+  async getMySalarySlipPdf(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const user = await userService.getById(req.user!.id);
+      if (!user?.employeeId) {
+        return res.status(400).json({ error: "No employee linked to this user" });
+      }
+
+      const payrollId = String(req.params.id);
+      const payrollService = new PayrollService();
+      const pdf = await payrollService.generateSalarySlipPdf(
+        req.tenantId!,
+        payrollId,
+      );
+
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="salary-slip-${payrollId}.pdf"`,
+      );
+      res.send(pdf);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** GET /api/employee-loans */
+  async getEmployeeLoans(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const { employeeId, loanType } = req.query;
+      const loans = await loanService.getAll(req.tenantId!, {
+        employeeId: employeeId ? String(employeeId) : undefined,
+        loanType: loanType ? String(loanType) : undefined,
+      });
+      res.json(loans);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** POST /api/employee-loans */
+  async createEmployeeLoan(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const { employeeId, loanType, totalAmount, monthlyDeduction, startDate, notes } =
+        req.body;
+
+      if (!employeeId || !loanType || totalAmount == null || !monthlyDeduction || !startDate) {
+        return res.status(400).json({
+          error: "employeeId, loanType, totalAmount, monthlyDeduction, and startDate are required",
+        });
+      }
+
+      const loan = await loanService.create(req.tenantId!, {
+        employeeId: String(employeeId),
+        loanType: String(loanType).toLowerCase() === "advance" ? "advance" : "loan",
+        totalAmount: Number(totalAmount),
+        monthlyDeduction: Number(monthlyDeduction),
+        startDate: String(startDate),
+        notes: notes ? String(notes) : undefined,
+      });
+
+      res.json(loan);
+    } catch (error: any) {
+      if (error.message === "Employee not found") {
+        return res.status(404).json({ error: error.message });
+      }
+      res.status(400).json({ error: error.message || "Failed to create loan" });
+    }
+  }
+
+  /** PATCH /api/employee-loans/:id */
+  async updateEmployeeLoan(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const id = req.params.id as string;
+      const loan = await loanService.update(req.tenantId!, id, req.body);
+      res.json(loan);
+    } catch (error: any) {
+      if (error.message === "Loan not found") {
+        return res.status(404).json({ error: error.message });
+      }
+      res.status(400).json({ error: error.message || "Failed to update loan" });
+    }
+  }
+
+  /** DELETE /api/employee-loans/:id */
+  async deleteEmployeeLoan(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const id = req.params.id as string;
+      await loanService.delete(req.tenantId!, id);
+      res.json({ success: true });
+    } catch (error: any) {
+      if (error.message === "Loan not found") {
+        return res.status(404).json({ error: error.message });
+      }
+      next(error);
+    }
+  }
+
+  /** GET /api/leave-types — legacy leave type list */
+  async getLeaveTypes(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId!;
+      const policies = await leaveService.getLeavePolicies(tenantId);
+      res.json(policies.map((policy) => mapLeavePolicyToLegacy(policy, tenantId)));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** GET /api/my/leave-types — employee self-service leave types */
+  async getMyLeaveTypes(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId!;
+      const policies = await leaveService.getLeavePolicies(tenantId);
+      res.json(policies.map((policy) => mapLeavePolicyToLegacy(policy, tenantId)));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** POST /api/leave-types */
+  async createLeaveType(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId!;
+      const scopeError = assertLegacyTenantScope(req.body, tenantId);
+      if (scopeError) {
+        return res.status(403).json({ error: scopeError });
+      }
+
+      const { name } = req.body;
+      if (!name) {
+        return res.status(400).json({ error: "Leave type name is required" });
+      }
+
+      const policy = await leaveService.createLeavePolicy(tenantId, req.body);
+      res.status(201).json(mapLeavePolicyToLegacy(policy, tenantId));
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || "Failed to create leave type" });
+    }
+  }
+
+  /** PATCH /api/leave-types/:id */
+  async updateLeaveType(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId!;
+      const scopeError = assertLegacyTenantScope(req.body, tenantId);
+      if (scopeError) {
+        return res.status(403).json({ error: scopeError });
+      }
+
+      const id = req.params.id as string;
+      const updated = await leaveService.updateLeavePolicy(id, tenantId, req.body);
+      res.json(mapLeavePolicyToLegacy(updated, tenantId));
+    } catch (error: any) {
+      if (error.message === "Leave type not found") {
+        return res.status(404).json({ error: error.message });
+      }
+      res.status(400).json({ error: error.message || "Failed to update leave type" });
+    }
+  }
+
+  /** DELETE /api/leave-types/:id */
+  async deleteLeaveType(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId!;
+      const id = req.params.id as string;
+      await leaveService.deleteLeavePolicy(id, tenantId);
+      res.json({ success: true });
+    } catch (error: any) {
+      if (error.message === "Leave type not found") {
+        return res.status(404).json({ error: error.message });
+      }
+      res.status(500).json({ error: error.message || "Failed to delete leave type" });
+    }
+  }
+
+  /** GET /api/system/super-admins/current */
+  async getCurrentSuperAdmin(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const userId = req.user?.id;
+      if (!userId) return res.status(401).json({ error: "Unauthorized" });
+
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+        include: { tenant: true },
+      });
+      if (!user) {
+        return res.status(403).json({ error: "Forbidden: User not found" });
+      }
+
+      if (!isSuperAdminRole(user.role)) {
+        return res.status(403).json({ error: "Forbidden: Super Admin access required" });
+      }
+
+      res.json([
+        {
+          ...mapUser(user),
+          companyName: user.tenant?.name ?? "Unknown Company",
+          createdAt: user.createdAt.toISOString(),
+        },
+      ]);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** DELETE /api/system/super-admins/current */
+  async deleteCurrentSuperAdmin(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const userId = req.user?.id;
+      if (!userId) return res.status(401).json({ error: "Unauthorized" });
+
+      const user = await prisma.user.findUnique({ where: { id: userId } });
+      if (!user) {
+        return res.status(403).json({ error: "Forbidden: User not found" });
+      }
+
+      if (!isSuperAdminRole(user.role)) {
+        return res.status(403).json({ error: "Forbidden: Super Admin access required" });
+      }
+
+      if (!user.tenantId) {
+        return res.status(400).json({ error: "User is not associated with a company" });
+      }
+
+      await deleteTenantAndAllData(user.tenantId);
+
+      res.clearCookie("auth_token", {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+        path: "/",
+      });
+
+      res.json({ success: true, message: "Account and company deleted successfully" });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getNotifications(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const page = parseInt(String(req.query.page ?? "1"), 10) || 1;
+      const limit = parseInt(String(req.query.limit ?? "50"), 10) || 50;
+      const result = await listNotifications(
+        req.tenantId!,
+        req.user?.id,
+        page,
+        limit,
+      );
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getNotificationUnreadCount(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const result = await unreadNotificationCount(req.tenantId!, req.user?.id);
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async markNotificationsRead(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
+      const result = await markNotificationsRead(req.tenantId!, req.user?.id, ids);
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async markAllNotificationsRead(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const result = await markAllNotificationsRead(req.tenantId!, req.user?.id);
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async streamNotifications(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      notificationEvents.subscribe(req.tenantId!, req.user?.id, res);
+    } catch (error) {
+      next(error);
+    }
+  }
+}

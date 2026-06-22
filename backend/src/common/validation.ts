@@ -1,0 +1,231 @@
+import { z } from 'zod';
+
+const RoleEnum = z.enum(["ADMIN", "MANAGER", "USER"]);
+
+export const registerSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(8, "Password must be at least 8 characters"),
+  firstName: z.string().min(2, "First name is required"),
+  lastName: z.string().min(2, "Last name is required"),
+  // companyName is optional because it's not sent during an invitation
+  companyName: z.string().min(2, "Company name is required").optional(),
+  invitationToken: z.string().optional(),
+});
+
+
+export const loginSchema = z.object({
+  email: z.string().email(),
+  password: z.string(),
+});
+
+export const createDepartmentSchema = z.object({
+  name: z.string().min(2),
+  isActive: z.boolean().optional(),
+});
+
+export const updateDepartmentSchema = createDepartmentSchema.partial();
+
+export const deleteDepartmentSchema = z.object({
+  id: z.string().uuid("Invalid department ID format"),
+});
+
+export const createShiftSchema = z.object({
+  name: z.string().min(2, "Name must be at least 2 characters"),
+  
+  // Adjusted regex to match HH:mm:ss based on your previous data
+  startTime: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d):([0-5]\d)$/, "Invalid format (HH:mm:ss)"),
+  endTime: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d):([0-5]\d)$/, "Invalid format (HH:mm:ss)"),
+  
+  description: z.string().optional().default(""),
+  
+  // Validates a required array containing only valid day names
+  daysOfWeek: z.array(
+    z.enum(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"])
+  ).min(1, "Select at least one day"),
+  
+  // Coerce ensures string inputs from forms are treated as numbers
+  clockInLateMargin: z.coerce.number().int().nonnegative().default(0),
+  clockOutEarlyMargin: z.coerce.number().int().nonnegative().default(0),
+  
+  crossesMidnight: z.boolean().default(false),
+});
+
+export const deleteShiftSchema = z.object({
+  id: z.string().uuid("Invalid shift ID format"),
+});
+
+export const deleteEmployeeSchema = z.object({
+  id: z.string().uuid("Invalid employee ID format"),
+});
+
+
+export const createEmployeeSchema = z.object({
+  employeeId: z.string().min(1, "Employee ID is required"), // e.g., "CC021"
+  firstName: z.string().min(1, "First name is required"),
+  lastName: z.string().min(1, "Last name is required"),
+  email: z.string().email().optional().or(z.literal("")),
+  phone: z
+    .string()
+    .optional()
+    .default("")
+    .refine(
+      (val) => {
+        if (!val || !val.trim()) return true;
+        if (val.trim().length > 20) return false;
+        if (!/^[+]?[\d\s().-]+$/.test(val.trim())) return false;
+        const digits = val.replace(/\D/g, "");
+        return digits.length >= 10 && digits.length <= 15;
+      },
+      "Phone must be 10–15 digits (e.g. 03001234567 or +923001234567)",
+    ),
+  position: z.string().optional().default(""),
+  
+  // IDs for relations
+  departmentId: z.string().uuid("Invalid department selection"),
+  shiftId: z.string().uuid("Invalid shift selection"),
+  biometricId: z.string().optional(), // Maps to "17" in your JSON
+  
+  // Finance & Salary (Coerced to handle form string inputs)
+  salaryType: z.enum(["MONTHLY", "HOURLY"]).default("MONTHLY"),
+  basicSalary: z.coerce.number().min(0).default(0),
+  medicalAllowance: z.coerce.number().min(0).default(0),
+  transportationAllowance: z.coerce.number().min(0).default(0),
+  overtimeRate: z.coerce.number().min(0).default(1.5),
+  overtimeEligible: z.boolean().default(false),
+  currency: z.string().default("PKR"),
+  
+  // Status and Dates
+  status: z.enum(["active", "inactive", "terminated"]).default("active"),
+  hireDate: z.string().optional().nullable(), // Accepts ISO strings or null
+  isExemptEmployee: z.boolean().default(false),
+});
+
+export type CreateEmployeeInput = z.infer<typeof createEmployeeSchema>;
+
+
+export const createDeviceSchema = z.object({
+  name: z.string().min(2),
+  ip: z.string(), // IP validation depends on zod version, keeping it simple
+  port: z.number().int().default(4370),
+  isActive: z.boolean().default(true),
+});
+
+export const updateTenantSettingSchema = z.object({
+  // Company Info
+  companyName: z.string().min(1, "Company name is required").optional(),
+  logoUrl: z.string().nullable().optional(), 
+  address: z.string().optional(),
+  city: z.string().optional(),
+  state: z.string().optional(),
+  country: z.string().optional(),
+  zipCode: z.string().optional(),
+  phone: z.string().optional(),
+  email: z.string().email().optional().or(z.literal("")),
+  website: z.string().url().optional().or(z.literal("")),
+  taxId: z.string().optional(),
+
+  // Preferences
+  timezone: z.string().default("Asia/Karachi"),
+  currency: z.string().length(3).default("PKR"),
+  dashboardComparisonPeriod: z.enum(["yesterday", "lastWeek", "lastMonth"]).default("yesterday"),
+  allowedStaticIps: z.array(z.string()).optional(),
+
+
+  // Technical & Rules (Coerce ensures string inputs from forms become numbers)
+  zktecoDevicePort: z.coerce.number().int().default(4370),
+  duplicatePunchWindowMinutes: z.coerce.number().int().min(0).max(60).default(2),
+  maxShiftDurationHours: z.coerce.number().min(1).max(24).default(16),
+  minHoursForHalfDay: z.coerce.number().min(0).max(12).default(4),
+  minHoursForPresent: z.coerce.number().min(0).max(12).default(6),
+
+  // Shift Fallbacks
+  defaultShiftStartTime: z.string().regex(/^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/, {
+  message: "Invalid time format (HH:mm)"
+}).optional(),
+defaultShiftEndTime: z.string().regex(/^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/, {
+  message: "Invalid time format (HH:mm)"
+}).optional(),
+
+  // Working Days
+  workingDays: z.record(z.string(), z.boolean()).optional(),
+
+});
+
+export const idParamSchema = z.object({
+  id: z.string().uuid("Invalid ID format")
+});
+
+const overrideReasonField = z
+  .string()
+  .min(5, "overrideReason (or reason) is required (min 5 chars) for audit compliance");
+
+export const upsertAttendanceSchema = z.object({
+  employeeId: z.string().uuid("Invalid employee ID"),
+  workDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "workDate must be YYYY-MM-DD"),
+  status: z.enum([
+    "PRESENT",
+    "ABSENT",
+    "HALF_DAY",
+    "PAID_LEAVE",
+    "LATE",
+    "LEAVE",
+    "HOLIDAY",
+  ]),
+  checkIn: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "checkIn must be HH:mm")
+    .nullable()
+    .optional(),
+  checkOut: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "checkOut must be HH:mm")
+    .nullable()
+    .optional(),
+  overrideReason: z.string().optional(),
+  reason: z.string().optional(),
+});
+
+export const bulkAttendanceUpdateSchema = z.object({
+  updates: z
+    .array(
+      z.object({
+        employeeId: z.string().uuid(),
+        workDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        status: z.string(),
+        checkIn: z.string().nullable().optional(),
+        checkOut: z.string().nullable().optional(),
+        overrideReason: z.string().optional(),
+        reason: z.string().optional(),
+      }),
+    )
+    .min(1),
+  overrideReason: z.string().optional(),
+  reason: z.string().optional(),
+});
+
+export const manualAttendanceDeleteSchema = z
+  .object({
+    overrideReason: overrideReasonField.optional(),
+    reason: overrideReasonField.optional(),
+  })
+  .refine(
+    (data) => (data.overrideReason ?? data.reason ?? "").trim().length >= 5,
+    {
+      message:
+        "overrideReason (or reason) is required (min 5 chars) for audit compliance",
+      path: ["overrideReason"],
+    },
+  );
+
+
+export const createUserSchema = z.object({
+  body: z.object({
+    email: z.string().email("Invalid email address"),
+    password: z.string().min(8, "Password must be at least 8 characters"),
+    firstName: z.string().min(2, "First name is required"),
+    lastName: z.string().min(2, "Last name is required"),
+    role: RoleEnum, // Restricts input to ADMIN, MANAGER, or USER
+  })
+});

@@ -1,0 +1,157 @@
+/**
+ * Rich attendance list response — parity with staffsynth-front attendance-list-service
+ */
+
+import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
+
+export interface AttendanceListItem {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  workDate: string;
+  clockIn: string | null;
+  clockOut: string | null;
+  clockInDisplay: string | null;
+  clockOutDisplay: string | null;
+  workHours: number;
+  status: string;
+  attendanceStatus: string;
+  source: string;
+  isManual: boolean;
+  isOverride: boolean;
+  isOvertime: boolean;
+  overtimeEligible?: boolean;
+  overtimeMinutes: number;
+  device: string | null;
+  deviceId: string | null;
+  recordType?: string;
+  holidayId?: string;
+  holidayName?: string;
+  biometricStatus?: string | null;
+  deviceLogHash?: string | null;
+  hasOverride?: boolean;
+}
+
+function mapStatusLabel(status: string): string {
+  const s = status.toUpperCase();
+  const map: Record<string, string> = {
+    PRESENT: "Present",
+    ABSENT: "Absent",
+    LATE: "Present",
+    HALF_DAY: "Half Day",
+    PAID_LEAVE: "Paid Leave",
+    LEAVE: "Leave",
+    HOLIDAY: "Holiday",
+  };
+  return map[s] ?? status;
+}
+
+function toDisplayTime(
+  value: string | null | undefined,
+  timezone: string,
+): string | null {
+  if (!value) return null;
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(value)) {
+    return value.slice(11, 16);
+  }
+  try {
+    const d = value.includes("T")
+      ? new Date(value)
+      : fromZonedTime(value.replace(" ", "T"), timezone);
+    if (isNaN(d.getTime())) return null;
+    return formatInTimeZone(d, timezone, "HH:mm");
+  } catch {
+    return value.length >= 16 ? value.slice(11, 16) : null;
+  }
+}
+
+function toIsoUtc(
+  value: string | null | undefined,
+  timezone: string,
+): string | null {
+  if (!value) return null;
+  if (value.includes("T") && value.endsWith("Z")) return value;
+  try {
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(value)) {
+      const utc = fromZonedTime(value.replace(" ", "T"), timezone);
+      return isNaN(utc.getTime()) ? null : utc.toISOString();
+    }
+    const d = new Date(value);
+    return isNaN(d.getTime()) ? null : d.toISOString();
+  } catch {
+    return null;
+  }
+}
+
+export function mapAttendanceRecordToListItem(
+  record: any,
+  timezone: string,
+): AttendanceListItem {
+  const employee = record.employee;
+  const employeeName = employee
+    ? `${employee.firstName ?? ""} ${employee.lastName ?? ""}`.trim()
+    : record.employeeName ?? "";
+
+  const workHours = Number(record.totalHours ?? 0);
+
+  const rawCheckIn = record.checkIn as string | null | undefined;
+  let rawCheckOut = record.checkOut as string | null | undefined;
+  if (rawCheckOut && rawCheckIn && rawCheckOut === rawCheckIn) {
+    rawCheckOut = null;
+  }
+
+  const hasOpenSession = Boolean(rawCheckIn && !rawCheckOut);
+  const canShowOvertime = employee?.overtimeEligible === true;
+  const overtimeMinutes = hasOpenSession || !canShowOvertime
+    ? 0
+    : Math.max(0, Math.round((workHours - 8) * 60));
+  const source = record.source ?? (record.isManualEdit ? "manual" : "biometric");
+  const isOverride = record.isOverride ?? record.isOverridden ?? false;
+
+  const statusLabel = mapStatusLabel(record.status ?? "PRESENT");
+
+  return {
+    id: record.id,
+    employeeId: record.employeeId,
+    employeeName,
+    workDate: record.workDate,
+    clockIn: toIsoUtc(rawCheckIn, timezone),
+    clockOut: toIsoUtc(rawCheckOut, timezone),
+    clockInDisplay: toDisplayTime(rawCheckIn, timezone),
+    clockOutDisplay: toDisplayTime(rawCheckOut, timezone),
+    workHours: hasOpenSession ? 0 : workHours,
+    status: hasOpenSession ? "Active" : statusLabel,
+    attendanceStatus: hasOpenSession
+      ? "active"
+      : (record.status ?? "PRESENT").toLowerCase(),
+    source,
+    isManual: source === "manual" || record.isManualEdit === true,
+    isOverride,
+    hasOverride: isOverride,
+    isOvertime: overtimeMinutes > 0,
+    overtimeEligible: canShowOvertime,
+    overtimeMinutes,
+    device: record.device?.name ?? record.deviceName ?? null,
+    deviceId: record.deviceId ?? null,
+    recordType: record.recordType,
+    holidayId: record.holidayId,
+    holidayName: record.holidayName,
+    biometricStatus:
+      record.biometricStatus ??
+      (source === "biometric" && record.deviceId ? "success" : null),
+    deviceLogHash: record.deviceLogHash ?? null,
+  };
+}
+
+export function mapActiveSessionToListItem(
+  record: any,
+  timezone: string,
+): AttendanceListItem {
+  const item = mapAttendanceRecordToListItem(record, timezone);
+  return {
+    ...item,
+    recordType: "session",
+    attendanceStatus: "active",
+    status: "Active",
+  };
+}

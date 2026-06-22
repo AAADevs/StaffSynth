@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+body { font-family: Arial, sans-serif; background: #ffffff; color: #111; margin: 40px; }
+h1 { text-align: center; color: #222; }
+.watermark { position: fixed; top: 40%; left: 30%; opacity: 0.05; font-size: 80px; transform: rotate(-30deg); }
+table { width: 100%; border-collapse: collapse; margin-top: 30px; }
+th { background: #f3f3f3; color: #111; padding: 8px; border: 1px solid #ccc; }
+td { padding: 8px; border: 1px solid #ddd; text-align: center; font-size: 12px; }
+.footer { margin-top: 20px; font-size: 11px; color: #666; }
+</style>
+</head>
+<body>
+<div class="watermark">StaffSynth</div>
+<h1>Attendance Report</h1>
+<p>Company: {{company}} <br/>Period: {{from}} - {{to}}</p>
+<table>
+<thead>
+<tr>
+<th>Employee</th><th>Date</th><th>Clock In</th><th>Clock Out</th><th>Duration</th><th>Status</th><th>Device</th>
+</tr>
+</thead>
+<tbody>{{rows}}</tbody>
+</table>
+<div class="footer">Generated on {{generated}}</div>
+</body>
+</html>

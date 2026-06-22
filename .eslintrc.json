@@ -15,11 +15,11 @@
         "paths": [
           {
             "name": "../models",
-            "message": "Import attendance models from repositories (server/repositories/attendance-view.ts) or services; do not import models directly in controllers."
+            "message": "Import attendance models from backend repositories or services; do not import models directly in controllers."
           }
         ],
         "patterns": [
-          "server/models/*",
+          "backend/models/*",
           "../models/*",
           "./models/*",
           "../models/*"
@@ -29,13 +29,13 @@
   },
   "overrides": [
     {
-      "files": ["server/**/*.ts", "server/**/*.js"],
+      "files": ["backend/**/*.ts", "backend/**/*.js"],
       "excludedFiles": [
-        "server/services/attendance-writer.ts",
-        "server/repositories/**/*.ts",
-        "server/repositories/**/*.js",
-        "server/models/**/*.ts",
-        "server/models/**/*.js"
+        "backend/services/attendance-writer.ts",
+        "backend/repositories/**/*.ts",
+        "backend/repositories/**/*.js",
+        "backend/models/**/*.ts",
+        "backend/models/**/*.js"
       ],
       "rules": {
         "no-restricted-imports": [
@@ -51,7 +51,7 @@
                 "message": "Import attendance models only inside writer/repository layers."
               },
               {
-                "name": "server/models/attendance-engine",
+                "name": "backend/models/attendance-engine",
                 "message": "Import attendance models only inside writer/repository layers."
               }
             ],
@@ -65,11 +65,11 @@
     }
     ,
     {
-      "files": ["server/routes.ts", "server/services/**/*.ts", "server/services/**/*.js"],
+      "files": ["backend/routes.ts", "backend/services/**/*.ts", "backend/services/**/*.js"],
       "excludedFiles": [
-        "server/services/attendance-writer.ts",
-        "server/repositories/**/*.ts",
-        "server/repositories/**/*.js"
+        "backend/services/attendance-writer.ts",
+        "backend/repositories/**/*.ts",
+        "backend/repositories/**/*.js"
       ],
       "rules": {
         "no-restricted-imports": [

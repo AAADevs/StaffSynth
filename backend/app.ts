@@ -1,0 +1,138 @@
+import express from 'express';
+import swaggerUi from 'swagger-ui-express';
+import { specs } from './src/common/swagger';
+import cookieParser from 'cookie-parser';
+import cors from 'cors';
+import { WhatsAppController } from './modules/whatsapp/whatsapp.controller';
+import { EmployeeController } from './modules/employee/employee.controller';
+import { ShiftController } from './modules/shift/shift.controller';
+import { UserController } from './modules/user/user.controller';
+import { DepartmentController } from './modules/department/department.controller';
+import { AttendanceController } from './modules/attendance/attendance.controller';
+import { authMiddleware } from './src/middlewares/auth.middleware';
+import { tenantIsolationMiddleware } from './src/middlewares/tenant.middleware';
+import { errorHandler } from './src/middlewares/error.middleware';
+import { validateRequest } from './src/middlewares/validation.middleware';
+import { registerSchema, loginSchema, createEmployeeSchema, createShiftSchema, createDepartmentSchema, updateDepartmentSchema, deleteDepartmentSchema, createDeviceSchema, deleteShiftSchema, deleteEmployeeSchema, updateTenantSettingSchema, idParamSchema } from './src/common/validation';
+import leaveRoutes     from './modules/leave/leave.route'; 
+import tenantRoutes    from './modules/tenant/tenant.route';
+import reportRoutes    from './modules/reports/reports.route';
+import payrllRoutes    from './modules/payroll/payroll.route';
+import userRoutes      from './modules/user/user.routes';
+import deviceRoutes    from './modules/device/device.route'
+import roleRoutes      from './modules/role/role.routes'
+import attendanceRoutes from './modules/attendance/attendance.routes'
+import compatRoutes from './modules/compat/compat.routes';
+import path from 'path';
+
+
+const app = express();
+const apiRouter = express.Router();
+const whatsappController = new WhatsAppController();
+
+// WhatsApp webhook (must parse raw body before global JSON middleware)
+app.get('/api/integrations/whatsapp/webhook', (req, res) =>
+  whatsappController.verifyWebhook(req, res),
+);
+app.post(
+  '/api/integrations/whatsapp/webhook',
+  express.raw({ type: 'application/json' }),
+  (req, res, next) => whatsappController.handleWebhook(req, res, next),
+);
+
+app.use(cookieParser()); 
+app.use(cors({
+  origin: [
+    'http://localhost:5173',
+    'http://localhost:3000',
+    'http://127.0.0.1:5173',
+    'http://127.0.0.1:3000',
+    process.env.VITE_FRONTEND_URL,
+  ].filter(Boolean) as string[],
+  credentials: true,
+}));
+// Large JSON payloads (e.g. bulk biometric CSV import — thousands of rows)
+app.use(express.json({ limit: "50mb" }));
+app.use(express.urlencoded({ limit: "50mb", extended: true }));
+
+// --- Swagger Setup ---
+const swaggerOptions = {
+  swaggerOptions: { persistAuthorization: true },
+};
+app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(specs, swaggerOptions));
+app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
+
+// --- Controllers ---
+const employeeController = new EmployeeController();
+const shiftController = new ShiftController();
+const userController = new UserController();
+const departmentController = new DepartmentController();
+const attendanceController = new AttendanceController();
+
+// --- Public API Routes ---
+apiRouter.post('/auth/register', validateRequest(registerSchema), (req, res, next) => userController.register(req, res, next));
+apiRouter.post('/auth/login', validateRequest(loginSchema), (req, res, next) => userController.login(req, res, next));
+apiRouter.post('/logout', (req, res, next) => userController.logout(req, res, next));
+apiRouter.get('/invitations/:token', (req, res, next) => userController.verifyInvitation(req, res, next));
+
+// Public ZKTeco push webhook (device token auth — no session)
+apiRouter.post("/attendance/push/zkteco", (req, res, next) => {
+  const attendanceController = new AttendanceController();
+  attendanceController.pushZkteco(req, res, next);
+});
+
+// Legacy front-end API aliases (staffsynth-front client paths)
+apiRouter.use(compatRoutes);
+
+// --- Protected API Routes (Apply Middlewares to Router) ---
+apiRouter.use(authMiddleware);
+apiRouter.use(tenantIsolationMiddleware);
+
+// Departments
+apiRouter.post('/departments', validateRequest(createDepartmentSchema), (req, res, next) => departmentController.create(req, res, next));
+apiRouter.get('/departments', (req, res, next) => departmentController.getAll(req, res, next));
+apiRouter.patch('/departments/:id', validateRequest(updateDepartmentSchema), validateRequest(deleteDepartmentSchema, 'params'), (req, res, next) => departmentController.update(req, res, next));
+apiRouter.delete('/departments/:id', validateRequest(deleteDepartmentSchema, 'params'), (req, res, next) => departmentController.delete(req, res, next));
+
+// Employees
+apiRouter.post('/employees', validateRequest(createEmployeeSchema), (req, res, next) => employeeController.create(req, res, next));
+apiRouter.get('/employees', (req, res, next) => employeeController.getAll(req, res, next));
+apiRouter.patch('/employees/:id', validateRequest(createEmployeeSchema), (req, res, next) => employeeController.update(req, res, next));
+apiRouter.delete('/employees/:id', validateRequest(deleteEmployeeSchema, 'params'), (req, res, next) => employeeController.delete(req, res, next));
+
+// Shifts
+apiRouter.post('/shifts', validateRequest(createShiftSchema), (req, res, next) => shiftController.create(req, res, next));
+apiRouter.get('/shifts', (req, res, next) => shiftController.getAll(req, res, next));
+apiRouter.patch('/shifts/:id', validateRequest(createShiftSchema), (req, res, next) => shiftController.update(req, res, next));
+apiRouter.delete('/shifts/:id', validateRequest(deleteShiftSchema, "params"), (req, res, next) => shiftController.delete(req, res, next));
+
+
+//updated routes
+apiRouter.use('/leaves',     leaveRoutes); 
+apiRouter.use('/tenant',     tenantRoutes); 
+apiRouter.use('/reports',    reportRoutes);
+apiRouter.use('/payroll',    payrllRoutes);
+apiRouter.use('/user',       userRoutes);
+apiRouter.use('/devices',    deviceRoutes);
+apiRouter.use('/roles',      roleRoutes);
+apiRouter.use('/attendance', attendanceRoutes);
+
+// modules/user/user.route.ts
+// POST /api/users/setup-password
+// app.post('/setup-password', async (req, res, next) => {
+//   try {
+//     const { token, password } = req.body;
+//     await UserService.setupPassword(token, password);
+//     res.json({ success: true, message: "Password updated successfully" });
+//   } catch (error) {
+//     res.status(400).json({ message: "Invalid or expired token" });
+//   }
+// });
+
+// --- Mount Global API Prefix ---
+app.use('/api', apiRouter);
+
+// --- Global Error Handler ---
+app.use(errorHandler);
+
+export default app;

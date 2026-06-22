@@ -1,0 +1,93 @@
+import { Response, NextFunction } from "express";
+import { EmployeeService } from "./employee.service";
+import { AuthRequest } from "../../src/middlewares/auth.middleware";
+import { TenantSettingController } from "../tenant/tenant.controller";
+import { zkService } from "../../src/services/zk.service";
+import { DeviceService } from "../device/device.service";
+import logger from "../../src/common/logger";
+
+const employeeService = new EmployeeService();
+const deviceService = new DeviceService();
+
+export class EmployeeController {
+  async create(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId as string; // Injected by tenantIsolationMiddleware
+
+      // Pass the body and the validated tenantId
+      const employee = await employeeService.create(req.body, tenantId!);
+
+      if (employee) {
+        const device = await deviceService.getDeviceBytenant(tenantId);
+        if (device) {
+          // 2. Trigger sync in background (fire and forget)
+          zkService
+            .fetchAttendance(device.id)
+            .catch((err) =>
+              logger.error(
+                `Auto-sync failed after employee creation: ${err.message}`,
+              ),
+            );
+        }
+      }
+      res.status(201).json(employee);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getAll(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId;
+      const employees = await employeeService.getAll(tenantId!);
+      res.json(employees);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async update(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      // FIX: Cast id as string to solve TS2345
+      const id = req.params.id as string;
+      const tenantId = req.tenantId as string; // Ensure tenantId is treated as string
+
+      // Pass the casted id
+      const updatedEmployee = await employeeService.update(
+        id,
+        req.body,
+        tenantId!,
+      );
+
+      if (updatedEmployee) {
+        const device = await deviceService.getDeviceBytenant(tenantId);
+        if (device) {
+          // 2. Trigger sync in background (fire and forget)
+          zkService
+            .fetchAttendance(device.id)
+            .catch((err) =>
+              logger.error(
+                `Auto-sync failed after employee creation: ${err.message}`,
+              ),
+            );
+        }
+      }
+
+      res.json(updatedEmployee);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async delete(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const id = req.params.id as string;
+      const tenantId = req.tenantId as string;
+
+      const archived = await employeeService.softDelete(id, tenantId);
+      res.json({ success: true, archived });
+    } catch (error) {
+      next(error);
+    }
+  }
+}

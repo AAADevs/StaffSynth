@@ -1,6 +1,6 @@
 {
   "include": ["client/src/**/*", "shared/**/*"],
-  "exclude": ["node_modules", "build", "dist", "server", "**/*.test.ts"],
+  "exclude": ["node_modules", "build", "dist", "server", "backend", "**/*.test.ts", "**/*.test.tsx"],
   "compilerOptions": {
     "target": "ESNext",
     "module": "ESNext",
@@ -20,7 +20,6 @@
     "paths": {
       "@/*": ["./client/src/*"],
       "@shared/*": ["./shared/*"],
-      "@server/*": ["./server/*"],
       "@core/*": ["./src/core/*"],
       "@modules/*": ["./src/modules/*"],
       "@config/*": ["./src/config/*"]
