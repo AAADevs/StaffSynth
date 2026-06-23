@@ -93,7 +93,7 @@ export class UserService {
         firstName: data.firstName,
         lastName: data.lastName,
         // Can be MANAGER, USER, or ADMIN
-        role: data.role.toUpperCase() as Role,
+        role: String(data.role ?? Role.USER).toUpperCase() as Role,
         tenantId, // Uses the logged-in admin's tenantId
         ...(data.employeeId && { employeeId: data.employeeId }),
       },
@@ -273,7 +273,25 @@ export class UserService {
   }
 
   // Inside UserService class
-  async update(userId: string, data: any) {
+  async update(tenantId: string, userId: string, data: any) {
+    const user = await prisma.user.findFirst({
+      where: { id: userId, tenantId, isActive: true },
+      select: { id: true },
+    });
+    if (!user) {
+      throw new Error("User not found or access denied");
+    }
+
+    if (data.customRoleId) {
+      const role = await prisma.roleDefinition.findFirst({
+        where: { id: data.customRoleId, tenantId },
+        select: { id: true },
+      });
+      if (!role) {
+        throw new Error("Role not found or access denied");
+      }
+    }
+
     return await prisma.user.update({
       where: { id: userId },
       data: data,
@@ -288,7 +306,15 @@ export class UserService {
   }
 
   // modules/user/user.service.ts
-async softDelete(userId: string) {
+async softDelete(tenantId: string, userId: string) {
+  const user = await prisma.user.findFirst({
+    where: { id: userId, tenantId, isActive: true },
+    select: { id: true },
+  });
+  if (!user) {
+    throw new Error("User not found or access denied");
+  }
+
   return await prisma.user.update({
     where: { id: userId },
     data: { 

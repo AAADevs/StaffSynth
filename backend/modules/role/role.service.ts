@@ -1,18 +1,31 @@
 import { prisma } from "../../src/services/prisma.service";
+import { RBAC_ACTIONS, RBAC_RESOURCES } from "../../src/rbac/permissions";
+
+function httpError(message: string, statusCode: number) {
+  const error = new Error(message) as Error & { statusCode: number };
+  error.statusCode = statusCode;
+  return error;
+}
 
 export class RoleService {
   /**
    * Create a new role and connect it to existing permissions
    */
   async createRole(tenantId: string, data: { name: string, permissions: number[], description?: string }) {
+    const name = data.name?.trim();
+    if (!name) {
+      throw httpError("Role name is required", 400);
+    }
+
+    const permissionIds = Array.isArray(data.permissions) ? data.permissions : [];
+
     return prisma.roleDefinition.create({
       data: {
-        name: data.name,
+        name,
         description: data.description,
         tenantId: tenantId,
-        // Prisma requires 'connect' to link to existing Permission records
         permissions: {
-          connect: []
+          connect: permissionIds.map((id) => ({ id })),
         }
       },
       include: {
@@ -40,9 +53,32 @@ export class RoleService {
    * Assign a custom role to a user
    */
   async assignRoleToUser(tenantId: string, userId: string, roleId: string | null) {
+    const user = await prisma.user.findFirst({
+      where: { id: userId, tenantId, isActive: true },
+      select: { id: true },
+    });
+    if (!user) {
+      throw httpError("User not found or access denied", 404);
+    }
+
+    if (roleId) {
+      const role = await prisma.roleDefinition.findFirst({
+        where: { id: roleId, tenantId },
+        select: { id: true },
+      });
+      if (!role) {
+        throw httpError("Role not found or access denied", 404);
+      }
+    }
+
     return prisma.user.update({
-      where: { id: userId, tenantId },
-      data: { customRoleId: roleId }
+      where: { id: userId },
+      data: { customRoleId: roleId },
+      include: {
+        customRole: {
+          include: { permissions: true },
+        },
+      },
     });
   }
 
@@ -61,24 +97,30 @@ export class RoleService {
   /**
    * Get only the permissions assigned to a specific role
    */
-  async getRolePermissions(roleId: string) {
-    const role = await prisma.roleDefinition.findUnique({
-      where: { id: roleId },
+  async getRolePermissions(tenantId: string, roleId: string) {
+    const role = await prisma.roleDefinition.findFirst({
+      where: { id: roleId, tenantId },
       include: { permissions: true }
     });
+    if (!role) {
+      throw httpError("Role not found or access denied", 404);
+    }
     return role?.permissions || [];
   }
 
   /**
    * Update (Sync) permissions for a role
    */
-  async updateRolePermissions(roleId: string, permissionIds: number[]) {
+  async updateRolePermissions(tenantId: string, roleId: string, permissionIds: number[]) {
+    await this.ensureTenantRole(tenantId, roleId);
+    const ids = Array.isArray(permissionIds) ? permissionIds : [];
+
     return prisma.roleDefinition.update({
       where: { id: roleId },
       data: {
         permissions: {
           // 'set' is the correct operator to overwrite the many-to-many list
-          set: permissionIds.map(id => ({ id }))
+          set: ids.map(id => ({ id }))
         }
       },
       include: {
@@ -89,10 +131,12 @@ export class RoleService {
 
   // role.service.ts
 
-async deleteRole(roleId: string) {
+async deleteRole(tenantId: string, roleId: string) {
+  await this.ensureTenantRole(tenantId, roleId);
+
   // Option A: If you want to safely check if users are using it first:
   const usersWithRole = await prisma.user.count({
-    where: { customRoleId: roleId }
+    where: { customRoleId: roleId, tenantId }
   });
 
   if (usersWithRole > 0) {
@@ -106,35 +150,29 @@ async deleteRole(roleId: string) {
 
 // role.service.ts
 
-async updateRole(id: string, data: { name?: string; description?: string }) {
+async updateRole(tenantId: string, id: string, data: { name?: string; description?: string }) {
+  await this.ensureTenantRole(tenantId, id);
+  const name = data.name?.trim();
+  if (data.name !== undefined && !name) {
+    throw httpError("Role name is required", 400);
+  }
+
   return await prisma.roleDefinition.update({
     where: { id },
     data: {
-      name: data.name,
+      ...(data.name !== undefined ? { name } : {}),
       description: data.description,
+    },
+    include: {
+      permissions: true,
     },
   });
 }
 
   /** Seed master permission list (matches staffsynth-front ALL_PERMISSIONS). */
   async initializePermissions() {
-    const RESOURCES = [
-      "dashboard",
-      "employees",
-      "departments",
-      "shifts",
-      "attendance",
-      "payroll",
-      "reports",
-      "users",
-      "settings",
-      "integrations",
-      "biometric_devices",
-    ] as const;
-    const ACTIONS = ["view", "create", "edit", "delete"] as const;
-
-    const all = RESOURCES.flatMap((resource) =>
-      ACTIONS.map((action) => ({
+    const all = RBAC_RESOURCES.flatMap((resource) =>
+      RBAC_ACTIONS.map((action) => ({
         resource,
         action,
         description: `${action} ${resource.replace("_", " ")}`,
@@ -147,6 +185,17 @@ async updateRole(id: string, data: { name?: string; description?: string }) {
         create: perm,
         update: { description: perm.description },
       });
+    }
+  }
+
+  private async ensureTenantRole(tenantId: string, roleId: string) {
+    const role = await prisma.roleDefinition.findFirst({
+      where: { id: roleId, tenantId },
+      select: { id: true },
+    });
+
+    if (!role) {
+      throw httpError("Role not found or access denied", 404);
     }
   }
 

@@ -8,12 +8,14 @@ export const RESOURCES = [
   "payroll",
   "reports",
   "users",
+  "roles",
+  "permissions",
   "settings",
   "integrations",
   "biometric_devices",
 ] as const;
 
-export const ACTIONS = ["view", "create", "edit", "delete"] as const;
+export const ACTIONS = ["view", "create", "edit", "delete", "manage"] as const;
 
 export type Resource = typeof RESOURCES[number];
 export type Action = typeof ACTIONS[number];

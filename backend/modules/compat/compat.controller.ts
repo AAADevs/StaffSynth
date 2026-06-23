@@ -14,6 +14,7 @@ import { deviceManagerService } from "../device/device-manager.service";
 import { attendanceAdminService } from "../../src/attendance/attendance-admin.service";
 import { punchRejectionService } from "../../src/attendance/punch-rejection.service";
 import { getMyAttendance } from "../../src/attendance/my-attendance.service";
+import { getResolvedPermissionKeys } from "../../src/middlewares/rbac.middleware";
 import { HolidayService } from "../holiday/holiday.service";
 import { restoreActiveEmployeeAttendance } from "../employee/employee-archive.service";
 import { PayrollService } from "../payroll/payroll.service";
@@ -299,8 +300,8 @@ export class CompatController {
   /** GET /api/user/permissions */
   async getUserPermissions(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const role = req.user?.role ?? "USER";
-      res.json(permissionsForRole(role));
+      const permissions = await getResolvedPermissionKeys(req);
+      res.json(permissions);
     } catch (error) {
       next(error);
     }

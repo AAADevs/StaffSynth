@@ -11,6 +11,7 @@ import { DepartmentController } from './modules/department/department.controller
 import { AttendanceController } from './modules/attendance/attendance.controller';
 import { authMiddleware } from './src/middlewares/auth.middleware';
 import { tenantIsolationMiddleware } from './src/middlewares/tenant.middleware';
+import { requirePermission } from './src/middlewares/rbac.middleware';
 import { errorHandler } from './src/middlewares/error.middleware';
 import { validateRequest } from './src/middlewares/validation.middleware';
 import { registerSchema, loginSchema, createEmployeeSchema, createShiftSchema, createDepartmentSchema, updateDepartmentSchema, deleteDepartmentSchema, createDeviceSchema, deleteShiftSchema, deleteEmployeeSchema, updateTenantSettingSchema, idParamSchema } from './src/common/validation';
@@ -89,22 +90,22 @@ apiRouter.use(authMiddleware);
 apiRouter.use(tenantIsolationMiddleware);
 
 // Departments
-apiRouter.post('/departments', validateRequest(createDepartmentSchema), (req, res, next) => departmentController.create(req, res, next));
-apiRouter.get('/departments', (req, res, next) => departmentController.getAll(req, res, next));
-apiRouter.patch('/departments/:id', validateRequest(updateDepartmentSchema), validateRequest(deleteDepartmentSchema, 'params'), (req, res, next) => departmentController.update(req, res, next));
-apiRouter.delete('/departments/:id', validateRequest(deleteDepartmentSchema, 'params'), (req, res, next) => departmentController.delete(req, res, next));
+apiRouter.post('/departments', requirePermission("departments", "create"), validateRequest(createDepartmentSchema), (req, res, next) => departmentController.create(req, res, next));
+apiRouter.get('/departments', requirePermission("departments", "view"), (req, res, next) => departmentController.getAll(req, res, next));
+apiRouter.patch('/departments/:id', requirePermission("departments", "edit"), validateRequest(updateDepartmentSchema), validateRequest(deleteDepartmentSchema, 'params'), (req, res, next) => departmentController.update(req, res, next));
+apiRouter.delete('/departments/:id', requirePermission("departments", "delete"), validateRequest(deleteDepartmentSchema, 'params'), (req, res, next) => departmentController.delete(req, res, next));
 
 // Employees
-apiRouter.post('/employees', validateRequest(createEmployeeSchema), (req, res, next) => employeeController.create(req, res, next));
-apiRouter.get('/employees', (req, res, next) => employeeController.getAll(req, res, next));
-apiRouter.patch('/employees/:id', validateRequest(createEmployeeSchema), (req, res, next) => employeeController.update(req, res, next));
-apiRouter.delete('/employees/:id', validateRequest(deleteEmployeeSchema, 'params'), (req, res, next) => employeeController.delete(req, res, next));
+apiRouter.post('/employees', requirePermission("employees", "create"), validateRequest(createEmployeeSchema), (req, res, next) => employeeController.create(req, res, next));
+apiRouter.get('/employees', requirePermission("employees", "view"), (req, res, next) => employeeController.getAll(req, res, next));
+apiRouter.patch('/employees/:id', requirePermission("employees", "edit"), validateRequest(createEmployeeSchema), (req, res, next) => employeeController.update(req, res, next));
+apiRouter.delete('/employees/:id', requirePermission("employees", "delete"), validateRequest(deleteEmployeeSchema, 'params'), (req, res, next) => employeeController.delete(req, res, next));
 
 // Shifts
-apiRouter.post('/shifts', validateRequest(createShiftSchema), (req, res, next) => shiftController.create(req, res, next));
-apiRouter.get('/shifts', (req, res, next) => shiftController.getAll(req, res, next));
-apiRouter.patch('/shifts/:id', validateRequest(createShiftSchema), (req, res, next) => shiftController.update(req, res, next));
-apiRouter.delete('/shifts/:id', validateRequest(deleteShiftSchema, "params"), (req, res, next) => shiftController.delete(req, res, next));
+apiRouter.post('/shifts', requirePermission("shifts", "create"), validateRequest(createShiftSchema), (req, res, next) => shiftController.create(req, res, next));
+apiRouter.get('/shifts', requirePermission("shifts", "view"), (req, res, next) => shiftController.getAll(req, res, next));
+apiRouter.patch('/shifts/:id', requirePermission("shifts", "edit"), validateRequest(createShiftSchema), (req, res, next) => shiftController.update(req, res, next));
+apiRouter.delete('/shifts/:id', requirePermission("shifts", "delete"), validateRequest(deleteShiftSchema, "params"), (req, res, next) => shiftController.delete(req, res, next));
 
 
 //updated routes

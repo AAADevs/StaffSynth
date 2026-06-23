@@ -11,6 +11,10 @@ export interface AuthRequest extends Request {
     role: string;
   };
   tenantId?: string; // For the isolation middleware
+  rbac?: {
+    isElevated: boolean;
+    permissions: string[];
+  };
   file?: Express.Multer.File; 
 }
 

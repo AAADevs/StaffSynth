@@ -39,7 +39,7 @@ export class RoleController {
   // GET /api/roles/:id/permissions
   async getPermissionsByRole(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const perms = await roleService.getRolePermissions(req.params.id as string);
+      const perms = await roleService.getRolePermissions(req.tenantId!, req.params.id as string);
       res.json(perms);
     } catch (error) { next(error); }
   }
@@ -48,7 +48,7 @@ export class RoleController {
   async updateRolePermissions(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const { permissionIds } = req.body;
-      const updated = await roleService.updateRolePermissions(req.params.id as string, permissionIds);
+      const updated = await roleService.updateRolePermissions(req.tenantId!, req.params.id as string, permissionIds);
       res.json(updated);
     } catch (error) { next(error); }
   }
@@ -58,7 +58,7 @@ export class RoleController {
 async delete(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { id } = req.params;
-    await roleService.deleteRole(id as string);
+    await roleService.deleteRole(req.tenantId!, id as string);
     
     res.status(200).json({ 
       success: true, 
@@ -76,7 +76,7 @@ async update(req: AuthRequest, res: Response, next: NextFunction) {
     const { id } = req.params;
     const { name, description } = req.body;
 
-    const updatedRole = await roleService.updateRole(id as string, { name, description });
+    const updatedRole = await roleService.updateRole(req.tenantId!, id as string, { name, description });
     
     res.json({
       success: true,

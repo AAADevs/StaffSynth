@@ -45,15 +45,15 @@ export class UserController {
   async createMember(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.tenantId as string;
+      const requestedRole = String(req.body.role ?? "USER").toUpperCase();
 
-      // Ensure only Admins can create new users
       if (
-        req.user?.role !== Role.ADMIN &&
+        (requestedRole === Role.ADMIN || requestedRole === Role.SUPER_ADMIN) &&
         req.user?.role !== Role.SUPER_ADMIN
       ) {
         return res
           .status(403)
-          .json({ message: "Forbidden: Only admins can add users" });
+          .json({ message: "Forbidden: Only super admins can assign admin roles" });
       }
 
       const user = await userService.createInternalUser(tenantId, req.body);
@@ -213,12 +213,21 @@ export class UserController {
       if (isCustomRole) {
         // It's a Custom Role ID from your RoleDefinition table
         updateData.customRoleId = role;
-      } else {
+      } else if (role !== undefined) {
+        const requestedRole = String(role ?? "").toUpperCase();
+        if (
+          (requestedRole === Role.ADMIN || requestedRole === Role.SUPER_ADMIN) &&
+          req.user?.role !== Role.SUPER_ADMIN
+        ) {
+          return res.status(403).json({ message: "Forbidden: Only super admins can assign admin roles" });
+        }
+
         // It's a System Enum like "SUPER_ADMIN" or "ADMIN"
+        updateData.role = requestedRole;
         updateData.customRoleId = null; // Clear custom role if assigning a system level
       }
 
-      const user = await userService.update(id as string, updateData);
+      const user = await userService.update(req.tenantId!, id as string, updateData);
       res.json(user);
     } catch (error) {
       next(error);
@@ -231,9 +240,8 @@ async deleteUser(req: AuthRequest, res: Response, next: NextFunction) {
     const { id } = req.params;
     const currentUser = req.user;
 
-    // Security: Only Super Admin or Admin can delete users
-    if (currentUser?.role !== Role.SUPER_ADMIN) {
-      return res.status(403).json({ message: "Forbidden: Insufficient permissions" });
+    if (!currentUser) {
+      return res.status(401).json({ message: "Unauthorized" });
     }
 
     // Prevent self-deletion if preferred
@@ -241,7 +249,7 @@ async deleteUser(req: AuthRequest, res: Response, next: NextFunction) {
       return res.status(400).json({ message: "You cannot delete your own account" });
     }
 
-    await userService.softDelete(id as string );
+    await userService.softDelete(req.tenantId!, id as string );
     res.json({ success: true, message: "User deleted successfully" });
   } catch (error) {
     next(error);
