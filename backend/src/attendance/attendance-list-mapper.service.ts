@@ -30,6 +30,11 @@ export interface AttendanceListItem {
   biometricStatus?: string | null;
   deviceLogHash?: string | null;
   hasOverride?: boolean;
+  attendanceFlag?: {
+    severity: "red" | "yellow";
+    code: string;
+    label: string;
+  } | null;
 }
 
 function mapStatusLabel(status: string): string {
@@ -81,6 +86,40 @@ function toIsoUtc(
   } catch {
     return null;
   }
+}
+
+function buildAttendanceFlag(record: any): AttendanceListItem["attendanceFlag"] {
+  const flags = record.flags && typeof record.flags === "object" ? record.flags : {};
+
+  if (flags.OFF_SHIFT_PUNCH || record.biometricStatus === "off_shift") {
+    return {
+      severity: "red",
+      code: "OFF_SHIFT_PUNCH",
+      label: "Biometric punch outside assigned shift",
+    };
+  }
+
+  if (flags.SESSION_CONFLICT) {
+    return {
+      severity: "red",
+      code: "SESSION_CONFLICT",
+      label: "Punch sequence conflict",
+    };
+  }
+
+  if (flags.LATE || flags.EARLY_EXIT || flags.OT) {
+    return {
+      severity: "yellow",
+      code: flags.LATE ? "LATE" : flags.EARLY_EXIT ? "EARLY_EXIT" : "OT",
+      label: flags.LATE
+        ? "Late punch"
+        : flags.EARLY_EXIT
+          ? "Early exit punch"
+          : "Overtime punch",
+    };
+  }
+
+  return null;
 }
 
 export function mapAttendanceRecordToListItem(
@@ -140,6 +179,7 @@ export function mapAttendanceRecordToListItem(
       record.biometricStatus ??
       (source === "biometric" && record.deviceId ? "success" : null),
     deviceLogHash: record.deviceLogHash ?? null,
+    attendanceFlag: buildAttendanceFlag(record),
   };
 }
 

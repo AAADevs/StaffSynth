@@ -5,7 +5,7 @@ import { formatInCompanyTimezone } from "@/lib/timezone";
 import { formatNaiveDateTimeTime } from "@/lib/shift-times";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { useAuth } from "@/hooks/useAuth";
-import { Pencil, Trash2, Clock as ClockIcon, Fingerprint, PenLine } from "lucide-react";
+import { Pencil, Trash2, Clock as ClockIcon, Fingerprint, PenLine, Flag } from "lucide-react";
 import type { AttendanceWithEmployee } from "@shared/schema";
 import { StatusBadge } from "@/components/attendance/StatusBadge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -96,6 +96,38 @@ function getDeviceTooltip(
   return deviceName ? String(deviceName) : "Biometric device";
 }
 
+function getAttendanceFlag(record: any): {
+  severity: "red" | "yellow";
+  label: string;
+} | null {
+  if (record?.attendanceFlag) {
+    return {
+      severity: record.attendanceFlag.severity === "red" ? "red" : "yellow",
+      label: record.attendanceFlag.label || "Attendance timing warning",
+    };
+  }
+
+  const flags = record?.flags && typeof record.flags === "object" ? record.flags : {};
+  if (flags.OFF_SHIFT_PUNCH || record?.biometricStatus === "off_shift") {
+    return { severity: "red", label: "Biometric punch outside assigned shift" };
+  }
+  if (flags.SESSION_CONFLICT) {
+    return { severity: "red", label: "Punch sequence conflict" };
+  }
+  if (flags.LATE || flags.EARLY_EXIT || flags.OT) {
+    return {
+      severity: "yellow",
+      label: flags.LATE
+        ? "Late punch"
+        : flags.EARLY_EXIT
+          ? "Early exit punch"
+          : "Overtime punch",
+    };
+  }
+
+  return null;
+}
+
 // Format workDate (YYYY-MM-DD) without timezone shifting
 function formatWorkDateDisplay(
   value?: string | Date | null,
@@ -156,7 +188,7 @@ function SkeletonTableRow({
 
   return (
     <div
-      className={`h-[44px] grid gap-x-2 px-4 items-center min-w-[960px] w-full ${rowBg} ${className}`}
+      className={`h-[44px] grid gap-x-2 px-4 items-center min-w-[1020px] w-full ${rowBg} ${className}`}
       style={{ gridTemplateColumns }}
     >
       <div className="flex items-center justify-center">
@@ -192,6 +224,9 @@ function SkeletonTableRow({
           </div>
           <div className="min-w-0 flex items-center">
             <Skeleton className={`${textHeight} w-full max-w-[60px]`} />
+          </div>
+          <div className="flex items-center justify-center w-10 shrink-0">
+            <Skeleton className={`${actionSize} rounded-full shrink-0`} />
           </div>
         </>
       )}
@@ -360,14 +395,14 @@ export function AttendanceTable({
 
   // STEP 2: Fixed table layout with percentage widths
   // Dashboard: Avatar (32px) + Employee (26%) + Date (14%) + Clock In (12%) + Work Hours (14%) + Clock Out (12%) + Status (12%)
-  // Attendance: Avatar (32px) + Employee (20%) + Clock In (12%) + Work Hours (12%) + Clock Out (12%) + Date (12%) + Status (10%) + Edit (6%) + Delete (6%) + Device (10%)
+  // Attendance: Avatar + Employee + Clock In + Work Hours + Clock Out + Date + Status + Edit + Delete + Device + Flag
   const gridTemplateColumns = useMemo(() => {
     if (variant === "dashboard") {
       // Dashboard: Avatar, Employee, Clock In, Work Hours, Clock Out, Status
       return "32px 30% 16% 14% 16% 12%";
     } else {
       // Attendance: fixed widths for action columns; minmax so Status badge doesn't overlap Edit
-      return "32px minmax(110px, 1.5fr) minmax(72px, 0.75fr) minmax(64px, 0.65fr) minmax(72px, 0.75fr) minmax(84px, 0.7fr) minmax(104px, 0.85fr) 40px 40px minmax(72px, 0.7fr)";
+      return "32px minmax(110px, 1.45fr) minmax(72px, 0.75fr) minmax(64px, 0.65fr) minmax(72px, 0.75fr) minmax(84px, 0.7fr) minmax(104px, 0.85fr) 40px 40px minmax(72px, 0.7fr) 40px";
     }
   }, [variant]);
 
@@ -379,7 +414,7 @@ export function AttendanceTable({
       <div className="relative bg-[#080d1f] h-16 z-10 flex-shrink-0 overflow-x-auto">
         <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)]" />
         <div 
-          className="relative h-full grid gap-x-2 px-4 items-center min-w-[960px]"
+          className="relative h-full grid gap-x-2 px-4 items-center min-w-[1020px]"
           style={{ gridTemplateColumns }}
         >
           {/* Avatar column header - empty (32px fixed) */}
@@ -437,6 +472,13 @@ export function AttendanceTable({
               Device
             </div>
           )}
+
+          {/* Flag - only for attendance */}
+          {isAttendanceVariant && (
+            <div className="text-[#c3c8d9] text-[14px] leading-[24px] w-10 shrink-0 text-center" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 400 }}>
+              Flag
+            </div>
+          )}
         </div>
       </div>
 
@@ -473,6 +515,7 @@ export function AttendanceTable({
               // Active = no real clock-out yet (including bogus in/out at same time)
               const clockInValue = record.clockIn ?? (record as any).checkIn;
               const clockOutValue = record.clockOut ?? (record as any).checkOut;
+              const hasPunchTimes = Boolean(clockInValue || clockOutValue);
               const isActive =
                 !clockOutValue ||
                 clockOutValue === null ||
@@ -481,19 +524,20 @@ export function AttendanceTable({
                   String(clockInValue) === String(clockOutValue));
               const isAbsentOrLeave = normalizedStatus === "absent" || normalizedStatus === "paid_leave";
               
-              // Only calculate duration if clockOut exists and not absent/leave
-              const duration = !isActive && !isAbsentOrLeave && record.clockOut
-                ? calculateDuration(record.clockIn, record.clockOut)
+              // Off-shift absent rows can still show biometric punch duration.
+              const duration = !isActive && (!isAbsentOrLeave || hasPunchTimes) && clockInValue && clockOutValue
+                ? calculateDuration(clockInValue, clockOutValue)
                 : null;
               
               // Calculate hours worked for half day detection
-              const hoursWorked = !isActive && !isAbsentOrLeave && record.clockOut
-                ? calculateHours(record.clockIn, record.clockOut)
+              const hoursWorked = !isActive && (!isAbsentOrLeave || hasPunchTimes) && clockInValue && clockOutValue
+                ? calculateHours(clockInValue, clockOutValue)
                 : 0;
               const isHalfDay = normalizedStatus === "half_day" || (hoursWorked >= 4.5 && hoursWorked < 6);
               const isUrgency = normalizedStatus === "urgency";
               const isClockedOut = record.clockOut !== null && record.clockOut !== undefined;
               const workDateForDisplay = resolveWorkDate(record);
+              const attendanceFlag = getAttendanceFlag(record);
 
               // Action button visibility (only for attendance variant)
               // STEP 6: Edit button visible only for admin/super-admin
@@ -513,7 +557,7 @@ export function AttendanceTable({
                 return (
                   <div
                     key={rowKey}
-                    className="h-[44px] grid gap-x-2 px-4 items-center min-w-[960px] bg-[rgba(20,27,43,0.7)] border-y border-[rgba(139,92,246,0.12)]"
+                    className="h-[44px] grid gap-x-2 px-4 items-center min-w-[1020px] bg-[rgba(20,27,43,0.7)] border-y border-[rgba(139,92,246,0.12)]"
                     style={{ gridTemplateColumns }}
                     data-testid={`row-holiday-${record.id}`}
                     data-record-id={record.id}
@@ -555,6 +599,7 @@ export function AttendanceTable({
                         <div className="w-10" />
                         <div className="w-10" />
                         <div />
+                        <div className="w-10" />
                       </>
                     )}
                   </div>
@@ -564,7 +609,7 @@ export function AttendanceTable({
               return (
                 <div
                   key={rowKey}
-                  className={`h-[44px] grid gap-x-2 px-4 items-center min-w-[960px] ${
+                  className={`h-[44px] grid gap-x-2 px-4 items-center min-w-[1020px] ${
                     isEven ? "bg-[rgba(38,52,83,0.7)]" : "bg-[rgba(20,27,43,0.7)]"
                   }`}
                   style={{ gridTemplateColumns }}
@@ -621,7 +666,7 @@ export function AttendanceTable({
                       className="text-[12px] leading-[24px] text-[#f9faff]"
                       style={{ fontFamily: "'Aeonik', sans-serif" }}
                     >
-                      {isAbsentOrLeave ? "—" : safeFormatTime(record.clockIn ?? (record as any).checkIn, companyTimezone)}
+                      {isAbsentOrLeave && !clockInValue ? "—" : safeFormatTime(clockInValue, companyTimezone)}
                     </p>
                   </div>
 
@@ -629,7 +674,7 @@ export function AttendanceTable({
                   <div className="flex items-center justify-start">
                     {(() => {
                       // STEP 3: Active or Absent/Leave show '—'
-                      if (isActive || isAbsentOrLeave) {
+                      if (isActive || (isAbsentOrLeave && !duration)) {
                         return (
                           <p 
                             className="text-[12px] leading-[24px] text-[#c3c8d9]"
@@ -694,9 +739,9 @@ export function AttendanceTable({
                       className="text-[12px] leading-[24px] text-[#f9faff]"
                       style={{ fontFamily: "'Aeonik', sans-serif" }}
                     >
-                      {isActive || isAbsentOrLeave
+                      {isActive || (isAbsentOrLeave && !clockOutValue)
                         ? "—"
-                        : safeFormatTime(record.clockOut ?? (record as any).checkOut, companyTimezone)}
+                        : safeFormatTime(clockOutValue, companyTimezone)}
                     </p>
                   </div>
 
@@ -787,6 +832,28 @@ export function AttendanceTable({
                         <PenLine className="h-4 w-4 text-[#93c5fd]" aria-label="Manual attendance" />
                       ) : (
                         <Fingerprint className="h-4 w-4 text-[#10b981]" aria-label="Biometric punch" />
+                      )}
+                    </div>
+                  )}
+
+                  {/* Flag Column - only for attendance */}
+                  {isAttendanceVariant && (
+                    <div
+                      className="flex items-center justify-center w-10 shrink-0"
+                      title={attendanceFlag?.label ?? "No timing flag"}
+                    >
+                      {attendanceFlag ? (
+                        <Flag
+                          className={`h-4 w-4 ${
+                            attendanceFlag.severity === "red"
+                              ? "text-[#ef4444]"
+                              : "text-[#facc15]"
+                          }`}
+                          aria-label={attendanceFlag.label}
+                          fill="currentColor"
+                        />
+                      ) : (
+                        <span className="text-[12px] leading-[24px] text-[#64748b]">—</span>
                       )}
                     </div>
                   )}

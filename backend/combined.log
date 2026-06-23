@@ -1,0 +1,43 @@
+{"level":"info","message":"Attendance worker initialized in \"Direct Mode\" (No Redis)","service":"staff-synth-server","timestamp":"2026-06-22T10:36:12.076Z"}
+{"level":"info","message":"Server is running on port 5000","service":"staff-synth-server","timestamp":"2026-06-22T10:36:12.358Z"}
+{"level":"info","message":"Subscription plans initialized","service":"staff-synth-server","timestamp":"2026-06-22T10:36:13.895Z"}
+{"level":"info","message":"WhatsApp queue scheduler started","service":"staff-synth-server","timestamp":"2026-06-22T10:36:14.073Z"}
+{"level":"info","message":"Attendance schedulers started","service":"staff-synth-server","timestamp":"2026-06-22T10:36:14.105Z"}
+{"level":"info","message":"Attendance schedulers started","service":"staff-synth-server","timestamp":"2026-06-22T10:36:14.117Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=80, processed=0, unmapped=3739","service":"staff-synth-server","timestamp":"2026-06-22T10:37:20.091Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=80, processed=0, unmapped=3739","service":"staff-synth-server","timestamp":"2026-06-22T10:37:20.118Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=80, processed=0, unmapped=3739","service":"staff-synth-server","timestamp":"2026-06-22T10:43:15.498Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=80, processed=0, unmapped=3739","service":"staff-synth-server","timestamp":"2026-06-22T10:48:15.834Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=80, processed=0, unmapped=3739","service":"staff-synth-server","timestamp":"2026-06-22T10:50:13.552Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=80, processed=0, unmapped=3739","service":"staff-synth-server","timestamp":"2026-06-22T10:53:12.300Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=80, processed=0, unmapped=3739","service":"staff-synth-server","timestamp":"2026-06-22T10:54:15.495Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=80, processed=0, unmapped=3739","service":"staff-synth-server","timestamp":"2026-06-22T10:55:12.211Z"}
+{"level":"info","message":"Attendance worker initialized in \"Direct Mode\" (No Redis)","service":"staff-synth-server","timestamp":"2026-06-22T11:00:30.330Z"}
+{"level":"info","message":"Server is running on port 5000","service":"staff-synth-server","timestamp":"2026-06-22T11:00:30.378Z"}
+{"level":"info","message":"Subscription plans initialized","service":"staff-synth-server","timestamp":"2026-06-22T11:00:30.831Z"}
+{"level":"info","message":"WhatsApp queue scheduler started","service":"staff-synth-server","timestamp":"2026-06-22T11:00:30.844Z"}
+{"level":"info","message":"Attendance schedulers started","service":"staff-synth-server","timestamp":"2026-06-22T11:00:30.845Z"}
+{"level":"info","message":"Attendance schedulers started","service":"staff-synth-server","timestamp":"2026-06-22T11:00:30.846Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=80, processed=0, unmapped=3739","service":"staff-synth-server","timestamp":"2026-06-22T11:01:27.089Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=80, processed=0, unmapped=3739","service":"staff-synth-server","timestamp":"2026-06-22T11:01:32.643Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=80, processed=0, unmapped=3739","service":"staff-synth-server","timestamp":"2026-06-22T11:02:23.851Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=80, processed=0, unmapped=3739","service":"staff-synth-server","timestamp":"2026-06-22T11:03:23.857Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=80, processed=0, unmapped=3739","service":"staff-synth-server","timestamp":"2026-06-22T11:04:24.495Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=80, processed=0, unmapped=3739","service":"staff-synth-server","timestamp":"2026-06-22T11:05:23.633Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=80, processed=0, unmapped=3739","service":"staff-synth-server","timestamp":"2026-06-22T11:06:24.490Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=80, processed=0, unmapped=3739","service":"staff-synth-server","timestamp":"2026-06-22T11:06:32.048Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=80, processed=0, unmapped=3739","service":"staff-synth-server","timestamp":"2026-06-22T11:08:23.617Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=80, processed=0, unmapped=3739","service":"staff-synth-server","timestamp":"2026-06-22T11:09:24.044Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=80, processed=0, unmapped=3739","service":"staff-synth-server","timestamp":"2026-06-22T11:10:23.806Z"}
+{"level":"info","message":"Attendance worker initialized in \"Direct Mode\" (No Redis)","service":"staff-synth-server","timestamp":"2026-06-23T05:14:44.438Z"}
+{"level":"info","message":"Server is running on port 5000","service":"staff-synth-server","timestamp":"2026-06-23T05:14:44.693Z"}
+{"level":"info","message":"Subscription plans initialized","service":"staff-synth-server","timestamp":"2026-06-23T05:14:45.067Z"}
+{"level":"info","message":"WhatsApp queue scheduler started","service":"staff-synth-server","timestamp":"2026-06-23T05:14:45.090Z"}
+{"level":"info","message":"Attendance schedulers started","service":"staff-synth-server","timestamp":"2026-06-23T05:14:45.096Z"}
+{"level":"info","message":"Attendance schedulers started","service":"staff-synth-server","timestamp":"2026-06-23T05:14:45.110Z"}
+{"level":"info","message":"Device sync crossway: new=16, skipped=80, processed=5, unmapped=3750","service":"staff-synth-server","timestamp":"2026-06-23T05:15:48.178Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=96, processed=0, unmapped=3750","service":"staff-synth-server","timestamp":"2026-06-23T05:16:19.486Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=96, processed=0, unmapped=3750","service":"staff-synth-server","timestamp":"2026-06-23T05:16:45.808Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=96, processed=0, unmapped=3750","service":"staff-synth-server","timestamp":"2026-06-23T05:17:51.673Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=96, processed=0, unmapped=3750","service":"staff-synth-server","timestamp":"2026-06-23T05:18:22.953Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=96, processed=0, unmapped=3750","service":"staff-synth-server","timestamp":"2026-06-23T05:26:46.494Z"}

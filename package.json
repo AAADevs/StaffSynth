@@ -4,8 +4,8 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "dev": "vite",
-    "dev:client": "vite",
+    "dev": "concurrently -n backend,client -c cyan,green \"npm run dev:backend\" \"npm run dev:client\"",
+    "dev:client": "cross-env PORT=5173 vite",
     "dev:server": "npm --prefix backend run dev",
     "dev:backend": "npm --prefix backend run dev",
     "build": "cross-env NODE_ENV=production vite build",
@@ -139,6 +139,7 @@
     "@types/ws": "^8.5.13",
     "@vitejs/plugin-react": "^4.7.0",
     "autoprefixer": "^10.4.20",
+    "concurrently": "^10.0.3",
     "cross-env": "^10.1.0",
     "drizzle-kit": "^0.31.8",
     "esbuild": "^0.25.0",

@@ -5,6 +5,9 @@ server/public
 vite.config.ts.*
 *.tar.gz
 
+# Local Cursor project guidance
+.cursor/rules/backend-monolith.mdc
+
 # Environment files (keep secrets out of git)
 .env
 .env.local

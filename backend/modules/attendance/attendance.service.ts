@@ -68,6 +68,112 @@ export class AttendanceService {
     return format(today, "yyyy-MM-dd");
   }
 
+  private async buildRawPunchLookupForRange({
+    tenantId,
+    employeeIds,
+    startDate,
+    endDate,
+    timezone,
+  }: {
+    tenantId: string;
+    employeeIds: string[];
+    startDate: string;
+    endDate: string;
+    timezone: string;
+  }) {
+    if (employeeIds.length === 0) {
+      return new Map<string, any[]>();
+    }
+
+    const punches = await prisma.rawPunch.findMany({
+      where: {
+        tenantId,
+        employeeId: { in: employeeIds },
+        timestamp: {
+          gte: fromZonedTime(`${startDate}T00:00:00`, timezone),
+          lte: fromZonedTime(`${endDate}T23:59:59.999`, timezone),
+        },
+      },
+      orderBy: { timestamp: "asc" },
+    });
+
+    const lookup = new Map<string, any[]>();
+    for (const punch of punches) {
+      const punchDate = formatInTimeZone(punch.timestamp, timezone, "yyyy-MM-dd");
+      const key = `${punch.employeeId}-${punchDate}`;
+      const existing = lookup.get(key) ?? [];
+      existing.push(punch);
+      lookup.set(key, existing);
+    }
+
+    return lookup;
+  }
+
+  private async attachOffShiftPunchesToAbsentRows({
+    records,
+    tenantId,
+    startDate,
+    endDate,
+    timezone,
+  }: {
+    records: any[];
+    tenantId: string;
+    startDate: string;
+    endDate: string;
+    timezone: string;
+  }) {
+    const absentEmployeeIds = Array.from(
+      new Set(
+        records
+          .filter((record) => record.status === AttendanceStatus.ABSENT)
+          .map((record) => record.employeeId)
+          .filter(Boolean),
+      ),
+    );
+    const rawPunchLookup = await this.buildRawPunchLookupForRange({
+      tenantId,
+      employeeIds: absentEmployeeIds,
+      startDate,
+      endDate,
+      timezone,
+    });
+
+    return records.map((record) => {
+      if (record.status !== AttendanceStatus.ABSENT) return record;
+      if (record.checkIn || record.checkOut) return record;
+
+      const offShiftPunches =
+        rawPunchLookup.get(`${record.employeeId}-${record.workDate}`) ?? [];
+      if (offShiftPunches.length === 0) return record;
+
+      const firstPunch = offShiftPunches[0];
+      const lastPunch =
+        offShiftPunches.length > 1
+          ? offShiftPunches[offShiftPunches.length - 1]
+          : null;
+
+      return {
+        ...record,
+        checkIn: formatInTimeZone(firstPunch.timestamp, timezone, "yyyy-MM-dd HH:mm:ss"),
+        checkOut: lastPunch
+          ? formatInTimeZone(lastPunch.timestamp, timezone, "yyyy-MM-dd HH:mm:ss")
+          : null,
+        deviceId: record.deviceId ?? firstPunch.deviceId ?? null,
+        deviceName: record.deviceName ?? firstPunch.deviceName ?? null,
+        source: record.source === "system" ? "biometric" : record.source,
+        biometricStatus: "off_shift",
+        deviceLogHash: record.deviceLogHash ?? firstPunch.deviceLogHash ?? null,
+        flags: {
+          ...(record.flags && typeof record.flags === "object" ? record.flags : {}),
+          OFF_SHIFT_PUNCH: true,
+          severity: "red",
+          punchCount: offShiftPunches.length,
+          reason: "Biometric punch found outside the assigned shift window",
+        },
+      };
+    });
+  }
+
   private async buildDerivedHolidayRows({
     tenantId,
     startDate,
@@ -173,6 +279,13 @@ export class AttendanceService {
       }),
       prisma.holiday.findMany({ where: { tenantId } }),
     ]);
+    const rawPunchLookup = await this.buildRawPunchLookupForRange({
+      tenantId,
+      employeeIds: employees.map((employee) => employee.id),
+      startDate,
+      endDate,
+      timezone,
+    });
 
     const derivedRows: any[] = [];
 
@@ -198,6 +311,14 @@ export class AttendanceService {
         }
         if (this.isDateInHolidayRange(workDate, holidays)) continue;
 
+        const offShiftPunches = rawPunchLookup.get(`${employee.id}-${workDate}`) ?? [];
+        const firstPunch = offShiftPunches[0];
+        const lastPunch =
+          offShiftPunches.length > 1
+            ? offShiftPunches[offShiftPunches.length - 1]
+            : null;
+        const hasOffShiftPunches = offShiftPunches.length > 0;
+
         derivedRows.push({
           id: `absent-${employee.id}-${workDate}`,
           employeeId: employee.id,
@@ -207,19 +328,32 @@ export class AttendanceService {
             employeeId: employee.employeeId,
           },
           device: null,
-          checkIn: null,
-          checkOut: null,
+          checkIn: firstPunch
+            ? formatInTimeZone(firstPunch.timestamp, timezone, "yyyy-MM-dd HH:mm:ss")
+            : null,
+          checkOut: lastPunch
+            ? formatInTimeZone(lastPunch.timestamp, timezone, "yyyy-MM-dd HH:mm:ss")
+            : null,
           workDate,
           status: AttendanceStatus.ABSENT,
           totalHours: new Decimal(0),
           shiftId: employee.shiftId,
-          deviceId: null,
-          source: "system",
+          deviceId: firstPunch?.deviceId ?? null,
+          deviceName: firstPunch?.deviceName ?? null,
+          source: hasOffShiftPunches ? "biometric" : "system",
           isManualEdit: false,
           isOverridden: false,
           isOverride: false,
-          biometricStatus: null,
-          deviceLogHash: null,
+          biometricStatus: hasOffShiftPunches ? "off_shift" : null,
+          deviceLogHash: firstPunch?.deviceLogHash ?? null,
+          flags: hasOffShiftPunches
+            ? {
+                OFF_SHIFT_PUNCH: true,
+                severity: "red",
+                punchCount: offShiftPunches.length,
+                reason: "Biometric punch found outside the assigned shift window",
+              }
+            : null,
           createdAt: fromZonedTime(`${workDate}T00:00:00`, timezone),
           updatedAt: fromZonedTime(`${workDate}T00:00:00`, timezone),
         });
@@ -344,7 +478,15 @@ export class AttendanceService {
         include,
         orderBy: [{ workDate: "desc" }, { updatedAt: "desc" }],
       });
-      const filtered = allRecords.filter((r) =>
+      const recordsWithOffShiftPunches =
+        await this.attachOffShiftPunchesToAbsentRows({
+          records: allRecords,
+          tenantId,
+          startDate: rangeStart,
+          endDate: rangeEnd,
+          timezone: tz,
+        });
+      const filtered = recordsWithOffShiftPunches.filter((r) =>
         r.status !== AttendanceStatus.HOLIDAY &&
         isCompanyWorkingDateKey(r.workDate, tz, workingDayIndexSet),
       );
