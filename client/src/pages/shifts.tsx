@@ -201,7 +201,7 @@ export default function Shifts() {
   };
 
   return (
-    <div className="relative w-full" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+    <div className="relative w-full max-w-none" style={{ fontFamily: "'Aeonik', sans-serif" }}>
       {/* Header Section */}
       <div className="relative flex items-center justify-between mb-6">
         <h2 className="text-[16px] leading-[24px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>All Shifts</h2>

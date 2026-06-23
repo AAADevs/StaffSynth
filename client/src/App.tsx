@@ -168,7 +168,12 @@ function AuthenticatedLayout() {
     location === "/employees" ||
     location === "/attendance-logs" ||
     location === "/payroll" ||
-    location === "/payroll/loans";
+    location === "/payroll/loans" ||
+    location === "/settings" ||
+    location === "/shifts" ||
+    location === "/reports" ||
+    location === "/leave-management" ||
+    location === "/users";
   const [bellAnchor, setBellAnchor] = useState<HTMLDivElement | null>(null);
   const setBellAnchorRef = useCallback((node: HTMLDivElement | null) => {
     setBellAnchor(node);

@@ -290,7 +290,7 @@ export default function Reports() {
   //   return <>Loading...</>;
   return (
     <div
-      className="relative w-[calc(100%+2rem)] -mx-2 max-w-none"
+      className="relative w-full max-w-none"
       style={{ fontFamily: "'Aeonik', sans-serif" }}
     >
       {/* Main Container */}

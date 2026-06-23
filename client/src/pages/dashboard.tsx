@@ -329,9 +329,9 @@ export default function HrManagementDashboard() {
         <div className="flex-1 overflow-auto relative z-10 min-h-0">
           <div className="relative w-full h-full">
             {/* Stats Cards Row */}
-            <div className="absolute flex gap-4 left-8 top-8">
+            <div className="absolute left-8 right-[436px] top-8 grid grid-cols-4 gap-4">
               {statsCards.map((stat, index) => (
-                <div key={index} className="w-[190px]">
+                <div key={index} className="w-full">
                   <StatCard
                     title={stat.title as "total employees" | "present today" | "Absent today" | "active sessions"}
                     value={stat.value}
@@ -350,9 +350,9 @@ export default function HrManagementDashboard() {
             </div>
 
             {/* Right: Subscription Status and Employee Overview */}
-            <div className="absolute left-[976px] top-8 w-[380px] flex flex-col gap-4">
+            <div className="absolute right-8 top-8 bottom-8 w-[380px] flex flex-col gap-4 min-h-0">
               {/* Subscription Status */}
-              <div className="relative min-h-[336px] rounded-2xl overflow-visible bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
+              <div className="relative min-h-[336px] shrink-0 rounded-2xl overflow-visible bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
                 {/* -45 degree static light sweep on border only */}
                 <div
                   className="absolute inset-0 rounded-2xl"
@@ -378,13 +378,7 @@ export default function HrManagementDashboard() {
               </div>
 
               {/* Employee Overview */}
-              <div 
-                className="relative rounded-2xl bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] transition-all duration-300 min-h-[592px]"
-                style={{
-                  maxHeight: 'none',
-                  overflow: 'visible',
-                }}
-              >
+              <div className="relative flex-1 min-h-0 rounded-2xl bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] transition-all duration-300 overflow-hidden">
                 {/* -45 degree static light sweep on border only */}
                 <div
                   className="absolute inset-0 rounded-2xl"
@@ -406,7 +400,7 @@ export default function HrManagementDashboard() {
                   <div className="absolute bg-[rgba(255,63,191,0.15)] blur-[80px] w-[192px] h-[192px] rounded-full right-12 top-0" />
                   <div className="absolute bg-[rgba(255,63,191,0.15)] blur-[80px] w-[317px] h-[317px] rounded-full -left-14 bottom-0" />
                 </div>
-                <div className="relative p-6 flex flex-col gap-4 z-10">
+                <div className="relative h-full min-h-0 p-6 flex flex-col gap-4 z-10">
                   {/* Header */}
                   <div className="flex flex-col gap-0 flex-shrink-0">
                     <div className="flex items-start gap-2.5">
@@ -632,9 +626,9 @@ export default function HrManagementDashboard() {
             </div>
 
             {/* Main Content Grid */}
-            <div className="absolute left-8 top-[236px] flex gap-6">
+            <div className="absolute left-8 right-[436px] top-[236px] flex gap-6">
               {/* Left: Recent Clock-Ins Table */}
-              <div className="relative w-[920px] rounded-[16px] overflow-hidden bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] flex flex-col" style={{ fontFamily: "'Aeonik'" }}>
+              <div className="relative w-full rounded-[16px] overflow-hidden bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] flex flex-col" style={{ fontFamily: "'Aeonik'" }}>
                 <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0" />
                 <div className="absolute inset-0">
                   <div className="absolute bg-[rgba(178,76,255,0.4)] blur-[100px] w-[137px] h-[137px] rounded-lg -left-[19px] top-[55.5px]" />

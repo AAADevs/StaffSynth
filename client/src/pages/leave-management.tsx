@@ -100,7 +100,7 @@ export default function LeaveManagement() {
   const [activeTab, setActiveTab] = useState("requests");
 
   return (
-    <div className="space-y-6">
+    <div className="relative w-full max-w-none space-y-6" style={{ fontFamily: "'Aeonik', sans-serif" }}>
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList className="bg-[rgba(8,13,31,0.6)] border border-[rgba(38,52,83,0.3)]">
           <TabsTrigger value="requests" className="data-[state=active]:bg-[#2f8cff]/20 data-[state=active]:text-[#2f8cff]">

@@ -45,7 +45,7 @@ export default function Settings() {
   }, [location, isBasicUser]);
 
   return (
-    <div className="relative w-[calc(100%+2rem)] -mx-2 max-w-none" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+    <div className="relative w-full max-w-none" style={{ fontFamily: "'Aeonik', sans-serif" }}>
       {/* Main Container */}
       <div className="relative bg-[rgba(8,13,31,0.6)] rounded-[16px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-hidden px-[25px] py-[25px]">
         {/* Background blur effects */}
