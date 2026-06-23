@@ -5,22 +5,60 @@ import { AuthRequest } from '../../src/middlewares/auth.middleware';
 
 const reportsService = new ReportsService();
 
+function toDateKey(date: Date) {
+  return date.toISOString().split('T')[0];
+}
+
+function resolveDateRange(period?: string, startDate?: string, endDate?: string) {
+  if (startDate && endDate) {
+    return {
+      startDate: startDate.slice(0, 10),
+      endDate: endDate.slice(0, 10),
+    };
+  }
+
+  const now = new Date();
+  const end = new Date(now);
+  const start = new Date(now);
+
+  switch (period) {
+    case 'week':
+      start.setDate(end.getDate() - 6);
+      break;
+    case 'year':
+      start.setMonth(0, 1);
+      end.setMonth(11, 31);
+      break;
+    case 'month':
+    default:
+      start.setDate(1);
+      end.setMonth(start.getMonth() + 1, 0);
+      break;
+  }
+
+  return {
+    startDate: toDateKey(start),
+    endDate: toDateKey(end),
+  };
+}
+
 export class ReportsController {
   async getStats(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.tenantId as string;
       
-      // Determine Date Range
-      const now = new Date();
-      const firstDay = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0];
-      const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().split('T')[0];
+      const range = resolveDateRange(
+        req.query.period as string,
+        req.query.startDate as string,
+        req.query.endDate as string,
+      );
 
       const filters = {
         departmentId: req.query.departmentId as string,
         employeeType: req.query.employeeType as string,
         status: req.query.status as string || 'active',
-        startDate: (req.query.startDate as string) || firstDay,
-        endDate: (req.query.endDate as string) || lastDay,
+        startDate: range.startDate,
+        endDate: range.endDate,
       };
 
       const stats = await reportsService.getHRStats(tenantId, filters);

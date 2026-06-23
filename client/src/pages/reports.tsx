@@ -97,6 +97,12 @@ const chartTooltipProps = {
 };
 
 const chartMargin = { top: 14, right: 12, left: -14, bottom: 8 };
+const chartPanelClass =
+  "relative overflow-hidden rounded-[18px] border border-white/[0.07] bg-[rgba(10,16,34,0.58)] p-6 shadow-[0_20px_70px_rgba(0,0,0,0.18)]";
+const chartGlowClass =
+  "pointer-events-none absolute -right-20 -top-24 h-56 w-56 rounded-full bg-[rgba(47,140,255,0.08)] blur-3xl";
+const chartTitleClass = "text-[15px] font-semibold leading-6 text-[#f9faff]";
+const chartSubtitleClass = "text-[12px] leading-5 text-[#8a90a3]";
 
 type NormalizedOverallReportData = {
   totalEmployees: number;
@@ -532,6 +538,14 @@ export default function Reports() {
     { name: "Deductions", value: Number(payrollData?.deductionEntries ?? 0) },
     { name: "Exceptions", value: Number(payrollExceptions || 0) },
   ];
+  const periodLabel =
+    reportPeriod === "week"
+      ? "this week"
+      : reportPeriod === "year"
+        ? "this year"
+        : reportPeriod === "custom"
+          ? "selected range"
+          : "this month";
   const summaryRows: SummaryRow[] =
     reportMode === "hr"
       ? hrSummaryRows
@@ -1628,19 +1642,28 @@ export default function Reports() {
               {overallData ? (
                 reportMode === "attendance" ? (
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-                      <h3
-                        className="text-lg font-semibold text-[#f9faff] mb-2"
-                        style={{ fontFamily: "'Aeonik', sans-serif" }}
-                      >
-                        Daily Attendance Overview
-                      </h3>
-                      <p
-                        className="text-sm text-[#c3c8d9] mb-4"
-                        style={{ fontFamily: "'Aeonik', sans-serif" }}
-                      >
-                        Present vs Absent employees over time
-                      </p>
+                    <div className={chartPanelClass}>
+                      <div className={chartGlowClass} />
+                      <div className="relative mb-5 flex items-start justify-between gap-4">
+                        <div>
+                          <h3 className={chartTitleClass} style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                            Daily Attendance Overview
+                          </h3>
+                          <p className={chartSubtitleClass} style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                            Present vs absent movement for {periodLabel}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-3 text-[11px] text-[#c3c8d9]">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="h-2 w-2 rounded-full bg-[#5cff71]" />
+                            Present
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="h-2 w-2 rounded-full bg-[#ff3e7a]" />
+                            Absent
+                          </span>
+                        </div>
+                      </div>
                       <div>
                         {reportLoading ? (
                           <Skeleton className="h-80 w-full" />
@@ -1659,14 +1682,6 @@ export default function Reports() {
                               />
                               <YAxis {...chartAxisProps} />
                               <Tooltip {...chartTooltipProps} />
-                              <Legend
-                                iconType="circle"
-                                wrapperStyle={{
-                                  color: "rgba(195,200,217,0.78)",
-                                  fontSize: 11,
-                                  paddingTop: 8,
-                                }}
-                              />
                               <Bar
                                 dataKey="present"
                                 fill="rgba(92,255,113,0.72)"
@@ -1696,19 +1711,16 @@ export default function Reports() {
                       </div>
                     </div>
 
-                    <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-                      <h3
-                        className="text-lg font-semibold text-[#f9faff] mb-2"
-                        style={{ fontFamily: "'Aeonik', sans-serif" }}
-                      >
-                        Work Hours Trend
-                      </h3>
-                      <p
-                        className="text-sm text-[#c3c8d9] mb-4"
-                        style={{ fontFamily: "'Aeonik', sans-serif" }}
-                      >
-                        Monthly total hours worked
-                      </p>
+                    <div className={chartPanelClass}>
+                      <div className={chartGlowClass} />
+                      <div className="relative mb-5">
+                        <h3 className={chartTitleClass} style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          Work Hours Trend
+                        </h3>
+                        <p className={chartSubtitleClass} style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          Total hours worked for {periodLabel}
+                        </p>
+                      </div>
                       <div>
                         {reportLoading ? (
                           <Skeleton className="h-80 w-full" />
@@ -1749,19 +1761,16 @@ export default function Reports() {
                   </div>
                 ) : reportMode === "hr" ? (
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-                      <h3
-                        className="text-lg font-semibold text-[#f9faff] mb-2"
-                        style={{ fontFamily: "'Aeonik', sans-serif" }}
-                      >
-                        Absenteeism Trend
-                      </h3>
-                      <p
-                        className="text-sm text-[#c3c8d9] mb-4"
-                        style={{ fontFamily: "'Aeonik', sans-serif" }}
-                      >
-                        Absences recorded across the selected period
-                      </p>
+                    <div className={chartPanelClass}>
+                      <div className={chartGlowClass} />
+                      <div className="relative mb-5">
+                        <h3 className={chartTitleClass} style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          Absenteeism Trend
+                        </h3>
+                        <p className={chartSubtitleClass} style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          Absences recorded across {periodLabel}
+                        </p>
+                      </div>
                       <div>
                         {reportLoading ? (
                           <Skeleton className="h-80 w-full" />
@@ -1801,19 +1810,16 @@ export default function Reports() {
                       </div>
                     </div>
 
-                    <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-                      <h3
-                        className="text-lg font-semibold text-[#f9faff] mb-2"
-                        style={{ fontFamily: "'Aeonik', sans-serif" }}
-                      >
-                        Workforce Utilization
-                      </h3>
-                      <p
-                        className="text-sm text-[#c3c8d9] mb-4"
-                        style={{ fontFamily: "'Aeonik', sans-serif" }}
-                      >
-                        Hours logged as a proxy for workload
-                      </p>
+                    <div className={chartPanelClass}>
+                      <div className={chartGlowClass} />
+                      <div className="relative mb-5">
+                        <h3 className={chartTitleClass} style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          Workforce Utilization
+                        </h3>
+                        <p className={chartSubtitleClass} style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          Hours logged across {periodLabel}
+                        </p>
+                      </div>
                       <div>
                         {reportLoading ? (
                           <Skeleton className="h-80 w-full" />
@@ -1854,19 +1860,16 @@ export default function Reports() {
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-                      <h3
-                        className="text-lg font-semibold text-[#f9faff] mb-2"
-                        style={{ fontFamily: "'Aeonik', sans-serif" }}
-                      >
-                        Payable Hours Trend
-                      </h3>
-                      <p
-                        className="text-sm text-[#c3c8d9] mb-4"
-                        style={{ fontFamily: "'Aeonik', sans-serif" }}
-                      >
-                        Monthly payable hours derived from attendance
-                      </p>
+                    <div className={chartPanelClass}>
+                      <div className={chartGlowClass} />
+                      <div className="relative mb-5">
+                        <h3 className={chartTitleClass} style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          Payable Hours Trend
+                        </h3>
+                        <p className={chartSubtitleClass} style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          Payable hours derived from attendance for {periodLabel}
+                        </p>
+                      </div>
                       <div>
                         {reportLoading ? (
                           <Skeleton className="h-80 w-full" />
@@ -1905,19 +1908,16 @@ export default function Reports() {
                       </div>
                     </div>
 
-                    <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-                      <h3
-                        className="text-lg font-semibold text-[#f9faff] mb-2"
-                        style={{ fontFamily: "'Aeonik', sans-serif" }}
-                      >
-                        Payroll Exceptions
-                      </h3>
-                      <p
-                        className="text-sm text-[#c3c8d9] mb-4"
-                        style={{ fontFamily: "'Aeonik', sans-serif" }}
-                      >
-                        Overtime and deduction exceptions
-                      </p>
+                    <div className={chartPanelClass}>
+                      <div className={chartGlowClass} />
+                      <div className="relative mb-5">
+                        <h3 className={chartTitleClass} style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          Payroll Exceptions
+                        </h3>
+                        <p className={chartSubtitleClass} style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                          Overtime and deduction exceptions
+                        </p>
+                      </div>
                       <div>
                         <ResponsiveContainer width="100%" height={300}>
                           <BarChart

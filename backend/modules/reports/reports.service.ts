@@ -2,6 +2,45 @@
 import { prisma } from "../../src/services/prisma.service";
 import { AttendanceStatus } from "@prisma/client";
 
+type ChartBucket = {
+  name: string;
+  month: string;
+  present: number;
+  absent: number;
+  hours: number;
+  payableHours: number;
+};
+
+function parseDateKey(value: string) {
+  return new Date(`${value.slice(0, 10)}T00:00:00.000Z`);
+}
+
+function formatShortDate(dateKey: string) {
+  return parseDateKey(dateKey).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+function monthKey(dateKey: string) {
+  return dateKey.slice(0, 7);
+}
+
+function formatMonth(dateKey: string) {
+  return parseDateKey(`${monthKey(dateKey)}-01`).toLocaleDateString("en-US", {
+    month: "short",
+    year: "2-digit",
+    timeZone: "UTC",
+  });
+}
+
+function daysBetween(startDate: string, endDate: string) {
+  const start = parseDateKey(startDate).getTime();
+  const end = parseDateKey(endDate).getTime();
+  return Math.max(1, Math.round((end - start) / 86400000) + 1);
+}
+
 export class ReportsService {
   async getHRStats(tenantId: string, filters: any) {
     const { departmentId, startDate, endDate, employeeType, status = 'active' } = filters;
@@ -46,7 +85,58 @@ export class ReportsService {
       return a.checkIn > a.shift.startTime;
     }).length;
 
+    const bucketByMonth = daysBetween(startDate, endDate) > 45;
+    const bucketMap = new Map<string, ChartBucket>();
+
+    for (const record of attendanceRecords) {
+      const workDate = String(record.workDate).slice(0, 10);
+      const key = bucketByMonth ? monthKey(workDate) : workDate;
+      const label = bucketByMonth ? formatMonth(workDate) : formatShortDate(workDate);
+      const bucket = bucketMap.get(key) ?? {
+        name: label,
+        month: label,
+        present: 0,
+        absent: 0,
+        hours: 0,
+        payableHours: 0,
+      };
+      const statusToken = String(record.status).toUpperCase();
+      if (
+        statusToken === AttendanceStatus.PRESENT ||
+        statusToken === AttendanceStatus.HALF_DAY
+      ) {
+        bucket.present += 1;
+      }
+      if (statusToken === AttendanceStatus.ABSENT) {
+        bucket.absent += 1;
+      }
+      const hours = Number(record.totalHours ?? 0);
+      bucket.hours += hours;
+      bucket.payableHours += hours;
+      bucketMap.set(key, bucket);
+    }
+
+    const sortedBuckets = Array.from(bucketMap.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([, bucket]) => ({
+        ...bucket,
+        hours: Number(bucket.hours.toFixed(2)),
+        payableHours: Number(bucket.payableHours.toFixed(2)),
+      }));
+
+    const activeSessions = attendanceRecords.filter((record) => {
+      const statusToken = String(record.status).toUpperCase();
+      return statusToken === "ACTIVE" || record.checkOut === null;
+    }).length;
+
     return {
+      totalEmployees,
+      totalHours: Number(
+        attendanceRecords
+          .reduce((sum, record) => sum + Number(record.totalHours ?? 0), 0)
+          .toFixed(2),
+      ),
+      activeSessions,
       headcount: {
         value: totalEmployees,
         label: "Active employees"
@@ -62,7 +152,13 @@ export class ReportsService {
       lateArrivals: {
         value: lateCount,
         details: "After shift start time"
-      }
+      },
+      chartData: sortedBuckets,
+      trendData: sortedBuckets.map((bucket) => ({
+        month: bucket.month,
+        hours: bucket.hours,
+        payableHours: bucket.payableHours,
+      })),
     };
   }
 
