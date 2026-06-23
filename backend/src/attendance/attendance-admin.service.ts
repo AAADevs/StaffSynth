@@ -4,6 +4,7 @@
 
 import { prisma } from "../services/prisma.service";
 import { AttendanceStatus } from "@prisma/client";
+import { Decimal } from "@prisma/client/runtime/library";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { subDays } from "date-fns";
 import {
@@ -486,23 +487,63 @@ export class AttendanceAdminService {
       where: { tenantId },
     });
     const maxHours = settings?.maxShiftDurationHours ?? 16;
+    const timezone = settings?.timezone || "Asia/Karachi";
     const errors: string[] = [];
     let closed = 0;
 
     for (const row of open) {
       try {
-        const checkIn = new Date(row.checkIn!.replace(" ", "T"));
+        const checkIn = fromZonedTime(row.checkIn!, timezone);
+        const maxWindowEnd = new Date(checkIn.getTime() + maxHours * 3_600_000);
         const hours = (Date.now() - checkIn.getTime()) / 3_600_000;
         if (hours > maxHours) {
+          const actualOutPunch = await prisma.rawPunch.findFirst({
+            where: {
+              tenantId,
+              employeeId: row.employeeId,
+              isValid: true,
+              timestamp: {
+                gt: checkIn,
+                lte: maxWindowEnd,
+              },
+            },
+            orderBy: { timestamp: "desc" },
+          });
           const out = new Date(
-            checkIn.getTime() + maxHours * 3_600_000,
+            actualOutPunch?.timestamp.getTime() ?? maxWindowEnd.getTime(),
           );
           const fmt = (d: Date) =>
-            `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:00`;
+            formatInTimeZone(d, timezone, "yyyy-MM-dd HH:mm:ss");
+          const totalHours = new Decimal(
+            Math.max(0, (out.getTime() - checkIn.getTime()) / 3_600_000).toFixed(2),
+          );
+
           await prisma.attendance.update({
             where: { id: row.id },
-            data: { checkOut: fmt(out), status: AttendanceStatus.PRESENT },
+            data: {
+              checkOut: fmt(out),
+              status: AttendanceStatus.PRESENT,
+              totalHours,
+              ...(actualOutPunch
+                ? {
+                    deviceId: actualOutPunch.deviceId ?? row.deviceId,
+                    source: "biometric",
+                    biometricStatus: "success",
+                    deviceLogHash: actualOutPunch.deviceLogHash ?? row.deviceLogHash,
+                    flags: {
+                      ...(row.flags && typeof row.flags === "object" ? row.flags : {}),
+                      DEVICE_CHECKOUT_RECOVERED: true,
+                    },
+                  }
+                : {}),
+            },
           });
+          if (actualOutPunch && !actualOutPunch.isProcessed) {
+            await prisma.rawPunch.update({
+              where: { id: actualOutPunch.id },
+              data: { isProcessed: true },
+            });
+          }
           closed++;
         }
       } catch (e: any) {

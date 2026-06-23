@@ -30,6 +30,7 @@ export interface ProcessRawPunchInput {
 export interface TenantAttendanceSettings {
   timezone?: string;
   duplicatePunchWindowMinutes?: number;
+  maxShiftDurationHours?: number;
   minHoursForPresent?: number;
   minHoursForHalfDay?: number;
   defaultShiftStartTime?: string;
@@ -120,6 +121,9 @@ export async function processRawPunchForPrisma(
         startTime: settings?.defaultShiftStartTime,
         endTime: settings?.defaultShiftEndTime,
       },
+      {
+        maxShiftDurationHours: settings?.maxShiftDurationHours,
+      },
     );
 
     const workDateStr = window.workDateKey;
@@ -170,6 +174,7 @@ export async function processRawPunchForPrisma(
     const machine = processPunch(timestamp, currentDay, {
       shiftWindow,
       duplicateWindowMinutes: settings?.duplicatePunchWindowMinutes,
+      maxShiftDurationHours: settings?.maxShiftDurationHours,
     });
 
     if (machine.ignored) {

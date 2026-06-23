@@ -12,6 +12,7 @@ export interface ShiftTimingInput {
   crossesMidnight?: boolean;
   earlyClockInBuffer?: number;
   lateClockOutBuffer?: number;
+  maxShiftDurationHours?: number;
 }
 
 export interface ShiftWindowResult {
@@ -79,6 +80,23 @@ export function isPunchWithinShiftWindow(
   return punchUTC >= start && punchUTC <= end;
 }
 
+function resolveWindowEndForWorkDate(
+  windowStart: Date,
+  windowEnd: Date,
+  graceOutMinutes: number,
+  maxShiftDurationHours?: number,
+): Date {
+  const graceEnd = new Date(windowEnd.getTime() + graceOutMinutes * 60_000);
+  if (!maxShiftDurationHours || maxShiftDurationHours <= 0) {
+    return graceEnd;
+  }
+
+  const maxDurationEnd = new Date(
+    windowStart.getTime() + maxShiftDurationHours * 3_600_000,
+  );
+  return maxDurationEnd > graceEnd ? maxDurationEnd : graceEnd;
+}
+
 export function resolveLogicalWorkDateKey(
   punchUTC: Date,
   timezone: string,
@@ -106,7 +124,13 @@ export function resolveLogicalWorkDateKey(
       true,
       timezone,
     );
-    if (isPunchWithinShiftWindow(punchUTC, windowStart, windowEnd, graceIn, graceOut)) {
+    const extendedWindowEnd = resolveWindowEndForWorkDate(
+      windowStart,
+      windowEnd,
+      graceOut,
+      timing.maxShiftDurationHours,
+    );
+    if (isPunchWithinShiftWindow(punchUTC, windowStart, extendedWindowEnd, graceIn, 0)) {
       return anchor;
     }
   }
@@ -125,6 +149,7 @@ export function getShiftWindowForPunch(
   } | null,
   timezone: string,
   defaults?: { startTime?: string; endTime?: string },
+  options?: { maxShiftDurationHours?: number },
 ): ShiftWindowResult {
   const shiftStartTime = shift?.startTime ?? defaults?.startTime ?? "09:00:00";
   const shiftEndTime = shift?.endTime ?? defaults?.endTime ?? "18:00:00";
@@ -144,6 +169,7 @@ export function getShiftWindowForPunch(
     crossesMidnight,
     earlyClockInBuffer: graceIn,
     lateClockOutBuffer: graceOut,
+    maxShiftDurationHours: options?.maxShiftDurationHours,
   };
 
   const workDateKey = resolveLogicalWorkDateKey(punchUTC, timezone, timing);

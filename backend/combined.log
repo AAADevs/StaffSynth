@@ -43,3 +43,5 @@
 {"level":"info","message":"Device sync crossway: new=0, skipped=96, processed=0, unmapped=3750","service":"staff-synth-server","timestamp":"2026-06-23T05:26:46.494Z"}
 {"level":"info","message":"Device sync crossway: new=0, skipped=96, processed=0, unmapped=3750","service":"staff-synth-server","timestamp":"2026-06-23T05:32:46.699Z"}
 {"level":"info","message":"Device sync crossway: new=0, skipped=96, processed=0, unmapped=3750","service":"staff-synth-server","timestamp":"2026-06-23T05:34:49.890Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=98, processed=0, unmapped=3752","service":"staff-synth-server","timestamp":"2026-06-23T07:28:51.558Z"}
+{"level":"info","message":"Device sync crossway: new=0, skipped=98, processed=0, unmapped=3752","service":"staff-synth-server","timestamp":"2026-06-23T07:30:02.914Z"}

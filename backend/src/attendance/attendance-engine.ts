@@ -36,6 +36,7 @@ export interface ShiftWindow {
 export interface ProcessPunchOptions {
   shiftWindow: ShiftWindow;
   duplicateWindowMinutes?: number;
+  maxShiftDurationHours?: number;
   manualOverride?: boolean;
 }
 
@@ -78,6 +79,10 @@ export function processPunch(
   const duplicateWindow =
     options.duplicateWindowMinutes ??
     ATTENDANCE_CONSTANTS.DUPLICATE_PUNCH_WINDOW_MINUTES;
+  const maxShiftMinutes =
+    options.maxShiftDurationHours != null
+      ? Math.round(options.maxShiftDurationHours * 60)
+      : ATTENDANCE_CONSTANTS.MAX_SHIFT_MINUTES;
 
   const flags: PunchFlags = {};
   const currentStateVal: AttendanceState = currentState?.state || "NONE";
@@ -117,7 +122,7 @@ export function processPunch(
   if (currentState?.state === "IN" && currentState.lastPunchAt) {
     const openMinutes =
       (timestamp.getTime() - currentState.lastPunchAt.getTime()) / 60000;
-    if (openMinutes > ATTENDANCE_CONSTANTS.MAX_SHIFT_MINUTES) {
+    if (openMinutes > maxShiftMinutes) {
       flags.AUTO_CLOSED_STUCK = true;
       return {
         success: true,
@@ -126,7 +131,7 @@ export function processPunch(
         clockOut: timestamp,
         workMinutes: Math.min(
           (currentState.workMinutes || 0) + Math.floor(openMinutes),
-          ATTENDANCE_CONSTANTS.MAX_SHIFT_MINUTES,
+          maxShiftMinutes,
         ),
         flags,
         ignored: false,
@@ -230,7 +235,7 @@ export function processPunch(
       }
       newClockOut = timestamp;
       newWorkMinutes += mins;
-      newWorkMinutes = Math.min(newWorkMinutes, ATTENDANCE_CONSTANTS.MAX_SHIFT_MINUTES);
+      newWorkMinutes = Math.min(newWorkMinutes, maxShiftMinutes);
     } else {
       flags.MISSING_OUT = true;
     }

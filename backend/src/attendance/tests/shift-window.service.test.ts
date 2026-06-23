@@ -30,6 +30,20 @@ describe("resolveLogicalWorkDateKey — night shifts", () => {
     const punch = fromZonedTime("2026-06-02T03:00:00", TZ);
     expect(resolveLogicalWorkDateKey(punch, TZ, NIGHT_SHIFT)).toBe("2026-06-01");
   });
+
+  it("keeps a late-morning checkout on the shift start day within max duration", () => {
+    const punch = fromZonedTime("2026-06-23T05:13:34", TZ);
+
+    expect(
+      resolveLogicalWorkDateKey(punch, TZ, {
+        startTime: "18:00",
+        endTime: "03:00",
+        crossesMidnight: true,
+        lateClockOutBuffer: 30,
+        maxShiftDurationHours: 16,
+      }),
+    ).toBe("2026-06-22");
+  });
 });
 
 describe("resolveLogicalWorkDateKey — day shifts", () => {
