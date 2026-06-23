@@ -56,12 +56,214 @@ const imgIcon15 =
 
 // Theme colors matching the app design - translucent
 const COLORS = [
-  "rgba(47,140,255,0.4)", // Blue - for primary data (translucent)
-  "rgba(178,76,255,0.4)", // Purple - for secondary data (translucent)
-  "rgba(255,63,191,0.4)", // Pink - for tertiary data (translucent)
-  "rgba(92,255,113,0.4)", // Green - for positive metrics (translucent)
-  "rgba(255,62,122,0.4)", // Red - for negative metrics (translucent)
+  "rgba(47,140,255,0.72)", // Blue - for primary data
+  "rgba(178,76,255,0.72)", // Purple - for secondary data
+  "rgba(255,63,191,0.68)", // Pink - for tertiary data
+  "rgba(92,255,113,0.7)", // Green - for positive metrics
+  "rgba(255,62,122,0.7)", // Red - for negative metrics
 ];
+
+const chartGridProps = {
+  vertical: false,
+  stroke: "rgba(195,200,217,0.08)",
+  strokeDasharray: "0",
+};
+
+const chartAxisProps = {
+  axisLine: false,
+  tickLine: false,
+  tickMargin: 10,
+  stroke: "rgba(195,200,217,0.48)",
+  fontSize: 11,
+};
+
+const chartTooltipProps = {
+  cursor: { fill: "rgba(255,255,255,0.035)", stroke: "transparent" },
+  contentStyle: {
+    backgroundColor: "rgba(8,13,31,0.88)",
+    border: "1px solid rgba(255,255,255,0.08)",
+    borderRadius: "12px",
+    boxShadow: "0 18px 45px rgba(0,0,0,0.28)",
+    color: "#f9faff",
+    backdropFilter: "blur(14px)",
+  },
+  labelStyle: {
+    color: "rgba(249,250,255,0.86)",
+    fontWeight: 600,
+  },
+  itemStyle: {
+    color: "rgba(249,250,255,0.76)",
+  },
+};
+
+const chartMargin = { top: 14, right: 12, left: -14, bottom: 8 };
+
+type NormalizedOverallReportData = {
+  totalEmployees: number;
+  attendanceRate: number;
+  absenteeismRate: number;
+  lateArrivals: number;
+  actualPresentDays: number;
+  expectedAttendanceDays: number;
+  workingDaysInPeriod: number;
+  totalHours: number;
+  activeSessions: number;
+  todayStats: {
+    present: number;
+    absent: number;
+    totalEmployees: number;
+  };
+  chartData: Array<{
+    name: string;
+    present: number;
+    absent: number;
+  }>;
+  trendData: Array<{
+    month: string;
+    hours: number;
+  }>;
+  payroll?: Record<string, unknown>;
+  totalPayroll?: number;
+  rows?: SummaryRow[];
+};
+
+type SummaryRow = {
+  id: string | number;
+  name: string;
+  department?: string;
+  status?: string;
+  risk?: string;
+  presentDays?: number;
+  lateArrivals?: number;
+  anomalies?: number;
+  payableHours?: number;
+  overtime?: number;
+  deductions?: number;
+};
+
+type DepartmentOption = {
+  id: string;
+  name: string;
+  isActive?: boolean;
+};
+
+type ReportEmployee = Employee & {
+  id: string | number;
+  departmentId?: string | number | null;
+  department?: { id?: string | number; name?: string } | null;
+  salaryType?: string | null;
+  status?: string | null;
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null;
+
+const metricNumber = (value: unknown): number => {
+  if (typeof value === "number") return value;
+  if (typeof value === "string") return Number(value) || 0;
+  if (isRecord(value)) return metricNumber(value.value);
+  return 0;
+};
+
+const metricDetails = (value: unknown): string => {
+  if (isRecord(value) && typeof value.details === "string") return value.details;
+  return "";
+};
+
+const parseRatio = (details: string) => {
+  const match = details.match(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/);
+  return {
+    current: match ? Number(match[1]) : 0,
+    total: match ? Number(match[2]) : 0,
+  };
+};
+
+const parseLeadingNumber = (details: string): number => {
+  const match = details.match(/(\d+(?:\.\d+)?)/);
+  return match ? Number(match[1]) : 0;
+};
+
+const normalizeOverallReportData = (
+  rawData: Record<string, unknown>,
+  stats?: { totalEmployees?: number; presentToday?: number; absentToday?: number },
+): NormalizedOverallReportData => {
+  const totalEmployees =
+    metricNumber(rawData.totalEmployees) ||
+    metricNumber(rawData.headcount) ||
+    stats?.totalEmployees ||
+    0;
+  const attendanceRate = metricNumber(rawData.attendanceRate);
+  const absenteeismRate = metricNumber(rawData.absenteeismRate);
+  const lateArrivals = metricNumber(rawData.lateArrivals);
+  const attendanceRatio = parseRatio(metricDetails(rawData.attendanceRate));
+  const absentDays =
+    metricNumber(rawData.absentDays) ||
+    parseLeadingNumber(metricDetails(rawData.absenteeismRate));
+  const actualPresentDays =
+    metricNumber(rawData.actualPresentDays) || attendanceRatio.current;
+  const expectedAttendanceDays =
+    metricNumber(rawData.expectedAttendanceDays) || attendanceRatio.total;
+  const workingDaysInPeriod =
+    metricNumber(rawData.workingDaysInPeriod) || expectedAttendanceDays;
+  const totalHours = metricNumber(rawData.totalHours);
+  const chartData = Array.isArray(rawData.chartData)
+    ? (rawData.chartData as NormalizedOverallReportData["chartData"])
+    : [
+        {
+          name: "Current",
+          present: actualPresentDays || stats?.presentToday || 0,
+          absent: absentDays || stats?.absentToday || 0,
+        },
+      ];
+  const trendData = Array.isArray(rawData.trendData)
+    ? (rawData.trendData as NormalizedOverallReportData["trendData"])
+    : [{ month: "Current", hours: totalHours }];
+
+  return {
+    ...rawData,
+    totalEmployees,
+    attendanceRate,
+    absenteeismRate,
+    lateArrivals,
+    actualPresentDays,
+    expectedAttendanceDays,
+    workingDaysInPeriod,
+    totalHours,
+    activeSessions: metricNumber(rawData.activeSessions),
+    todayStats: {
+      present:
+        metricNumber(isRecord(rawData.todayStats) ? rawData.todayStats.present : undefined) ||
+        stats?.presentToday ||
+        actualPresentDays,
+      absent:
+        metricNumber(isRecord(rawData.todayStats) ? rawData.todayStats.absent : undefined) ||
+        stats?.absentToday ||
+        absentDays,
+      totalEmployees,
+    },
+    chartData,
+    trendData,
+    payroll: isRecord(rawData.payroll) ? rawData.payroll : undefined,
+    totalPayroll: metricNumber(rawData.totalPayroll),
+    rows: Array.isArray(rawData.rows) ? (rawData.rows as SummaryRow[]) : undefined,
+  };
+};
+
+const uniqueValues = (values: Array<string | null | undefined>) =>
+  Array.from(new Set(values.map((value) => value?.trim()).filter(Boolean) as string[]));
+
+const salaryTypeLabel = (value: string) => {
+  const normalized = value.toUpperCase();
+  if (normalized === "MONTHLY") return "Monthly";
+  if (normalized === "HOURLY") return "Hourly";
+  return value;
+};
+
+const statusLabel = (value: string) =>
+  value
+    .split(/[_\s-]+/)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+    .join(" ");
 
 export default function Reports() {
   const currentYear = new Date().getFullYear();
@@ -96,44 +298,53 @@ export default function Reports() {
     { value: "payroll", label: "Payroll" },
   ];
 
-  const departmentOptions = [
-    "all",
-    "Operations",
-    "HR",
-    "Finance",
-    "Engineering",
-    "Sales",
-  ];
-  const locationOptions = ["all", "Head Office", "Branch A", "Branch B"];
-  const employmentTypeOptions = ["all", "Full-time", "Part-time", "Contract"];
-  const statusOptions = ["active", "inactive", "terminated"];
-
   // Fetch employees for selector
   const { data: employees = [], isLoading: employeesLoading } = useQuery<
-    Employee[]
+    ReportEmployee[]
   >({
     queryKey: ["/api/employees"],
   });
+
+  const { data: departments = [] } = useQuery<DepartmentOption[]>({
+    queryKey: ["/api/departments"],
+  });
+
+  const departmentOptions = [
+    { value: "all", label: "All Departments" },
+    ...departments
+      .filter((department) => department.isActive !== false)
+      .map((department) => ({
+        value: String(department.id),
+        label: department.name,
+      })),
+  ];
+  const employmentTypeOptions = [
+    { value: "all", label: "All Types" },
+    ...uniqueValues(employees.map((employee) => employee.salaryType || undefined)).map(
+      (salaryType) => ({
+        value: salaryType,
+        label: salaryTypeLabel(salaryType),
+      }),
+    ),
+  ];
+  const statusOptions = [
+    { value: "all", label: "All Statuses" },
+    ...uniqueValues(employees.map((employee) => employee.status || undefined)).map(
+      (status) => ({
+        value: status,
+        label: statusLabel(status),
+      }),
+    ),
+  ];
+  const locationOptions = [
+    { value: "all", label: "All Locations" },
+  ];
 
   type StatsResponse = {
     totalEmployees: number;
     presentToday: number;
     absentToday: number;
     activeSessions: number;
-  };
-
-  type SummaryRow = {
-    id: string | number;
-    name: string;
-    department?: string;
-    status?: string;
-    risk?: string;
-    presentDays?: number;
-    lateArrivals?: number;
-    anomalies?: number;
-    payableHours?: number;
-    overtime?: number;
-    deductions?: number;
   };
 
   type PayrollApiRow = Partial<SummaryRow>;
@@ -156,14 +367,25 @@ export default function Reports() {
       "/api/reports",
       reportPeriod,
       selectedEmployee,
+      departmentFilter,
+      locationFilter,
+      employmentTypeFilter,
+      statusFilter,
       customDateRange.from,
       customDateRange.to,
     ],
     queryFn: async () => {
-      let url =
-        selectedEmployee === "all"
-          ? `/api/reports?period=${reportPeriod}`
-          : `/api/reports/employee/${selectedEmployee}?period=${reportPeriod}`;
+      const params = new URLSearchParams();
+      params.set("period", reportPeriod);
+      if (departmentFilter !== "all") {
+        params.set("departmentId", departmentFilter);
+      }
+      if (employmentTypeFilter !== "all") {
+        params.set("employeeType", employmentTypeFilter);
+      }
+      if (statusFilter !== "all") {
+        params.set("status", statusFilter);
+      }
 
       // Add custom date range if period is "custom"
       if (
@@ -171,15 +393,14 @@ export default function Reports() {
         customDateRange.from &&
         customDateRange.to
       ) {
-        const params = new URLSearchParams();
-        params.append("period", "custom");
-        params.append("startDate", customDateRange.from.toISOString());
-        params.append("endDate", customDateRange.to.toISOString());
-        url =
-          selectedEmployee === "all"
-            ? `/api/reports?${params.toString()}`
-            : `/api/reports/employee/${selectedEmployee}?${params.toString()}`;
+        params.set("startDate", customDateRange.from.toISOString());
+        params.set("endDate", customDateRange.to.toISOString());
       }
+
+      const url =
+        selectedEmployee === "all"
+          ? `/api/reports?${params.toString()}`
+          : `/api/reports/employee/${selectedEmployee}?${params.toString()}`;
 
       const res = await apiRequest("GET", url);
       return await res.json();
@@ -194,30 +415,54 @@ export default function Reports() {
   const isEmployeeView = selectedEmployee !== "all";
   const showEmployeeView = isEmployeeView && reportMode === "attendance";
   const employeeData = reportData;
-  const overallData = !isEmployeeView ? reportData?.reportData : null;
+  const rawOverallData = !isEmployeeView
+    ? reportData?.reportData || reportData
+    : null;
+  const overallData = isRecord(rawOverallData)
+    ? normalizeOverallReportData(rawOverallData, stats)
+    : null;
   const payrollData = !isEmployeeView ? overallData?.payroll : null;
+  const filteredEmployees = employees.filter((employee) => {
+    const departmentId = String(
+      employee.departmentId ?? employee.department?.id ?? "",
+    );
+    return (
+      (departmentFilter === "all" || departmentId === departmentFilter) &&
+      (employmentTypeFilter === "all" ||
+        employee.salaryType === employmentTypeFilter) &&
+      (statusFilter === "all" || employee.status === statusFilter)
+    );
+  });
 
-  const hrSummaryRows = (employees || []).slice(0, 5).map((employee) => ({
-    id: employee.id,
-    name: `${employee.firstName} ${employee.lastName}`,
-    department:
-      (employee as { department?: { name?: string } }).department?.name ||
-      (employee.departmentId ? `Dept #${employee.departmentId}` : "Unassigned"),
-    status: employee.status || "active",
-    risk: "Low",
-  }));
+  const hrSummaryRows =
+    overallData?.rows && overallData.rows.length > 0
+      ? overallData.rows
+      : filteredEmployees.slice(0, 5).map((employee) => ({
+          id: employee.id,
+          name: `${employee.firstName} ${employee.lastName}`,
+          department:
+            employee.department?.name ||
+            (employee.departmentId ? `Dept #${employee.departmentId}` : "Unassigned"),
+          status: employee.status || "active",
+          risk: "Low",
+        }));
 
-  const attendanceSummaryRows = (employees || [])
-    .slice(0, 5)
-    .map((employee) => ({
-      id: employee.id,
-      name: `${employee.firstName} ${employee.lastName}`,
-      presentDays: overallData?.attendanceRate
-        ? Math.round((overallData.attendanceRate / 100) * 20)
-        : 0,
-      lateArrivals: overallData?.lateArrivals || 0,
-      anomalies: 0,
-    }));
+  const attendanceSummaryRows =
+    overallData?.rows && overallData.rows.length > 0
+      ? overallData.rows.slice(0, 5).map((row) => ({
+          id: row.id,
+          name: row.name,
+          presentDays: row.presentDays ?? 0,
+          lateArrivals: row.lateArrivals ?? 0,
+          anomalies: row.anomalies ?? 0,
+        }))
+      : filteredEmployees.slice(0, 5).map((employee) => ({
+          id: employee.id,
+          name: `${employee.firstName} ${employee.lastName}`,
+          presentDays: 0,
+          lateArrivals: 0,
+          anomalies: 0,
+        }));
 
   const payrollSummaryRows: SummaryRow[] =
     Array.isArray(payrollData?.rows) && payrollData.rows.length > 0
@@ -228,10 +473,18 @@ export default function Reports() {
           overtime: row.overtime ?? 0,
           deductions: row.deductions ?? 0,
         }))
-      : (employees || []).slice(0, 5).map((employee) => ({
+      : overallData?.rows && overallData.rows.length > 0
+        ? overallData.rows.map((row) => ({
+            id: row.id,
+            name: row.name,
+            payableHours: row.payableHours ?? 0,
+            overtime: row.overtime ?? 0,
+            deductions: row.deductions ?? 0,
+          }))
+      : filteredEmployees.slice(0, 5).map((employee) => ({
           id: employee.id,
           name: `${employee.firstName} ${employee.lastName}`,
-          payableHours: overallData?.totalHours || 0,
+          payableHours: 0,
           overtime: 0,
           deductions: 0,
         }));
@@ -588,7 +841,7 @@ export default function Reports() {
                           Loading employees...
                         </SelectItem>
                       ) : (
-                        employees.map((employee) => (
+                        filteredEmployees.map((employee) => (
                           <SelectItem
                             key={employee.id}
                             value={employee.id.toString()}
@@ -604,7 +857,10 @@ export default function Reports() {
 
                   <Select
                     value={departmentFilter}
-                    onValueChange={setDepartmentFilter}
+                    onValueChange={(value) => {
+                      setDepartmentFilter(value);
+                      setSelectedEmployee("all");
+                    }}
                   >
                     <SelectTrigger
                       className="w-full bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]"
@@ -615,12 +871,12 @@ export default function Reports() {
                     <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
                       {departmentOptions.map((option) => (
                         <SelectItem
-                          key={option}
-                          value={option}
+                          key={option.value}
+                          value={option.value}
                           className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
                           style={{ fontFamily: "'Aeonik', sans-serif" }}
                         >
-                          {option === "all" ? "All Departments" : option}
+                          {option.label}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -628,7 +884,10 @@ export default function Reports() {
 
                   <Select
                     value={locationFilter}
-                    onValueChange={setLocationFilter}
+                    onValueChange={(value) => {
+                      setLocationFilter(value);
+                      setSelectedEmployee("all");
+                    }}
                   >
                     <SelectTrigger
                       className="w-full bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]"
@@ -639,12 +898,12 @@ export default function Reports() {
                     <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
                       {locationOptions.map((option) => (
                         <SelectItem
-                          key={option}
-                          value={option}
+                          key={option.value}
+                          value={option.value}
                           className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
                           style={{ fontFamily: "'Aeonik', sans-serif" }}
                         >
-                          {option === "all" ? "All Locations" : option}
+                          {option.label}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -652,7 +911,10 @@ export default function Reports() {
 
                   <Select
                     value={employmentTypeFilter}
-                    onValueChange={setEmploymentTypeFilter}
+                    onValueChange={(value) => {
+                      setEmploymentTypeFilter(value);
+                      setSelectedEmployee("all");
+                    }}
                   >
                     <SelectTrigger
                       className="w-full bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]"
@@ -663,18 +925,24 @@ export default function Reports() {
                     <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
                       {employmentTypeOptions.map((option) => (
                         <SelectItem
-                          key={option}
-                          value={option}
+                          key={option.value}
+                          value={option.value}
                           className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
                           style={{ fontFamily: "'Aeonik', sans-serif" }}
                         >
-                          {option === "all" ? "All Types" : option}
+                          {option.label}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
 
-                  <Select value={statusFilter} onValueChange={setStatusFilter}>
+                  <Select
+                    value={statusFilter}
+                    onValueChange={(value) => {
+                      setStatusFilter(value);
+                      setSelectedEmployee("all");
+                    }}
+                  >
                     <SelectTrigger
                       className="w-full bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]"
                       style={{ fontFamily: "'Aeonik', sans-serif" }}
@@ -684,12 +952,12 @@ export default function Reports() {
                     <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
                       {statusOptions.map((option) => (
                         <SelectItem
-                          key={option}
-                          value={option}
+                          key={option.value}
+                          value={option.value}
                           className="text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
                           style={{ fontFamily: "'Aeonik', sans-serif" }}
                         >
-                          {option.charAt(0).toUpperCase() + option.slice(1)}
+                          {option.label}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -901,11 +1169,12 @@ export default function Reports() {
                             ].filter((item) => item.value > 0)}
                             cx="50%"
                             cy="50%"
+                            innerRadius={56}
+                            outerRadius={82}
+                            paddingAngle={3}
+                            cornerRadius={8}
                             labelLine={false}
-                            label={({ name, percent }) =>
-                              `${name}: ${(percent * 100).toFixed(0)}%`
-                            }
-                            outerRadius={80}
+                            label={false}
                             fill="rgba(178,76,255,0.4)"
                             dataKey="value"
                           >
@@ -934,12 +1203,13 @@ export default function Reports() {
                                 />
                               ))}
                           </Pie>
-                          <Tooltip
-                            contentStyle={{
-                              backgroundColor: "rgba(8,13,31,0.95)",
-                              border: "1px solid rgba(38,52,83,0.5)",
-                              borderRadius: "6px",
-                              color: "#f9faff",
+                          <Tooltip {...chartTooltipProps} />
+                          <Legend
+                            iconType="circle"
+                            wrapperStyle={{
+                              color: "rgba(195,200,217,0.78)",
+                              fontSize: 11,
+                              paddingTop: 10,
                             }}
                           />
                         </PieChart>
@@ -970,38 +1240,33 @@ export default function Reports() {
                                 return dateA.getTime() - dateB.getTime();
                               },
                             )}
+                            margin={chartMargin}
+                            barGap={6}
+                            barCategoryGap="34%"
                           >
-                            <CartesianGrid
-                              strokeDasharray="3 3"
-                              stroke="rgba(38,52,83,0.3)"
-                            />
+                            <CartesianGrid {...chartGridProps} />
                             <XAxis
                               dataKey="name"
-                              stroke="#c3c8d9"
+                              {...chartAxisProps}
                               fontSize={10}
                               angle={-45}
                               textAnchor="end"
                               height={60}
                             />
-                            <YAxis stroke="#c3c8d9" fontSize={12} />
-                            <Tooltip
-                              contentStyle={{
-                                backgroundColor: "rgba(8,13,31,0.95)",
-                                border: "1px solid rgba(38,52,83,0.5)",
-                                borderRadius: "6px",
-                                color: "#f9faff",
-                              }}
-                            />
+                            <YAxis {...chartAxisProps} />
+                            <Tooltip {...chartTooltipProps} />
                             <Bar
                               dataKey="hours"
-                              fill="rgba(178,76,255,0.4)"
-                              radius={[4, 4, 0, 0]}
+                              fill="rgba(178,76,255,0.78)"
+                              radius={[10, 10, 4, 4]}
+                              maxBarSize={18}
                             />
                             <Bar
                               dataKey="expected"
-                              fill="rgba(38,52,83,0.3)"
-                              radius={[4, 4, 0, 0]}
+                              fill="rgba(195,200,217,0.16)"
+                              radius={[10, 10, 4, 4]}
                               opacity={0.5}
+                              maxBarSize={18}
                             />
                           </BarChart>
                         </ResponsiveContainer>
@@ -1044,42 +1309,36 @@ export default function Reports() {
                               }
                               return 0;
                             })}
+                            margin={chartMargin}
                           >
-                            <CartesianGrid
-                              strokeDasharray="3 3"
-                              stroke="rgba(38,52,83,0.3)"
-                            />
+                            <CartesianGrid {...chartGridProps} />
                             <XAxis
                               dataKey="week"
-                              stroke="#c3c8d9"
+                              {...chartAxisProps}
                               fontSize={10}
                               angle={-45}
                               textAnchor="end"
                               height={60}
                             />
-                            <YAxis stroke="#c3c8d9" fontSize={12} />
-                            <Tooltip
-                              contentStyle={{
-                                backgroundColor: "rgba(8,13,31,0.95)",
-                                border: "1px solid rgba(38,52,83,0.5)",
-                                borderRadius: "6px",
-                                color: "#f9faff",
-                              }}
-                            />
+                            <YAxis {...chartAxisProps} />
+                            <Tooltip {...chartTooltipProps} />
                             <Line
                               type="monotone"
                               dataKey="hours"
-                              stroke="rgba(178,76,255,0.6)"
-                              strokeWidth={2}
-                              dot={{ fill: "rgba(178,76,255,0.6)", r: 4 }}
+                              stroke="rgba(178,76,255,0.86)"
+                              strokeWidth={2.5}
+                              strokeLinecap="round"
+                              dot={false}
+                              activeDot={{ r: 5, fill: "#b24cff", stroke: "#f9faff", strokeWidth: 2 }}
                             />
                             <Line
                               type="monotone"
                               dataKey="expected"
-                              stroke="rgba(38,52,83,0.4)"
+                              stroke="rgba(195,200,217,0.26)"
                               strokeWidth={2}
+                              strokeLinecap="round"
                               strokeDasharray="5 5"
-                              dot={{ fill: "rgba(38,52,83,0.4)", r: 4 }}
+                              dot={false}
                             />
                           </LineChart>
                         </ResponsiveContainer>
@@ -1111,7 +1370,7 @@ export default function Reports() {
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                   <StatCard
                     title="total employees"
-                    value={stats?.totalEmployees ?? 0}
+                    value={overallData?.totalEmployees ?? 0}
                     icon={imgIcon12}
                     isLoading={statsLoading}
                     customTrendText="Active employees"
@@ -1126,8 +1385,8 @@ export default function Reports() {
                     icon={imgIcon15}
                     isLoading={statsLoading}
                     customTrendText={
-                      stats?.totalEmployees
-                        ? `${Math.round((overallData?.todayStats?.present / overallData?.todayStats?.totalEmployees) * 100)}% attendance rate`
+                      (overallData?.todayStats?.totalEmployees ?? 0) > 0
+                        ? `${Math.round(((overallData?.todayStats?.present ?? 0) / (overallData?.todayStats?.totalEmployees ?? 1)) * 100)}% attendance rate`
                         : "0% attendance rate"
                     }
                     gradientFrom="from-[#b24cff]"
@@ -1141,8 +1400,8 @@ export default function Reports() {
                     icon={imgIcon13}
                     isLoading={statsLoading}
                     customTrendText={
-                      overallData?.todayStats?.totalEmployees
-                        ? `${Math.round((overallData?.todayStats?.absent / overallData?.todayStats?.totalEmployees) * 100)}% absence rate`
+                      (overallData?.todayStats?.totalEmployees ?? 0) > 0
+                        ? `${Math.round(((overallData?.todayStats?.absent ?? 0) / (overallData?.todayStats?.totalEmployees ?? 1)) * 100)}% absence rate`
                         : "0% absence rate"
                     }
                     gradientFrom="from-[#ff3fbf]"
@@ -1152,7 +1411,7 @@ export default function Reports() {
                   />
                   <StatCard
                     title="active sessions"
-                    value={stats?.activeSessions ?? 0}
+                    value={overallData?.activeSessions ?? 0}
                     icon={imgIcon14}
                     isLoading={statsLoading}
                     customTrendText="Currently clocked in"
@@ -1225,7 +1484,7 @@ export default function Reports() {
                     >
                       {isEmployeeView
                         ? 100 - (employeeData.stats?.attendanceRate ?? 0)
-                        : (overallData?.attendanceRate ?? 0)}
+                        : (overallData?.absenteeismRate ?? 0)}
                       %
                     </div>
                     <p
@@ -1387,37 +1646,40 @@ export default function Reports() {
                           <Skeleton className="h-80 w-full" />
                         ) : overallData.chartData?.length > 0 ? (
                           <ResponsiveContainer width="100%" height={300}>
-                            <BarChart data={overallData.chartData}>
-                              <CartesianGrid
-                                strokeDasharray="3 3"
-                                stroke="rgba(38,52,83,0.3)"
-                              />
+                            <BarChart
+                              data={overallData.chartData}
+                              margin={chartMargin}
+                              barGap={8}
+                              barCategoryGap="38%"
+                            >
+                              <CartesianGrid {...chartGridProps} />
                               <XAxis
                                 dataKey="name"
-                                stroke="#c3c8d9"
-                                fontSize={12}
+                                {...chartAxisProps}
                               />
-                              <YAxis stroke="#c3c8d9" fontSize={12} />
-                              <Tooltip
-                                contentStyle={{
-                                  backgroundColor: "rgba(8,13,31,0.95)",
-                                  border: "1px solid rgba(38,52,83,0.5)",
-                                  borderRadius: "6px",
-                                  color: "#f9faff",
+                              <YAxis {...chartAxisProps} />
+                              <Tooltip {...chartTooltipProps} />
+                              <Legend
+                                iconType="circle"
+                                wrapperStyle={{
+                                  color: "rgba(195,200,217,0.78)",
+                                  fontSize: 11,
+                                  paddingTop: 8,
                                 }}
                               />
-                              <Legend wrapperStyle={{ color: "#c3c8d9" }} />
                               <Bar
                                 dataKey="present"
-                                fill="rgba(92,255,113,0.4)"
+                                fill="rgba(92,255,113,0.72)"
                                 name="Present"
-                                radius={[4, 4, 0, 0]}
+                                radius={[10, 10, 4, 4]}
+                                maxBarSize={18}
                               />
                               <Bar
                                 dataKey="absent"
-                                fill="rgba(255,62,122,0.4)"
+                                fill="rgba(255,62,122,0.72)"
                                 name="Absent"
-                                radius={[4, 4, 0, 0]}
+                                radius={[10, 10, 4, 4]}
+                                maxBarSize={18}
                               />
                             </BarChart>
                           </ResponsiveContainer>
@@ -1452,31 +1714,22 @@ export default function Reports() {
                           <Skeleton className="h-80 w-full" />
                         ) : payrollTrendData.length > 0 ? (
                           <ResponsiveContainer width="100%" height={300}>
-                            <LineChart data={payrollTrendData}>
-                              <CartesianGrid
-                                strokeDasharray="3 3"
-                                stroke="rgba(38,52,83,0.3)"
-                              />
+                            <LineChart data={payrollTrendData} margin={chartMargin}>
+                              <CartesianGrid {...chartGridProps} />
                               <XAxis
                                 dataKey={payrollXAxisKey}
-                                stroke="#c3c8d9"
-                                fontSize={12}
+                                {...chartAxisProps}
                               />
-                              <YAxis stroke="#c3c8d9" fontSize={12} />
-                              <Tooltip
-                                contentStyle={{
-                                  backgroundColor: "rgba(8,13,31,0.95)",
-                                  border: "1px solid rgba(38,52,83,0.5)",
-                                  borderRadius: "6px",
-                                  color: "#f9faff",
-                                }}
-                              />
+                              <YAxis {...chartAxisProps} />
+                              <Tooltip {...chartTooltipProps} />
                               <Line
                                 type="monotone"
                                 dataKey="hours"
-                                stroke="rgba(178,76,255,0.6)"
-                                strokeWidth={2}
-                                dot={{ fill: "rgba(178,76,255,0.6)", r: 4 }}
+                                stroke="rgba(178,76,255,0.86)"
+                                strokeWidth={2.5}
+                                strokeLinecap="round"
+                                dot={false}
+                                activeDot={{ r: 5, fill: "#b24cff", stroke: "#f9faff", strokeWidth: 2 }}
                                 name="Total Hours"
                               />
                             </LineChart>
@@ -1514,30 +1767,24 @@ export default function Reports() {
                           <Skeleton className="h-80 w-full" />
                         ) : overallData.chartData?.length > 0 ? (
                           <ResponsiveContainer width="100%" height={300}>
-                            <BarChart data={overallData.chartData}>
-                              <CartesianGrid
-                                strokeDasharray="3 3"
-                                stroke="rgba(38,52,83,0.3)"
-                              />
+                            <BarChart
+                              data={overallData.chartData}
+                              margin={chartMargin}
+                              barCategoryGap="48%"
+                            >
+                              <CartesianGrid {...chartGridProps} />
                               <XAxis
                                 dataKey="name"
-                                stroke="#c3c8d9"
-                                fontSize={12}
+                                {...chartAxisProps}
                               />
-                              <YAxis stroke="#c3c8d9" fontSize={12} />
-                              <Tooltip
-                                contentStyle={{
-                                  backgroundColor: "rgba(8,13,31,0.95)",
-                                  border: "1px solid rgba(38,52,83,0.5)",
-                                  borderRadius: "6px",
-                                  color: "#f9faff",
-                                }}
-                              />
+                              <YAxis {...chartAxisProps} />
+                              <Tooltip {...chartTooltipProps} />
                               <Bar
                                 dataKey="absent"
-                                fill="rgba(255,62,122,0.4)"
+                                fill="rgba(255,62,122,0.72)"
                                 name="Absent"
-                                radius={[4, 4, 0, 0]}
+                                radius={[10, 10, 4, 4]}
+                                maxBarSize={20}
                               />
                             </BarChart>
                           </ResponsiveContainer>
@@ -1572,31 +1819,22 @@ export default function Reports() {
                           <Skeleton className="h-80 w-full" />
                         ) : payrollTrendData.length > 0 ? (
                           <ResponsiveContainer width="100%" height={300}>
-                            <LineChart data={payrollTrendData}>
-                              <CartesianGrid
-                                strokeDasharray="3 3"
-                                stroke="rgba(38,52,83,0.3)"
-                              />
+                            <LineChart data={payrollTrendData} margin={chartMargin}>
+                              <CartesianGrid {...chartGridProps} />
                               <XAxis
                                 dataKey="month"
-                                stroke="#c3c8d9"
-                                fontSize={12}
+                                {...chartAxisProps}
                               />
-                              <YAxis stroke="#c3c8d9" fontSize={12} />
-                              <Tooltip
-                                contentStyle={{
-                                  backgroundColor: "rgba(8,13,31,0.95)",
-                                  border: "1px solid rgba(38,52,83,0.5)",
-                                  borderRadius: "6px",
-                                  color: "#f9faff",
-                                }}
-                              />
+                              <YAxis {...chartAxisProps} />
+                              <Tooltip {...chartTooltipProps} />
                               <Line
                                 type="monotone"
                                 dataKey="hours"
-                                stroke="rgba(47,140,255,0.6)"
-                                strokeWidth={2}
-                                dot={{ fill: "rgba(47,140,255,0.6)", r: 4 }}
+                                stroke="rgba(47,140,255,0.86)"
+                                strokeWidth={2.5}
+                                strokeLinecap="round"
+                                dot={false}
+                                activeDot={{ r: 5, fill: "#2f8cff", stroke: "#f9faff", strokeWidth: 2 }}
                                 name="Hours Logged"
                               />
                             </LineChart>
@@ -1634,31 +1872,22 @@ export default function Reports() {
                           <Skeleton className="h-80 w-full" />
                         ) : overallData.trendData?.length > 0 ? (
                           <ResponsiveContainer width="100%" height={300}>
-                            <LineChart data={overallData.trendData}>
-                              <CartesianGrid
-                                strokeDasharray="3 3"
-                                stroke="rgba(38,52,83,0.3)"
-                              />
+                            <LineChart data={overallData.trendData} margin={chartMargin}>
+                              <CartesianGrid {...chartGridProps} />
                               <XAxis
                                 dataKey="month"
-                                stroke="#c3c8d9"
-                                fontSize={12}
+                                {...chartAxisProps}
                               />
-                              <YAxis stroke="#c3c8d9" fontSize={12} />
-                              <Tooltip
-                                contentStyle={{
-                                  backgroundColor: "rgba(8,13,31,0.95)",
-                                  border: "1px solid rgba(38,52,83,0.5)",
-                                  borderRadius: "6px",
-                                  color: "#f9faff",
-                                }}
-                              />
+                              <YAxis {...chartAxisProps} />
+                              <Tooltip {...chartTooltipProps} />
                               <Line
                                 type="monotone"
                                 dataKey={payrollTrendKey}
-                                stroke="rgba(178,76,255,0.6)"
-                                strokeWidth={2}
-                                dot={{ fill: "rgba(178,76,255,0.6)", r: 4 }}
+                                stroke="rgba(178,76,255,0.86)"
+                                strokeWidth={2.5}
+                                strokeLinecap="round"
+                                dot={false}
+                                activeDot={{ r: 5, fill: "#b24cff", stroke: "#f9faff", strokeWidth: 2 }}
                                 name="Payable Hours"
                               />
                             </LineChart>
@@ -1691,29 +1920,23 @@ export default function Reports() {
                       </p>
                       <div>
                         <ResponsiveContainer width="100%" height={300}>
-                          <BarChart data={payrollExceptionChartData}>
-                            <CartesianGrid
-                              strokeDasharray="3 3"
-                              stroke="rgba(38,52,83,0.3)"
-                            />
+                          <BarChart
+                            data={payrollExceptionChartData}
+                            margin={chartMargin}
+                            barCategoryGap="52%"
+                          >
+                            <CartesianGrid {...chartGridProps} />
                             <XAxis
                               dataKey="name"
-                              stroke="#c3c8d9"
-                              fontSize={12}
+                              {...chartAxisProps}
                             />
-                            <YAxis stroke="#c3c8d9" fontSize={12} />
-                            <Tooltip
-                              contentStyle={{
-                                backgroundColor: "rgba(8,13,31,0.95)",
-                                border: "1px solid rgba(38,52,83,0.5)",
-                                borderRadius: "6px",
-                                color: "#f9faff",
-                              }}
-                            />
+                            <YAxis {...chartAxisProps} />
+                            <Tooltip {...chartTooltipProps} />
                             <Bar
                               dataKey="value"
-                              fill="rgba(178,76,255,0.4)"
-                              radius={[4, 4, 0, 0]}
+                              fill="rgba(178,76,255,0.78)"
+                              radius={[10, 10, 4, 4]}
+                              maxBarSize={22}
                             />
                           </BarChart>
                         </ResponsiveContainer>
