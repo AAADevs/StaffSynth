@@ -34,9 +34,11 @@ const deductionInputClass =
 export default function PayrollTable({
   data = [],
   onSave = () => {},
+  canSave = true,
 }: {
   data?: PayrollRow[];
   onSave?: (row: PayrollRow) => void;
+  canSave?: boolean;
 }) {
   return (
     <div className="relative rounded-[14px] overflow-hidden">
@@ -126,16 +128,18 @@ export default function PayrollTable({
                   {formatNetSalary(row.netSalary)}
                 </p>
 
-                <div className="w-[120px] flex-shrink-0 flex justify-end">
-                  <PurpleLiquidButton
-                    onClick={() => onSave(row)}
-                    height={32}
-                    borderRadius={10}
-                    className="text-[11px] px-3"
-                  >
-                    Save
-                  </PurpleLiquidButton>
-                </div>
+                {canSave && (
+                  <div className="w-[120px] flex-shrink-0 flex justify-end">
+                    <PurpleLiquidButton
+                      onClick={() => onSave(row)}
+                      height={32}
+                      borderRadius={10}
+                      className="text-[11px] px-3"
+                    >
+                      Save
+                    </PurpleLiquidButton>
+                  </div>
+                )}
               </div>
             );
           })

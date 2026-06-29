@@ -37,6 +37,7 @@ import { Plus, Edit, Trash2, Shield, Settings } from "lucide-react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { PermissionAssignment } from "./permission-assignment";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
+import { usePermissions } from "@/hooks/usePermissions";
 
 const roleFormSchema = z.object({
   name: z.string().min(1, "Role name is required"),
@@ -46,7 +47,7 @@ const roleFormSchema = z.object({
 type RoleFormData = z.infer<typeof roleFormSchema>;
 
 type Role = {
-  id: number;
+  id: string;
   name: string;
   description?: string;
   isSystem: boolean;
@@ -59,8 +60,14 @@ export function RoleManagement() {
   const queryClient = useQueryClient();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingRole, setEditingRole] = useState<Role | null>(null);
-  const [deletingRoleId, setDeletingRoleId] = useState<number | null>(null);
-  const [permissionRoleId, setPermissionRoleId] = useState<number | null>(null);
+  const [deletingRoleId, setDeletingRoleId] = useState<string | null>(null);
+  const [permissionRoleId, setPermissionRoleId] = useState<string | null>(null);
+  const { hasPermission, hasAnyPermission } = usePermissions();
+  const canCreateRole = hasPermission("roles", "create");
+  const canEditRole = hasPermission("roles", "edit");
+  const canDeleteRole = hasPermission("roles", "delete");
+  const canViewPermissions = hasAnyPermission(["roles:view", "permissions:view"]);
+  const canEditPermissions = hasAnyPermission(["roles:edit", "permissions:edit"]);
 
   const { data: roles = [], isLoading } = useQuery<Role[]>({
     queryKey: ["/api/roles"],
@@ -111,7 +118,7 @@ export function RoleManagement() {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: async (id: number) => {
+    mutationFn: async (id: string) => {
       const res = await apiRequest("DELETE", `/api/roles/${id}`);
       if (!res.ok) {
         const error = await res.json();
@@ -145,7 +152,7 @@ export function RoleManagement() {
     setIsDialogOpen(true);
   };
 
-  const handleDelete = (id: number) => {
+  const handleDelete = (id: string) => {
     setDeletingRoleId(id);
   };
 
@@ -171,36 +178,36 @@ export function RoleManagement() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
-            style={{ fontFamily: "'Aeonik', sans-serif" }}
-            onClick={async () => {
-              try {
-                const res = await apiRequest("POST", "/api/permissions/initialize");
-                if (res.ok) {
+          {canEditPermissions && (
+            <Button
+              variant="outline"
+              className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
+              style={{ fontFamily: "'Aeonik', sans-serif" }}
+              onClick={async () => {
+                try {
+                  await apiRequest("POST", "/api/permissions/initialize");
                   toast({
                     title: "Success",
                     description: "Permissions initialized successfully",
                   });
                   queryClient.invalidateQueries({ queryKey: ["/api/permissions"] });
-                } else {
-                  throw new Error("Failed to initialize permissions");
+                } catch (error: any) {
+                  toast({
+                    title: "Error",
+                    description: error.message || "Failed to initialize permissions",
+                    variant: "destructive",
+                  });
                 }
-              } catch (error: any) {
-                toast({
-                  title: "Error",
-                  description: error.message || "Failed to initialize permissions",
-                  variant: "destructive",
-                });
-              }
-            }}
-          >
-            Initialize Permissions
-          </Button>
-          <PurpleLiquidButton onClick={() => setIsDialogOpen(true)} icon={Plus}>
-            Create Role
-          </PurpleLiquidButton>
+              }}
+            >
+              Initialize Permissions
+            </Button>
+          )}
+          {canCreateRole && (
+            <PurpleLiquidButton onClick={() => setIsDialogOpen(true)} icon={Plus}>
+              Create Role
+            </PurpleLiquidButton>
+          )}
         </div>
       </div>
 
@@ -245,22 +252,24 @@ export function RoleManagement() {
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-2">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
-                          style={{ fontFamily: "'Aeonik', sans-serif" }}
-                          onClick={() => setPermissionRoleId(role.id)}
-                        >
-                          <Settings className="w-4 h-4 mr-1" />
-                          Permissions
-                        </Button>
+                        {canViewPermissions && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                            onClick={() => setPermissionRoleId(role.id)}
+                          >
+                            <Settings className="w-4 h-4 mr-1" />
+                            Permissions
+                          </Button>
+                        )}
                         <Button
                           size="sm"
                           variant="outline"
                           className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
                           onClick={() => handleEdit(role)}
-                          disabled={role.isSystem}
+                          disabled={role.isSystem || !canEditRole}
                         >
                           <Edit className="w-4 h-4" />
                         </Button>
@@ -269,7 +278,7 @@ export function RoleManagement() {
                           variant="outline"
                           className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(239,68,68,0.2)] hover:border-[rgba(239,68,68,0.5)]"
                           onClick={() => handleDelete(role.id)}
-                          disabled={role.isSystem}
+                          disabled={role.isSystem || !canDeleteRole}
                         >
                           <Trash2 className="w-4 h-4" />
                         </Button>

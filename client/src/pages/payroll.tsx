@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { usePermissions } from "@/hooks/usePermissions";
 
 export type PayrollDraftRow = {
   employeeId: string;
@@ -40,6 +41,8 @@ function formatDisplayDate(isoDate: string) {
 export default function PayrollPage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const { hasPermission } = usePermissions();
+  const canSavePayroll = hasPermission("payroll", "edit");
 
   const today = new Date();
   const lastMonthDate = new Date(today.getFullYear(), today.getMonth() - 1, 1);
@@ -177,7 +180,7 @@ export default function PayrollPage() {
               ))}
             </div>
           ) : (
-            <PayrollTable data={filteredReport} onSave={handleOpenSaveDialog} />
+            <PayrollTable data={filteredReport} onSave={handleOpenSaveDialog} canSave={canSavePayroll} />
           )}
 
           {!isLoading && filteredReport.length > 0 && (

@@ -24,6 +24,9 @@ import {
 } from "lucide-react";
 import { APP_LOGO } from "@/lib/constants";
 import { useAuth } from "@/hooks/useAuth";
+import { usePermissions } from "@/hooks/usePermissions";
+import { HR_APP_PERMISSIONS } from "@/lib/rbac-routes";
+import type { PermissionInput } from "@/lib/rbac";
 
 // Figma asset URLs (exact from Figma design)
 const imgIcon =
@@ -49,23 +52,25 @@ const imgIcon10 =
 
 // Navigation menu items (HR Management - Admin)
 const hrMenuItems = [
-  { title: "Employees", url: "/employees", icon: imgIcon2, lucideIcon: Users },
+  { title: "Employees", url: "/employees", icon: imgIcon2, lucideIcon: Users, required: ["employees:view"] },
   {
     title: "Departments",
     url: "/departments",
     icon: imgIcon3,
     lucideIcon: Building2,
+    required: ["departments:view"],
   },
   {
     title: "Attendance",
     url: "/attendance",
     icon: imgIcon4,
     lucideIcon: Calendar,
+    required: ["attendance:view"],
   },
 
-  { title: "Shifts", url: "/shifts", icon: imgIcon10, lucideIcon: Timer },
-  { title: "Reports", url: "/reports", icon: imgIcon5, lucideIcon: FileText },
-  { title: "Payroll", url: "/payroll", icon: imgIcon6, lucideIcon: DollarSign },
+  { title: "Shifts", url: "/shifts", icon: imgIcon10, lucideIcon: Timer, required: ["shifts:view"] },
+  { title: "Reports", url: "/reports", icon: imgIcon5, lucideIcon: FileText, required: ["reports:view"] },
+  { title: "Payroll", url: "/payroll", icon: imgIcon6, lucideIcon: DollarSign, required: ["payroll:view"] },
   // {
   //   title: "New Payroll",
   //   url: "/new-payroll",
@@ -77,20 +82,23 @@ const hrMenuItems = [
     url: "/leave-management",
     icon: "",
     lucideIcon: ClipboardList,
+    required: ["attendance:view"],
   },
-  // {
-  //   title: "Integrations",
-  //   url: "/integrations",
-  //   icon: imgIcon7,
-  //   lucideIcon: Plug,
-  // },
-  { title: "Users", url: "/users", icon: imgIcon8, lucideIcon: UserCog },
+  {
+    title: "Integrations",
+    url: "/integrations",
+    icon: imgIcon7,
+    lucideIcon: Plug,
+    required: ["integrations:view"],
+  },
+  { title: "Users", url: "/users", icon: imgIcon8, lucideIcon: UserCog, required: ["users:view", "roles:view"] },
 
   {
     title: "Activity Logs",
     url: "/attendance-logs",
     icon: "",
     lucideIcon: ScrollText,
+    required: ["attendance:view"],
   },
 ];
 
@@ -146,6 +154,7 @@ const sidebarModes = [
 export function NewSidebar() {
   const [location, setLocation] = useLocation();
   const { user } = useAuth();
+  const { hasAnyPermission, isLoading: permissionsLoading } = usePermissions();
   const [isCollapsed, setIsCollapsed] = useState(() => {
     try {
       const saved = localStorage.getItem("sidebarCollapsed");
@@ -160,9 +169,12 @@ export function NewSidebar() {
   const [collapseIconError, setCollapseIconError] = useState(false);
   const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
 
-  // Determine role
-  const userRole = user?.role?.toLowerCase().replace(/[\s-]/g, "_") || "user";
-  const isAdmin = ["super_admin", "admin", "manager"].includes(userRole);
+  const hasHrAccess = !permissionsLoading && hasAnyPermission(HR_APP_PERMISSIONS);
+  const canOpenSettings = !permissionsLoading && hasAnyPermission([
+    "settings:view",
+    "settings:edit",
+    "biometric_devices:view",
+  ]);
 
   useEffect(() => {
     localStorage.setItem("sidebarCollapsed", JSON.stringify(isCollapsed));
@@ -179,7 +191,11 @@ export function NewSidebar() {
   const sidebarWidth = isCollapsed ? 80 : 256;
   const activeModeConfig =
     sidebarModes.find((mode) => mode.id === activeMode) || sidebarModes[0];
-  const modeItems = isAdmin ? activeModeConfig?.items || [] : employeeMenuItems;
+  const modeItems = hasHrAccess
+    ? (activeModeConfig?.items || []).filter((item) =>
+        hasAnyPermission((item.required ?? []) as PermissionInput[]),
+      )
+    : employeeMenuItems;
 
   return (
     <div
@@ -278,14 +294,14 @@ export function NewSidebar() {
             paddingTop: "16px",
           }}
         >
-          {!isCollapsed && isAdmin && (
+          {!isCollapsed && hasHrAccess && (
             <div className="h-4 relative w-full">
               <p className="absolute font-['Aeonik',sans-serif] leading-4 left-3 not-italic text-[#8a90a3] text-xs top-0 tracking-[0.6px] uppercase">
                 MODE
               </p>
             </div>
           )}
-          {isAdmin && (
+          {hasHrAccess && (
             <div className="flex flex-col gap-1 w-full">
               {sidebarModes
                 .filter((mode) => !mode.hidden)
@@ -546,7 +562,7 @@ export function NewSidebar() {
             paddingRight: isCollapsed ? "0px" : "16px",
           }}
         >
-          {isAdmin && (
+          {canOpenSettings && (
             <Link href="/settings">
               <div
                 className={`relative rounded-[10px] transition-all duration-300 ${isCollapsed ? "h-10 w-10 mx-auto" : "h-10 w-full"}`}

@@ -1,6 +1,5 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useLocation } from "wouter";
-import { useQuery } from "@tanstack/react-query";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Building, Shield, Bell, Settings as SettingsIcon, Fingerprint } from "lucide-react";
 import { CompanyInfoForm } from "@/components/company-info-form";
@@ -8,41 +7,44 @@ import { SecuritySettings } from "@/components/security-settings";
 import { SystemSettings } from "@/components/system-settings";
 import { BiometricDeviceManager } from "@/components/biometric-device-manager";
 import { UnifiedBiometricManager } from "@/components/unified-biometric-manager";
-import { apiRequest } from "@/lib/queryClient";
+import { usePermissions } from "@/hooks/usePermissions";
 
 export default function Settings() {
   const [location] = useLocation();
   const [activeTab, setActiveTab] = useState("company");
+  const { hasPermission, hasAnyPermission, isLoading: permissionsLoading } = usePermissions();
+  const canViewSettings = hasAnyPermission(["settings:view", "settings:edit"]);
+  const canViewDevices = hasPermission("biometric_devices", "view");
 
-  // Fetch current user to check role
-  const { data: currentUser } = useQuery({
-    queryKey: ["/api/auth/user"],
-    queryFn: async () => {
-      const res = await apiRequest("GET", "/api/auth/user");
-      if (!res.ok) throw new Error("Failed to fetch current user");
-      return await res.json();
-    },
-  });
-
-  const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
-  const isBasicUser = normalizedRole === "user";
+  const isBasicUser = !canViewSettings && !canViewDevices;
+  const availableTabs = useMemo(
+    () => [
+      ...(canViewSettings ? ["company"] : []),
+      "security",
+      ...(canViewSettings ? ["notifications", "system"] : []),
+      ...(canViewDevices ? ["devices"] : []),
+    ],
+    [canViewDevices, canViewSettings],
+  );
 
   // Handle tab query parameter
   useEffect(() => {
     const params = new URLSearchParams(location.split("?")[1]);
     const tab = params.get("tab");
-    if (tab && ["company", "security", "notifications", "system", "devices"].includes(tab)) {
+    if (tab && availableTabs.includes(tab)) {
       // For basic users, only allow security tab
-      if (isBasicUser && tab !== "security") {
-        setActiveTab("security");
-      } else {
-        setActiveTab(tab);
-      }
+      setActiveTab(tab);
     } else if (isBasicUser) {
       // Default to security tab for basic users
       setActiveTab("security");
+    } else if (!availableTabs.includes(activeTab)) {
+      setActiveTab(availableTabs[0] ?? "security");
     }
-  }, [location, isBasicUser]);
+  }, [location, isBasicUser, activeTab, availableTabs]);
+
+  if (permissionsLoading) {
+    return <div className="text-[#c3c8d9]">Loading permissions...</div>;
+  }
 
   return (
     <div className="relative w-full max-w-none" style={{ fontFamily: "'Aeonik', sans-serif" }}>
@@ -60,7 +62,7 @@ export default function Settings() {
 
         <Tabs value={activeTab} onValueChange={setActiveTab} className="relative">
           <TabsList className={`grid w-full gap-1 h-auto p-1 bg-[rgba(14,22,42,0.6)] mb-6 ${isBasicUser ? "grid-cols-1" : "grid-cols-5"}`} data-testid="tabs-settings">
-            {!isBasicUser && (
+            {canViewSettings && (
               <>
                 <TabsTrigger 
                   value="company" 
@@ -84,8 +86,10 @@ export default function Settings() {
               <span className="hidden sm:inline">Security</span>
               <span className="sm:hidden">Sec.</span>
             </TabsTrigger>
-            {!isBasicUser && (
+            {(canViewSettings || canViewDevices) && (
               <>
+                {canViewSettings && (
+                <>
                 <TabsTrigger 
                   value="notifications" 
                   className="gap-1 sm:gap-2 px-2 sm:px-3 py-2 text-xs sm:text-sm text-[#c3c8d9] data-[state=active]:text-[#f9faff] data-[state=active]:bg-[rgba(178,76,255,0.1)]" 
@@ -106,6 +110,9 @@ export default function Settings() {
                   <span className="hidden sm:inline">System</span>
                   <span className="sm:hidden">Sys.</span>
                 </TabsTrigger>
+                </>
+                )}
+                {canViewDevices && (
                 <TabsTrigger 
                   value="devices" 
                   className="gap-1 sm:gap-2 px-2 sm:px-3 py-2 text-xs sm:text-sm text-[#c3c8d9] data-[state=active]:text-[#f9faff] data-[state=active]:bg-[rgba(178,76,255,0.1)]" 
@@ -116,11 +123,12 @@ export default function Settings() {
                   <span className="hidden sm:inline">Devices</span>
                   <span className="sm:hidden">Dev.</span>
                 </TabsTrigger>
+                )}
               </>
             )}
           </TabsList>
 
-        {!isBasicUser && (
+        {canViewSettings && (
           <TabsContent value="company" className="space-y-4 mt-6">
             <CompanyInfoForm />
           </TabsContent>
@@ -130,8 +138,10 @@ export default function Settings() {
           <SecuritySettings isBasicUser={isBasicUser} />
         </TabsContent>
 
-        {!isBasicUser && (
+        {(canViewSettings || canViewDevices) && (
           <>
+            {canViewSettings && (
+            <>
             <TabsContent value="notifications" className="space-y-4 mt-6">
               <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
                 <div className="flex items-center gap-2 mb-2">
@@ -154,13 +164,17 @@ export default function Settings() {
             <TabsContent value="system" className="space-y-4 mt-6">
               <SystemSettings />
             </TabsContent>
+            </>
+            )}
 
+            {canViewDevices && (
             <TabsContent value="devices" className="space-y-4 mt-6">
               <UnifiedBiometricManager />
               <div className="mt-6">
                 <BiometricDeviceManager />
               </div>
             </TabsContent>
+            )}
           </>
         )}
       </Tabs>

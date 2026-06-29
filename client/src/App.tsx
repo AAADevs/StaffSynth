@@ -14,6 +14,11 @@ import { useCallback, useEffect, useState } from "react";
 import { startAttendanceEventSource, stopAttendanceEventSource } from "@/lib/attendance-events";
 import { invalidateAttendanceQueries } from "@/lib/attendance-sync";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { AccessDenied } from "@/components/access-denied";
+import { usePermissions } from "@/hooks/usePermissions";
+import { HR_APP_PERMISSIONS, ROUTE_PERMISSIONS, type AppRouteKey } from "@/lib/rbac-routes";
+import type { PermissionInput } from "@/lib/rbac";
+import type { ComponentType } from "react";
 
 import Landing from "@/pages/landing";
 import HrManagementDashboard from "@/pages/dashboard";
@@ -39,16 +44,39 @@ import MyPayroll from "@/pages/my-payroll";
 import LeaveManagement from "@/pages/leave-management";
 import AttendanceActivityLogs from "@/pages/attendance-activity-logs";
 
-// Helper to check if user has admin/manager role
-function isAdminRole(role?: string | null): boolean {
-  if (!role) return false;
-  const normalized = role.toLowerCase().replace(/[\s-]/g, "_");
-  return ["super_admin", "admin", "manager"].includes(normalized);
+function PageLoading() {
+  return (
+    <div className="min-h-[240px] flex items-center justify-center text-[#c3c8d9]">
+      Loading permissions...
+    </div>
+  );
+}
+
+function ProtectedRoute({
+  component: Component,
+  anyOf,
+}: {
+  component: ComponentType;
+  anyOf?: PermissionInput[];
+}) {
+  const { isLoading, hasAnyPermission } = usePermissions();
+
+  if (!anyOf?.length) return <Component />;
+  if (isLoading) return <PageLoading />;
+  if (!hasAnyPermission(anyOf)) return <AccessDenied />;
+
+  return <Component />;
 }
 
 function Router() {
   const { isAuthenticated, isLoading, user } = useAuth();
-  const userIsAdmin = isAdminRole(user?.role);
+  const { isLoading: permissionsLoading, hasPermission, hasAnyPermission } = usePermissions();
+  const hasHrAccess = hasAnyPermission(HR_APP_PERMISSIONS);
+  const canViewDashboard = hasPermission("dashboard", "view");
+
+  const protectedPage = (component: ComponentType, route: AppRouteKey) => (
+    <ProtectedRoute component={component} anyOf={ROUTE_PERMISSIONS[route]} />
+  );
 
   // Always handle accept-invitation first, regardless of auth status
   return (
@@ -64,25 +92,33 @@ function Router() {
           <Route path="/" component={Landing} />
           <Route component={Landing} />
         </>
-      ) : userIsAdmin ? (
+      ) : permissionsLoading ? (
+        <Route component={PageLoading} />
+      ) : hasHrAccess ? (
         <>
-          {/* Admin routes */}
-          <Route path="/" component={HrManagementDashboard} />
-          <Route path="/employees" component={Employees} />
-          <Route path="/departments/:id" component={DepartmentEmployees} />
-          <Route path="/departments" component={Departments} />
-          <Route path="/attendance" component={Attendance} />
-          <Route path="/attendance-logs" component={AttendanceActivityLogs} />
-          <Route path="/bulk-calendar" component={BulkCalendar} />
-          <Route path="/shifts" component={Shifts} />
-          <Route path="/reports" component={Reports} />
-          <Route path="/payroll/loans" component={LoansAdvances} />
-          <Route path="/payroll" component={Payroll} />
-          <Route path="/integrations" component={Integrations} />
-          <Route path="/users" component={Users} />
-          <Route path="/settings" component={Settings} />
-          <Route path="/leave-management" component={LeaveManagement} />
-          {/* Admin can also access employee self-service views */}
+          {/* Permission-protected HR routes */}
+          <Route path="/">
+            {canViewDashboard ? (
+              protectedPage(HrManagementDashboard, "/")
+            ) : (
+              <EmployeeDashboard />
+            )}
+          </Route>
+          <Route path="/employees">{protectedPage(Employees, "/employees")}</Route>
+          <Route path="/departments/:id">{protectedPage(DepartmentEmployees, "/departments/:id")}</Route>
+          <Route path="/departments">{protectedPage(Departments, "/departments")}</Route>
+          <Route path="/attendance">{protectedPage(Attendance, "/attendance")}</Route>
+          <Route path="/attendance-logs">{protectedPage(AttendanceActivityLogs, "/attendance-logs")}</Route>
+          <Route path="/bulk-calendar">{protectedPage(BulkCalendar, "/bulk-calendar")}</Route>
+          <Route path="/shifts">{protectedPage(Shifts, "/shifts")}</Route>
+          <Route path="/reports">{protectedPage(Reports, "/reports")}</Route>
+          <Route path="/payroll/loans">{protectedPage(LoansAdvances, "/payroll/loans")}</Route>
+          <Route path="/payroll">{protectedPage(Payroll, "/payroll")}</Route>
+          <Route path="/integrations">{protectedPage(Integrations, "/integrations")}</Route>
+          <Route path="/users">{protectedPage(Users, "/users")}</Route>
+          <Route path="/settings">{protectedPage(Settings, "/settings")}</Route>
+          <Route path="/leave-management">{protectedPage(LeaveManagement, "/leave-management")}</Route>
+          {/* HR users can also access employee self-service views */}
           <Route path="/my-attendance" component={MyAttendance} />
           <Route path="/my-leaves" component={MyLeaves} />
           <Route path="/my-payroll" component={MyPayroll} />
@@ -106,6 +142,7 @@ function AuthenticatedLayout() {
   const { user } = useAuth();
   const [isInvitationRoute] = useRoute("/accept-invitation");
   const [location] = useLocation();
+  const { hasAnyPermission } = usePermissions();
   
   // Never show layout for invitation page
   if (isInvitationRoute) {
@@ -262,7 +299,7 @@ function AuthenticatedLayout() {
 
     const info = pageInfo[location] || { title: "", description: "" };
     // Override "/" title for employee role
-    if (location === "/" && !isAdminRole(user?.role)) {
+    if (location === "/" && !hasAnyPermission(["dashboard:view"])) {
       return { title: "My Dashboard", description: "Your personal portal overview" };
     }
     return info;

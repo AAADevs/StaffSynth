@@ -33,6 +33,7 @@ import DatePicker from "react-datepicker";
 import "react-datepicker/dist/react-datepicker.css";
 import "@/datepicker-custom.css";
 import { useAuth } from "@/hooks/useAuth";
+import { usePermissions } from "@/hooks/usePermissions";
 import {
   Select,
   SelectContent,
@@ -120,9 +121,10 @@ export default function Attendance() {
   }, [location]);
 
   const { user: currentUser } = useAuth();
+  const { hasPermission } = usePermissions();
   const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
   const isSuperAdmin = normalizedRole === 'super_admin';
-  const isAdminOrSuperAdmin = normalizedRole === "admin" || normalizedRole === "super_admin";
+  const canEditAttendance = hasPermission("attendance", "edit");
 
   const { data: companySettings } = useQuery<{ logoUrl?: string; companyName?: string } | null>({
     queryKey: ["/api/settings/company"],
@@ -293,10 +295,6 @@ export default function Attendance() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [employeesWithRecentPunches.length]);
-
-  // Check user role for admin access
-  const isAdmin = normalizedRole === "admin" || normalizedRole === "company_admin";
-  const canEditDelete = isSuperAdmin || isAdmin;
 
   // Fetch active biometric device
   const { data: devices = [] } = useQuery<any[]>({
@@ -682,10 +680,10 @@ export default function Attendance() {
       return;
     }
     
-    if (editFormData.attendanceStatus === "absent" && !isAdminOrSuperAdmin) {
+    if (editFormData.attendanceStatus === "absent" && !canEditAttendance) {
       toast({
         title: "Access Denied",
-        description: "Only Admin or Super Admin can mark attendance as absent.",
+        description: "You need attendance edit permission to mark attendance as absent.",
         variant: "destructive",
       });
       return;
@@ -847,17 +845,19 @@ export default function Attendance() {
                 </SelectContent>
               </Select>
               {/* Attendance Calendar Button */}
-              <PurpleLiquidButton
-                icon={Calendar}
-                iconSize={16}
-                width={220}
-                height={40}
-                borderRadius={14}
-                data-testid="button-bulk-calendar"
-                onClick={() => setLocation("/bulk-calendar")}
-              >
-                Attendance Calendar
-              </PurpleLiquidButton>
+              {canEditAttendance && (
+                <PurpleLiquidButton
+                  icon={Calendar}
+                  iconSize={16}
+                  width={220}
+                  height={40}
+                  borderRadius={14}
+                  data-testid="button-bulk-calendar"
+                  onClick={() => setLocation("/bulk-calendar")}
+                >
+                  Attendance Calendar
+                </PurpleLiquidButton>
+              )}
               
               {/* Filter Icon Button with Popover */}
               <Popover open={isFilterPopoverOpen} onOpenChange={setIsFilterPopoverOpen}>
@@ -1664,7 +1664,7 @@ export default function Attendance() {
                       </SelectTrigger>
                       <SelectContent className="bg-[rgba(14,22,42,0.95)] border-[rgba(38,52,83,0.5)]">
                         <SelectItem value="present" className="text-[#f9faff]">Present</SelectItem>
-                        {isAdminOrSuperAdmin && (
+                        {canEditAttendance && (
                           <SelectItem value="absent" className="text-[#f9faff]">Absent</SelectItem>
                         )}
                         <SelectItem value="paid_leave" className="text-[#f9faff]">Paid Leave</SelectItem>

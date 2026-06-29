@@ -9,18 +9,19 @@ import { apiRequest } from "@/lib/queryClient";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Separator } from "@/components/ui/separator";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
+import { usePermissions } from "@/hooks/usePermissions";
 
 type Role = {
-  id: number;
+  id: string;
   name: string;
   description?: string;
   isSystem: boolean;
 };
 
 type UserRole = {
-  id: number;
-  userId: string;
-  roleId: number;
+  id: string;
+  name: string;
+  isSystemRole?: boolean;
 };
 
 interface UserRoleAssignmentProps {
@@ -30,7 +31,9 @@ interface UserRoleAssignmentProps {
 export function UserRoleAssignment({ userId }: UserRoleAssignmentProps) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const [selectedRoleIds, setSelectedRoleIds] = useState<Set<number>>(new Set());
+  const [selectedRoleIds, setSelectedRoleIds] = useState<Set<string>>(new Set());
+  const { hasPermission } = usePermissions();
+  const canEditUsers = hasPermission("users", "edit");
 
   // Fetch all roles
   const { data: allRoles = [], isLoading: rolesLoading } = useQuery<Role[]>({
@@ -56,14 +59,14 @@ export function UserRoleAssignment({ userId }: UserRoleAssignmentProps) {
   // Update selected roles when user roles load
   useEffect(() => {
     if (userRoles.length > 0) {
-      setSelectedRoleIds(new Set(userRoles.map((ur) => ur.roleId)));
+      setSelectedRoleIds(new Set(userRoles.filter((ur) => !ur.isSystemRole).map((ur) => ur.id)));
     } else {
       setSelectedRoleIds(new Set());
     }
   }, [userRoles]);
 
   const saveMutation = useMutation({
-    mutationFn: async (roleIds: number[]) => {
+    mutationFn: async (roleIds: string[]) => {
       const res = await apiRequest("PUT", `/api/users/${userId}/roles`, {
         roleIds,
       });
@@ -90,7 +93,7 @@ export function UserRoleAssignment({ userId }: UserRoleAssignmentProps) {
     },
   });
 
-  const toggleRole = (roleId: number) => {
+  const toggleRole = (roleId: string) => {
     const newSet = new Set(selectedRoleIds);
     if (newSet.has(roleId)) {
       newSet.delete(roleId);
@@ -101,6 +104,14 @@ export function UserRoleAssignment({ userId }: UserRoleAssignmentProps) {
   };
 
   const handleSave = () => {
+    if (!canEditUsers) {
+      toast({
+        title: "Access denied",
+        description: "You do not have permission to assign roles.",
+        variant: "destructive",
+      });
+      return;
+    }
     saveMutation.mutate(Array.from(selectedRoleIds));
   };
 
@@ -124,7 +135,7 @@ export function UserRoleAssignment({ userId }: UserRoleAssignmentProps) {
         </div>
         <PurpleLiquidButton
           onClick={handleSave}
-          disabled={saveMutation.isPending}
+          disabled={saveMutation.isPending || !canEditUsers}
         >
           {saveMutation.isPending ? "Saving..." : "Save Roles"}
         </PurpleLiquidButton>

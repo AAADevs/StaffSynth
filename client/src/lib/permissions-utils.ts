@@ -13,17 +13,29 @@ export function getUserPermissions(user: User | null | undefined): string[] {
       return ALL_PERMISSIONS.map((p) => formatPermission(p.resource, p.action));
     
     case "admin":
-      // Admin has most permissions except user management
-      return ALL_PERMISSIONS
-        .filter((p) => p.resource !== "users" || p.action === "view")
-        .map((p) => formatPermission(p.resource, p.action));
+      return ALL_PERMISSIONS.map((p) => formatPermission(p.resource, p.action));
+    
+    case "manager":
+      return [
+        formatPermission("dashboard", "view"),
+        formatPermission("employees", "view"),
+        formatPermission("departments", "view"),
+        formatPermission("shifts", "view"),
+        formatPermission("attendance", "view"),
+        formatPermission("attendance", "create"),
+        formatPermission("attendance", "edit"),
+        formatPermission("reports", "view"),
+        formatPermission("payroll", "view"),
+        formatPermission("biometric_devices", "view"),
+      ];
     
     case "user":
     default:
       // Regular user has limited view permissions
       return [
         formatPermission("dashboard", "view"),
-        formatPermission("reports", "view"),
+        formatPermission("attendance", "view"),
+        formatPermission("payroll", "view"),
       ];
   }
 }

@@ -14,7 +14,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { invalidateAttendanceQueries } from "@/lib/attendance-sync";
-import { useAuth } from "@/hooks/useAuth";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { toCompanyTimezone } from "@/lib/timezone";
 import type { EmployeeWithDepartment, AttendanceRecord } from "@shared/schema";
@@ -22,6 +21,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { AttendanceOverrideModal } from "@/components/attendance-override-modal";
 import type { AttendanceWithEmployee } from "@shared/schema";
 import { getShiftTimeDefaults } from "@/lib/shift-times";
+import { usePermissions } from "@/hooks/usePermissions";
 
 // Figma asset URLs - Updated from design context
 const imgIcon = "https://www.figma.com/api/mcp/asset/fd8d7eb8-a749-4247-816d-68e96f3898bc"; // Calendar prev icon
@@ -158,7 +158,7 @@ function formatTime12Hour(time24: string): string {
 
 export default function BulkCalendar() {
   const { toast } = useToast();
-  const { user } = useAuth();
+  const { hasPermission } = usePermissions();
   const companyTimezone = useCompanyTimezone();
   const today = toCompanyTimezone(new Date(), companyTimezone);
   
@@ -186,19 +186,8 @@ export default function BulkCalendar() {
   } | null>(null);
   const [editReason, setEditReason] = useState("");
 
-  // Fetch current user to check if super admin
-  const { data: currentUser } = useQuery<any>({
-    queryKey: ["/api/auth/user"],
-    queryFn: async () => {
-      const res = await apiRequest("GET", "/api/auth/user");
-      if (!res.ok) return null;
-      return await res.json();
-    },
-  });
-
-  const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
-  const isSuperAdmin = normalizedRole === "super_admin";
-  const isAdminOrSuperAdmin = normalizedRole === "admin" || normalizedRole === "company_admin" || normalizedRole === "super_admin";
+  const canEditAttendance = hasPermission("attendance", "edit");
+  const canManageAttendance = hasPermission("attendance", "manage");
 
   const { data: employees, isLoading: employeesLoading } = useQuery<EmployeeWithDepartment[]>({
     queryKey: ["/api/employees"],
@@ -380,19 +369,19 @@ export default function BulkCalendar() {
   const applyStatusToDay = (date: Date, status: AttendanceStatus) => {
     if (!status) return;
 
-    if (isWeekend(date) && !isSuperAdmin) {
+    if (isWeekend(date) && !canManageAttendance) {
       toast({
         title: "Weekend Editing Restricted",
-        description: "Only super admins can edit weekend attendance. Please contact your administrator.",
+        description: "You need attendance manage permission to edit weekend attendance.",
         variant: "destructive",
       });
       return;
     }
 
-    if (status === "absent" && !isAdminOrSuperAdmin) {
+    if (status === "absent" && !canEditAttendance) {
       toast({
         title: "Access Restricted",
-        description: "Only Admin or Super Admin can mark attendance as absent.",
+        description: "You need attendance edit permission to mark attendance as absent.",
         variant: "destructive",
       });
       return;
@@ -434,10 +423,10 @@ export default function BulkCalendar() {
   const applyBulkStatus = (status: AttendanceStatus) => {
     if (!status) return;
 
-    if (status === "absent" && !isAdminOrSuperAdmin) {
+    if (status === "absent" && !canEditAttendance) {
       toast({
         title: "Access Restricted",
-        description: "Only Admin or Super Admin can mark attendance as absent.",
+        description: "You need attendance edit permission to mark attendance as absent.",
         variant: "destructive",
       });
       return;
@@ -446,7 +435,7 @@ export default function BulkCalendar() {
     setSelectedBulkStatus(status);
     const newMap = new Map(attendanceData);
     calendarDays.forEach((day) => {
-      if (day && (!isWeekend(day) || isSuperAdmin)) {
+      if (day && (!isWeekend(day) || canManageAttendance)) {
         const dateKey = getDateKey(day);
         const currentData = attendanceData.get(dateKey);
         if (status === "absent" || status === "paid_leave") {
@@ -481,10 +470,10 @@ export default function BulkCalendar() {
 
   const cycleStatus = (date: Date) => {
     // Check if weekend and user is not super admin
-    if (isWeekend(date) && !isSuperAdmin) {
+    if (isWeekend(date) && !canManageAttendance) {
       toast({
         title: "Weekend Editing Restricted",
-        description: "Only super admins can edit weekend attendance. Please contact your administrator.",
+        description: "You need attendance manage permission to edit weekend attendance.",
         variant: "destructive",
       });
       return;
@@ -500,10 +489,10 @@ export default function BulkCalendar() {
     const nextIndex = (currentIndex + 1) % statusCycle.length;
     const nextStatus = statusCycle[nextIndex];
 
-    if (nextStatus === "absent" && !isAdminOrSuperAdmin) {
+    if (nextStatus === "absent" && !canEditAttendance) {
       toast({
         title: "Access Restricted",
-        description: "Only Admin or Super Admin can mark attendance as absent.",
+        description: "You need attendance edit permission to mark attendance as absent.",
         variant: "destructive",
       });
       return;
@@ -576,8 +565,8 @@ export default function BulkCalendar() {
         throw new Error("Missing day or employee selection.");
       }
 
-      if (editForm.status === "absent" && !isAdminOrSuperAdmin) {
-        throw new Error("Only Admin or Super Admin can mark attendance as absent.");
+      if (editForm.status === "absent" && !canEditAttendance) {
+        throw new Error("You need attendance edit permission to mark attendance as absent.");
       }
 
       const currentData = attendanceData.get(editingDayKey);
@@ -719,8 +708,8 @@ export default function BulkCalendar() {
       recordsToSave.sort((a, b) => a.date.getTime() - b.date.getTime());
 
       const updates = recordsToSave.map((data) => {
-        if (data.status === "absent" && !isAdminOrSuperAdmin) {
-          throw new Error(`Only Admin or Super Admin can mark absent for ${getDateKey(data.date)}.`);
+        if (data.status === "absent" && !canEditAttendance) {
+          throw new Error(`You need attendance edit permission to mark absent for ${getDateKey(data.date)}.`);
         }
 
         return buildDayUpsertPayload(
@@ -948,8 +937,8 @@ export default function BulkCalendar() {
                     <button
                       type="button"
                       onClick={() => applyBulkStatus("absent")}
-                      className={`relative h-[112px] overflow-clip rounded-[14px] flex-1 ${!isAdminOrSuperAdmin ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}
-                      disabled={!isAdminOrSuperAdmin}
+                      className={`relative h-[112px] overflow-clip rounded-[14px] flex-1 ${!canEditAttendance ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}
+                      disabled={!canEditAttendance}
                     >
                       <div className="absolute inset-0 pointer-events-none bg-[rgba(14,22,42,0.6)] rounded-[14px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]" />
                       {selectedBulkStatus === "absent" && (
@@ -1153,7 +1142,7 @@ export default function BulkCalendar() {
                     const dateKey = getDateKey(day);
                     const dayData = attendanceData.get(dateKey);
                     const isWeekendDay = isWeekend(day);
-                    const canEdit = !isWeekendDay || isSuperAdmin;
+                    const canEdit = !isWeekendDay || canManageAttendance;
                     const status = dayData?.status;
 
                     // Get status badge info
@@ -1415,7 +1404,7 @@ export default function BulkCalendar() {
                     <button
                       key={option.value}
                       type="button"
-                      disabled={option.value === "absent" && !isAdminOrSuperAdmin}
+                      disabled={option.value === "absent" && !canEditAttendance}
                       onClick={() =>
                         setEditForm((prev) =>
                           prev ? { ...prev, status: option.value } : prev,
@@ -1425,7 +1414,7 @@ export default function BulkCalendar() {
                         editForm.status === option.value
                           ? "bg-[rgba(47,140,255,0.25)] border border-[#76b4ff] text-[#f9faff]"
                           : "bg-[rgba(14,22,42,0.6)] border border-[rgba(38,52,83,0.5)] text-[#c3c8d9] hover:text-[#f9faff]"
-                      } ${option.value === "absent" && !isAdminOrSuperAdmin ? "opacity-50 cursor-not-allowed" : ""}`}
+                      } ${option.value === "absent" && !canEditAttendance ? "opacity-50 cursor-not-allowed" : ""}`}
                       style={{ fontFamily: "'Aeonik', sans-serif" }}
                     >
                       {option.label}

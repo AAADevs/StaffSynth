@@ -4,7 +4,7 @@ import { format } from "date-fns";
 import { formatInCompanyTimezone } from "@/lib/timezone";
 import { formatNaiveDateTimeTime } from "@/lib/shift-times";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
-import { useAuth } from "@/hooks/useAuth";
+import { usePermissions } from "@/hooks/usePermissions";
 import { Pencil, Trash2, Clock as ClockIcon, Fingerprint, PenLine, Flag } from "lucide-react";
 import type { AttendanceWithEmployee } from "@shared/schema";
 import { StatusBadge } from "@/components/attendance/StatusBadge";
@@ -244,9 +244,9 @@ export function AttendanceTable({
   deviceMap = new Map(),
 }: AttendanceTableProps) {
   const companyTimezone = useCompanyTimezone();
-  const { user } = useAuth();
-  const normalizedRole = user?.role?.toLowerCase().replace(/[\s-]/g, "_");
-  const isAdmin = normalizedRole === "admin" || normalizedRole === "super_admin" || normalizedRole === "super admin";
+  const { hasPermission } = usePermissions();
+  const canEditAttendance = hasPermission("attendance", "edit");
+  const canDeleteAttendance = hasPermission("attendance", "delete");
 
   // Calculate duration helper (safe parsing, returns null if > 24h — suspect timestamps)
   const calculateDuration = (clockIn: Date | string, clockOut: Date | string | null) => {
@@ -543,8 +543,8 @@ export function AttendanceTable({
               // STEP 6: Edit button visible only for admin/super-admin
               const isOverride = (record as any).isOverride === true;
               // Allow edit/delete for admins (override modal handles biometric cases)
-              const canEdit = isAttendanceVariant && isAdmin && !!onEdit;
-              const canDelete = isAttendanceVariant && isAdmin && !!onDelete;
+              const canEdit = isAttendanceVariant && canEditAttendance && !!onEdit;
+              const canDelete = isAttendanceVariant && canDeleteAttendance && !!onDelete;
               const workDateKey = String((record as any).workDate ?? "");
               const rowKey =
                 (record as any)._id

@@ -62,6 +62,7 @@ import { RoleManagement } from "@/components/role-management";
 import { UserRoleAssignment } from "@/components/user-role-assignment";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import { Textarea } from "@/components/ui/textarea";
+import { usePermissions } from "@/hooks/usePermissions";
 
 // Role definitions with permissions
 const ROLES = [
@@ -234,7 +235,14 @@ export default function UsersPage() {
   const isSuperAdmin = normalizedRole === "super_admin";
   const isAdmin = normalizedRole === "admin";
   const isManager = normalizedRole === "manager";
-  const hasLegacyAdminAccess = isSuperAdmin || isAdmin || isManager;
+  const {
+    hasPermission,
+    hasAnyPermission,
+  } = usePermissions();
+  const canViewUsers = hasPermission("users", "view");
+  const canCreateUsers = hasPermission("users", "create");
+  const canEditUsers = hasPermission("users", "edit");
+  const canManageRoles = hasAnyPermission(["roles:view", "roles:create", "roles:edit", "roles:delete", "permissions:view", "permissions:edit"]);
   const canAssignAdminRoles = isSuperAdmin; // Only Super Admin can assign admin/super_admin roles
   
   // Check if company has super admin (if not, all users can delete their accounts)
@@ -251,7 +259,7 @@ export default function UsersPage() {
   });
   
   // Users can delete accounts if: (1) they're admin/super admin, OR (2) company has no super admin
-  const canDeleteUsers = (isSuperAdmin || isAdmin) || (canDeleteAccountData?.canDelete === true);
+  const canDeleteUsers = hasPermission("users", "delete") || (canDeleteAccountData?.canDelete === true);
 
   // Fetch users - let the server handle permission checking
   // The server will check both legacy roles and custom roles
@@ -275,7 +283,7 @@ export default function UsersPage() {
   // If they have legacy admin role, they have access immediately
   // Otherwise, check if the users query succeeded (no error means they have access via custom roles)
   // usersError will be undefined if query succeeded, or an Error if it failed
-  const hasAdminAccess = hasLegacyAdminAccess || (currentUser && !usersError && !isLoading);
+  const hasAdminAccess = canViewUsers || canManageRoles || (currentUser && !usersError && !isLoading);
 
   // Fetch employees for linking
   const { data: employees = [] } = useQuery<any[]>({
@@ -289,7 +297,7 @@ export default function UsersPage() {
 
   // Fetch custom roles
   type CustomRole = {
-    id: number;
+    id: string;
     name: string;
     description?: string;
     isSystem: boolean;
@@ -341,7 +349,7 @@ export default function UsersPage() {
       
       // Check if a custom role is selected (format: "custom_role_<id>")
       const isCustomRole = data.role?.startsWith("custom_role_");
-      const customRoleId = isCustomRole ? parseInt(data.role.replace("custom_role_", "")) : null;
+      const customRoleId = isCustomRole ? data.role.replace("custom_role_", "") : null;
       
       // Client-side validation: Only Super Admin can assign admin/super_admin roles
       const requestedRole = isCustomRole ? "user" : data.role;
@@ -570,7 +578,10 @@ export default function UsersPage() {
         const userRoles = await rolesRes.json();
         if (userRoles && userRoles.length > 0) {
           // If user has custom roles, use the first one
-          selectedRole = `custom_role_${userRoles[0].roleId}`;
+          const customRole = userRoles.find((role: any) => role.isSystemRole === false);
+          if (customRole?.id) {
+            selectedRole = `custom_role_${customRole.id}`;
+          }
         }
       }
     } catch (error) {
@@ -775,16 +786,18 @@ export default function UsersPage() {
         </div>
       ) : (
 
-      <Tabs defaultValue="users" className="space-y-6">
+      <Tabs defaultValue={canViewUsers ? "users" : "roles"} className="space-y-6">
         <TabsList className="bg-[rgba(14,22,42,0.6)]">
-          <TabsTrigger 
-            value="users"
-            className="text-[#c3c8d9] data-[state=active]:text-[#f9faff] data-[state=active]:bg-[rgba(178,76,255,0.1)]"
-            style={{ fontFamily: "'Aeonik', sans-serif" }}
-          >
-            Users
-          </TabsTrigger>
-          {isSuperAdmin && (
+          {canViewUsers && (
+            <TabsTrigger
+              value="users"
+              className="text-[#c3c8d9] data-[state=active]:text-[#f9faff] data-[state=active]:bg-[rgba(178,76,255,0.1)]"
+              style={{ fontFamily: "'Aeonik', sans-serif" }}
+            >
+              Users
+            </TabsTrigger>
+          )}
+          {canManageRoles && (
             <TabsTrigger 
               value="roles"
               className="text-[#c3c8d9] data-[state=active]:text-[#f9faff] data-[state=active]:bg-[rgba(178,76,255,0.1)]"
@@ -795,6 +808,7 @@ export default function UsersPage() {
           )}
         </TabsList>
 
+        {canViewUsers && (
         <TabsContent value="users" className="space-y-6">
           <div className="flex items-center justify-between">
             <div>
@@ -803,13 +817,15 @@ export default function UsersPage() {
                 Manage user accounts and their access
               </p>
             </div>
-            <PurpleLiquidButton 
-              type="button"
-              onClick={(e) => handleAddUser(e)}
-              icon={Plus}
-            >
-              Add User
-            </PurpleLiquidButton>
+            {canCreateUsers && (
+              <PurpleLiquidButton
+                type="button"
+                onClick={(e) => handleAddUser(e)}
+                icon={Plus}
+              >
+                Add User
+              </PurpleLiquidButton>
+            )}
           </div>
 
       {/* Users Table */}
@@ -883,7 +899,7 @@ export default function UsersPage() {
                         }
                         
                         // Admin cannot generate invitation links for Super Admin
-                        const canGenerateLink = !(isAdmin && isTargetSuperAdmin);
+                        const canGenerateLink = canEditUsers && !(isAdmin && isTargetSuperAdmin);
                         
                         if (!canGenerateLink) {
                           return <span className="text-xs text-muted-foreground">—</span>;
@@ -1022,7 +1038,7 @@ export default function UsersPage() {
                         <Button
                           size="sm"
                           variant="outline"
-                          disabled={togglingUserId === user.id}
+                          disabled={togglingUserId === user.id || !canEditUsers}
                           className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] text-xs h-[20px] min-h-[20px] max-h-[20px] px-2.5 py-0.5 rounded-md leading-none"
                           style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500, lineHeight: '1', height: '20px', minHeight: '20px', maxHeight: '20px' }}
                           onClick={() => handleToggleStatus(user.id, isCurrentlyActive)}
@@ -1050,6 +1066,7 @@ export default function UsersPage() {
                               variant="outline"
                               className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
                               onClick={() => handleEdit(user)}
+                              disabled={!canEditUsers}
                             >
                               <Edit className="w-4 h-4" />
                             </Button>
@@ -1106,8 +1123,9 @@ export default function UsersPage() {
           </div>
         </div>
         </TabsContent>
+        )}
 
-        {isSuperAdmin && (
+        {canManageRoles && (
           <TabsContent value="roles" className="space-y-6">
             <RoleManagement />
           </TabsContent>
@@ -1300,7 +1318,7 @@ export default function UsersPage() {
                 />
               </div>
 
-              {editingUser && isSuperAdmin && (
+              {editingUser && canEditUsers && (
                 <div className="border-t border-[rgba(38,52,83,0.5)] pt-4">
                   <UserRoleAssignment userId={editingUser?.id || ""} />
                 </div>

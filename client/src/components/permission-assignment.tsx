@@ -17,6 +17,7 @@ import { RESOURCES, ACTIONS } from "@/lib/permissions";
 import type { Resource, Action } from "@/lib/permissions";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
+import { usePermissions } from "@/hooks/usePermissions";
 
 type Permission = {
   id: number;
@@ -26,7 +27,7 @@ type Permission = {
 };
 
 interface PermissionAssignmentProps {
-  roleId: number;
+  roleId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
@@ -39,6 +40,8 @@ export function PermissionAssignment({
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [selectedPermissions, setSelectedPermissions] = useState<Set<number>>(new Set());
+  const { hasAnyPermission } = usePermissions();
+  const canEditPermissions = hasAnyPermission(["roles:edit", "permissions:edit"]);
 
   // Fetch all permissions
   const { data: allPermissions = [], isLoading: permissionsLoading } = useQuery<Permission[]>({
@@ -59,7 +62,7 @@ export function PermissionAssignment({
       if (!res.ok) throw new Error("Failed to fetch role permissions");
       return await res.json();
     },
-    enabled: open && roleId > 0,
+    enabled: open && !!roleId,
   });
 
   // Update selected permissions when role permissions load
@@ -128,6 +131,14 @@ export function PermissionAssignment({
   };
 
   const handleSave = () => {
+    if (!canEditPermissions) {
+      toast({
+        title: "Access denied",
+        description: "You do not have permission to update role permissions.",
+        variant: "destructive",
+      });
+      return;
+    }
     saveMutation.mutate(Array.from(selectedPermissions));
   };
 
@@ -220,7 +231,7 @@ export function PermissionAssignment({
           >
             Cancel
           </Button>
-          <PurpleLiquidButton onClick={handleSave} disabled={saveMutation.isPending}>
+          <PurpleLiquidButton onClick={handleSave} disabled={saveMutation.isPending || !canEditPermissions}>
             {saveMutation.isPending ? "Saving..." : "Save Permissions"}
           </PurpleLiquidButton>
         </div>

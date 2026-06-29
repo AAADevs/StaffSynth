@@ -30,6 +30,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { insertShiftSchema, type Shift, type InsertShift } from "@shared/schema";
 import { useToast } from "@/hooks/use-toast";
 import { Checkbox } from "@/components/ui/checkbox";
+import { usePermissions } from "@/hooks/usePermissions";
 
 const daysOfWeek = [
   { value: "monday", label: "Monday" },
@@ -47,12 +48,10 @@ export default function Shifts() {
   const [editingShift, setEditingShift] = useState<Shift | null>(null);
   const [deletingShift, setDeletingShift] = useState<Shift | null>(null);
 
-  // Check user role for permissions
-  const { data: currentUser } = useQuery<any>({
-    queryKey: ["/api/auth/user"],
-  });
-  const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
-  const isAdmin = normalizedRole === "admin" || normalizedRole === "super_admin";
+  const { hasPermission } = usePermissions();
+  const canCreateShift = hasPermission("shifts", "create");
+  const canEditShift = hasPermission("shifts", "edit");
+  const canDeleteShift = hasPermission("shifts", "delete");
 
   const { data: shifts = [], isLoading } = useQuery<Shift[]>({
     queryKey: ["/api/shifts"],
@@ -205,7 +204,7 @@ export default function Shifts() {
       {/* Header Section */}
       <div className="relative flex items-center justify-between mb-6">
         <h2 className="text-[16px] leading-[24px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>All Shifts</h2>
-        {isAdmin && (
+        {canCreateShift && (
           <PurpleLiquidButton
             onClick={() => setIsCreateDialogOpen(true)}
             icon={Plus}
@@ -265,8 +264,9 @@ export default function Shifts() {
                       )}
                     </div>
                   </div>
-                  {isAdmin && (
+                  {(canEditShift || canDeleteShift) && (
                     <div className="flex gap-1">
+                      {canEditShift && (
                       <button
                         onClick={() => setEditingShift(shift)}
                         className="relative w-[30px] h-[30px] rounded-full bg-transparent overflow-hidden hover:opacity-80 transition-opacity shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] flex items-center justify-center"
@@ -289,6 +289,8 @@ export default function Shifts() {
                         <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0 rounded-full" />
                         <Pencil className="w-4 h-4 text-[#c3c8d9] relative z-10" />
                       </button>
+                      )}
+                      {canDeleteShift && (
                       <button
                         onClick={() => setDeletingShift(shift)}
                         className="relative w-[30px] h-[30px] rounded-full bg-transparent overflow-hidden hover:opacity-80 transition-opacity shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] flex items-center justify-center"
@@ -312,6 +314,7 @@ export default function Shifts() {
                         <div className="absolute inset-0 bg-[rgba(255,62,122,0.1)] z-0 rounded-full" />
                         <Trash2 className="w-4 h-4 text-[#ff3e7a] relative z-10" />
                       </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -426,7 +429,7 @@ export default function Shifts() {
             <p className="text-[#c3c8d9] text-center max-w-md mb-6" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               Create your first shift schedule to organize employee work hours and improve attendance management.
             </p>
-            {isAdmin && (
+            {canCreateShift && (
               <PurpleLiquidButton onClick={() => setIsCreateDialogOpen(true)} icon={Plus}>
                 Create First Shift
               </PurpleLiquidButton>

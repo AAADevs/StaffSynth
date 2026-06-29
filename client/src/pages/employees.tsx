@@ -28,6 +28,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import type { EmployeeWithDepartment } from "@shared/schema";
+import { usePermissions } from "@/hooks/usePermissions";
 
 export default function Employees() {
   const [location] = useLocation();
@@ -40,29 +41,12 @@ export default function Employees() {
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
   const { toast } = useToast();
   
-  // Check user role and permissions
-  const { data: currentUser } = useQuery<any>({
-    queryKey: ["/api/auth/user"],
-  });
-  
-  // Fetch user permissions (includes custom role permissions)
-  const { data: userPermissions = [] } = useQuery<string[]>({
-    queryKey: ["/api/user/permissions"],
-    queryFn: async () => {
-      const res = await apiRequest("GET", "/api/user/permissions");
-      if (!res.ok) return [];
-      return await res.json();
-    },
-    enabled: !!currentUser,
-  });
-  
-  const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
-  const isAdmin = normalizedRole === "admin" || normalizedRole === "super_admin";
-  
-  // Check if user has employee management permissions (from custom roles or legacy admin)
-  const canCreateEmployee = isAdmin || userPermissions.includes("employees:create");
-  const canEditEmployee = isAdmin || userPermissions.includes("employees:edit");
-  const canDeleteEmployee = isAdmin || userPermissions.includes("employees:delete");
+  const { hasPermission, hasAnyPermission } = usePermissions();
+  const canCreateEmployee = hasPermission("employees", "create");
+  const canEditEmployee = hasPermission("employees", "edit");
+  const canDeleteEmployee = hasPermission("employees", "delete");
+  const canSyncEmployees = hasPermission("employees", "edit");
+  const canManageDeviceUsers = hasAnyPermission(["biometric_devices:edit", "biometric_devices:manage"]);
   
   const { data: employees, isLoading } = useQuery<EmployeeWithDepartment[]>({
     queryKey: ["/api/employees"],
@@ -236,9 +220,9 @@ export default function Employees() {
             </div>
             
             {/* Action Buttons */}
-            {canCreateEmployee && (
+            {(canCreateEmployee || canSyncEmployees) && (
               <div className="flex items-center gap-2 h-[36px]">
-                {isAdmin && (
+                {canSyncEmployees && (
                   <PurpleLiquidButton
                     onClick={() => syncFromDeviceMutation.mutate()}
                     disabled={syncFromDeviceMutation.isPending || availableDevices.length === 0}
@@ -249,6 +233,7 @@ export default function Employees() {
                     {syncFromDeviceMutation.isPending ? "Syncing..." : "Sync from Device"}
                   </PurpleLiquidButton>
                 )}
+                {canCreateEmployee && (
                 <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
                   <DialogTrigger asChild>
                     <PurpleLiquidButton
@@ -291,6 +276,7 @@ export default function Employees() {
                     </div>
                   </DialogContent>
                 </Dialog>
+                )}
               </div>
             )}
           </div>
