@@ -98,7 +98,7 @@ const userFormSchema = z.object({
   firstName: z.string().min(1, "First name is required"),
   lastName: z.string().min(1, "Last name is required"),
   role: z.string().default("user"), // Can be system role or "custom_role_<id>"
-  employeeId: z.coerce.number().optional(),
+  employeeId: z.string().optional(),
 });
 
 type UserFormData = z.infer<typeof userFormSchema>;
@@ -113,7 +113,7 @@ type User = {
   role: string;
   // Whether the user account is active (can sign in and use the system)
   isActive?: boolean;
-  employeeId?: number | null;
+  employeeId?: string | null;
   profileImageUrl?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -368,7 +368,7 @@ export default function UsersPage() {
         firstName: data.firstName,
         lastName: data.lastName,
         role: requestedRole,
-        employeeId: data.employeeId,
+        employeeId: data.employeeId || null,
       };
       
       const res = await apiRequest(method, url, userData);
@@ -413,11 +413,15 @@ export default function UsersPage() {
     },
     onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/users"] });
+      const saveDescription = editingUser
+        ? "User updated successfully"
+        : data.alreadyExisted
+          ? `Existing user found. Role and employee link updated successfully. ${data.invitationSent ? "Invitation email has been sent." : ""}`
+          : `User created successfully. ${data.invitationSent ? "Invitation email has been sent." : ""}`;
+
       toast({
         title: "Success",
-        description: editingUser 
-          ? "User updated successfully" 
-          : `User created successfully. ${data.invitationSent ? "Invitation email has been sent." : ""}`,
+        description: saveDescription,
       });
       setIsDialogOpen(false);
       setEditingUser(null);
@@ -1290,10 +1294,10 @@ export default function UsersPage() {
                           if (value === "none") {
                             field.onChange(undefined);
                           } else {
-                            field.onChange(value ? parseInt(value) : undefined);
+                            field.onChange(value || undefined);
                           }
                         }}
-                        value={field.value?.toString() || "none"}
+                        value={field.value || "none"}
                       >
                         <FormControl>
                           <SelectTrigger className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
