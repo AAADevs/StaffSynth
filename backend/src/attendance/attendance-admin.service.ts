@@ -7,14 +7,127 @@ import { AttendanceStatus } from "@prisma/client";
 import { Decimal } from "@prisma/client/runtime/library";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { subDays } from "date-fns";
-import {
-  ingestPunchBatch,
-  type IngestPunchInput,
-} from "./punch-ingestion.service";
 import { runNightlyReconciliation } from "./attendance-reconciliation.service";
 import logger from "../common/logger";
+import { resolveEmployeeByDeviceUserId } from "./employee-device-resolve";
+import { processRawPunchForPrisma } from "./punch-processor.service";
 
 export class AttendanceAdminService {
+  private async processExistingRawPunches(
+    tenantId: string,
+    punchFilter: any,
+    settings?: any,
+  ) {
+    const punches = await prisma.rawPunch.findMany({
+      where: punchFilter,
+      orderBy: { timestamp: "asc" },
+    });
+
+    const results: Array<{
+      success: boolean;
+      rejectionReason?: string;
+      error?: string;
+      action?: string;
+      employeeId?: string;
+    }> = [];
+    let successful = 0;
+    let failed = 0;
+
+    for (const punch of punches) {
+      let employeeId = punch.employeeId;
+
+      if (!employeeId) {
+        const employee = await resolveEmployeeByDeviceUserId(
+          tenantId,
+          punch.deviceUserId,
+        );
+        if (employee) {
+          employeeId = employee.id;
+          await prisma.rawPunch.update({
+            where: { id: punch.id },
+            data: {
+              employeeId,
+              isValid: true,
+              rejectedReason: null,
+              lastProcessingError: null,
+            },
+          });
+        }
+      }
+
+      if (!employeeId) {
+        failed++;
+        await prisma.rawPunch.update({
+          where: { id: punch.id },
+          data: {
+            isProcessed: true,
+            isValid: false,
+            rejectedReason: "NO_EMPLOYEE_MAPPING",
+            lastProcessingError: null,
+          },
+        });
+        results.push({
+          success: false,
+          rejectionReason: "NO_EMPLOYEE_MAPPING",
+          error: `No employee for deviceUserId ${punch.deviceUserId}`,
+        });
+        continue;
+      }
+
+      try {
+        const result = await processRawPunchForPrisma(
+          {
+            id: punch.id,
+            employeeId,
+            timestamp: punch.timestamp,
+            tenantId,
+            deviceId: punch.deviceId,
+            deviceName: punch.deviceName,
+          },
+          settings,
+        );
+        if (result.success) {
+          successful++;
+          results.push({
+            success: true,
+            action: result.action,
+            employeeId,
+          });
+        } else {
+          failed++;
+          results.push({
+            success: false,
+            rejectionReason: result.reason ?? "IGNORED",
+            employeeId,
+          });
+        }
+      } catch (error: any) {
+        failed++;
+        await prisma.rawPunch.update({
+          where: { id: punch.id },
+          data: {
+            isProcessed: false,
+            lastProcessingError: error?.message ?? "Processing failed",
+          },
+        });
+        results.push({
+          success: false,
+          rejectionReason: "ERROR",
+          error: error?.message,
+          employeeId,
+        });
+      }
+    }
+
+    return {
+      total: punches.length,
+      successful,
+      failed,
+      duplicates: 0,
+      results,
+    };
+  }
+
   async getReconciliationReports(tenantId: string, limit = 10) {
     const reports = await prisma.reconciliationReport.findMany({
       where: { tenantId },
@@ -47,24 +160,15 @@ export class AttendanceAdminService {
       }),
     ]);
 
-    const punches = await prisma.rawPunch.findMany({
-      where: punchFilter,
-      orderBy: { timestamp: "asc" },
-    });
-
     const settings = await prisma.tenantSetting.findUnique({
       where: { tenantId },
     });
-    const inputs: IngestPunchInput[] = punches.map((p) => ({
-      tenantId,
-      deviceId: p.deviceId ?? undefined,
-      deviceUserId: p.deviceUserId,
-      punchTimeUTC: p.timestamp,
-      deviceName: p.deviceName ?? undefined,
-      punchType: p.punchType,
-    }));
 
-    const result = await ingestPunchBatch(inputs, settings ?? undefined);
+    const result = await this.processExistingRawPunches(
+      tenantId,
+      punchFilter,
+      settings ?? undefined,
+    );
     await this.saveReconciliationReport(tenantId, result);
 
     return {
@@ -97,23 +201,15 @@ export class AttendanceAdminService {
       },
     });
 
-    const punches = await prisma.rawPunch.findMany({
-      where: punchFilter,
-      orderBy: { timestamp: "asc" },
-    });
     const settings = await prisma.tenantSetting.findUnique({
       where: { tenantId },
     });
-    const inputs: IngestPunchInput[] = punches.map((p) => ({
-      tenantId,
-      deviceId: p.deviceId ?? undefined,
-      deviceUserId: p.deviceUserId,
-      punchTimeUTC: p.timestamp,
-      deviceName: p.deviceName ?? undefined,
-      punchType: p.punchType,
-    }));
 
-    const result = await ingestPunchBatch(inputs, settings ?? undefined);
+    const result = await this.processExistingRawPunches(
+      tenantId,
+      punchFilter,
+      settings ?? undefined,
+    );
     return {
       success: true,
       deviceId: deviceId ?? null,
@@ -431,21 +527,13 @@ export class AttendanceAdminService {
       }),
     ]);
 
-    const punches = await prisma.rawPunch.findMany({
-      where: punchFilter,
-      orderBy: { timestamp: "asc" },
-    });
     const settings = await prisma.tenantSetting.findUnique({
       where: { tenantId },
     });
-    const result = await ingestPunchBatch(
-      punches.map((p) => ({
-        tenantId,
-        deviceId: p.deviceId ?? undefined,
-        deviceUserId: p.deviceUserId,
-        punchTimeUTC: p.timestamp,
-        deviceName: p.deviceName ?? undefined,
-      })),
+
+    const result = await this.processExistingRawPunches(
+      tenantId,
+      punchFilter,
       settings ?? undefined,
     );
 

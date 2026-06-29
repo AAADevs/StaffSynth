@@ -156,12 +156,11 @@ export function getShiftWindowForPunch(
   const graceIn = shift?.clockInLateMargin ?? DEFAULT_BUFFERS.earlyClockInBuffer;
   const graceOut = shift?.clockOutEarlyMargin ?? DEFAULT_BUFFERS.lateClockOutBuffer;
 
-  const crossesMidnight =
-    shift?.crossesMidnight === true
-      ? true
-      : shift?.crossesMidnight === false
-        ? false
-        : doesShiftCrossMidnightSync(shiftStartTime, shiftEndTime);
+  const inferredCrossesMidnight = doesShiftCrossMidnightSync(
+    shiftStartTime,
+    shiftEndTime,
+  );
+  const crossesMidnight = shift?.crossesMidnight === true || inferredCrossesMidnight;
 
   const timing: ShiftTimingInput = {
     startTime: shiftStartTime.slice(0, 5),
