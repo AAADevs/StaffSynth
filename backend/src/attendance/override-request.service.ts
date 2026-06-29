@@ -1,9 +1,17 @@
 /**
- * Override approval workflow — ABSENT → PAID_LEAVE requests
+ * Minimal regularization approval workflow.
  */
 
 import { prisma } from "../services/prisma.service";
-import { AttendanceStatus } from "@prisma/client";
+import { AttendanceStatus, Prisma } from "@prisma/client";
+
+const REGULARIZATION_TYPES = new Set([
+  "ABSENT_TO_PAID_LEAVE",
+  "MISSED_PUNCH",
+  "TIME_CORRECTION",
+  "LATE_JUSTIFICATION",
+  "EARLY_EXIT",
+]);
 
 export class OverrideRequestService {
   async createRequest(
@@ -12,18 +20,33 @@ export class OverrideRequestService {
     requestedBy: string,
     requestReason: string,
     requestedByRole = "admin",
+    requestType?: string,
+    metadata?: Record<string, unknown>,
   ) {
     const attendance = await prisma.attendance.findFirst({
       where: { id: attendanceRecordId, tenantId, employee: { deletedAt: null } },
     });
     if (!attendance) throw new Error("Attendance record not found");
-    if (attendance.status !== AttendanceStatus.ABSENT) {
-      throw new Error("Only absent records can be converted via override request");
+    const normalizedType = String(
+      requestType ||
+        (attendance.status === AttendanceStatus.ABSENT
+          ? "ABSENT_TO_PAID_LEAVE"
+          : "TIME_CORRECTION"),
+    ).toUpperCase();
+    if (!REGULARIZATION_TYPES.has(normalizedType)) {
+      throw new Error("Unsupported attendance regularization request type");
+    }
+    if (
+      normalizedType === "ABSENT_TO_PAID_LEAVE" &&
+      attendance.status !== AttendanceStatus.ABSENT
+    ) {
+      throw new Error("Only absent records can be converted to paid leave");
     }
 
     const pending = await prisma.attendanceOverrideRequest.findFirst({
       where: {
         attendanceRecordId,
+        requestType: normalizedType,
         status: "pending",
       },
     });
@@ -36,12 +59,17 @@ export class OverrideRequestService {
         attendanceRecordId,
         tenantId,
         employeeId: attendance.employeeId,
-        fromStatus: "absent",
-        toStatus: "paid_leave",
+        fromStatus: String(attendance.status).toLowerCase(),
+        toStatus:
+          normalizedType === "ABSENT_TO_PAID_LEAVE"
+            ? "paid_leave"
+            : String(attendance.status).toLowerCase(),
+        requestType: normalizedType,
         requestedBy,
         requestedByRole,
         requestReason,
         status: "pending",
+        metadata: metadata as Prisma.InputJsonValue | undefined,
       },
     });
   }
@@ -91,7 +119,8 @@ export class OverrideRequestService {
     }
 
     const attendance = req.attendance;
-    if (attendance.status !== AttendanceStatus.ABSENT) {
+    const isLeaveConversion = req.requestType === "ABSENT_TO_PAID_LEAVE";
+    if (isLeaveConversion && attendance.status !== AttendanceStatus.ABSENT) {
       throw new Error("Attendance is no longer absent");
     }
 
@@ -109,9 +138,10 @@ export class OverrideRequestService {
       prisma.attendance.update({
         where: { id: attendance.id },
         data: {
-          status: AttendanceStatus.PAID_LEAVE,
+          ...(isLeaveConversion ? { status: AttendanceStatus.PAID_LEAVE } : {}),
           isManualEdit: true,
           overrideReason: approvalReason,
+          statusReason: `${req.requestType} approved`,
           updatedBy: approvedBy,
         },
       }),

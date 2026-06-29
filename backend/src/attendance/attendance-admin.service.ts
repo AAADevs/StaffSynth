@@ -605,6 +605,11 @@ export class AttendanceAdminService {
           const totalHours = new Decimal(
             Math.max(0, (out.getTime() - checkIn.getTime()) / 3_600_000).toFixed(2),
           );
+          const totalWorkedMinutes = Math.max(
+            0,
+            Math.round((out.getTime() - checkIn.getTime()) / 60_000),
+          );
+          const overtimeMinutes = Math.max(0, totalWorkedMinutes - 8 * 60);
 
           await prisma.attendance.update({
             where: { id: row.id },
@@ -612,6 +617,14 @@ export class AttendanceAdminService {
               checkOut: fmt(out),
               status: AttendanceStatus.PRESENT,
               totalHours,
+              totalWorkedMinutes,
+              payableMinutes: totalWorkedMinutes,
+              overtimeMinutes,
+              approvedOvertimeMinutes: row.approvedOvertimeMinutes ?? 0,
+              statusReason: actualOutPunch
+                ? "Recovered checkout from device punch"
+                : "Auto-closed missing checkout",
+              method: actualOutPunch ? "BIOMETRIC" : row.method,
               ...(actualOutPunch
                 ? {
                     deviceId: actualOutPunch.deviceId ?? row.deviceId,

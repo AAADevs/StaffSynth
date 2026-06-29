@@ -593,6 +593,8 @@ export class AttendanceController {
         req.user!.id,
         req.body.requestReason,
         req.user?.role?.toLowerCase() ?? "admin",
+        req.body.requestType,
+        req.body.metadata,
       );
       res.status(201).json(record);
     } catch (error: any) {

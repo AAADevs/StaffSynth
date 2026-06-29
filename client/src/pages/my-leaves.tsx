@@ -23,7 +23,7 @@ import { Plus, X, Calendar, Trash2, AlertCircle } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 
 interface LeaveType {
-  id: number;
+  id: string;
   name: string;
   maxDaysPerYear: number;
   isPaid: boolean;
@@ -31,7 +31,7 @@ interface LeaveType {
 }
 
 interface LeaveBalanceSummary {
-  leaveTypeId: number;
+  leaveTypeId: string;
   leaveTypeName: string;
   total: number;
   used: number;
@@ -44,11 +44,11 @@ interface LeaveBalanceSummary {
 }
 
 interface LeaveRequest {
-  id: number;
+  id: string;
   startDate: string;
   endDate: string;
   status: string;
-  leaveTypeId?: number;
+  leaveTypeId?: string;
   totalDays?: number;
   halfDayType?: string;
   notes?: string;
@@ -140,7 +140,7 @@ export default function MyLeaves() {
       return;
     }
     submitMutation.mutate({
-      leaveTypeId: parseInt(formData.leaveTypeId),
+      leaveTypeId: formData.leaveTypeId,
       startDate: formData.startDate,
       endDate: formData.endDate,
       halfDayType: formData.halfDayType || undefined,
@@ -157,7 +157,7 @@ export default function MyLeaves() {
     }
   };
 
-  const getLeaveTypeName = (id?: number) => {
+  const getLeaveTypeName = (id?: string) => {
     if (!id) return 'Unknown';
     return leaveTypes.find(lt => lt.id === id)?.name || `Type #${id}`;
   };

@@ -24,6 +24,8 @@ import { useToast } from "@/hooks/use-toast";
 import { Plus, Pencil, Trash2, Check, X, Clock, FileText, AlertCircle, History } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
+import { useAuth } from "@/hooks/useAuth";
+import MyLeaves from "./my-leaves";
 
 // ============================================================================
 // TYPES
@@ -97,7 +99,19 @@ interface AuditLog {
 export default function LeaveManagement() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const { user, isLoading } = useAuth();
   const [activeTab, setActiveTab] = useState("requests");
+
+  const role = String(user?.role ?? "").toLowerCase();
+  const isAdmin = role === "admin" || role === "super_admin";
+
+  if (isLoading) {
+    return <p className="text-[#c3c8d9] text-center py-8">Loading...</p>;
+  }
+
+  if (!isAdmin) {
+    return <MyLeaves />;
+  }
 
   return (
     <div className="relative w-full max-w-none space-y-6" style={{ fontFamily: "'Aeonik', sans-serif" }}>

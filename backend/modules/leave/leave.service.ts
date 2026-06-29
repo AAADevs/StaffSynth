@@ -1,6 +1,8 @@
 import { Decimal } from "@prisma/client/runtime/library";
 import { prisma } from "../../src/services/prisma.service";
 import { AttendanceStatus, LeaveStatus, LeaveType } from "@prisma/client";
+import { eachDayOfInterval } from "date-fns";
+import { formatInTimeZone } from "date-fns-tz";
 
 function inferLeaveType(name: string): LeaveType {
   const normalized = name.toLowerCase();
@@ -57,18 +59,58 @@ export class LeaveService {
     });
 
     if (normalizedStatus === LeaveStatus.APPROVED) {
-      // 2. Update Attendance records to PAID_LEAVE
-      const startStr = leave.startDate.toISOString().split("T")[0];
-      const endStr = leave.endDate.toISOString().split("T")[0];
-
-      await tx.attendance.updateMany({
-        where: {
-          tenantId,
-          employeeId: leave.employeeId,
-          workDate: { gte: startStr, lte: endStr },
-        },
-        data: { status: AttendanceStatus.PAID_LEAVE },
+      // 2. Upsert Attendance rows so approved leave never appears as absent.
+      const settings = await tx.tenantSetting.findUnique({ where: { tenantId } });
+      const timezone = settings?.timezone || "UTC";
+      const leaveDays = eachDayOfInterval({
+        start: leave.startDate,
+        end: leave.endDate,
       });
+
+      for (const day of leaveDays) {
+        const workDate = formatInTimeZone(day, timezone, "yyyy-MM-dd");
+        await tx.attendance.upsert({
+          where: {
+            employeeId_workDate: {
+              employeeId: leave.employeeId,
+              workDate,
+            },
+          },
+          update: {
+            status: AttendanceStatus.LEAVE,
+            checkIn: null,
+            checkOut: null,
+            totalHours: new Decimal(0),
+            breakMinutes: 0,
+            lateMinutes: 0,
+            earlyOutMinutes: 0,
+            overtimeMinutes: 0,
+            approvedOvertimeMinutes: 0,
+            totalWorkedMinutes: 0,
+            payableMinutes: 0,
+            statusReason: "Approved leave",
+            method: "LEAVE",
+            source: "system",
+          },
+          create: {
+            tenantId,
+            employeeId: leave.employeeId,
+            workDate,
+            status: AttendanceStatus.LEAVE,
+            totalHours: new Decimal(0),
+            breakMinutes: 0,
+            lateMinutes: 0,
+            earlyOutMinutes: 0,
+            overtimeMinutes: 0,
+            approvedOvertimeMinutes: 0,
+            totalWorkedMinutes: 0,
+            payableMinutes: 0,
+            statusReason: "Approved leave",
+            method: "LEAVE",
+            source: "system",
+          },
+        });
+      }
 
       // 3. Update the LeaveBalance table (Stateful update)
       const leaveYear = new Date(leave.startDate).getFullYear();

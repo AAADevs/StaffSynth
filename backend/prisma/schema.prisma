@@ -56,28 +56,29 @@ model TenantSetting {
 }
 
 model Tenant {
-  id                String             @id @default(uuid())
-  name              String
-  setupCompleted    Boolean            @default(false)
-  setupStep         Int                @default(0)
-  createdAt         DateTime           @default(now())
-  updatedAt         DateTime           @updatedAt
-  users             User[]
-  employees         Employee[]
-  departments       Department[]
-  shifts            Shift[]
-  devices           Device[]
-  roles             RoleDefinition[]
-  holidays          Holiday[]
-  leaveApplications LeaveApplication[]
-  leavePolicies     LeavePolicy[]
-  leaveBalances     LeaveBalance[]
-  loans             Loan[]
-  payrolls          Payroll[]
-  subscriptions     Subscription[]
-  whatsAppIntegration WhatsAppIntegration?
-  whatsAppMessageLogs WhatsAppMessageLog[]
-  whatsAppUsages    WhatsAppUsage[]
+  id                   String                @id @default(uuid())
+  name                 String
+  setupCompleted       Boolean               @default(false)
+  setupStep            Int                   @default(0)
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  users                User[]
+  employees            Employee[]
+  departments          Department[]
+  shifts               Shift[]
+  devices              Device[]
+  roles                RoleDefinition[]
+  holidays             Holiday[]
+  attendancePolicies   AttendancePolicy[]
+  leaveApplications    LeaveApplication[]
+  leavePolicies        LeavePolicy[]
+  leaveBalances        LeaveBalance[]
+  loans                Loan[]
+  payrolls             Payroll[]
+  subscriptions        Subscription[]
+  whatsAppIntegration  WhatsAppIntegration?
+  whatsAppMessageLogs  WhatsAppMessageLog[]
+  whatsAppUsages       WhatsAppUsage[]
   integrationAuditLogs IntegrationAuditLog[]
 
   settings TenantSetting?
@@ -132,14 +133,18 @@ model Permission {
 }
 
 model Department {
-  id        String     @id @default(uuid())
+  id        String            @id @default(uuid())
   name      String
-  isActive  Boolean    @default(true)
+  isActive  Boolean           @default(true)
+  policyId  String?
+  policy    AttendancePolicy? @relation(fields: [policyId], references: [id])
   tenantId  String
-  tenant    Tenant     @relation(fields: [tenantId], references: [id])
+  tenant    Tenant            @relation(fields: [tenantId], references: [id])
   employees Employee[]
-  createdAt DateTime   @default(now())
-  updatedAt DateTime   @updatedAt
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+
+  @@index([tenantId, policyId])
 }
 
 model Employee {
@@ -173,16 +178,18 @@ model Employee {
 
   // Relations
   departmentId  String
-  department    Department     @relation(fields: [departmentId], references: [id])
+  department    Department        @relation(fields: [departmentId], references: [id])
   shiftId       String
-  shift         Shift          @relation(fields: [shiftId], references: [id])
+  shift         Shift             @relation(fields: [shiftId], references: [id])
+  policyId      String?
+  policy        AttendancePolicy? @relation(fields: [policyId], references: [id])
   tenantId      String
-  tenant        Tenant         @relation(fields: [tenantId], references: [id])
+  tenant        Tenant            @relation(fields: [tenantId], references: [id])
   leaveBalances LeaveBalance[]
   user          User? // Inverse relation
 
-  photoUrl  String? // Employee's profile picture
-  documents EmployeeDocument[]
+  photoUrl          String? // Employee's profile picture
+  documents         EmployeeDocument[]
   attendances       Attendance[]
   leaveApplications LeaveApplication[]
   payrolls          Payroll[]
@@ -194,15 +201,16 @@ model Employee {
 
   @@unique([tenantId, employeeId])
   @@unique([tenantId, deviceUserId])
+  @@index([tenantId, policyId])
 }
 
 model EmployeeDocument {
-  id           String   @id @default(uuid())
+  id           String    @id @default(uuid())
   employeeId   String
-  documentType String   // e.g., "ID_CARD", "CONTRACT"
+  documentType String // e.g., "ID_CARD", "CONTRACT"
   fileUrl      String
   expiryDate   DateTime?
-  employee     Employee @relation(fields: [employeeId], references: [id])
+  employee     Employee  @relation(fields: [employeeId], references: [id])
 }
 
 model Loan {
@@ -254,21 +262,21 @@ model Device {
   port Int    @default(4370)
 
   // New fields from your Mongo model
-  deviceModel String? @default("K50")
-  deviceType  String? @default("ZKTeco")
-  protocol    String? @default("TCP/IP")
-  timeout     Int     @default(10000)
-  retryCount  Int     @default(3)
-  retryDelay  Int     @default(1000)
-  syncMode      String? @default("scheduled")
-  syncInterval  Int     @default(300)
-  pushDeviceId  String? @unique
-  pushSecret    String?
-  lastSyncError         String?
-  connectionStatus      String?   @default("unknown")
-  firmwareVersion       String?
-  serialNumber          String?
-  pushLastSeenAt        DateTime?
+  deviceModel             String?   @default("K50")
+  deviceType              String?   @default("ZKTeco")
+  protocol                String?   @default("TCP/IP")
+  timeout                 Int       @default(10000)
+  retryCount              Int       @default(3)
+  retryDelay              Int       @default(1000)
+  syncMode                String?   @default("scheduled")
+  syncInterval            Int       @default(300)
+  pushDeviceId            String?   @unique
+  pushSecret              String?
+  lastSyncError           String?
+  connectionStatus        String?   @default("unknown")
+  firmwareVersion         String?
+  serialNumber            String?
+  pushLastSeenAt          DateTime?
   lastBackfillTriggeredAt DateTime?
 
   // Auth and Security
@@ -281,26 +289,26 @@ model Device {
   tenantId   String
   tenant     Tenant    @relation(fields: [tenantId], references: [id])
 
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
-  attendances  Attendance[]
-  syncLogs     DeviceSyncLog[]
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  attendances Attendance[]
+  syncLogs    DeviceSyncLog[]
 }
 
 model DeviceSyncLog {
-  id               String   @id @default(uuid())
+  id               String    @id @default(uuid())
   deviceId         String
-  device           Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  device           Device    @relation(fields: [deviceId], references: [id], onDelete: Cascade)
   tenantId         String
-  syncType         String   @default("attendance")
-  status           String   @default("success")
-  recordsProcessed Int      @default(0)
-  recordsCreated   Int      @default(0)
-  recordsUpdated   Int      @default(0)
-  recordsFailed    Int      @default(0)
+  syncType         String    @default("attendance")
+  status           String    @default("success")
+  recordsProcessed Int       @default(0)
+  recordsCreated   Int       @default(0)
+  recordsUpdated   Int       @default(0)
+  recordsFailed    Int       @default(0)
   errorMessage     String?
   details          Json?
-  startedAt        DateTime @default(now())
+  startedAt        DateTime  @default(now())
   completedAt      DateTime?
   duration         Int?
 
@@ -352,34 +360,74 @@ model Shift {
   updatedAt DateTime @updatedAt
 }
 
+model AttendancePolicy {
+  id                       String       @id @default(uuid())
+  tenantId                 String
+  tenant                   Tenant       @relation(fields: [tenantId], references: [id])
+  name                     String
+  description              String?
+  gracePeriodMinutes       Int          @default(0)
+  lateThresholdMinutes     Int          @default(0)
+  earlyOutThresholdMinutes Int          @default(0)
+  halfDayThresholdMinutes  Int          @default(240)
+  presentThresholdMinutes  Int          @default(360)
+  otThresholdMinutes       Int          @default(480)
+  defaultBreakMinutes      Int          @default(0)
+  maxShiftMinutes          Int          @default(960)
+  requireOtApproval        Boolean      @default(false)
+  isDefault                Boolean      @default(false)
+  isActive                 Boolean      @default(true)
+  departments              Department[]
+  employees                Employee[]
+  attendances              Attendance[]
+  createdAt                DateTime     @default(now())
+  updatedAt                DateTime     @updatedAt
+
+  @@unique([tenantId, name])
+  @@index([tenantId, isDefault])
+  @@index([tenantId, isActive])
+}
+
 model Attendance {
-  id             String           @id @default(uuid())
+  id             String            @id @default(uuid())
   employeeId     String
-  employee       Employee         @relation(fields: [employeeId], references: [id])
+  employee       Employee          @relation(fields: [employeeId], references: [id])
   checkIn        String?
   checkOut       String?
   // Use a string like "2024-05-20" to avoid UTC day-flip issues
   workDate       String
-  status         AttendanceStatus @default(PRESENT)
-  totalHours     Decimal          @default(0)
+  status         AttendanceStatus  @default(PRESENT)
+  totalHours     Decimal           @default(0)
   overrideReason String?
   // Track which shift they were supposed to be on
   shiftId        String?
-  shift          Shift?           @relation(fields: [shiftId], references: [id])
+  shift          Shift?            @relation(fields: [shiftId], references: [id])
+  policyId       String?
+  policy         AttendancePolicy? @relation(fields: [policyId], references: [id])
   deviceId       String? // The foreign key
-  device         Device?          @relation(fields: [deviceId], references: [id])
+  device         Device?           @relation(fields: [deviceId], references: [id])
+
+  breakMinutes            Int     @default(0)
+  lateMinutes             Int     @default(0)
+  earlyOutMinutes         Int     @default(0)
+  overtimeMinutes         Int     @default(0)
+  approvedOvertimeMinutes Int     @default(0)
+  totalWorkedMinutes      Int     @default(0)
+  payableMinutes          Int     @default(0)
+  statusReason            String?
+  method                  String  @default("BIOMETRIC")
 
   isManualEdit      Boolean   @default(false)
   updatedBy         String?
   manuallyUpdatedAt DateTime? @updatedAt
 
-  source            String    @default("biometric")
-  isOverridden      Boolean   @default(false)
-  isOverride        Boolean   @default(false)
-  deviceLogHash     String?
-  biometricStatus   String?
-  flags             Json?
-  originalRecordId  String?
+  source           String  @default("biometric")
+  isOverridden     Boolean @default(false)
+  isOverride       Boolean @default(false)
+  deviceLogHash    String?
+  biometricStatus  String?
+  flags            Json?
+  originalRecordId String?
 
   tenantId  String
   createdAt DateTime  @default(now())
@@ -391,57 +439,61 @@ model Attendance {
   @@unique([employeeId, workDate])
   @@index([tenantId, workDate])
   @@index([tenantId, source])
+  @@index([tenantId, policyId])
+  @@index([tenantId, method])
   @@index([tenantId, deletedAt])
 }
 
 model AttendanceOverrideRequest {
-  id                 String   @id @default(uuid())
+  id                 String     @id @default(uuid())
   attendanceRecordId String
   attendance         Attendance @relation(fields: [attendanceRecordId], references: [id], onDelete: Cascade)
   tenantId           String
   employeeId         String
-  fromStatus         String   @default("absent")
-  toStatus           String   @default("paid_leave")
+  fromStatus         String     @default("absent")
+  toStatus           String     @default("paid_leave")
+  requestType        String     @default("TIME_CORRECTION")
   requestedBy        String
-  requestedByRole    String   @default("admin")
+  requestedByRole    String     @default("admin")
   requestReason      String
-  status             String   @default("pending")
+  status             String     @default("pending")
   approvedBy         String?
   approvedByRole     String?
   approvalReason     String?
   approvedAt         DateTime?
   metadata           Json?
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
 
   @@index([tenantId, status])
+  @@index([tenantId, requestType])
   @@index([attendanceRecordId])
 }
 
 model AttendanceAlert {
-  id            String   @id @default(uuid())
-  tenantId      String
-  type          String
-  severity      String   @default("warning")
-  message       String
-  data          Json?
-  acknowledged  Boolean  @default(false)
+  id             String    @id @default(uuid())
+  tenantId       String
+  type           String
+  severity       String    @default("warning")
+  message        String
+  data           Json?
+  acknowledged   Boolean   @default(false)
   acknowledgedAt DateTime?
-  createdAt     DateTime @default(now())
+  createdAt      DateTime  @default(now())
 
   @@index([tenantId, acknowledged, createdAt])
 }
 
 model ReconciliationReport {
-  id                String   @id @default(uuid())
-  tenantId          String
-  runAt             DateTime @default(now())
-  dateRangeStart    String
-  dateRangeEnd      String
-  stats             Json
-  mismatches        Json
-  autoFixesApplied  Int      @default(0)
-  errors            Json     @default("[]")
+  id               String   @id @default(uuid())
+  tenantId         String
+  runAt            DateTime @default(now())
+  dateRangeStart   String
+  dateRangeEnd     String
+  stats            Json
+  mismatches       Json
+  autoFixesApplied Int      @default(0)
+  errors           Json     @default("[]")
 
   @@index([tenantId, runAt])
 }
@@ -620,9 +672,10 @@ model Payroll {
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
   loanInstallments LoanInstallment[]
- status           PayrollStatus?     @default(DRAFT)
-  approvedBy       String?           // Track which admin approved it
+  status           PayrollStatus?    @default(DRAFT)
+  approvedBy       String? // Track which admin approved it
   approvedAt       DateTime?
+
   @@unique([employeeId, month, year])
 }
 

@@ -41,6 +41,7 @@ export function mapUser(user: Record<string, unknown> & { tenant?: { name?: stri
     role,
     companyId: user.tenantId,
     tenantId: user.tenantId,
+    employeeId: user.employeeId ?? null,
     isActive: user.isActive,
     customRoleId: user.customRoleId,
     companyName: user.tenant?.name,

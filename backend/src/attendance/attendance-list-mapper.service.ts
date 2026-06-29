@@ -168,7 +168,7 @@ export function mapAttendanceRecordToListItem(
   const canShowOvertime = employee?.overtimeEligible === true;
   const overtimeMinutes = hasOpenSession || !canShowOvertime
     ? 0
-    : Math.max(0, Math.round((workHours - 8) * 60));
+    : Number(record.overtimeMinutes ?? Math.max(0, Math.round((workHours - 8) * 60)));
   const source = record.source ?? (record.isManualEdit ? "manual" : "biometric");
   const isOverride = record.isOverride ?? record.isOverridden ?? false;
 

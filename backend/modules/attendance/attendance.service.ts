@@ -4,7 +4,6 @@ import { Decimal } from "@prisma/client/runtime/library";
 import {
   format,
   parse,
-  differenceInMinutes,
   eachDayOfInterval,
 } from "date-fns";
 import { toZonedTime, fromZonedTime, formatInTimeZone, format as formatTz } from "date-fns-tz";
@@ -1267,16 +1266,31 @@ export class AttendanceService {
     checkInStr: string | null,
     checkOutStr: string | null,
   ): Decimal {
-    if (!checkInStr || !checkOutStr) return new Decimal(0);
-    try {
-      const inDate = parse(checkInStr, "yyyy-MM-dd HH:mm:ss", new Date());
-      const outDate = parse(checkOutStr, "yyyy-MM-dd HH:mm:ss", new Date());
-      let minutes = differenceInMinutes(outDate, inDate);
-      if (minutes < 0) minutes += 24 * 60;
-      return new Decimal(Math.max(0, minutes / 60)).toDecimalPlaces(2);
-    } catch {
-      return new Decimal(0);
-    }
+    return new Decimal(this.computeTotalMinutes(checkInStr, checkOutStr) / 60)
+      .toDecimalPlaces(2);
+  }
+
+  private computeTotalMinutes(
+    checkInStr: string | null,
+    checkOutStr: string | null,
+  ): number {
+    const inPart = this.extractTimePart(checkInStr);
+    const outPart = this.extractTimePart(checkOutStr);
+    if (!inPart || !outPart) return 0;
+    const [inH, inM] = inPart.split(":").map(Number);
+    const [outH, outM] = outPart.split(":").map(Number);
+    if ([inH, inM, outH, outM].some((n) => Number.isNaN(n))) return 0;
+    let minutes = outH * 60 + outM - (inH * 60 + inM);
+    if (minutes < 0) minutes += 24 * 60;
+    return Math.max(0, minutes);
+  }
+
+  private minutesFromHHmm(raw?: string | null): number | null {
+    const part = this.extractTimePart(raw);
+    if (!part) return null;
+    const [h, m] = part.split(":").map(Number);
+    if (Number.isNaN(h) || Number.isNaN(m)) return null;
+    return h * 60 + m;
   }
 
   private buildUpsertArgs(
@@ -1293,6 +1307,31 @@ export class AttendanceService {
     employee?: {
       id: string;
       shiftId: string;
+      policyId?: string | null;
+      policy?: {
+        id: string;
+        gracePeriodMinutes?: number;
+        lateThresholdMinutes?: number;
+        earlyOutThresholdMinutes?: number;
+        halfDayThresholdMinutes?: number;
+        presentThresholdMinutes?: number;
+        otThresholdMinutes?: number;
+        defaultBreakMinutes?: number;
+        requireOtApproval?: boolean;
+      } | null;
+      department?: {
+        policy?: {
+          id: string;
+          gracePeriodMinutes?: number;
+          lateThresholdMinutes?: number;
+          earlyOutThresholdMinutes?: number;
+          halfDayThresholdMinutes?: number;
+          presentThresholdMinutes?: number;
+          otThresholdMinutes?: number;
+          defaultBreakMinutes?: number;
+          requireOtApproval?: boolean;
+        } | null;
+      } | null;
       shift: {
         startTime: string;
         endTime: string;
@@ -1311,6 +1350,7 @@ export class AttendanceService {
 
     const normalizedStatus = status.toUpperCase() as AttendanceStatus;
     const shift = employee?.shift;
+    const policy = employee?.policy ?? employee?.department?.policy ?? null;
     const startDefault = this.normalizeHHmm(shift?.startTime, "09:00");
     const endDefault = this.normalizeHHmm(shift?.endTime, "17:00");
     const halfDayEndDefault = this.addMinutesToHHmm(
@@ -1359,7 +1399,36 @@ export class AttendanceService {
       finalStatus = this.calculateAttendanceStatus(punchLocal, shift);
     }
 
-    const totalHours = this.computeTotalHours(checkInStr, checkOutStr);
+    const totalWorkedMinutes = this.computeTotalMinutes(checkInStr, checkOutStr);
+    const breakMinutes =
+      totalWorkedMinutes > (policy?.defaultBreakMinutes ?? 0)
+        ? policy?.defaultBreakMinutes ?? 0
+        : 0;
+    const payableMinutes = Math.max(0, totalWorkedMinutes - breakMinutes);
+    const checkInMinutes = this.minutesFromHHmm(checkInStr);
+    const checkOutMinutes = this.minutesFromHHmm(checkOutStr);
+    const shiftStartMinutes = this.minutesFromHHmm(startDefault) ?? 9 * 60;
+    const shiftEndMinutes = this.minutesFromHHmm(endDefault) ?? 17 * 60;
+    const grace = policy?.gracePeriodMinutes ?? shift?.clockInLateMargin ?? shift?.gracePeriod ?? 0;
+    const earlyGrace = policy?.earlyOutThresholdMinutes ?? 0;
+    const otThreshold = policy?.otThresholdMinutes ?? 8 * 60;
+    const lateMinutes =
+      checkInMinutes == null
+        ? 0
+        : Math.max(0, checkInMinutes - shiftStartMinutes - grace);
+    const earlyOutMinutes =
+      checkOutMinutes == null
+        ? 0
+        : Math.max(0, shiftEndMinutes - checkOutMinutes - earlyGrace);
+    const overtimeMinutes = Math.max(0, payableMinutes - otThreshold);
+    const approvedOvertimeMinutes = policy?.requireOtApproval ? 0 : overtimeMinutes;
+    const totalHours = new Decimal(Math.max(0, payableMinutes / 60)).toDecimalPlaces(2);
+    const statusReason =
+      lateMinutes > 0
+        ? `Late by ${lateMinutes} minute(s)`
+        : earlyOutMinutes > 0
+          ? `Early out by ${earlyOutMinutes} minute(s)`
+          : null;
 
     return {
       where: {
@@ -1373,7 +1442,17 @@ export class AttendanceService {
         checkIn: checkInStr,
         checkOut: checkOutStr,
         shiftId: employee?.shiftId ?? null,
+        policyId: policy?.id ?? employee?.policyId ?? null,
         totalHours,
+        breakMinutes,
+        lateMinutes,
+        earlyOutMinutes,
+        overtimeMinutes,
+        approvedOvertimeMinutes,
+        totalWorkedMinutes,
+        payableMinutes,
+        statusReason,
+        method: "MANUAL",
         isManualEdit: true,
         updatedBy: adminId,
         overrideReason,
@@ -1389,7 +1468,17 @@ export class AttendanceService {
         checkIn: checkInStr,
         checkOut: checkOutStr,
         shiftId: employee?.shiftId ?? null,
+        policyId: policy?.id ?? employee?.policyId ?? null,
         totalHours,
+        breakMinutes,
+        lateMinutes,
+        earlyOutMinutes,
+        overtimeMinutes,
+        approvedOvertimeMinutes,
+        totalWorkedMinutes,
+        payableMinutes,
+        statusReason,
+        method: "MANUAL",
         isManualEdit: true,
         updatedBy: adminId,
         overrideReason,

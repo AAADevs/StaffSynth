@@ -7,13 +7,13 @@ import { createHash } from "crypto";
 import { prisma } from "../services/prisma.service";
 import { AttendanceStatus, Prisma } from "@prisma/client";
 import { Decimal } from "@prisma/client/runtime/library";
-import { formatInTimeZone } from "date-fns-tz";
-import { parse } from "date-fns";
+import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import logger from "../common/logger";
 import {
   processPunch,
   computeAttendanceStatus,
   type AttendanceDayState,
+  type AttendanceSessionState,
   type AttendanceState,
 } from "./attendance-engine";
 import { getShiftWindowForPunch } from "./shift-window.service";
@@ -37,6 +37,19 @@ export interface TenantAttendanceSettings {
   defaultShiftEndTime?: string;
 }
 
+type AttendancePolicyLike = {
+  id: string;
+  gracePeriodMinutes: number;
+  lateThresholdMinutes: number;
+  earlyOutThresholdMinutes: number;
+  halfDayThresholdMinutes: number;
+  presentThresholdMinutes: number;
+  otThresholdMinutes: number;
+  defaultBreakMinutes: number;
+  maxShiftMinutes: number;
+  requireOtApproval: boolean;
+} | null;
+
 function formatPunchLocal(timestamp: Date, timezone: string): string {
   return formatInTimeZone(timestamp, timezone, "yyyy-MM-dd HH:mm:ss");
 }
@@ -50,10 +63,13 @@ function deriveStateFromRecord(
   return "OUT";
 }
 
-function parseCheckInDate(checkIn: string | null): Date | null {
-  if (!checkIn) return null;
+function parseAttendanceLocal(value: string | null, timezone: string): Date | null {
+  if (!value) return null;
   try {
-    const d = parse(checkIn, "yyyy-MM-dd HH:mm:ss", new Date());
+    const normalized = value.includes("T") ? value : value.replace(" ", "T");
+    const d = value.endsWith("Z")
+      ? new Date(value)
+      : fromZonedTime(normalized, timezone);
     return isNaN(d.getTime()) ? null : d;
   } catch {
     return null;
@@ -77,28 +93,171 @@ function recordToDayState(
     checkIn: string | null;
     checkOut: string | null;
     totalHours: unknown;
+    totalWorkedMinutes?: number | null;
     flags?: unknown;
   } | null,
   lastPunchAt: Date | null,
+  timezone: string,
 ): AttendanceDayState | null {
   if (!record) return null;
-  const clockIn = parseCheckInDate(record.checkIn);
+  const flags = record.flags && typeof record.flags === "object"
+    ? (record.flags as Record<string, unknown>)
+    : {};
+  const sessions = parseStoredSessions(flags.sessions, timezone);
+  const clockIn = sessions[0]?.clockIn ?? parseAttendanceLocal(record.checkIn, timezone);
+  const lastClosedSession = [...sessions].reverse().find((s) => s.clockOut);
   const clockOut =
     record.checkOut && record.checkOut !== record.checkIn
-      ? parseCheckInDate(record.checkOut)
+      ? (lastClosedSession?.clockOut ?? parseAttendanceLocal(record.checkOut, timezone))
       : null;
-  const workMinutes = Math.round(Number(record.totalHours || 0) * 60);
+  const workMinutes =
+    record.totalWorkedMinutes != null
+      ? Number(record.totalWorkedMinutes)
+      : sessions.length > 0
+        ? sessions.reduce((total, session) => total + session.workedMinutes, 0)
+        : Math.round(Number(record.totalHours || 0) * 60);
   return {
     state: deriveStateFromRecord(record.checkIn, record.checkOut),
     clockIn,
     clockOut,
     workMinutes,
-    flags:
-      record.flags && typeof record.flags === "object"
-        ? (record.flags as AttendanceDayState["flags"])
-        : {},
+    flags: flags as AttendanceDayState["flags"],
+    sessions,
     lastPunchAt,
   };
+}
+
+function parseStoredSessions(
+  raw: unknown,
+  timezone: string,
+): AttendanceSessionState[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((session: any) => {
+      const clockIn = parseAttendanceLocal(session?.clockIn, timezone);
+      const clockOut = parseAttendanceLocal(session?.clockOut, timezone);
+      if (!clockIn) return null;
+      const workedMinutes =
+        clockOut && clockOut > clockIn
+          ? Math.floor((clockOut.getTime() - clockIn.getTime()) / 60000)
+          : Number(session?.workedMinutes ?? 0);
+      return {
+        clockIn,
+        clockOut,
+        workedMinutes: Math.max(0, workedMinutes),
+      };
+    })
+    .filter(Boolean) as AttendanceSessionState[];
+}
+
+function serializeSessions(
+  sessions: AttendanceSessionState[],
+  timezone: string,
+) {
+  return sessions.map((session) => ({
+    clockIn: formatPunchLocal(session.clockIn, timezone),
+    clockOut: session.clockOut ? formatPunchLocal(session.clockOut, timezone) : null,
+    workedMinutes: Math.max(0, session.workedMinutes),
+  }));
+}
+
+function sumBreakMinutes(sessions: AttendanceSessionState[]): number {
+  let total = 0;
+  for (let i = 1; i < sessions.length; i++) {
+    const previousOut = sessions[i - 1]?.clockOut;
+    const currentIn = sessions[i]?.clockIn;
+    if (!previousOut || !currentIn || currentIn <= previousOut) continue;
+    total += Math.floor((currentIn.getTime() - previousOut.getTime()) / 60000);
+  }
+  return Math.max(0, total);
+}
+
+function resolveDailyMetrics({
+  sessions,
+  shiftStart,
+  shiftEnd,
+  graceInMinutes,
+  graceOutMinutes,
+  policy,
+  existingApprovedOvertime,
+}: {
+  sessions: AttendanceSessionState[];
+  shiftStart: Date;
+  shiftEnd: Date;
+  graceInMinutes: number;
+  graceOutMinutes: number;
+  policy: AttendancePolicyLike;
+  existingApprovedOvertime: number;
+}) {
+  const completedSessions = sessions.filter((s) => s.clockOut);
+  const firstIn = sessions[0]?.clockIn ?? null;
+  const lastOut =
+    completedSessions.length > 0
+      ? completedSessions[completedSessions.length - 1].clockOut
+      : null;
+  const totalWorkedMinutes = sessions.reduce(
+    (total, session) => total + Math.max(0, session.workedMinutes),
+    0,
+  );
+  const actualBreakMinutes = sumBreakMinutes(completedSessions);
+  const defaultBreakMinutes = policy?.defaultBreakMinutes ?? 0;
+  const breakMinutes =
+    completedSessions.length > 1
+      ? actualBreakMinutes
+      : totalWorkedMinutes > defaultBreakMinutes
+        ? defaultBreakMinutes
+        : 0;
+  const netWorkedMinutes = Math.max(0, totalWorkedMinutes - breakMinutes);
+  const lateGrace = policy?.gracePeriodMinutes ?? graceInMinutes;
+  const earlyGrace = policy?.earlyOutThresholdMinutes ?? graceOutMinutes;
+  const lateMinutes = firstIn
+    ? Math.max(
+        0,
+        Math.floor((firstIn.getTime() - shiftStart.getTime()) / 60000) - lateGrace,
+      )
+    : 0;
+  const earlyOutMinutes = lastOut
+    ? Math.max(
+        0,
+        Math.floor((shiftEnd.getTime() - lastOut.getTime()) / 60000) - earlyGrace,
+      )
+    : 0;
+  const otThreshold = policy?.otThresholdMinutes ?? 8 * 60;
+  const overtimeMinutes = Math.max(0, netWorkedMinutes - otThreshold);
+  const approvedOvertimeMinutes = Math.max(0, existingApprovedOvertime);
+  const payableMinutes = policy?.requireOtApproval
+    ? Math.min(netWorkedMinutes, otThreshold) + approvedOvertimeMinutes
+    : netWorkedMinutes;
+
+  return {
+    breakMinutes,
+    lateMinutes,
+    earlyOutMinutes,
+    overtimeMinutes,
+    approvedOvertimeMinutes,
+    totalWorkedMinutes,
+    payableMinutes,
+    statusReason:
+      lateMinutes > 0
+        ? `Late by ${lateMinutes} minute(s)`
+        : earlyOutMinutes > 0
+          ? `Early out by ${earlyOutMinutes} minute(s)`
+          : overtimeMinutes > 0
+            ? `Overtime ${overtimeMinutes} minute(s)`
+            : null,
+  };
+}
+
+async function resolveAttendancePolicy(employee: any): Promise<AttendancePolicyLike> {
+  if (employee.policy) return employee.policy;
+  if (employee.department?.policy) return employee.department.policy;
+  return prisma.attendancePolicy.findFirst({
+    where: {
+      tenantId: employee.tenantId,
+      isDefault: true,
+      isActive: true,
+    },
+  });
 }
 
 export async function processRawPunchForPrisma(
@@ -110,7 +269,11 @@ export async function processRawPunchForPrisma(
   try {
     const employee = await prisma.employee.findFirst({
       where: { id: employeeId, deletedAt: null },
-      include: { shift: true },
+      include: {
+        shift: true,
+        policy: true,
+        department: { include: { policy: true } },
+      },
     });
 
     if (!employee || !employee.shift) {
@@ -122,6 +285,7 @@ export async function processRawPunchForPrisma(
     }
 
     const tz = settings?.timezone || "Asia/Karachi";
+    const policy = await resolveAttendancePolicy(employee);
     const window = getShiftWindowForPunch(
       timestamp,
       employee.shift,
@@ -171,6 +335,7 @@ export async function processRawPunchForPrisma(
     const currentDay = recordToDayState(
       existing,
       lastPunch?.timestamp ?? null,
+      tz,
     );
 
     const shiftWindow = {
@@ -199,23 +364,37 @@ export async function processRawPunchForPrisma(
     }
 
     const presentMin =
-      settings?.minHoursForPresent != null
+      policy?.presentThresholdMinutes ??
+      (settings?.minHoursForPresent != null
         ? Math.round(settings.minHoursForPresent * 60)
-        : undefined;
+        : undefined);
     const halfdayMin =
-      settings?.minHoursForHalfDay != null
+      policy?.halfDayThresholdMinutes ??
+      (settings?.minHoursForHalfDay != null
         ? Math.round(settings.minHoursForHalfDay * 60)
-        : undefined;
+        : undefined);
+    const metrics = resolveDailyMetrics({
+      sessions: machine.sessions,
+      shiftStart: window.shiftStart,
+      shiftEnd: window.shiftEnd,
+      graceInMinutes: window.graceInMinutes,
+      graceOutMinutes: window.graceOutMinutes,
+      policy,
+      existingApprovedOvertime: Number(existing?.approvedOvertimeMinutes ?? 0),
+    });
 
     const engineStatus =
       machine.state === "IN"
         ? "present"
-        : computeAttendanceStatus(machine.workMinutes, {
+        : computeAttendanceStatus(metrics.payableMinutes, {
             presentMinMinutes: presentMin,
             halfdayMinMinutes: halfdayMin,
           });
 
-    const prismaStatus = mapEngineStatusToPrisma(engineStatus, machine.flags);
+    const prismaStatus = mapEngineStatusToPrisma(engineStatus, {
+      ...machine.flags,
+      LATE: machine.flags.LATE || metrics.lateMinutes > 0,
+    });
 
     const checkInStr = machine.clockIn
       ? formatPunchLocal(machine.clockIn, tz)
@@ -232,15 +411,19 @@ export async function processRawPunchForPrisma(
     }
 
     const totalHours = new Decimal(
-      Math.max(0, machine.workMinutes / 60).toFixed(2),
+      Math.max(0, metrics.payableMinutes / 60).toFixed(2),
     );
 
     await prisma.$transaction(
       async (tx) => {
         const bioFields = {
           source: "biometric",
+          method: "BIOMETRIC",
           biometricStatus: "success",
-          flags: machine.flags as Prisma.InputJsonValue,
+          flags: {
+            ...machine.flags,
+            sessions: serializeSessions(machine.sessions, tz),
+          } as Prisma.InputJsonValue,
           deviceLogHash: createHash("sha256")
             .update(`${punch.id}:${timestamp.toISOString()}`)
             .digest("hex"),
@@ -257,6 +440,15 @@ export async function processRawPunchForPrisma(
               tenantId,
               status: prismaStatus,
               totalHours,
+              policyId: policy?.id ?? null,
+              breakMinutes: metrics.breakMinutes,
+              lateMinutes: metrics.lateMinutes,
+              earlyOutMinutes: metrics.earlyOutMinutes,
+              overtimeMinutes: metrics.overtimeMinutes,
+              approvedOvertimeMinutes: metrics.approvedOvertimeMinutes,
+              totalWorkedMinutes: metrics.totalWorkedMinutes,
+              payableMinutes: metrics.payableMinutes,
+              statusReason: metrics.statusReason,
               deviceId: punch.deviceId ?? null,
               ...bioFields,
             },
@@ -270,6 +462,15 @@ export async function processRawPunchForPrisma(
               totalHours,
               status: prismaStatus,
               shiftId: employee.shiftId!,
+              policyId: policy?.id ?? existing.policyId ?? null,
+              breakMinutes: metrics.breakMinutes,
+              lateMinutes: metrics.lateMinutes,
+              earlyOutMinutes: metrics.earlyOutMinutes,
+              overtimeMinutes: metrics.overtimeMinutes,
+              approvedOvertimeMinutes: metrics.approvedOvertimeMinutes,
+              totalWorkedMinutes: metrics.totalWorkedMinutes,
+              payableMinutes: metrics.payableMinutes,
+              statusReason: metrics.statusReason,
               deviceId: punch.deviceId ?? existing.deviceId,
               ...bioFields,
             },

@@ -7,7 +7,7 @@ import { TenantSettingService } from "../tenant/tenant-setting.service";
 import { DeviceService } from "../device/device.service";
 import { EmployeeService } from "../employee/employee.service";
 import { prisma } from "../../src/services/prisma.service";
-import { AttendanceStatus } from "@prisma/client";
+import { AttendanceStatus, LeaveStatus } from "@prisma/client";
 import { zkService } from "../../src/services/zk.service";
 import { runNightlyReconciliation } from "../../src/attendance/attendance-reconciliation.service";
 import { deviceManagerService } from "../device/device-manager.service";
@@ -64,7 +64,41 @@ const settingService = new TenantSettingService();
 const deviceService = new DeviceService();
 const employeeService = new EmployeeService();
 
+function mapLeaveApplicationToLegacy(app: any) {
+  return {
+    id: app.id,
+    employeeId: app.employeeId,
+    employeeName: app.employee
+      ? `${app.employee.firstName ?? ""} ${app.employee.lastName ?? ""}`.trim()
+      : undefined,
+    leaveTypeId: app.leavePolicyId,
+    leavePolicyId: app.leavePolicyId,
+    startDate: app.startDate,
+    endDate: app.endDate,
+    totalDays: Number(app.totalDays ?? 0),
+    status: String(app.status ?? "").toLowerCase(),
+    notes: app.reason ?? app.notes ?? null,
+    rejectedReason: app.rejectedReason ?? null,
+    createdAt: app.createdAt,
+    updatedAt: app.updatedAt,
+  };
+}
+
 export class CompatController {
+  private async getLinkedEmployeeId(req: AuthRequest): Promise<string | null> {
+    if (!req.user?.id || !req.tenantId) return null;
+    const user = await prisma.user.findFirst({
+      where: {
+        id: req.user.id,
+        tenantId: req.tenantId,
+        isActive: true,
+        deletedAt: null,
+      },
+      select: { employeeId: true },
+    });
+    return user?.employeeId ?? null;
+  }
+
   /** GET /api/auth/user — legacy session-style current user */
   async getAuthUser(req: AuthRequest, res: Response, next: NextFunction) {
     try {
@@ -953,6 +987,150 @@ export class CompatController {
       const tenantId = req.tenantId!;
       const policies = await leaveService.getLeavePolicies(tenantId);
       res.json(policies.map((policy) => mapLeavePolicyToLegacy(policy, tenantId)));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** GET /api/my/leave-balance — employee self-service balance */
+  async getMyLeaveBalance(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const employeeId = await this.getLinkedEmployeeId(req);
+      if (!employeeId) {
+        return res.status(400).json({ error: "Current user is not linked to an employee profile" });
+      }
+
+      const year = Number(req.query.year ?? new Date().getFullYear());
+      const balances = await leaveService.getEmployeeBalance(req.tenantId!, employeeId, year);
+      res.json(
+        balances.map((b: any) => ({
+          leaveTypeId: b.policyId,
+          leaveTypeName: b.policyName,
+          total: Number(b.entitlement ?? 0),
+          used: Number(b.used ?? 0),
+          remaining: Number(b.remaining ?? 0),
+          carriedOver: Number(b.carriedOver ?? 0),
+          accrued: Number(b.accrued ?? 0),
+          frontLoaded: Number(b.frontLoaded ?? b.entitlement ?? 0),
+          adjustment: Number(b.adjustment ?? 0),
+          forfeited: Number(b.forfeited ?? 0),
+        })),
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** GET /api/my/leave-requests — employee self-service request history */
+  async getMyLeaveRequests(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const employeeId = await this.getLinkedEmployeeId(req);
+      if (!employeeId) {
+        return res.status(400).json({ error: "Current user is not linked to an employee profile" });
+      }
+
+      const result = await leaveService.getLeaveApplications(req.tenantId!, {
+        employeeId,
+        year: req.query.year,
+        limit: 100,
+      });
+      res.json((result.data ?? []).map(mapLeaveApplicationToLegacy));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** POST /api/my/leave-requests — employee self-service apply */
+  async createMyLeaveRequest(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const employeeId = await this.getLinkedEmployeeId(req);
+      if (!employeeId) {
+        return res.status(400).json({ error: "Current user is not linked to an employee profile" });
+      }
+
+      const startDate = new Date(req.body.startDate);
+      const endDate = new Date(req.body.endDate);
+      if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
+        return res.status(400).json({ error: "Invalid leave date range" });
+      }
+
+      const leave = await leaveService.applyLeave({
+        tenantId: req.tenantId!,
+        employeeId,
+        leavePolicyId: req.body.leaveTypeId ?? req.body.leavePolicyId,
+        startDate,
+        endDate,
+        totalDays:
+          req.body.totalDays ??
+          Math.floor((endDate.getTime() - startDate.getTime()) / 86_400_000) + 1,
+        reason: req.body.notes ?? req.body.reason ?? null,
+      });
+
+      res.status(201).json(mapLeaveApplicationToLegacy(leave));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** DELETE /api/my/leave-requests/:id — cancel pending own request */
+  async cancelMyLeaveRequest(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const employeeId = await this.getLinkedEmployeeId(req);
+      if (!employeeId) {
+        return res.status(400).json({ error: "Current user is not linked to an employee profile" });
+      }
+
+      const existing = await prisma.leaveApplication.findFirst({
+        where: {
+          id: String(req.params.id),
+          tenantId: req.tenantId!,
+          employeeId,
+          status: LeaveStatus.PENDING,
+        },
+      });
+      if (!existing) {
+        return res.status(404).json({ error: "Pending leave request not found" });
+      }
+
+      await prisma.leaveApplication.delete({ where: { id: existing.id } });
+      res.json({ success: true, deletedId: existing.id });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** GET /api/admin/leave-requests — legacy admin request queue */
+  async getAdminLeaveRequests(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const filters: Record<string, unknown> = {
+        ...req.query,
+        limit: req.query.limit ?? 100,
+      };
+      if (typeof filters.status === "string") {
+        filters.status = String(filters.status).toUpperCase();
+      }
+
+      const result = await leaveService.getLeaveApplications(req.tenantId!, filters);
+      res.json((result.data ?? []).map(mapLeaveApplicationToLegacy));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** PATCH /api/admin/leave-requests/:id/status — approve/reject legacy request */
+  async updateAdminLeaveRequestStatus(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const status = String(req.body.status ?? "").toUpperCase();
+      if (!["APPROVED", "REJECTED", "PENDING"].includes(status)) {
+        return res.status(400).json({ error: "Invalid leave status" });
+      }
+
+      const leave = await leaveService.updateLeaveStatus(
+        String(req.params.id),
+        req.tenantId!,
+        status,
+      );
+      res.json(mapLeaveApplicationToLegacy(leave));
     } catch (error) {
       next(error);
     }

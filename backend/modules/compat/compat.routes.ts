@@ -219,6 +219,24 @@ router.get("/my/salary-slip/:id/pdf", (req, res, next) =>
   compat.getMySalarySlipPdf(req, res, next),
 );
 router.get("/my/leave-types", (req, res, next) => compat.getMyLeaveTypes(req, res, next));
+router.get("/my/leave-balance", (req, res, next) =>
+  compat.getMyLeaveBalance(req, res, next),
+);
+router.get("/my/leave-requests", (req, res, next) =>
+  compat.getMyLeaveRequests(req, res, next),
+);
+router.post("/my/leave-requests", (req, res, next) =>
+  compat.createMyLeaveRequest(req, res, next),
+);
+router.delete("/my/leave-requests/:id", (req, res, next) =>
+  compat.cancelMyLeaveRequest(req, res, next),
+);
+router.get("/admin/leave-requests", requirePermission("attendance", "view"), (req, res, next) =>
+  compat.getAdminLeaveRequests(req, res, next),
+);
+router.patch("/admin/leave-requests/:id/status", requirePermission("attendance", "edit"), (req, res, next) =>
+  compat.updateAdminLeaveRequestStatus(req, res, next),
+);
 
 router.get("/leave-types", requirePermission("settings", "view"), (req, res, next) => compat.getLeaveTypes(req, res, next));
 router.post("/leave-types", requirePermission("settings", "create"), (req, res, next) => compat.createLeaveType(req, res, next));

@@ -16,12 +16,19 @@ export interface PunchFlags {
   SESSION_CONFLICT?: boolean;
 }
 
+export interface AttendanceSessionState {
+  clockIn: Date;
+  clockOut: Date | null;
+  workedMinutes: number;
+}
+
 export interface AttendanceDayState {
   state: AttendanceState;
   clockIn: Date | null;
   clockOut: Date | null;
   workMinutes: number;
   flags?: PunchFlags;
+  sessions?: AttendanceSessionState[];
   lastPunchAt: Date | null;
 }
 
@@ -47,6 +54,7 @@ export interface ProcessPunchResult {
   clockOut: Date | null;
   workMinutes: number;
   flags: PunchFlags;
+  sessions: AttendanceSessionState[];
   ignored: boolean;
   ignoredReason: string | null;
   message: string;
@@ -85,7 +93,16 @@ export function processPunch(
       : ATTENDANCE_CONSTANTS.MAX_SHIFT_MINUTES;
 
   const flags: PunchFlags = { ...(currentState?.flags ?? {}) };
-  const currentStateVal: AttendanceState = currentState?.state || "NONE";
+  const sessions: AttendanceSessionState[] = normalizeSessions(currentState);
+  const hasOpenSession = sessions.some((s) => !s.clockOut);
+  const currentStateVal: AttendanceState =
+    currentState?.state === "CLOSED"
+      ? "CLOSED"
+      : sessions.length === 0
+        ? "NONE"
+        : hasOpenSession
+          ? "IN"
+          : "OUT";
 
   if (currentStateVal === "CLOSED") {
     return {
@@ -95,6 +112,7 @@ export function processPunch(
       clockOut: currentState?.clockOut || null,
       workMinutes: currentState?.workMinutes || 0,
       flags: currentState?.flags || {},
+      sessions,
       ignored: true,
       ignoredReason: "Day is CLOSED",
       message: "Day locked",
@@ -112,6 +130,7 @@ export function processPunch(
         clockOut: currentState.clockOut,
         workMinutes: currentState.workMinutes,
         flags,
+        sessions,
         ignored: true,
         ignoredReason: "Duplicate punch",
         message: "Duplicate ignored",
@@ -124,16 +143,16 @@ export function processPunch(
       (timestamp.getTime() - currentState.lastPunchAt.getTime()) / 60000;
     if (openMinutes > maxShiftMinutes) {
       flags.AUTO_CLOSED_STUCK = true;
+      const closedSessions = closeOpenSession(sessions, timestamp, maxShiftMinutes);
+      const workMinutes = computeSessionWorkMinutes(closedSessions, maxShiftMinutes);
       return {
         success: true,
         state: "OUT",
-        clockIn: currentState.clockIn,
+        clockIn: closedSessions[0]?.clockIn ?? currentState.clockIn,
         clockOut: timestamp,
-        workMinutes: Math.min(
-          (currentState.workMinutes || 0) + Math.floor(openMinutes),
-          maxShiftMinutes,
-        ),
+        workMinutes,
         flags,
+        sessions: closedSessions,
         ignored: false,
         ignoredReason: null,
         message: "Auto closed stuck session",
@@ -165,7 +184,7 @@ export function processPunch(
     : new Date(shiftWindow.endUTC.getTime() + shiftWindow.graceOutMinutes * 60000);
 
   if (punchType === "IN") {
-    if (timestamp < clockInWindowStart) {
+    if (sessions.length === 0 && timestamp < clockInWindowStart) {
       flags.EARLY_EXIT = true;
       return {
         success: false,
@@ -174,12 +193,13 @@ export function processPunch(
         clockOut: currentState?.clockOut || null,
         workMinutes: currentState?.workMinutes || 0,
         flags,
+        sessions,
         ignored: true,
         ignoredReason: "Too early",
         message: "Invalid IN",
       };
     }
-    if (timestamp > clockInLateCutoff) {
+    if (sessions.length === 0 && timestamp > clockInLateCutoff) {
       flags.LATE = true;
     }
   }
@@ -203,6 +223,7 @@ export function processPunch(
       clockOut: currentState?.clockOut || null,
       workMinutes: currentState?.workMinutes || 0,
       flags,
+      sessions,
       ignored: true,
       ignoredReason: "Invalid transition",
       message: "Invalid sequence",
@@ -212,13 +233,22 @@ export function processPunch(
   let newClockIn = currentState?.clockIn || null;
   let newClockOut = currentState?.clockOut || null;
   let newWorkMinutes = currentState?.workMinutes || 0;
+  let newSessions = sessions;
 
-  if (punchType === "IN" && !newClockIn) {
-    newClockIn = timestamp;
+  if (punchType === "IN") {
+    newSessions = [
+      ...sessions,
+      { clockIn: timestamp, clockOut: null, workedMinutes: 0 },
+    ];
+    if (!newClockIn) {
+      newClockIn = timestamp;
+    }
+    newClockOut = null;
   }
 
   if (punchType === "OUT" && currentStateVal === "IN") {
-    const sessionStart = currentState?.clockIn || null;
+    const openSession = [...sessions].reverse().find((s) => !s.clockOut);
+    const sessionStart = openSession?.clockIn ?? null;
     if (sessionStart && timestamp > sessionStart) {
       const mins = Math.floor((timestamp.getTime() - sessionStart.getTime()) / 60000);
       if (mins < 1) {
@@ -230,14 +260,15 @@ export function processPunch(
           clockOut: currentState?.clockOut || null,
           workMinutes: currentState?.workMinutes || 0,
           flags,
+          sessions,
           ignored: true,
           ignoredReason: "Invalid duration",
           message: "Bad OUT",
         };
       }
+      newSessions = closeOpenSession(sessions, timestamp, maxShiftMinutes);
       newClockOut = timestamp;
-      newWorkMinutes += mins;
-      newWorkMinutes = Math.min(newWorkMinutes, maxShiftMinutes);
+      newWorkMinutes = computeSessionWorkMinutes(newSessions, maxShiftMinutes);
     } else {
       flags.MISSING_OUT = true;
     }
@@ -256,10 +287,74 @@ export function processPunch(
     clockOut: newClockOut,
     workMinutes: newWorkMinutes,
     flags,
+    sessions: newSessions,
     ignored: false,
     ignoredReason: null,
     message: `Processed (${punchType})`,
   };
+}
+
+function normalizeSessions(
+  currentState: AttendanceDayState | null,
+): AttendanceSessionState[] {
+  const source = currentState?.sessions ?? [];
+  const normalized = source
+    .filter((s) => s.clockIn instanceof Date && !isNaN(s.clockIn.getTime()))
+    .map((s) => {
+      const clockOut =
+        s.clockOut instanceof Date && !isNaN(s.clockOut.getTime())
+          ? s.clockOut
+          : null;
+      const workedMinutes =
+        clockOut && clockOut > s.clockIn
+          ? Math.floor((clockOut.getTime() - s.clockIn.getTime()) / 60000)
+          : 0;
+      return { clockIn: s.clockIn, clockOut, workedMinutes };
+    });
+
+  if (normalized.length > 0) return normalized;
+  if (!currentState?.clockIn) return [];
+
+  return [
+    {
+      clockIn: currentState.clockIn,
+      clockOut: currentState.clockOut,
+      workedMinutes:
+        currentState.clockOut && currentState.clockOut > currentState.clockIn
+          ? Math.floor(
+              (currentState.clockOut.getTime() - currentState.clockIn.getTime()) /
+                60000,
+            )
+          : 0,
+    },
+  ];
+}
+
+function closeOpenSession(
+  sessions: AttendanceSessionState[],
+  clockOut: Date,
+  maxShiftMinutes: number,
+): AttendanceSessionState[] {
+  let closed = false;
+  return sessions.map((session) => {
+    if (closed || session.clockOut) return session;
+    closed = true;
+    const workedMinutes = Math.min(
+      Math.max(0, Math.floor((clockOut.getTime() - session.clockIn.getTime()) / 60000)),
+      maxShiftMinutes,
+    );
+    return { ...session, clockOut, workedMinutes };
+  });
+}
+
+function computeSessionWorkMinutes(
+  sessions: AttendanceSessionState[],
+  maxShiftMinutes: number,
+): number {
+  return Math.min(
+    sessions.reduce((total, session) => total + Math.max(0, session.workedMinutes), 0),
+    maxShiftMinutes,
+  );
 }
 
 export function computeAttendanceStatus(

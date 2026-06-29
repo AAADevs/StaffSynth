@@ -99,7 +99,11 @@ export async function applyManualUpsertWithAudit(
 ) {
   const employee = await prisma.employee.findFirst({
     where: { id: payload.employeeId, tenantId, deletedAt: null },
-    include: { shift: true },
+    include: {
+      shift: true,
+      policy: true,
+      department: { include: { policy: true } },
+    },
   });
   if (!employee) {
     throw new Error(`Employee not found: ${payload.employeeId}`);
@@ -197,7 +201,15 @@ export async function applyManualUpdateByIdWithAudit(
 
   const existing = await prisma.attendance.findFirst({
     where: { id: attendanceId, tenantId, employee: { deletedAt: null } },
-    include: { employee: { include: { shift: true } } },
+    include: {
+      employee: {
+        include: {
+          shift: true,
+          policy: true,
+          department: { include: { policy: true } },
+        },
+      },
+    },
   });
   if (!existing) {
     throw new Error("Attendance record not found");

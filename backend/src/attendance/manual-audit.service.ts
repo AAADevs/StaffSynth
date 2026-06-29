@@ -55,10 +55,20 @@ export function toAttendanceAuditSnapshot(record: {
   checkOut?: string | null;
   status?: string;
   totalHours?: unknown;
+  breakMinutes?: number | null;
+  lateMinutes?: number | null;
+  earlyOutMinutes?: number | null;
+  overtimeMinutes?: number | null;
+  approvedOvertimeMinutes?: number | null;
+  totalWorkedMinutes?: number | null;
+  payableMinutes?: number | null;
+  statusReason?: string | null;
+  method?: string | null;
   overrideReason?: string | null;
   isManualEdit?: boolean;
   updatedBy?: string | null;
   shiftId?: string | null;
+  policyId?: string | null;
 } | null): Record<string, unknown> | null {
   if (!record) return null;
   return {
@@ -69,10 +79,20 @@ export function toAttendanceAuditSnapshot(record: {
     checkOut: record.checkOut ?? null,
     status: record.status ?? null,
     totalHours: record.totalHours != null ? Number(record.totalHours) : null,
+    breakMinutes: record.breakMinutes ?? 0,
+    lateMinutes: record.lateMinutes ?? 0,
+    earlyOutMinutes: record.earlyOutMinutes ?? 0,
+    overtimeMinutes: record.overtimeMinutes ?? 0,
+    approvedOvertimeMinutes: record.approvedOvertimeMinutes ?? 0,
+    totalWorkedMinutes: record.totalWorkedMinutes ?? 0,
+    payableMinutes: record.payableMinutes ?? 0,
+    statusReason: record.statusReason ?? null,
+    method: record.method ?? null,
     overrideReason: record.overrideReason ?? null,
     isManualEdit: record.isManualEdit ?? false,
     updatedBy: record.updatedBy ?? null,
     shiftId: record.shiftId ?? null,
+    policyId: record.policyId ?? null,
   };
 }
 
