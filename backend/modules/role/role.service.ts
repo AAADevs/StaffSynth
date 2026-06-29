@@ -1,5 +1,6 @@
 import { prisma } from "../../src/services/prisma.service";
 import { RBAC_ACTIONS, RBAC_RESOURCES } from "../../src/rbac/permissions";
+import { UserService } from "../user/user.service";
 
 function httpError(message: string, statusCode: number) {
   const error = new Error(message) as Error & { statusCode: number };
@@ -8,6 +9,8 @@ function httpError(message: string, statusCode: number) {
 }
 
 export class RoleService {
+  private userService = new UserService();
+
   /**
    * Create a new role and connect it to existing permissions
    */
@@ -71,7 +74,7 @@ export class RoleService {
       }
     }
 
-    return prisma.user.update({
+    const updatedUser = await prisma.user.update({
       where: { id: userId },
       data: { customRoleId: roleId },
       include: {
@@ -80,6 +83,13 @@ export class RoleService {
         },
       },
     });
+
+    await this.userService.sendInvitationEmail(tenantId, updatedUser.id);
+
+    return {
+      ...updatedUser,
+      invitationSent: true,
+    };
   }
 
   /**

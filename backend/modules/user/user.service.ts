@@ -4,7 +4,80 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { sendInviteEmail } from "../../src/services/email.service";
 
+function httpError(message: string, statusCode = 400): Error & { statusCode: number } {
+  const err = new Error(message) as Error & { statusCode: number };
+  err.statusCode = statusCode;
+  return err;
+}
+
+function normalizeOptionalEmployeeId(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== "string") {
+    throw httpError("Invalid employee selection.");
+  }
+
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+function isPrismaUniqueError(error: unknown, field: string) {
+  const err = error as { code?: string; meta?: { target?: unknown } };
+  const target = err.meta?.target;
+  return (
+    err.code === "P2002" &&
+    (Array.isArray(target) ? target.includes(field) : target === field)
+  );
+}
+
+function formatRoleName(value: unknown) {
+  return String(value ?? Role.USER)
+    .toLowerCase()
+    .split("_")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+function getFrontendUrl() {
+  const frontendUrl = process.env.FRONTEND_URL || process.env.VITE_FRONTEND_URL;
+  if (!frontendUrl) {
+    throw httpError("FRONTEND_URL or VITE_FRONTEND_URL must be configured before sending invitations.", 500);
+  }
+  return frontendUrl.replace(/\/+$/, "");
+}
+
 export class UserService {
+  private async assertEmployeeCanBeLinked(
+    tenantId: string,
+    employeeId: string | null | undefined,
+    currentUserId?: string,
+  ) {
+    if (!employeeId) return;
+
+    const employee = await prisma.employee.findFirst({
+      where: { id: employeeId, tenantId, deletedAt: null },
+      select: { id: true },
+    });
+
+    if (!employee) {
+      throw httpError("Selected employee was not found.");
+    }
+
+    const linkedUser = await prisma.user.findFirst({
+      where: {
+        employeeId,
+        tenantId,
+        ...(currentUserId ? { NOT: { id: currentUserId } } : {}),
+      },
+      select: { id: true, email: true },
+    });
+
+    if (linkedUser) {
+      throw httpError(`Selected employee is already linked to ${linkedUser.email}.`, 409);
+    }
+  }
+
   async register(data: any) {
     const {
       email,
@@ -83,26 +156,90 @@ export class UserService {
   }
 
   async createInternalUser(tenantId: string, data: any) {
-    const password = "INVITED_USER_PENDING_SET_UP";
-    const hashedPassword = await bcrypt.hash(password, 10);
+    const email = String(data.email ?? "").trim();
+    const employeeId = normalizeOptionalEmployeeId(data.employeeId);
+    const requestedRole = String(data.role ?? Role.USER).toUpperCase() as Role;
 
-    const newUser = await prisma.user.create({
-      data: {
-        email: data.email,
-        password: hashedPassword,
-        firstName: data.firstName,
-        lastName: data.lastName,
-        // Can be MANAGER, USER, or ADMIN
-        role: String(data.role ?? Role.USER).toUpperCase() as Role,
-        tenantId, // Uses the logged-in admin's tenantId
-        ...(data.employeeId && { employeeId: data.employeeId }),
+    const existingUser = await prisma.user.findUnique({
+      where: { email },
+      select: {
+        id: true,
+        email: true,
+        tenantId: true,
+        isActive: true,
       },
     });
 
-    const invite = await this.generateInvitation(tenantId, newUser.id);
+    if (existingUser) {
+      if (existingUser.tenantId !== tenantId) {
+        throw httpError("This email is already used by another account.", 409);
+      }
 
-    await sendInviteEmail(newUser, invite);
-    return newUser;
+      await this.assertEmployeeCanBeLinked(tenantId, employeeId, existingUser.id);
+
+      const updatedUser = await prisma.user
+        .update({
+          where: { id: existingUser.id },
+          data: {
+            firstName: data.firstName,
+            lastName: data.lastName,
+            role: requestedRole,
+            customRoleId: null,
+            isActive: true,
+            deletedAt: null,
+            ...(employeeId !== undefined ? { employeeId } : {}),
+          },
+        })
+        .catch((error) => {
+          if (isPrismaUniqueError(error, "employeeId")) {
+            throw httpError("Selected employee is already linked to another user.", 409);
+          }
+          throw error;
+        });
+
+      await this.sendInvitationEmail(tenantId, updatedUser.id);
+
+      return {
+        ...updatedUser,
+        alreadyExisted: true,
+        invitationSent: true,
+      };
+    }
+
+    await this.assertEmployeeCanBeLinked(tenantId, employeeId);
+
+    const password = "INVITED_USER_PENDING_SET_UP";
+    const hashedPassword = await bcrypt.hash(password, 10);
+
+    const newUser = await prisma.user
+      .create({
+        data: {
+          email,
+          password: hashedPassword,
+          firstName: data.firstName,
+          lastName: data.lastName,
+          // Can be MANAGER, USER, or ADMIN
+          role: requestedRole,
+          tenantId, // Uses the logged-in admin's tenantId
+          ...(employeeId ? { employeeId } : {}),
+        },
+      })
+      .catch((error) => {
+        if (isPrismaUniqueError(error, "email")) {
+          throw httpError("A user with this email already exists.", 409);
+        }
+        if (isPrismaUniqueError(error, "employeeId")) {
+          throw httpError("Selected employee is already linked to another user.", 409);
+        }
+        throw error;
+      });
+
+    await this.sendInvitationEmail(tenantId, newUser.id);
+    return {
+      ...newUser,
+      alreadyExisted: false,
+      invitationSent: true,
+    };
   }
 
   async login(data: any) {
@@ -175,6 +312,18 @@ export class UserService {
     // 1. Find user and verify tenant ownership
     const user = await prisma.user.findFirst({
       where: { id: userId, tenantId },
+      select: {
+        id: true,
+        email: true,
+        firstName: true,
+        role: true,
+        customRole: {
+          select: {
+            name: true,
+            description: true,
+          },
+        },
+      },
     });
 
     if (!user) {
@@ -189,14 +338,23 @@ export class UserService {
     );
 
     // 3. Construct the setup URL
-    // Ensure FRONTEND_URL is in your .env (e.g., http://localhost:5173)
-    const setupUrl = `${process.env.FRONTEND_URL}/accept-invitation?token=${inviteToken}`;
+    // Ensure FRONTEND_URL or VITE_FRONTEND_URL is in your .env (e.g., http://localhost:5173)
+    const setupUrl = `${getFrontendUrl()}/accept-invitation?token=${inviteToken}`;
+    const roleName = user.customRole?.name || formatRoleName(user.role);
 
     return {
       email: user.email,
       firstName: user.firstName,
       setupUrl,
+      roleName,
+      roleDescription: user.customRole?.description,
     };
+  }
+
+  async sendInvitationEmail(tenantId: string, userId: string) {
+    const invite = await this.generateInvitation(tenantId, userId);
+    await sendInviteEmail(invite, invite);
+    return invite;
   }
 
   async setupPassword(token: string, password: string) {
@@ -292,17 +450,44 @@ export class UserService {
       }
     }
 
-    return await prisma.user.update({
-      where: { id: userId },
-      data: data,
-      include: {
-        customRole: {
-          include: {
-            permissions: true,
+    const employeeId = normalizeOptionalEmployeeId(data.employeeId);
+    if (employeeId !== undefined) {
+      await this.assertEmployeeCanBeLinked(tenantId, employeeId, userId);
+      data.employeeId = employeeId;
+    }
+
+    const shouldSendRoleInvitation =
+      Object.prototype.hasOwnProperty.call(data, "role") ||
+      Object.prototype.hasOwnProperty.call(data, "customRoleId");
+
+    const updatedUser = await prisma.user
+      .update({
+        where: { id: userId },
+        data: data,
+        include: {
+          customRole: {
+            include: {
+              permissions: true,
+            },
           },
         },
-      },
-    });
+      })
+      .catch((error) => {
+        if (isPrismaUniqueError(error, "email")) {
+          throw httpError("A user with this email already exists.", 409);
+        }
+        if (isPrismaUniqueError(error, "employeeId")) {
+          throw httpError("Selected employee is already linked to another user.", 409);
+        }
+        throw error;
+      });
+
+    if (shouldSendRoleInvitation) {
+      await this.sendInvitationEmail(tenantId, updatedUser.id);
+      return { ...updatedUser, invitationSent: true };
+    }
+
+    return updatedUser;
   }
 
   // modules/user/user.service.ts

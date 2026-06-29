@@ -57,7 +57,7 @@ export class UserController {
       }
 
       const user = await userService.createInternalUser(tenantId, req.body);
-      res.status(201).json(user);
+      res.status(user.alreadyExisted ? 200 : 201).json(user);
     } catch (error) {
       next(error);
     }
@@ -155,16 +155,11 @@ export class UserController {
       const id = req.params.id as string;
       const tenantId = req.tenantId as string;
 
-      // Call the service to get invitation details
-      const inviteDetails = await userService.generateInvitation(tenantId, id);
-
-      // 1. Trigger Email Service here
-      // await emailService.sendInviteEmail(inviteDetails.email, inviteDetails.setupUrl);
+      const inviteDetails = await userService.sendInvitationEmail(tenantId, id);
 
       res.status(200).json({
         success: true,
-        message: `Invitation generated for ${inviteDetails.email}`,
-        // Return URL for now so you can test without an email provider
+        message: `Invitation sent to ${inviteDetails.email}`,
         setupUrl: inviteDetails.setupUrl,
       });
     } catch (error: any) {
@@ -196,7 +191,7 @@ export class UserController {
   async updateUser(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const { id } = req.params;
-      const { email, firstName, lastName, role } = req.body;
+      const { email, firstName, lastName, role, employeeId } = req.body;
 
       // 1. Detect if the 'role' string is a UUID (Custom Role) or an Enum (System Role)
       const isCustomRole =
@@ -209,6 +204,10 @@ export class UserController {
         firstName,
         lastName,
       };
+
+      if (employeeId !== undefined) {
+        updateData.employeeId = employeeId;
+      }
 
       if (isCustomRole) {
         // It's a Custom Role ID from your RoleDefinition table
