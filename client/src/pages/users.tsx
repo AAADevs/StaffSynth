@@ -49,14 +49,12 @@ import {
 import {
   Plus,
   Edit,
-  Trash2,
   User,
   Shield,
   UserCog,
   Mail,
   Key,
 } from "lucide-react";
-import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { RoleManagement } from "@/components/role-management";
 import { UserRoleAssignment } from "@/components/user-role-assignment";
@@ -209,7 +207,6 @@ export default function UsersPage() {
   const queryClient = useQueryClient();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
-  const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
   const [cooldownDialog, setCooldownDialog] = useState<{
     open: boolean;
     remainingSeconds: number;
@@ -245,22 +242,6 @@ export default function UsersPage() {
   const canManageRoles = hasAnyPermission(["roles:view", "roles:create", "roles:edit", "roles:delete", "permissions:view", "permissions:edit"]);
   const canAssignAdminRoles = isSuperAdmin; // Only Super Admin can assign admin/super_admin roles
   
-  // Check if company has super admin (if not, all users can delete their accounts)
-  const { data: canDeleteAccountData } = useQuery<{ canDelete: boolean; reason: string }>({
-    queryKey: ["/api/user/can-delete-account"],
-    queryFn: async () => {
-      const res = await apiRequest("GET", "/api/user/can-delete-account");
-      if (!res.ok) {
-        return { canDelete: false, reason: "" };
-      }
-      return await res.json();
-    },
-    retry: false,
-  });
-  
-  // Users can delete accounts if: (1) they're admin/super admin, OR (2) company has no super admin
-  const canDeleteUsers = hasPermission("users", "delete") || (canDeleteAccountData?.canDelete === true);
-
   // Fetch users - let the server handle permission checking
   // The server will check both legacy roles and custom roles
   const { data: users = [], isLoading, error: usersError } = useQuery<User[]>({
@@ -451,69 +432,6 @@ export default function UsersPage() {
     },
   });
 
-  // Delete user
-  const deleteMutation = useMutation({
-    mutationFn: async (id: string) => {
-      // If deleting own account and super admin is removed, use delete-own-account endpoint
-      const isDeletingSelf = id === currentUser?.id;
-      const shouldUseOwnAccountEndpoint = isDeletingSelf && canDeleteAccountData?.canDelete === true;
-      
-      if (shouldUseOwnAccountEndpoint) {
-        const res = await apiRequest("DELETE", "/api/user/delete-own-account");
-        if (!res.ok) {
-          const errorText = await res.text();
-          let errorMessage = "Failed to delete account";
-          try {
-            const errorJson = JSON.parse(errorText);
-            errorMessage = errorJson.error || errorMessage;
-          } catch {
-            errorMessage = errorText || errorMessage;
-          }
-          throw new Error(errorMessage);
-        }
-        return await res.json();
-      } else {
-        // Regular delete (admin deleting other users)
-        const res = await apiRequest("DELETE", `/api/users/${id}`);
-        if (!res.ok) {
-          const errorText = await res.text();
-          let errorMessage = "Failed to delete user";
-          try {
-            const errorJson = JSON.parse(errorText);
-            errorMessage = errorJson.error || errorMessage;
-          } catch {
-            errorMessage = errorText || errorMessage;
-          }
-          throw new Error(errorMessage);
-        }
-      }
-    },
-    onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/users"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/user/can-delete-account"] });
-      toast({
-        title: "Success",
-        description: data?.message || "User deleted successfully",
-      });
-      setDeletingUserId(null);
-      
-      // If user deleted their own account, redirect to home
-      if (data?.message?.includes("logged out")) {
-        setTimeout(() => {
-          window.location.href = "/";
-        }, 2000);
-      }
-    },
-    onError: (error: any) => {
-      toast({
-        title: "Error",
-        description: error.message || "Failed to delete user",
-        variant: "destructive",
-      });
-      setDeletingUserId(null);
-    },
-  });
-
   // Enable / disable user
   const toggleStatusMutation = useMutation({
     mutationFn: async ({ id, isActive }: { id: string; isActive: boolean }) => {
@@ -602,10 +520,6 @@ export default function UsersPage() {
     setIsDialogOpen(true);
   };
 
-  const handleDelete = (id: string) => {
-    setDeletingUserId(id);
-  };
-
   const handleAddUser = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
     e.preventDefault();
     e.stopPropagation();
@@ -626,15 +540,26 @@ export default function UsersPage() {
     }
   };
 
+  const normalizeRole = (role?: string | null) => role?.toLowerCase().replace(/[\s-]/g, "_") || "user";
+
+  const getRoleLabel = (role: string) => {
+    const normalized = normalizeRole(role);
+    const roleDef = ROLES.find(r => r.value === normalized) || ROLES[2];
+    return (
+      <span className="text-sm font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+        {roleDef.label}
+      </span>
+    );
+  };
+
   const getRoleBadge = (role: string) => {
-    const roleDef = ROLES.find(r => r.value === role) || ROLES[2];
-    
-    // Liquid-button styles for each role
-    if (role === "super_admin") {
-      // Red liquid-button style for Super Admin
+    const normalized = normalizeRole(role);
+    const roleDef = ROLES.find(r => r.value === normalized) || ROLES[2];
+
+    if (normalized === "super_admin") {
       return (
         <div className="relative h-[28px] overflow-hidden rounded-full bg-transparent shadow-[inset_0_0_10px_rgba(239,68,68,0.1)]">
-          <div 
+          <div
             className="absolute inset-0 rounded-full"
             style={{
               padding: '1px',
@@ -654,11 +579,12 @@ export default function UsersPage() {
           </div>
         </div>
       );
-    } else if (role === "admin") {
-      // Blue liquid-button style for Admin
+    }
+
+    if (normalized === "admin") {
       return (
         <div className="relative h-[28px] overflow-hidden rounded-full bg-transparent shadow-[inset_0_0_10px_rgba(47,140,255,0.1)]">
-          <div 
+          <div
             className="absolute inset-0 rounded-full"
             style={{
               padding: '1px',
@@ -678,11 +604,12 @@ export default function UsersPage() {
           </div>
         </div>
       );
-    } else if (role === "manager") {
-      // Green liquid-button style for Manager
+    }
+
+    if (normalized === "manager") {
       return (
         <div className="relative h-[28px] overflow-hidden rounded-full bg-transparent shadow-[inset_0_0_10px_rgba(34,197,94,0.1)]">
-          <div 
+          <div
             className="absolute inset-0 rounded-full"
             style={{
               padding: '1px',
@@ -702,11 +629,12 @@ export default function UsersPage() {
           </div>
         </div>
       );
-    } else if (role === "user") {
-      // Grey liquid-button style for User
+    }
+
+    if (normalized === "user") {
       return (
         <div className="relative h-[28px] overflow-hidden rounded-full bg-transparent shadow-[inset_0_0_10px_rgba(156,163,175,0.1)]">
-          <div 
+          <div
             className="absolute inset-0 rounded-full"
             style={{
               padding: '1px',
@@ -727,8 +655,7 @@ export default function UsersPage() {
         </div>
       );
     }
-    
-    // Fallback to default badge
+
     return (
       <Badge variant={roleDef.color as any}>
         {roleDef.label}
@@ -834,11 +761,6 @@ export default function UsersPage() {
 
       {/* Users Table */}
       <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-        <div className="mb-4">
-          <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-            {users.length} user(s) in the system
-          </p>
-        </div>
         <div>
           {users.length === 0 ? (
             <div className="text-center py-8">
@@ -863,6 +785,8 @@ export default function UsersPage() {
               <TableBody>
                   {users.map((user, index) => {
                     const isCurrentlyActive = user.isActive ?? true;
+                    const normalizedUserRole = normalizeRole(user.role);
+                    const isTargetSuperAdmin = normalizedUserRole === "super_admin";
                     return (
                     <TableRow key={user.id} className={`border-[rgba(38,52,83,0.5)] ${index % 2 === 1 ? 'bg-[rgba(8,13,31,0.3)]' : ''} hover:bg-[rgba(14,22,42,0.8)]`}>
                       <TableCell className="font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
@@ -877,7 +801,7 @@ export default function UsersPage() {
                         {user.email}
                       </div>
                     </TableCell>
-                    <TableCell>{getRoleBadge(user.role)}</TableCell>
+                    <TableCell>{getRoleLabel(user.role)}</TableCell>
                       <TableCell className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       {user.employeeId ? (
                         (() => {
@@ -894,9 +818,6 @@ export default function UsersPage() {
                     </TableCell>
                     <TableCell>
                       {(() => {
-                        const userRole = user.role?.toLowerCase().replace(/[\s-]/g, "_");
-                        const isTargetSuperAdmin = userRole === "super_admin";
-                        
                         // Super Admin doesn't need invitation links
                         if (isTargetSuperAdmin) {
                           return <span className="text-xs text-muted-foreground">—</span>;
@@ -975,7 +896,7 @@ export default function UsersPage() {
                                   await queryClient.invalidateQueries({ queryKey: ["/api/users"] });
                                   toast({
                                     title: "Invitation generated",
-                                    description: "Invitation link has been created and email sent. Link expires in 30 minutes.",
+                                    description: "Invitation email has been sent. Link expires in 48 hours.",
                                   });
                                 } catch (err: any) {
                                   console.error("Error generating invitation:", err);
@@ -987,7 +908,7 @@ export default function UsersPage() {
                                 }
                               }}
                             >
-                              Generate Link
+                              {user.invitationStatus === "requested" ? "Resend Link" : "Generate Link"}
                             </Button>
                           );
                         }
@@ -995,9 +916,6 @@ export default function UsersPage() {
                     </TableCell>
                     <TableCell>
                       {(() => {
-                        const userRole = user.role?.toLowerCase().replace(/[\s-]/g, "_");
-                        const isTargetSuperAdmin = userRole === "super_admin";
-                        
                         // Super Admin only shows Owner badge, no invitation status
                         if (isTargetSuperAdmin) {
                           return (
@@ -1034,25 +952,25 @@ export default function UsersPage() {
                       })()}
                     </TableCell>
                     <TableCell>
-                      {user.role === "super_admin" ? (
-                        <Badge className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] text-xs h-[20px] px-2.5 py-0.5" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+                      {isTargetSuperAdmin ? (
+                        <Badge className="bg-[rgba(34,197,94,0.16)] text-[#22c55e] border border-[rgba(34,197,94,0.3)] text-xs h-[20px] px-2.5 py-0.5" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
                           Active
                         </Badge>
                       ) : (
-                        <Button
-                          size="sm"
-                          variant="outline"
+                        <button
+                          type="button"
                           disabled={togglingUserId === user.id || !canEditUsers}
-                          className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] text-xs h-[20px] min-h-[20px] max-h-[20px] px-2.5 py-0.5 rounded-md leading-none"
-                          style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500, lineHeight: '1', height: '20px', minHeight: '20px', maxHeight: '20px' }}
+                          className={`text-xs font-medium h-[20px] px-2.5 rounded-md border disabled:opacity-60 ${
+                            isCurrentlyActive
+                              ? "bg-[rgba(34,197,94,0.16)] text-[#22c55e] border-[rgba(34,197,94,0.3)]"
+                              : "bg-[rgba(255,62,122,0.16)] text-[#ff3e7a] border-[rgba(255,62,122,0.3)]"
+                          }`}
+                          style={{ fontFamily: "'Aeonik', sans-serif", lineHeight: '1' }}
                           onClick={() => handleToggleStatus(user.id, isCurrentlyActive)}
+                          title={isCurrentlyActive ? "Click to disable user" : "Click to enable user"}
                         >
-                          {togglingUserId === user.id
-                            ? "Updating..."
-                            : isCurrentlyActive
-                            ? "Disable"
-                            : "Enable"}
-                        </Button>
+                          {togglingUserId === user.id ? "Updating..." : isCurrentlyActive ? "Active" : "Inactive"}
+                        </button>
                       )}
                     </TableCell>
                     <TableCell className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
@@ -1062,34 +980,17 @@ export default function UsersPage() {
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-2">
-                        {/* Hide edit/delete for Super Admin when viewed by non-Super-Admin */}
-                        {!(user.role === "super_admin" && !isSuperAdmin) && (
-                          <>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
-                              onClick={() => handleEdit(user)}
-                              disabled={!canEditUsers}
-                            >
-                              <Edit className="w-4 h-4" />
-                            </Button>
-                            {canDeleteUsers && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(239,68,68,0.2)] hover:border-[rgba(239,68,68,0.5)]"
-                                onClick={() => handleDelete(user.id)}
-                                disabled={
-                                  // Disable if: (1) deleting self and super admin exists, OR (2) deleting super admin as non-super-admin
-                                  (user.id === currentUser?.id && canDeleteAccountData?.canDelete !== true) ||
-                                  (user.role?.toLowerCase().replace(/[\s-]/g, "_") === "super_admin" && !isSuperAdmin)
-                                }
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </Button>
-                            )}
-                          </>
+                        {/* Hide edit for Super Admin when viewed by non-Super-Admin */}
+                        {!(isTargetSuperAdmin && !isSuperAdmin) && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
+                            onClick={() => handleEdit(user)}
+                            disabled={!canEditUsers}
+                          >
+                            <Edit className="w-4 h-4" />
+                          </Button>
                         )}
                       </div>
                     </TableCell>
@@ -1350,19 +1251,6 @@ export default function UsersPage() {
           </Form>
         </DialogContent>
         </Dialog>
-
-        {/* Delete Confirmation Dialog */}
-        <ConfirmDialog
-        open={deletingUserId !== null}
-        onOpenChange={(open) => !open && setDeletingUserId(null)}
-        onConfirm={() => {
-          if (deletingUserId) {
-            deleteMutation.mutate(deletingUserId);
-          }
-        }}
-        title="Delete User"
-        description="Are you sure you want to delete this user? This action cannot be undone."
-        />
 
         {/* Cooldown Dialog */}
         <InvitationCooldownDialog

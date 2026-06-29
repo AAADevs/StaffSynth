@@ -265,11 +265,12 @@ export class UserService {
 
   // user.service.ts
   async getAllByTenant(tenantId: string) {
-    return await prisma.user.findMany({
+    const users = await prisma.user.findMany({
       where: { tenantId, isActive: true },
       select: {
         id: true,
         email: true,
+        password: true,
         name: true,
         firstName: true,
         lastName: true,
@@ -282,9 +283,19 @@ export class UserService {
             permissions: true, // This gets the 44 permissions
           },
         },
-        // password is NOT included here
+        // Password is selected only to compute invitation status; it is stripped before returning.
       },
     });
+
+    return Promise.all(
+      users.map(async ({ password, ...user }) => {
+        const isPendingInvite = await bcrypt.compare("INVITED_USER_PENDING_SET_UP", password);
+        return {
+          ...user,
+          invitationStatus: user.role === Role.SUPER_ADMIN ? null : isPendingInvite ? "requested" : "accepted",
+        };
+      }),
+    );
   }
 
   async getById(userId: string) {
