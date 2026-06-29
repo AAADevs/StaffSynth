@@ -602,17 +602,17 @@ function ShiftFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[524px] p-0 bg-transparent border-0 shadow-none [&>button]:hidden overflow-hidden">
+      <DialogContent className="max-w-[720px] h-[90vh] p-0 bg-transparent border-0 shadow-none [&>button]:hidden overflow-hidden">
         <DialogHeader className="sr-only">
           <DialogTitle>{shift ? "Edit Shift" : "Add New Shift"}</DialogTitle>
           <DialogDescription>
             {shift ? "Update shift information" : "Create a new shift schedule for employees"}
           </DialogDescription>
         </DialogHeader>
-        <div className="relative bg-gradient-to-b from-[rgba(5,8,20,0)] to-[#050814] to-[59.679%] w-[524px] min-h-[454px] rounded-[14px] overflow-hidden flex flex-col">
+        <div className="relative bg-gradient-to-b from-[rgba(5,8,20,0)] to-[#050814] to-[59.679%] w-[720px] h-[90vh] rounded-[14px] overflow-hidden flex flex-col">
           <div className="absolute bg-[rgba(8,13,31,0.6)] h-full w-full rounded-[14px]" />
-          <div className="absolute bg-[rgba(47,140,255,0.1)] blur-[100px] filter left-[488px] rounded-full w-[256px] h-[256px] top-[580px] pointer-events-none" />
-          <div className="relative w-full min-h-[454px] flex flex-col">
+          <div className="absolute bg-[rgba(47,140,255,0.1)] blur-[100px] filter right-[-24px] rounded-full w-[256px] h-[256px] top-[580px] pointer-events-none" />
+          <div className="relative flex min-h-0 flex-1 flex-col">
             <div className="relative px-[32px] pt-[16px]">
               <div className="flex flex-col gap-1">
                 <h2 className="text-[24px] leading-[32px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
@@ -627,14 +627,14 @@ function ShiftFormDialog({
               </DialogClose>
             </div>
 
-            <div className="absolute left-1/2 top-[92px] -translate-x-1/2 w-[460px]">
+            <div className="mt-[21px] px-[32px]">
               <div className="bg-[rgba(38,52,83,0.5)] h-px w-full" />
             </div>
 
             <Form {...form}>
-              <form 
-                onSubmit={form.handleSubmit(handleSubmit)} 
-                className="relative flex-1 flex flex-col px-[32px] pt-[21px] pb-[23px]"
+              <form
+                onSubmit={form.handleSubmit(handleSubmit)}
+                className="relative flex-1 overflow-y-auto px-[32px] pt-[21px] pb-[23px]"
               >
                 {/* Name */}
                 <FormField control={form.control} name="name" render={({ field }) => (

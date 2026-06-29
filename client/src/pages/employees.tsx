@@ -244,19 +244,19 @@ export default function Employees() {
                       Add Employee
                     </PurpleLiquidButton>
                   </DialogTrigger>
-                  <DialogContent className="max-w-[524px] max-h-[90vh] p-0 bg-transparent border-0 shadow-none [&>button]:hidden overflow-hidden">
-                    <div className="relative bg-gradient-to-b from-[rgba(5,8,20,0)] to-[#050814] to-[59.679%] w-[524px] max-h-[90vh] rounded-[14px] overflow-hidden flex flex-col">
+                  <DialogContent className="max-w-[720px] h-[90vh] p-0 bg-transparent border-0 shadow-none [&>button]:hidden overflow-hidden">
+                    <div className="relative bg-gradient-to-b from-[rgba(5,8,20,0)] to-[#050814] to-[59.679%] w-[720px] h-[90vh] rounded-[14px] overflow-hidden flex flex-col">
                       <div className="absolute bg-[rgba(8,13,31,0.6)] h-full w-full rounded-[14px]" />
                       <DialogClose className="absolute right-5 top-5 w-6 h-6 flex items-center justify-center text-[#c3c8d9] hover:text-[#f9faff] transition-colors z-10">
                         <X className="w-6 h-6" />
                       </DialogClose>
                       <div className="relative flex-1 w-full overflow-y-auto min-h-0">
-                        <div className="relative w-[524px] min-h-[1224px] pb-4">
-                          <div className="absolute flex flex-col gap-1 left-[32px] top-[16px] w-[460px]">
+                        <div className="relative w-[720px] min-h-[1224px] pb-4">
+                          <div className="absolute flex flex-col gap-1 left-[32px] top-[24px] w-[656px]">
                             <h2 className="text-2xl font-medium text-[#f9faff] leading-8" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                               {editingEmployee ? "Edit Employee" : "Add New Employees"}
                             </h2>
-                            <p className="text-sm text-[#c3c8d9] leading-6 whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                            <p className="text-sm text-[#c3c8d9] leading-6" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                               Create a new employee record in the system
                             </p>
                           </div>
@@ -267,12 +267,9 @@ export default function Employees() {
                               setEditingEmployee(null);
                             }} 
                           />
-                          <div className="absolute bg-[rgba(38,52,83,0.3)] h-[872px] right-[12px] rounded-[10px] top-[221px] w-[5px]">
-                            <div className="absolute bg-[#263453] h-[490px] right-0 rounded-[10px] top-0 w-[5px]" />
-                          </div>
                         </div>
                       </div>
-                      <div className="absolute bg-[rgba(47,140,255,0.1)] blur-[100px] filter left-[488px] rounded-[33554400px] size-[256px] top-[580px] pointer-events-none" />
+                      <div className="absolute bg-[rgba(47,140,255,0.1)] blur-[100px] filter right-[-24px] rounded-[33554400px] size-[256px] top-[580px] pointer-events-none" />
                     </div>
                   </DialogContent>
                 </Dialog>
@@ -571,19 +568,19 @@ export default function Employees() {
 
       {editingEmployee && (
         <Dialog open={!!editingEmployee} onOpenChange={() => setEditingEmployee(null)}>
-          <DialogContent className="max-w-[524px] max-h-[90vh] p-0 bg-transparent border-0 shadow-none [&>button]:hidden overflow-hidden">
-            <div className="relative bg-gradient-to-b from-[rgba(5,8,20,0)] to-[#050814] to-[59.679%] w-[524px] max-h-[90vh] rounded-[14px] overflow-hidden flex flex-col">
+          <DialogContent className="max-w-[720px] h-[90vh] p-0 bg-transparent border-0 shadow-none [&>button]:hidden overflow-hidden">
+            <div className="relative bg-gradient-to-b from-[rgba(5,8,20,0)] to-[#050814] to-[59.679%] w-[720px] h-[90vh] rounded-[14px] overflow-hidden flex flex-col">
               <div className="absolute bg-[rgba(8,13,31,0.6)] h-full w-full rounded-[14px]" />
               <DialogClose className="absolute right-5 top-5 w-6 h-6 flex items-center justify-center text-[#c3c8d9] hover:text-[#f9faff] transition-colors z-10">
                 <X className="w-6 h-6" />
               </DialogClose>
               <div className="relative flex-1 w-full overflow-y-auto min-h-0">
-                <div className="relative w-[524px] min-h-[1224px] pb-4">
-                  <div className="absolute flex flex-col gap-1 left-[32px] top-[16px] w-[460px]">
+                <div className="relative w-[720px] min-h-[1224px] pb-4">
+                  <div className="absolute flex flex-col gap-1 left-[32px] top-[24px] w-[656px]">
                     <h2 className="text-2xl font-medium text-[#f9faff] leading-8" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       Edit Employee
                     </h2>
-                    <p className="text-sm text-[#c3c8d9] leading-6 whitespace-nowrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                    <p className="text-sm text-[#c3c8d9] leading-6" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       Update employee information
                     </p>
                   </div>
@@ -591,12 +588,9 @@ export default function Employees() {
                     employee={editingEmployee}
                     onSuccess={() => setEditingEmployee(null)}
                   />
-                  <div className="absolute bg-[rgba(38,52,83,0.3)] h-[872px] right-[12px] rounded-[10px] top-[221px] w-[5px]">
-                    <div className="absolute bg-[#263453] h-[490px] right-0 rounded-[10px] top-0 w-[5px]" />
-                  </div>
                 </div>
               </div>
-              <div className="absolute bg-[rgba(47,140,255,0.1)] blur-[100px] filter left-[488px] rounded-[33554400px] size-[256px] top-[580px] pointer-events-none" />
+              <div className="absolute bg-[rgba(47,140,255,0.1)] blur-[100px] filter right-[-24px] rounded-[33554400px] size-[256px] top-[580px] pointer-events-none" />
             </div>
           </DialogContent>
         </Dialog>

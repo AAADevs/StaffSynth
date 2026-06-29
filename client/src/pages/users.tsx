@@ -45,6 +45,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogDescription,
+  DialogClose,
 } from "@/components/ui/dialog";
 import {
   Plus,
@@ -54,6 +55,8 @@ import {
   UserCog,
   Mail,
   Key,
+  Loader2,
+  X,
 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { RoleManagement } from "@/components/role-management";
@@ -217,6 +220,7 @@ export default function UsersPage() {
     expiresAt: null,
   });
   const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
+  const [invitingUserId, setInvitingUserId] = useState<string | null>(null);
 
   // Fetch current user to check role
   const { data: currentUser } = useQuery<User>({
@@ -869,13 +873,16 @@ export default function UsersPage() {
                           );
                         } else {
                           // Show generate link button only for pending, declined, or no invitation status
+                          const isSendingInvite = invitingUserId === user.id;
                           return (
                             <Button
                               size="sm"
                               variant="outline"
                               className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)]"
                               style={{ fontFamily: "'Aeonik', sans-serif" }}
+                              disabled={isSendingInvite}
                               onClick={async () => {
+                                setInvitingUserId(user.id);
                                 try {
                                   const res = await apiRequest("POST", `/api/users/${user.id}/invite`);
                                   if (!res.ok) {
@@ -905,10 +912,18 @@ export default function UsersPage() {
                                     description: err.message || "Failed to generate invitation",
                                     variant: "destructive",
                                   });
+                                } finally {
+                                  setInvitingUserId(null);
                                 }
                               }}
                             >
-                              {user.invitationStatus === "requested" ? "Resend Link" : "Generate Link"}
+                              {isSendingInvite ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : user.invitationStatus === "requested" ? (
+                                "Resend Link"
+                              ) : (
+                                "Generate Link"
+                              )}
                             </Button>
                           );
                         }
@@ -1061,20 +1076,35 @@ export default function UsersPage() {
           }
         }}
       >
-        <DialogContent className="max-w-2xl bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]" onOpenAutoFocus={(e) => e.preventDefault()}>
-          <DialogHeader>
-            <DialogTitle className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              {editingUser ? "Edit User" : "Add New User"}
-            </DialogTitle>
-            <DialogDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              {editingUser
-                ? "Update user information and role"
-                : "Create a new user account with role-based access"}
-            </DialogDescription>
-          </DialogHeader>
-          <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-              <div className="grid grid-cols-2 gap-4">
+        <DialogContent
+          className="max-w-[720px] h-[90vh] p-0 bg-transparent border-0 shadow-none [&>button]:hidden overflow-hidden"
+          onOpenAutoFocus={(e) => e.preventDefault()}
+        >
+          <div className="relative bg-gradient-to-b from-[rgba(5,8,20,0)] to-[#050814] to-[59.679%] w-[720px] h-[90vh] rounded-[14px] overflow-hidden flex flex-col">
+            <div className="absolute bg-[rgba(8,13,31,0.6)] h-full w-full rounded-[14px]" />
+            <div className="absolute bg-[rgba(47,140,255,0.1)] blur-[100px] filter right-[-24px] rounded-[33554400px] size-[256px] top-[580px] pointer-events-none" />
+            <DialogClose className="absolute right-5 top-5 w-6 h-6 flex items-center justify-center text-[#c3c8d9] hover:text-[#f9faff] transition-colors z-10">
+              <X className="w-6 h-6" />
+            </DialogClose>
+
+            <DialogHeader className="relative px-[32px] pt-[16px] pb-[21px]">
+              <DialogTitle className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                {editingUser ? "Edit User" : "Add New User"}
+              </DialogTitle>
+              <DialogDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                {editingUser
+                  ? "Update user information and role"
+                  : "Create a new user account with role-based access"}
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="relative px-[32px]">
+              <div className="bg-[rgba(38,52,83,0.5)] h-px w-full" />
+            </div>
+
+            <Form {...form}>
+              <form onSubmit={form.handleSubmit(onSubmit)} className="relative flex-1 overflow-y-auto px-[32px] pt-[21px] pb-[23px] space-y-4">
+                <div className="grid grid-cols-2 gap-4">
                 <FormField
                   control={form.control}
                   name="firstName"
@@ -1229,7 +1259,9 @@ export default function UsersPage() {
                 </div>
               )}
 
-              <div className="flex justify-end gap-2">
+              <div className="mb-6"><div className="bg-[rgba(38,52,83,0.5)] h-px w-full" /></div>
+
+              <div className="flex justify-center gap-2.5">
                 <Button
                   type="button"
                   variant="outline"
@@ -1249,6 +1281,7 @@ export default function UsersPage() {
               </div>
             </form>
           </Form>
+          </div>
         </DialogContent>
         </Dialog>
 

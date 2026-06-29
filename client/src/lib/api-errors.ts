@@ -5,6 +5,7 @@ const FIELD_LABELS: Record<string, string> = {
   firstName: "First name",
   lastName: "Last name",
   email: "Email",
+  password: "Password",
   phone: "Phone",
   departmentId: "Department",
   shiftId: "Shift",

@@ -595,8 +595,15 @@ export function NewSidebar() {
             </Link>
           )}
           <button
-            onClick={() => {
-              window.location.href = "/api/logout";
+            onClick={async () => {
+              try {
+                await fetch("/api/logout", {
+                  method: "POST",
+                  credentials: "include",
+                });
+              } finally {
+                window.location.href = "/";
+              }
             }}
             className={`relative rounded-[10px] h-10 transition-all duration-300 hover:opacity-80 ${isCollapsed ? "w-10 mx-auto" : "w-full"}`}
             data-testid="button-logout"

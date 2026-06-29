@@ -1,10 +1,20 @@
 import { z } from 'zod';
 
 const RoleEnum = z.enum(["ADMIN", "MANAGER", "USER"]);
+const passwordPolicyMessage =
+  "Password must be at least 8 characters and include uppercase, lowercase, number, and special character.";
+
+const strongPasswordSchema = z
+  .string()
+  .min(8, passwordPolicyMessage)
+  .regex(/[A-Z]/, passwordPolicyMessage)
+  .regex(/[a-z]/, passwordPolicyMessage)
+  .regex(/[0-9]/, passwordPolicyMessage)
+  .regex(/[^A-Za-z0-9]/, passwordPolicyMessage);
 
 export const registerSchema = z.object({
   email: z.string().email(),
-  password: z.string().min(8, "Password must be at least 8 characters"),
+  password: strongPasswordSchema,
   firstName: z.string().min(2, "First name is required"),
   lastName: z.string().min(2, "Last name is required"),
   // companyName is optional because it's not sent during an invitation
