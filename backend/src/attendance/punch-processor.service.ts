@@ -73,7 +73,12 @@ function mapEngineStatusToPrisma(
 }
 
 function recordToDayState(
-  record: { checkIn: string | null; checkOut: string | null; totalHours: unknown } | null,
+  record: {
+    checkIn: string | null;
+    checkOut: string | null;
+    totalHours: unknown;
+    flags?: unknown;
+  } | null,
   lastPunchAt: Date | null,
 ): AttendanceDayState | null {
   if (!record) return null;
@@ -88,6 +93,10 @@ function recordToDayState(
     clockIn,
     clockOut,
     workMinutes,
+    flags:
+      record.flags && typeof record.flags === "object"
+        ? (record.flags as AttendanceDayState["flags"])
+        : {},
     lastPunchAt,
   };
 }
@@ -231,6 +240,7 @@ export async function processRawPunchForPrisma(
         const bioFields = {
           source: "biometric",
           biometricStatus: "success",
+          flags: machine.flags as Prisma.InputJsonValue,
           deviceLogHash: createHash("sha256")
             .update(`${punch.id}:${timestamp.toISOString()}`)
             .digest("hex"),

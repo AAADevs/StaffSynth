@@ -449,7 +449,14 @@ export class AttendanceService {
           hireDate: true,
           shiftId: true,
           overtimeEligible: true,
-          shift: { select: { daysOfWeek: true } },
+          shift: {
+            select: {
+              daysOfWeek: true,
+              startTime: true,
+              clockInLateMargin: true,
+              gracePeriod: true,
+            },
+          },
         },
       },
       device: { select: { id: true, name: true } },
@@ -561,6 +568,13 @@ export class AttendanceService {
             lastName: true,
             employeeId: true,
             overtimeEligible: true,
+            shift: {
+              select: {
+                startTime: true,
+                clockInLateMargin: true,
+                gracePeriod: true,
+              },
+            },
           },
         },
         device: { select: { id: true, name: true } },

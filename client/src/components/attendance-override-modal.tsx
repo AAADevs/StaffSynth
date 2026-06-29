@@ -95,6 +95,24 @@ export function AttendanceOverrideModal({
     return new Date(year, month - 1, day, hours, minutes);
   };
 
+  const formatDateKey = (date: Date): string => {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  };
+
+  const formatTimeKey = (date: Date): string => {
+    const hours = String(date.getHours()).padStart(2, '0');
+    const minutes = String(date.getMinutes()).padStart(2, '0');
+    return `${hours}:${minutes}`;
+  };
+
+  const isSyntheticSystemRecord = (candidate: AttendanceWithEmployee): boolean => {
+    const id = String((candidate as any).id ?? "");
+    return id.startsWith("absent-") || id.startsWith("holiday-");
+  };
+
   const updateDateOnly = (dateTimeStr: string, newDate: Date, defaultHours: number = 9, defaultMinutes: number = 0): string => {
     if (!dateTimeStr) {
       const dateWithDefault = new Date(newDate);
@@ -118,6 +136,10 @@ export function AttendanceOverrideModal({
   };
 
   const handleSubmit = async () => {
+    if (!record) return;
+
+    const currentRecord = record;
+
     // Validate
     const newErrors: typeof errors = {};
     
@@ -146,20 +168,35 @@ export function AttendanceOverrideModal({
       const clockInUTC = fromCompanyTimezone(clockInCompanyTz, companyTimezone);
       const clockOutUTC = clockOutCompanyTz ? fromCompanyTimezone(clockOutCompanyTz, companyTimezone) : null;
       
-      // CRITICAL: Do NOT send attendanceStatus or biometricStatus
-      // Only send clockIn, clockOut, and overrideReason
-      const response = await fetch(`/api/attendance/${record?.id}`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        credentials: "include",
-        body: JSON.stringify({
-          clockIn: clockInUTC.toISOString(),
-          clockOut: clockOutUTC ? clockOutUTC.toISOString() : null,
-          overrideReason: overrideReason.trim(),
-        }),
-      });
+      const response = isSyntheticSystemRecord(currentRecord)
+        ? await fetch(`/api/attendance/upsert`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            credentials: "include",
+            body: JSON.stringify({
+              employeeId: currentRecord.employeeId,
+              workDate: formatDateKey(clockInCompanyTz),
+              status: "PRESENT",
+              checkIn: formatTimeKey(clockInCompanyTz),
+              checkOut: clockOutCompanyTz ? formatTimeKey(clockOutCompanyTz) : null,
+              overrideReason: overrideReason.trim(),
+            }),
+          })
+        : await fetch(`/api/attendance/${currentRecord.id}`, {
+            method: "PUT",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            credentials: "include",
+            body: JSON.stringify({
+              clockIn: clockInUTC.toISOString(),
+              clockOut: clockOutUTC ? clockOutUTC.toISOString() : null,
+              attendanceStatus: "PRESENT",
+              overrideReason: overrideReason.trim(),
+            }),
+          });
       
       if (!response.ok) {
         const error = await response.json();

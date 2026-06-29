@@ -88,6 +88,30 @@ function toIsoUtc(
   }
 }
 
+function timeToMinutes(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const match = value.match(/(\d{1,2}):(\d{2})/);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (Number.isNaN(hours) || Number.isNaN(minutes)) return null;
+  return hours * 60 + minutes;
+}
+
+function isLateArrival(record: any): boolean {
+  if (String(record.status ?? "").toUpperCase() === "LATE") return true;
+
+  const shift = record.employee?.shift;
+  const shiftStart = timeToMinutes(shift?.startTime);
+  const checkIn = timeToMinutes(record.checkIn);
+  if (shiftStart == null || checkIn == null) return false;
+
+  const lateMargin = Number(
+    shift?.clockInLateMargin ?? shift?.gracePeriod ?? 0,
+  );
+  return checkIn > shiftStart + lateMargin;
+}
+
 function buildAttendanceFlag(record: any): AttendanceListItem["attendanceFlag"] {
   const flags = record.flags && typeof record.flags === "object" ? record.flags : {};
 
@@ -107,11 +131,12 @@ function buildAttendanceFlag(record: any): AttendanceListItem["attendanceFlag"] 
     };
   }
 
-  if (flags.LATE || flags.EARLY_EXIT || flags.OT) {
+  const isLate = flags.LATE || isLateArrival(record);
+  if (isLate || flags.EARLY_EXIT || flags.OT) {
     return {
       severity: "yellow",
-      code: flags.LATE ? "LATE" : flags.EARLY_EXIT ? "EARLY_EXIT" : "OT",
-      label: flags.LATE
+      code: isLate ? "LATE" : flags.EARLY_EXIT ? "EARLY_EXIT" : "OT",
+      label: isLate
         ? "Late punch"
         : flags.EARLY_EXIT
           ? "Early exit punch"

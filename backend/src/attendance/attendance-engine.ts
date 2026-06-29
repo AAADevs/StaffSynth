@@ -84,7 +84,7 @@ export function processPunch(
       ? Math.round(options.maxShiftDurationHours * 60)
       : ATTENDANCE_CONSTANTS.MAX_SHIFT_MINUTES;
 
-  const flags: PunchFlags = {};
+  const flags: PunchFlags = { ...(currentState?.flags ?? {}) };
   const currentStateVal: AttendanceState = currentState?.state || "NONE";
 
   if (currentStateVal === "CLOSED") {
@@ -153,7 +153,9 @@ export function processPunch(
   const clockInWindowStart = new Date(
     shiftWindow.startUTC.getTime() - shiftWindow.graceInMinutes * 60000,
   );
-  const clockInWindowEnd = new Date(shiftWindow.startUTC.getTime() + 2 * 3600000);
+  const clockInLateCutoff = new Date(
+    shiftWindow.startUTC.getTime() + shiftWindow.graceInMinutes * 60000,
+  );
   const clockOutWindowStart = new Date(shiftWindow.endUTC.getTime() - 2 * 3600000);
   const clockOutWindowEnd = shiftWindow.otAllowanceMinutes
     ? new Date(
@@ -177,7 +179,7 @@ export function processPunch(
         message: "Invalid IN",
       };
     }
-    if (timestamp > clockInWindowEnd) {
+    if (timestamp > clockInLateCutoff) {
       flags.LATE = true;
     }
   }
