@@ -630,6 +630,7 @@ model LeavePolicy {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  deletedAt DateTime?
 }
 
 model LeaveApplication {

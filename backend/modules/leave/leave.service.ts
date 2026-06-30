@@ -140,6 +140,7 @@ export class LeaveService {
       where: {
         tenantId,
         isActive: true,
+        deletedAt: null,
       },
       orderBy: { createdAt: "desc" },
     });
@@ -147,12 +148,12 @@ export class LeaveService {
 
   async getLeavePolicyById(id: string, tenantId: string) {
     return prisma.leavePolicy.findFirst({
-      where: { id, tenantId },
+      where: { id, tenantId, deletedAt: null },
     });
   }
 
   async updateLeavePolicy(id: string, tenantId: string, data: Record<string, unknown>) {
-    const existing = await prisma.leavePolicy.findFirst({ where: { id, tenantId } });
+    const existing = await prisma.leavePolicy.findFirst({ where: { id, tenantId, deletedAt: null } });
     if (!existing) throw new Error("Leave type not found");
 
     return prisma.leavePolicy.update({
@@ -182,12 +183,12 @@ export class LeaveService {
   }
 
   async deleteLeavePolicy(id: string, tenantId: string) {
-    const existing = await prisma.leavePolicy.findFirst({ where: { id, tenantId } });
+    const existing = await prisma.leavePolicy.findFirst({ where: { id, tenantId, deletedAt: null } });
     if (!existing) throw new Error("Leave type not found");
 
     await prisma.leavePolicy.update({
       where: { id },
-      data: { isActive: false },
+      data: { deletedAt: new Date(), isActive: false },
     });
   }
 
@@ -215,7 +216,7 @@ async getEmployeeBalance(tenantId: string, employeeId: string, year: number) {
       include: { policy: { select: { name: true } } }
     }),
     prisma.leavePolicy.findMany({
-      where: { tenantId, isActive: true }
+      where: { tenantId, isActive: true, deletedAt: null }
     })
   ]);
 
@@ -430,7 +431,7 @@ async getAllEmployeeBalances(tenantId: string, year: number, page: number, limit
   }
 
   async initializeDefaultLeaveTypes(tenantId: string) {
-    const existing = await prisma.leavePolicy.count({ where: { tenantId } });
+    const existing = await prisma.leavePolicy.count({ where: { tenantId, deletedAt: null } });
     if (existing > 0) return;
 
     const defaults = [

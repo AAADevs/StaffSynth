@@ -1424,7 +1424,10 @@ export class CompatController {
   async getLeaveTypes(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.tenantId!;
-      const policies = await leaveService.getLeavePolicies(tenantId);
+      const policies = await prisma.leavePolicy.findMany({
+        where: { tenantId, deletedAt: null },
+        orderBy: { createdAt: "desc" },
+      });
       res.json(policies.map((policy) => mapLeavePolicyToLegacy(policy, tenantId)));
     } catch (error) {
       next(error);
@@ -1590,7 +1593,10 @@ export class CompatController {
   async getLeavePolicies(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.tenantId!;
-      const policies = await leaveService.getLeavePolicies(tenantId);
+      const policies = await prisma.leavePolicy.findMany({
+        where: { tenantId, deletedAt: null },
+        orderBy: { createdAt: "desc" },
+      });
       res.json(policies.map((policy) => mapLeavePolicyToAdminLegacy(policy, tenantId)));
     } catch (error) {
       next(error);

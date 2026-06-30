@@ -1386,6 +1386,9 @@ function LeaveTypesSection() {
                       <Badge className={lt.isPaid ? "bg-green-500/20 text-green-400 border-green-500/30 text-[10px] px-1.5 py-0" : "bg-red-500/20 text-red-400 border-red-500/30 text-[10px] px-1.5 py-0"}>
                         {lt.isPaid ? "Paid" : "Unpaid"}
                       </Badge>
+                      <Badge className={lt.isActive ? "bg-green-500/20 text-green-400 border-green-500/30 text-[10px] px-1.5 py-0" : "bg-gray-500/20 text-gray-400 border-gray-500/30 text-[10px] px-1.5 py-0"}>
+                        {lt.isActive ? "Active" : "Inactive"}
+                      </Badge>
                       <Badge className={lt.isAccrued ? "bg-blue-500/20 text-blue-400 border-blue-500/30 text-[10px] px-1.5 py-0" : "bg-purple-500/20 text-purple-400 border-purple-500/30 text-[10px] px-1.5 py-0"}>
                         {lt.isAccrued ? "Accrual" : lt.maxDaysPerYear === 0 ? "Unlimited" : "Front-Load"}
                       </Badge>

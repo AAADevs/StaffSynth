@@ -72,6 +72,7 @@ interface LeaveRequest {
 interface LeaveBalance {
   id: number;
   employeeId: number;
+  employeeName?: string;
   leaveTypeId: number;
   year: number;
   totalAccrued: number;
@@ -787,7 +788,7 @@ function LeaveBalancesTab() {
                   const remaining = total - b.used - b.forfeited;
                   return (
                     <tr key={b.id} className="border-b border-[rgba(38,52,83,0.15)]">
-                      <td className="py-3 px-3 text-sm text-[#f9faff]">Employee #{b.employeeId}</td>
+                      <td className="py-3 px-3 text-sm text-[#f9faff]">{b.employeeName || `Employee #${b.employeeId}`}</td>
                       <td className="py-3 px-3 text-sm text-[#c3c8d9]">{getLeaveTypeName(b.leaveTypeId)}</td>
                       <td className="py-3 px-3 text-sm text-right text-[#f9faff]">{b.totalAccrued.toFixed(1)}</td>
                       <td className="py-3 px-3 text-sm text-right text-[#f9faff]">{b.frontLoadedAmount.toFixed(1)}</td>
