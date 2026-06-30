@@ -4,6 +4,87 @@ import { payrollSnapshotBuilder } from "../../src/payroll/payroll-snapshot-build
 import { payrollRuleEngine } from "../../src/payroll/payroll-rule-engine";
 import { generateSalarySlipPDF } from "../../src/payroll/salary-slip-pdf.service";
 
+const db = prisma as any;
+
+function toNumber(value: unknown): number {
+  if (value === null || value === undefined) return 0;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : 0;
+}
+
+function roundMoney(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function toStatus(value: unknown): string {
+  return String(value || "DRAFT").toLowerCase();
+}
+
+function parseRequiredDate(value: unknown, fieldName: string): Date {
+  if (!value) throw new Error(`${fieldName} is required`);
+  const date = new Date(String(value));
+  if (Number.isNaN(date.getTime())) {
+    throw new Error(`${fieldName} is invalid`);
+  }
+  return date;
+}
+
+function getMonthYear(date: Date) {
+  return {
+    month: date.getMonth() + 1,
+    year: date.getFullYear(),
+  };
+}
+
+function mapPeriod(period: any) {
+  return {
+    ...period,
+    companyId: period.tenantId,
+    status: String(period.status || "draft").toLowerCase(),
+  };
+}
+
+function mapPayrollEntry(record: any) {
+  const grossPay = toNumber(record.grossSalary);
+  const netPay = toNumber(record.netSalary);
+
+  return {
+    id: record.id,
+    payrollPeriodId: record.periodId,
+    employeeId: record.employeeId,
+    employee: record.employee
+      ? {
+          id: record.employee.id,
+          firstName: record.employee.firstName,
+          lastName: record.employee.lastName,
+          employeeId: record.employee.employeeId,
+        }
+      : undefined,
+    baseSalary: toNumber(record.baseSalary),
+    regularPay: toNumber(record.regularPay),
+    overtimeHours: toNumber(record.overtimeHours),
+    overtimeRate: toNumber(record.overtimeRate),
+    overtimePay: toNumber(record.overtimePay),
+    medicalAllowance: toNumber(record.medicalAllowance),
+    transportationAllowance: toNumber(record.transportationAllowance),
+    absentDeduction: toNumber(record.absentDeduction),
+    grossPay,
+    taxDeduction: toNumber(record.taxDeduction),
+    loanDeduction: toNumber(record.loanDeduction),
+    advanceDeduction: toNumber(record.advanceDeduction),
+    otherDeductions: toNumber(record.otherDeductions),
+    totalDeductions: toNumber(record.totalDeductions),
+    netPay,
+    currency: record.currency || record.employee?.currency || "PKR",
+    calculationType: record.calculationType || "MONTHLY",
+    status: toStatus(record.status),
+    calculatedAt: record.calculatedAt || record.createdAt,
+    calculatedBy: record.calculatedBy,
+    notes: record.notes,
+    snapshotData: record.snapshotData,
+  };
+}
+
 export class PayrollService {
   async calculateDraftPayroll(
     tenantId: string,
@@ -27,9 +108,14 @@ export class PayrollService {
       });
 
       const calc = payrollRuleEngine.calculate({ snapshot, employee: emp });
-      const tax = Number(emp.monthlyTaxDeduction || 0);
+      const tax = toNumber(emp.monthlyTaxDeduction);
+      const loanDeductions = await this.getLoanDeductionsForEmployee(
+        tenantId,
+        emp.id,
+        periodEnd,
+      );
       const totalHours = snapshot.workHours + snapshot.overtimeHours;
-      const netSalary = calc.grossPay - tax;
+      const netSalary = calc.grossPay - tax - loanDeductions.total;
 
       drafts.push({
         employeeId: emp.id,
@@ -42,8 +128,12 @@ export class PayrollService {
         medical: Number(emp.medicalAllowance || 0).toFixed(2),
         transport: Number(emp.transportationAllowance || 0).toFixed(2),
         hoursPay: calc.regularPay.toFixed(2),
+        overtimeHours: snapshot.overtimeHours.toFixed(2),
+        overtimePay: calc.overtimePay.toFixed(2),
         grossSalary: calc.grossPay.toFixed(2),
         tax: tax.toFixed(2),
+        loanDeduction: loanDeductions.loan.toFixed(2),
+        advanceDeduction: loanDeductions.advance.toFixed(2),
         netSalary: netSalary.toFixed(2),
       });
     }
@@ -51,7 +141,292 @@ export class PayrollService {
     return drafts;
   }
 
+  async listPeriods(tenantId: string) {
+    const periods = await db.payrollPeriod.findMany({
+      where: { tenantId },
+      orderBy: [{ year: "desc" }, { month: "desc" }, { periodStart: "desc" }],
+    });
+    return periods.map(mapPeriod);
+  }
+
+  async createPeriod(
+    tenantId: string,
+    data: { periodStart?: string; periodEnd?: string; notes?: string },
+  ) {
+    const periodStart = parseRequiredDate(data.periodStart, "periodStart");
+    const periodEnd = parseRequiredDate(data.periodEnd, "periodEnd");
+
+    if (periodEnd < periodStart) {
+      throw new Error("periodEnd must be after periodStart");
+    }
+
+    const { month, year } = getMonthYear(periodStart);
+    const period = await db.payrollPeriod.create({
+      data: {
+        tenantId,
+        periodStart,
+        periodEnd,
+        month,
+        year,
+        notes: data.notes || null,
+        status: "draft",
+      },
+    });
+
+    return mapPeriod(period);
+  }
+
+  async activatePeriod(tenantId: string, periodId: string) {
+    const period = await this.getPeriodOrThrow(tenantId, periodId);
+    if (period.status === "locked") {
+      throw new Error("Locked payroll periods cannot be activated");
+    }
+
+    const updated = await db.payrollPeriod.update({
+      where: { id: period.id },
+      data: { status: "processing" },
+    });
+    return mapPeriod(updated);
+  }
+
+  async closePeriod(tenantId: string, periodId: string, userId?: string) {
+    return this.markPeriodPaid(tenantId, periodId, userId);
+  }
+
+  async calculatePeriodPayroll(
+    tenantId: string,
+    periodId: string,
+    calculatedBy?: string,
+  ) {
+    const period = await this.getPeriodOrThrow(tenantId, periodId);
+    if (period.status === "approved" || period.status === "locked") {
+      throw new Error("Approved or locked payroll periods cannot be recalculated");
+    }
+
+    const employees = await prisma.employee.findMany({
+      where: { tenantId, status: "active", deletedAt: null },
+    });
+
+    const entries = [];
+    for (const employee of employees) {
+      const entry = await this.calculateEmployeeForPeriod(
+        tenantId,
+        period,
+        employee,
+        calculatedBy,
+      );
+      entries.push(entry);
+    }
+
+    await db.payrollPeriod.update({
+      where: { id: period.id },
+      data: { status: "processing" },
+    });
+
+    return {
+      periodId,
+      entriesCalculated: entries.length,
+      entries,
+    };
+  }
+
+  async getPeriodEntries(tenantId: string, periodId: string) {
+    await this.getPeriodOrThrow(tenantId, periodId);
+    const records = await prisma.payroll.findMany({
+      where: { tenantId, periodId },
+      include: {
+        employee: { select: { id: true, firstName: true, lastName: true, employeeId: true, currency: true } },
+      },
+      orderBy: { employee: { firstName: "asc" } },
+    } as any);
+
+    return records.map(mapPayrollEntry);
+  }
+
+  async getEntry(tenantId: string, payrollId: string) {
+    const record: any = await prisma.payroll.findFirst({
+      where: { id: payrollId, tenantId },
+      include: {
+        employee: { select: { id: true, firstName: true, lastName: true, employeeId: true, currency: true } },
+      },
+    } as any);
+    if (!record) throw new Error("Payroll entry not found");
+    return mapPayrollEntry(record);
+  }
+
+  async getEntrySnapshot(tenantId: string, payrollId: string) {
+    const record: any = await db.payroll.findFirst({
+      where: { id: payrollId, tenantId },
+      select: { snapshotData: true },
+    } as any);
+    if (!record) throw new Error("Payroll entry not found");
+    return record.snapshotData || null;
+  }
+
+  async updateEntry(
+    tenantId: string,
+    payrollId: string,
+    data: {
+      grossPay?: number;
+      taxDeduction?: number;
+      loanDeduction?: number;
+      advanceDeduction?: number;
+      otherDeductions?: number;
+      notes?: string;
+    },
+  ) {
+    const existing = await prisma.payroll.findFirst({
+      where: { id: payrollId, tenantId },
+    });
+    if (!existing) throw new Error("Payroll entry not found");
+    if (String(existing.status) === "PAID") {
+      throw new Error("Paid payroll entries cannot be edited");
+    }
+
+    const grossPay =
+      data.grossPay !== undefined ? toNumber(data.grossPay) : toNumber((existing as any).grossSalary);
+    const taxDeduction =
+      data.taxDeduction !== undefined ? toNumber(data.taxDeduction) : toNumber((existing as any).taxDeduction);
+    const loanDeduction =
+      data.loanDeduction !== undefined ? toNumber(data.loanDeduction) : toNumber((existing as any).loanDeduction);
+    const advanceDeduction =
+      data.advanceDeduction !== undefined ? toNumber(data.advanceDeduction) : toNumber((existing as any).advanceDeduction);
+    const otherDeductions =
+      data.otherDeductions !== undefined ? toNumber(data.otherDeductions) : toNumber((existing as any).otherDeductions);
+    const totalDeductions = roundMoney(
+      taxDeduction + loanDeduction + advanceDeduction + otherDeductions,
+    );
+    const netSalary = roundMoney(grossPay - totalDeductions);
+
+    const record = await prisma.payroll.update({
+      where: { id: payrollId },
+      data: {
+        grossSalary: grossPay,
+        netSalary,
+        taxDeduction,
+        loanDeduction,
+        advanceDeduction,
+        otherDeductions,
+        totalDeductions,
+        notes: data.notes ?? (existing as any).notes,
+      } as any,
+      include: {
+        employee: { select: { id: true, firstName: true, lastName: true, employeeId: true, currency: true } },
+      },
+    } as any);
+
+    return mapPayrollEntry(record);
+  }
+
+  async approvePeriodPayroll(
+    tenantId: string,
+    periodId: string,
+    adminId: string,
+  ) {
+    const period = await this.getPeriodOrThrow(tenantId, periodId);
+    if (period.status === "locked") {
+      throw new Error("Locked payroll periods are already closed");
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const update = await tx.payroll.updateMany({
+        where: { tenantId, periodId },
+        data: {
+          status: "APPROVED",
+          approvedBy: adminId,
+          approvedAt: new Date(),
+        } as any,
+      });
+      const updatedPeriod = await (tx as any).payrollPeriod.update({
+        where: { id: period.id },
+        data: {
+          status: "approved",
+          approvedBy: adminId,
+          approvedAt: new Date(),
+        },
+      });
+      return { update, updatedPeriod };
+    });
+
+    return {
+      periodId,
+      entriesApproved: result.update.count,
+      attendanceRecordsLocked: 0,
+      period: mapPeriod(result.updatedPeriod),
+    };
+  }
+
+  async markPeriodPaid(tenantId: string, periodId: string, userId?: string) {
+    const period = await this.getPeriodOrThrow(tenantId, periodId);
+    if (period.status !== "approved" && period.status !== "locked") {
+      throw new Error("Only approved payroll periods can be locked/paid");
+    }
+
+    const now = new Date();
+    const result = await prisma.$transaction(async (tx) => {
+      const payrolls = await tx.payroll.findMany({
+        where: { tenantId, periodId },
+        select: { id: true },
+      });
+      const payrollIds = payrolls.map((p) => p.id);
+
+      await tx.payroll.updateMany({
+        where: { tenantId, periodId },
+        data: { status: "PAID", paidBy: userId || null, paidAt: now } as any,
+      });
+
+      if (payrollIds.length > 0) {
+        const installments = await tx.loanInstallment.findMany({
+          where: {
+            payrollId: { in: payrollIds },
+            status: "PENDING",
+          },
+          include: { loan: true },
+        });
+
+        for (const installment of installments) {
+          await tx.loanInstallment.update({
+            where: { id: installment.id },
+            data: { status: "PAID", paidDate: now },
+          });
+
+          const remainingBalance = Math.max(
+            0,
+            toNumber(installment.loan.remainingBalance) - toNumber(installment.amount),
+          );
+          await tx.loan.update({
+            where: { id: installment.loanId },
+            data: {
+              remainingBalance,
+              status: remainingBalance <= 0 ? "COMPLETED" : installment.loan.status,
+            } as any,
+          });
+        }
+      }
+
+      const updatedPeriod = await (tx as any).payrollPeriod.update({
+        where: { id: period.id },
+        data: { status: "locked", lockedBy: userId || null, lockedAt: now },
+      });
+
+      return { updatedPeriod, paidCount: payrollIds.length };
+    });
+
+    return {
+      periodId,
+      entriesPaid: result.paidCount,
+      period: mapPeriod(result.updatedPeriod),
+    };
+  }
+
   async savePayrollRecord(tenantId: string, data: any) {
+    const grossSalary = toNumber(data.grossSalary);
+    const taxDeduction = toNumber(data.taxDeduction ?? data.tax);
+    const loanDeduction = toNumber(data.loanDeduction);
+    const advanceDeduction = toNumber(data.advanceDeduction);
+    const otherDeductions = toNumber(data.otherDeductions);
+    const totalDeductions =
+      taxDeduction + loanDeduction + advanceDeduction + otherDeductions;
     const payrollData: any = {
       tenantId,
       employeeId: data.employeeId,
@@ -61,8 +436,20 @@ export class PayrollService {
       presentDays: Number(data.presentDays || 0),
       absentDays: Number(data.absentDays || 0),
       leaveDays: Number(data.leaveDays || 0),
-      grossSalary: data.grossSalary || 0,
-      netSalary: data.netSalary || 0,
+      grossSalary,
+      netSalary: data.netSalary ?? roundMoney(grossSalary - totalDeductions),
+      baseSalary: toNumber(data.baseSalary ?? data.basicSalary),
+      regularPay: toNumber(data.regularPay ?? data.hoursPay),
+      overtimeHours: toNumber(data.overtimeHours),
+      overtimePay: toNumber(data.overtimePay),
+      medicalAllowance: toNumber(data.medicalAllowance ?? data.medical),
+      transportationAllowance: toNumber(data.transportationAllowance ?? data.transport),
+      taxDeduction,
+      loanDeduction,
+      advanceDeduction,
+      otherDeductions,
+      totalDeductions,
+      currency: data.currency || "PKR",
       status: "PENDING_APPROVAL",
     };
 
@@ -103,8 +490,9 @@ export class PayrollService {
         employeeId,
         year,
       },
+      include: { period: true } as any,
       orderBy: { month: "desc" },
-    });
+    } as any);
 
     const summary = records.reduce(
       (acc, curr) => {
@@ -126,13 +514,30 @@ export class PayrollService {
     };
   }
 
-  async generateSalarySlipPdf(tenantId: string, payrollId: string) {
-    const record = await prisma.payroll.findFirst({
-      where: { id: payrollId, tenantId },
+  async generateSalarySlipPdf(
+    tenantId: string,
+    payrollId: string,
+    employeeId?: string,
+  ) {
+    return this.generateSalarySlipPdfForEmployee(tenantId, payrollId, employeeId);
+  }
+
+  async generateSalarySlipPdfForEmployee(
+    tenantId: string,
+    payrollId: string,
+    employeeId?: string,
+  ) {
+    const record: any = await db.payroll.findFirst({
+      where: {
+        id: payrollId,
+        tenantId,
+        ...(employeeId ? { employeeId } : {}),
+      },
       include: {
         employee: { include: { department: true } },
+        period: true,
       },
-    });
+    } as any);
 
     if (!record) {
       throw new Error("Payroll record not found");
@@ -142,12 +547,12 @@ export class PayrollService {
       where: { tenantId },
     });
 
-    const grossPay = Number(record.grossSalary || 0);
-    const netPay = Number(record.netSalary || 0);
-    const taxDeduction = grossPay - netPay;
+    const grossPay = toNumber(record.grossSalary);
+    const netPay = toNumber(record.netSalary);
+    const taxDeduction = toNumber((record as any).taxDeduction);
 
-    const periodStart = new Date(record.year, record.month - 1, 1);
-    const periodEnd = new Date(record.year, record.month, 0);
+    const periodStart = (record as any).period?.periodStart ?? new Date(record.year, record.month - 1, 1);
+    const periodEnd = (record as any).period?.periodEnd ?? new Date(record.year, record.month, 0);
 
     return generateSalarySlipPDF({
       tenantId,
@@ -168,11 +573,20 @@ export class PayrollService {
       },
       entry: {
         id: record.id,
+        baseSalary: toNumber((record as any).baseSalary),
+        regularPay: toNumber((record as any).regularPay),
+        overtimePay: toNumber((record as any).overtimePay),
+        medicalAllowance: toNumber((record as any).medicalAllowance),
+        transportationAllowance: toNumber((record as any).transportationAllowance),
+        absentDeduction: toNumber((record as any).absentDeduction),
         grossPay,
         netPay,
         taxDeduction: taxDeduction > 0 ? taxDeduction : undefined,
+        loanDeduction: toNumber((record as any).loanDeduction) || undefined,
+        advanceDeduction: toNumber((record as any).advanceDeduction) || undefined,
         currency: record.employee.currency ?? "PKR",
         calculatedAt: record.createdAt,
+        paidAt: (record as any).paidAt,
         status: String(record.status ?? "DRAFT"),
       },
       period: {
@@ -181,5 +595,235 @@ export class PayrollService {
         status: String(record.status ?? "DRAFT"),
       },
     });
+  }
+
+  async getPayrollByMonth(tenantId: string, year: number, month: number) {
+    const records = await prisma.payroll.findMany({
+      where: { tenantId, year, month },
+      include: {
+        employee: { select: { id: true, firstName: true, lastName: true, employeeId: true, currency: true } },
+      },
+      orderBy: { employee: { firstName: "asc" } },
+    } as any);
+    return records.map(mapPayrollEntry);
+  }
+
+  async listEmployeePayslips(tenantId: string, employeeId: string, year?: number) {
+    const records = await prisma.payroll.findMany({
+      where: {
+        tenantId,
+        employeeId,
+        ...(year ? { year } : {}),
+        status: { in: ["APPROVED", "PAID"] } as any,
+      },
+      include: { period: true } as any,
+      orderBy: [{ year: "desc" }, { month: "desc" }],
+    } as any);
+
+    return records.map((record: any) => ({
+      id: record.id,
+      grossPay: toNumber(record.grossSalary),
+      netPay: toNumber(record.netSalary),
+      status: toStatus(record.status),
+      currency: record.currency || "PKR",
+      periodStart: record.period?.periodStart ?? null,
+      periodEnd: record.period?.periodEnd ?? null,
+      calculatedAt: record.calculatedAt || record.createdAt,
+      paidAt: record.paidAt,
+      month: record.month,
+      year: record.year,
+    }));
+  }
+
+  private async calculateEmployeeForPeriod(
+    tenantId: string,
+    period: any,
+    employee: any,
+    calculatedBy?: string,
+  ) {
+    const snapshot = await payrollSnapshotBuilder.buildSnapshot({
+      employeeId: employee.id,
+      tenantId,
+      periodStart: period.periodStart,
+      periodEnd: period.periodEnd,
+    });
+    const calc = payrollRuleEngine.calculate({ snapshot, employee });
+    const deductions = await this.getLoanDeductionsForEmployee(
+      tenantId,
+      employee.id,
+      period.periodEnd,
+    );
+    const taxDeduction = toNumber(employee.monthlyTaxDeduction);
+    const totalDeductions = roundMoney(
+      taxDeduction + deductions.loan + deductions.advance,
+    );
+    const netSalary = roundMoney(calc.grossPay - totalDeductions);
+    const overtimeRate =
+      toNumber(employee.overtimeHourlyRate) ||
+      toNumber(employee.hourlyRate) * toNumber(employee.overtimeRate || 1.5) ||
+      toNumber(employee.overtimeRate);
+
+    const payrollData = {
+      tenantId,
+      employeeId: employee.id,
+      periodId: period.id,
+      month: period.month,
+      year: period.year,
+      totalHours: roundMoney(snapshot.workHours + snapshot.overtimeHours),
+      presentDays: snapshot.presentDays,
+      absentDays: snapshot.absentDays,
+      leaveDays: snapshot.leaveDays,
+      grossSalary: calc.grossPay,
+      netSalary,
+      baseSalary: calc.baseSalary,
+      regularPay: calc.regularPay,
+      overtimeHours: snapshot.overtimeHours,
+      overtimeRate,
+      overtimePay: calc.overtimePay,
+      medicalAllowance: calc.medicalAllowance,
+      transportationAllowance: calc.transportationAllowance,
+      absentDeduction: calc.absentDeduction,
+      taxDeduction,
+      loanDeduction: deductions.loan,
+      advanceDeduction: deductions.advance,
+      otherDeductions: 0,
+      totalDeductions,
+      currency: calc.currency,
+      calculationType: calc.calculationType,
+      snapshotData: {
+        ...snapshot,
+        loanInstallmentIds: deductions.installmentIds,
+        generatedLoanInstallments: deductions.generatedInstallments.map((i) => i.loanId),
+      },
+      calculatedAt: new Date(),
+      calculatedBy: calculatedBy || null,
+      status: "PENDING_APPROVAL",
+    };
+
+    const existing = await prisma.payroll.findFirst({
+      where: { employeeId: employee.id, month: period.month, year: period.year },
+    });
+
+    const record = existing
+      ? await prisma.payroll.update({
+          where: { id: existing.id },
+          data: payrollData as any,
+          include: { employee: { select: { id: true, firstName: true, lastName: true, employeeId: true, currency: true } } },
+        } as any)
+      : await prisma.payroll.create({
+          data: payrollData as any,
+          include: { employee: { select: { id: true, firstName: true, lastName: true, employeeId: true, currency: true } } },
+        } as any);
+
+    await prisma.loanInstallment.updateMany({
+      where: { payrollId: record.id, status: "PENDING" },
+      data: { payrollId: null },
+    });
+    if (deductions.installmentIds.length > 0) {
+      await prisma.loanInstallment.updateMany({
+        where: { id: { in: deductions.installmentIds }, status: "PENDING" },
+        data: { payrollId: record.id },
+      });
+    }
+    for (const planned of deductions.generatedInstallments) {
+      const created = await prisma.loanInstallment.create({
+        data: {
+          loanId: planned.loanId,
+          amount: planned.amount,
+          scheduledDate: period.periodEnd,
+          status: "PENDING",
+          payrollId: record.id,
+        },
+      });
+      deductions.installmentIds.push(created.id);
+    }
+
+    return mapPayrollEntry({
+      ...record,
+      snapshotData: {
+        ...payrollData.snapshotData,
+        loanInstallmentIds: deductions.installmentIds,
+      },
+    });
+  }
+
+  private async getPeriodOrThrow(tenantId: string, periodId: string) {
+    const period = await db.payrollPeriod.findFirst({
+      where: { id: periodId, tenantId },
+    });
+    if (!period) throw new Error("Payroll period not found");
+    return period;
+  }
+
+  private async getLoanDeductionsForEmployee(
+    tenantId: string,
+    employeeId: string,
+    periodEnd: Date,
+  ): Promise<{
+    loan: number;
+    advance: number;
+    total: number;
+    installmentIds: string[];
+    generatedInstallments: { loanId: string; amount: number }[];
+  }> {
+    const installments: any[] = await prisma.loanInstallment.findMany({
+      where: {
+        status: "PENDING",
+        scheduledDate: { lte: periodEnd },
+        loan: {
+          tenantId,
+          employeeId,
+          status: { in: ["APPROVED", "ACTIVE"] },
+        },
+      },
+      include: { loan: true },
+    } as any);
+
+    const loansWithInstallments = new Set(installments.map((i) => i.loanId));
+    const activeLoans = await prisma.loan.findMany({
+      where: {
+        tenantId,
+        employeeId,
+        status: { in: ["APPROVED", "ACTIVE"] },
+        remainingBalance: { gt: 0 },
+        NOT: { id: { in: Array.from(loansWithInstallments) } },
+      },
+    } as any);
+
+    let loan = 0;
+    let advance = 0;
+    const installmentIds: string[] = [];
+    const generatedInstallments: { loanId: string; amount: number }[] = [];
+
+    for (const installment of installments) {
+      const amount = Math.min(
+        toNumber(installment.amount),
+        toNumber(installment.loan.remainingBalance) || toNumber(installment.amount),
+      );
+      if (installment.loan.type === "ADVANCE") advance += amount;
+      else loan += amount;
+      installmentIds.push(installment.id);
+    }
+
+    for (const activeLoan of activeLoans) {
+      const amount = Math.min(
+        toNumber(activeLoan.installmentAmount) || toNumber(activeLoan.remainingBalance),
+        toNumber(activeLoan.remainingBalance),
+      );
+      if (amount <= 0) continue;
+      if (activeLoan.type === "ADVANCE") advance += amount;
+      else loan += amount;
+      generatedInstallments.push({ loanId: activeLoan.id, amount });
+    }
+
+    loan = roundMoney(loan);
+    advance = roundMoney(advance);
+    return {
+      loan,
+      advance,
+      total: roundMoney(loan + advance),
+      installmentIds,
+      generatedInstallments,
+    };
   }
 }

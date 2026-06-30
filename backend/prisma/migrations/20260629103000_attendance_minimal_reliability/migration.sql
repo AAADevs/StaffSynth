@@ -28,26 +28,47 @@ CREATE INDEX IF NOT EXISTS "AttendancePolicy_tenantId_isDefault_idx"
 CREATE INDEX IF NOT EXISTS "AttendancePolicy_tenantId_isActive_idx"
   ON "AttendancePolicy"("tenantId", "isActive");
 
-ALTER TABLE "AttendancePolicy"
-  ADD CONSTRAINT "AttendancePolicy_tenantId_fkey"
-  FOREIGN KEY ("tenantId") REFERENCES "Tenant"("id")
-  ON DELETE RESTRICT ON UPDATE CASCADE;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'AttendancePolicy_tenantId_fkey'
+  ) THEN
+    ALTER TABLE "AttendancePolicy"
+      ADD CONSTRAINT "AttendancePolicy_tenantId_fkey"
+      FOREIGN KEY ("tenantId") REFERENCES "Tenant"("id")
+      ON DELETE RESTRICT ON UPDATE CASCADE;
+  END IF;
+END $$;
 
 ALTER TABLE "Department" ADD COLUMN IF NOT EXISTS "policyId" TEXT;
 CREATE INDEX IF NOT EXISTS "Department_tenantId_policyId_idx"
   ON "Department"("tenantId", "policyId");
-ALTER TABLE "Department"
-  ADD CONSTRAINT "Department_policyId_fkey"
-  FOREIGN KEY ("policyId") REFERENCES "AttendancePolicy"("id")
-  ON DELETE SET NULL ON UPDATE CASCADE;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'Department_policyId_fkey'
+  ) THEN
+    ALTER TABLE "Department"
+      ADD CONSTRAINT "Department_policyId_fkey"
+      FOREIGN KEY ("policyId") REFERENCES "AttendancePolicy"("id")
+      ON DELETE SET NULL ON UPDATE CASCADE;
+  END IF;
+END $$;
 
 ALTER TABLE "Employee" ADD COLUMN IF NOT EXISTS "policyId" TEXT;
 CREATE INDEX IF NOT EXISTS "Employee_tenantId_policyId_idx"
   ON "Employee"("tenantId", "policyId");
-ALTER TABLE "Employee"
-  ADD CONSTRAINT "Employee_policyId_fkey"
-  FOREIGN KEY ("policyId") REFERENCES "AttendancePolicy"("id")
-  ON DELETE SET NULL ON UPDATE CASCADE;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'Employee_policyId_fkey'
+  ) THEN
+    ALTER TABLE "Employee"
+      ADD CONSTRAINT "Employee_policyId_fkey"
+      FOREIGN KEY ("policyId") REFERENCES "AttendancePolicy"("id")
+      ON DELETE SET NULL ON UPDATE CASCADE;
+  END IF;
+END $$;
 
 ALTER TABLE "Attendance" ADD COLUMN IF NOT EXISTS "policyId" TEXT;
 ALTER TABLE "Attendance" ADD COLUMN IF NOT EXISTS "breakMinutes" INTEGER NOT NULL DEFAULT 0;
@@ -63,10 +84,17 @@ CREATE INDEX IF NOT EXISTS "Attendance_tenantId_policyId_idx"
   ON "Attendance"("tenantId", "policyId");
 CREATE INDEX IF NOT EXISTS "Attendance_tenantId_method_idx"
   ON "Attendance"("tenantId", "method");
-ALTER TABLE "Attendance"
-  ADD CONSTRAINT "Attendance_policyId_fkey"
-  FOREIGN KEY ("policyId") REFERENCES "AttendancePolicy"("id")
-  ON DELETE SET NULL ON UPDATE CASCADE;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'Attendance_policyId_fkey'
+  ) THEN
+    ALTER TABLE "Attendance"
+      ADD CONSTRAINT "Attendance_policyId_fkey"
+      FOREIGN KEY ("policyId") REFERENCES "AttendancePolicy"("id")
+      ON DELETE SET NULL ON UPDATE CASCADE;
+  END IF;
+END $$;
 
 ALTER TABLE "AttendanceOverrideRequest"
   ADD COLUMN IF NOT EXISTS "requestType" TEXT NOT NULL DEFAULT 'TIME_CORRECTION';

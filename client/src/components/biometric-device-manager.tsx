@@ -1069,10 +1069,16 @@ function UploadLogsModal({
   const [parsedLogs, setParsedLogs] = useState<any[]>([]);
   const [parseError, setParseError] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
+  const [selectedFileName, setSelectedFileName] = useState("");
+  const fileInputId = `biometric-log-upload-${deviceId}`;
 
   const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (!file) return;
+    if (!file) {
+      setSelectedFileName("");
+      return;
+    }
+    setSelectedFileName(file.name);
 
     const reader = new FileReader();
     reader.onload = (e) => {
@@ -1221,13 +1227,30 @@ function UploadLogsModal({
             <label className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
               Select CSV File
             </label>
-            <Input
-              type="file"
-              accept=".csv"
-              onChange={handleFileSelect}
-              className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] file:bg-[rgba(178,76,255,0.2)] file:text-[#b24cff] file:border-0 file:rounded file:px-3 file:py-1 file:mr-3"
-              style={{ fontFamily: "'Aeonik', sans-serif" }}
-            />
+            <div className="flex min-h-12 items-center gap-3 rounded-lg border border-[rgba(38,52,83,0.65)] bg-[rgba(8,13,31,0.6)] px-3 py-2 focus-within:ring-2 focus-within:ring-[#b24cff]/45">
+              <input
+                id={fileInputId}
+                type="file"
+                accept=".csv"
+                onChange={handleFileSelect}
+                className="sr-only"
+              />
+              <label
+                htmlFor={fileInputId}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[rgba(178,76,255,0.18)] px-4 py-2 text-sm font-medium text-[#c784ff] transition hover:bg-[rgba(178,76,255,0.28)]"
+                style={{ fontFamily: "'Aeonik', sans-serif" }}
+              >
+                <Upload className="h-4 w-4" />
+                Choose File
+              </label>
+              <span
+                className="min-w-0 truncate text-sm text-[#f9faff]"
+                style={{ fontFamily: "'Aeonik', sans-serif" }}
+                title={selectedFileName || "No file selected"}
+              >
+                {selectedFileName || "No file selected"}
+              </span>
+            </div>
           </div>
 
           {/* CSV Format Info */}

@@ -6,6 +6,166 @@ import { AuthRequest } from "../../src/middlewares/auth.middleware";
 const payrollService = new PayrollService();
 
 export class PayrollController {
+  async listPeriods(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const periods = await payrollService.listPeriods(req.tenantId as string);
+      res.json(periods);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async createPeriod(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const period = await payrollService.createPeriod(req.tenantId as string, req.body);
+      res.status(201).json(period);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async activatePeriod(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const period = await payrollService.activatePeriod(
+        req.tenantId as string,
+        String(req.params.id),
+      );
+      res.json(period);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async closePeriod(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const result = await payrollService.closePeriod(
+        req.tenantId as string,
+        String(req.params.id),
+        req.user?.id,
+      );
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async calculatePeriod(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const result = await payrollService.calculatePeriodPayroll(
+        req.tenantId as string,
+        String(req.params.id),
+        req.user?.id,
+      );
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getPeriodEntries(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const entries = await payrollService.getPeriodEntries(
+        req.tenantId as string,
+        String(req.params.id),
+      );
+      res.json(entries);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async approvePeriod(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const result = await payrollService.approvePeriodPayroll(
+        req.tenantId as string,
+        String(req.params.id),
+        req.user!.id,
+      );
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async lockPeriod(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const result = await payrollService.markPeriodPaid(
+        req.tenantId as string,
+        String(req.params.id),
+        req.user?.id,
+      );
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async updateEntry(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const entry = await payrollService.updateEntry(
+        req.tenantId as string,
+        String(req.params.id),
+        req.body,
+      );
+      res.json(entry);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getEntrySnapshot(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const snapshot = await payrollService.getEntrySnapshot(
+        req.tenantId as string,
+        String(req.params.id),
+      );
+      res.json(snapshot);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getPayslipPdf(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const payrollId = String(req.params.id);
+      const pdf = await payrollService.generateSalarySlipPdf(
+        req.tenantId as string,
+        payrollId,
+      );
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="salary-slip-${payrollId}.pdf"`,
+      );
+      res.send(pdf);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getPayrollByMonth(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const year = Number(req.params.year);
+      const month = Number(req.params.month);
+      const entries = await payrollService.getPayrollByMonth(
+        req.tenantId as string,
+        year,
+        month,
+      );
+      res.json(entries);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async listOverrideRequests(_req: AuthRequest, res: Response, _next?: NextFunction) {
+    res.json([]);
+  }
+
+  async createOverrideRequest(_req: AuthRequest, res: Response, _next?: NextFunction) {
+    res.status(501).json({ error: "Payroll override requests are not part of the MVP yet" });
+  }
+
   async getDraft(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.tenantId as string;
