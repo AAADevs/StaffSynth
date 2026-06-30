@@ -38,9 +38,15 @@ import AcceptInvitation from "@/pages/accept-invitation";
 import Onboarding from "@/pages/onboarding";
 import NotFound from "@/pages/not-found";
 import EmployeeDashboard from "@/pages/employee-dashboard";
+import MyProfile from "@/pages/my-profile";
 import MyAttendance from "@/pages/my-attendance";
 import MyLeaves from "@/pages/my-leaves";
 import MyPayroll from "@/pages/my-payroll";
+import Notifications from "@/pages/notifications";
+import HolidayCalendar from "@/pages/holiday-calendar";
+import Announcements from "@/pages/announcements";
+import CompanyDirectory from "@/pages/company-directory";
+import MyTasks from "@/pages/my-tasks";
 import LeaveManagement from "@/pages/leave-management";
 import AttendanceActivityLogs from "@/pages/attendance-activity-logs";
 
@@ -120,17 +126,29 @@ function Router() {
           <Route path="/leave-management">{protectedPage(LeaveManagement, "/leave-management")}</Route>
           {/* HR users can also access employee self-service views */}
           <Route path="/my-attendance" component={MyAttendance} />
+          <Route path="/my-profile" component={MyProfile} />
           <Route path="/my-leaves" component={MyLeaves} />
           <Route path="/my-payroll" component={MyPayroll} />
+          <Route path="/notifications" component={Notifications} />
+          <Route path="/holidays" component={HolidayCalendar} />
+          <Route path="/announcements" component={Announcements} />
+          <Route path="/directory" component={CompanyDirectory} />
+          <Route path="/my-tasks" component={MyTasks} />
           <Route component={NotFound} />
         </>
       ) : (
         <>
           {/* Employee self-service routes */}
           <Route path="/" component={EmployeeDashboard} />
+          <Route path="/my-profile" component={MyProfile} />
           <Route path="/my-attendance" component={MyAttendance} />
           <Route path="/my-leaves" component={MyLeaves} />
           <Route path="/my-payroll" component={MyPayroll} />
+          <Route path="/notifications" component={Notifications} />
+          <Route path="/holidays" component={HolidayCalendar} />
+          <Route path="/announcements" component={Announcements} />
+          <Route path="/directory" component={CompanyDirectory} />
+          <Route path="/my-tasks" component={MyTasks} />
           <Route component={NotFound} />
         </>
       )}
@@ -210,6 +228,9 @@ function AuthenticatedLayout() {
     location === "/shifts" ||
     location === "/reports" ||
     location === "/leave-management" ||
+    location === "/my-profile" ||
+    location === "/directory" ||
+    location === "/my-tasks" ||
     location === "/users";
   const [bellAnchor, setBellAnchor] = useState<HTMLDivElement | null>(null);
   const setBellAnchorRef = useCallback((node: HTMLDivElement | null) => {
@@ -278,6 +299,10 @@ function AuthenticatedLayout() {
       title: "My Attendance",
       description: "View your attendance records"
     },
+    "/my-profile": {
+      title: "My Profile",
+      description: "View and update your employee profile",
+    },
     "/my-leaves": {
       title: "My Leaves",
       description: "Manage your leave requests and balances"
@@ -285,6 +310,26 @@ function AuthenticatedLayout() {
     "/my-payroll": {
       title: "My Payroll",
       description: "View your salary history and download payslips"
+    },
+    "/notifications": {
+      title: "Notifications",
+      description: "Review and manage your notifications",
+    },
+    "/holidays": {
+      title: "Holiday Calendar",
+      description: "View company holidays",
+    },
+    "/announcements": {
+      title: "Announcements",
+      description: "Read active company announcements",
+    },
+    "/directory": {
+      title: "Company Directory",
+      description: "Find teammates and view your org structure",
+    },
+    "/my-tasks": {
+      title: "My Tasks",
+      description: "Manage your assigned and personal tasks",
     }
   };
 

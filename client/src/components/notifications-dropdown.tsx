@@ -41,7 +41,7 @@ export const NotificationsDropdown = forwardRef<HTMLDivElement, Props>(({ open, 
 
   const handleClick = (item: any) => {
     if (!item.readAt) {
-      markRead.mutate([String(item._id)]);
+      markRead.mutate([String(item.id ?? item._id)]);
     }
     // Optionally navigate to resource if meta contains url
   };
@@ -133,7 +133,7 @@ export const NotificationsDropdown = forwardRef<HTMLDivElement, Props>(({ open, 
         )}
         {unreadFirst(data?.items).map((it: any, idx: number) => (
           <div
-            key={String(it._id)}
+            key={String(it.id ?? it._id)}
             tabIndex={0}
             onClick={() => handleClick(it)}
             onFocus={() => setFocusedIndex(idx)}
@@ -143,10 +143,10 @@ export const NotificationsDropdown = forwardRef<HTMLDivElement, Props>(({ open, 
             <div className="mt-0.5 flex items-center gap-2">
               <input
                 type="checkbox"
-                checked={selectedIds.has(String(it._id))}
+                checked={selectedIds.has(String(it.id ?? it._id))}
                 onChange={(e) => {
                   e.stopPropagation();
-                  toggleSelected(String(it._id));
+                  toggleSelected(String(it.id ?? it._id));
                 }}
                 onClick={(e) => e.stopPropagation()}
                 className="h-3 w-3 rounded border border-[rgba(255,255,255,0.25)] bg-transparent accent-[#4f8bff]"

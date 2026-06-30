@@ -26,6 +26,8 @@ import {
   unreadNotificationCount,
   markNotificationsRead,
   markAllNotificationsRead,
+  clearNotifications,
+  clearAllNotifications,
 } from "../../src/notifications/notification.service";
 import { notificationEvents } from "../../src/notifications/notification-events.service";
 import {
@@ -55,6 +57,14 @@ function mapHolidayToLegacy(
     isRecurring: holiday.isRecurring,
     createdAt: holiday.createdAt.toISOString(),
   };
+}
+
+function toIsoOrNull(value?: Date | null) {
+  return value ? value.toISOString() : null;
+}
+
+function normalizeTaskStatus(status?: string | null) {
+  return String(status ?? "todo").toLowerCase();
 }
 
 const userController = new UserController();
@@ -97,6 +107,46 @@ export class CompatController {
       select: { employeeId: true },
     });
     return user?.employeeId ?? null;
+  }
+
+  private async getLinkedEmployee(req: AuthRequest) {
+    const employeeId = await this.getLinkedEmployeeId(req);
+    if (!employeeId) return null;
+
+    return prisma.employee.findFirst({
+      where: {
+        id: employeeId,
+        tenantId: req.tenantId!,
+        deletedAt: null,
+      },
+      include: {
+        department: { select: { id: true, name: true } },
+        shift: { select: { id: true, name: true, startTime: true, endTime: true } },
+        user: { select: { id: true, email: true, name: true, firstName: true, lastName: true } },
+      },
+    });
+  }
+
+  private mapMyProfile(employee: any) {
+    return {
+      id: employee.id,
+      employeeId: employee.employeeId,
+      firstName: employee.firstName,
+      lastName: employee.lastName,
+      fullName: `${employee.firstName ?? ""} ${employee.lastName ?? ""}`.trim(),
+      email: employee.email ?? employee.user?.email ?? "",
+      loginEmail: employee.user?.email ?? "",
+      phone: employee.phone ?? "",
+      photoUrl: employee.photoUrl ?? "",
+      position: employee.position ?? "",
+      status: employee.status,
+      hireDate: toIsoOrNull(employee.hireDate),
+      department: employee.department,
+      shift: employee.shift,
+      user: employee.user,
+      createdAt: employee.createdAt.toISOString(),
+      updatedAt: employee.updatedAt.toISOString(),
+    };
   }
 
   /** GET /api/auth/user — legacy session-style current user */
@@ -804,6 +854,357 @@ export class CompatController {
     }
   }
 
+  // --- Employee self-service: profile, company info, and tasks ---
+  async getMyProfile(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const employee = await this.getLinkedEmployee(req);
+      if (!employee) {
+        return res.status(400).json({ error: "Current user is not linked to an employee profile" });
+      }
+
+      res.json(this.mapMyProfile(employee));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async updateMyProfile(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const employee = await this.getLinkedEmployee(req);
+      if (!employee) {
+        return res.status(400).json({ error: "Current user is not linked to an employee profile" });
+      }
+
+      const employeeData: Record<string, unknown> = {};
+      if (typeof req.body.firstName === "string") employeeData.firstName = req.body.firstName.trim();
+      if (typeof req.body.lastName === "string") employeeData.lastName = req.body.lastName.trim();
+      if (typeof req.body.email === "string") employeeData.email = req.body.email.trim() || null;
+      if (typeof req.body.phone === "string") employeeData.phone = req.body.phone.trim() || null;
+      if (typeof req.body.photoUrl === "string") employeeData.photoUrl = req.body.photoUrl.trim() || null;
+
+      const nextFirstName = String(employeeData.firstName ?? employee.firstName);
+      const nextLastName = String(employeeData.lastName ?? employee.lastName);
+
+      const [updated] = await prisma.$transaction([
+        prisma.employee.update({
+          where: { id: employee.id },
+          data: employeeData,
+          include: {
+            department: { select: { id: true, name: true } },
+            shift: { select: { id: true, name: true, startTime: true, endTime: true } },
+            user: { select: { id: true, email: true, name: true, firstName: true, lastName: true } },
+          },
+        }),
+        prisma.user.updateMany({
+          where: {
+            id: req.user!.id,
+            tenantId: req.tenantId!,
+            employeeId: employee.id,
+            deletedAt: null,
+          },
+          data: {
+            firstName: nextFirstName,
+            lastName: nextLastName,
+            name: `${nextFirstName} ${nextLastName}`.trim(),
+          },
+        }),
+      ]);
+
+      res.json(this.mapMyProfile(updated));
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || "Failed to update profile" });
+    }
+  }
+
+  async getMyHolidays(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const year = Number(req.query.year ?? new Date().getFullYear());
+      const start = new Date(Date.UTC(year, 0, 1));
+      const end = new Date(Date.UTC(year + 1, 0, 1));
+      const upcoming = String(req.query.upcoming ?? "false") === "true";
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+
+      const holidays = await prisma.holiday.findMany({
+        where: {
+          tenantId: req.tenantId!,
+          OR: upcoming
+            ? [{ startDate: { gte: today } }, { isRecurring: true }]
+            : [{ startDate: { gte: start, lt: end } }, { isRecurring: true }],
+        },
+        orderBy: [{ startDate: "asc" }, { name: "asc" }],
+      });
+
+      res.json(
+        holidays.map((holiday) => ({
+          id: holiday.id,
+          name: holiday.name,
+          startDate: holiday.startDate.toISOString(),
+          endDate: toIsoOrNull(holiday.endDate),
+          isRecurring: holiday.isRecurring,
+        })),
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getMyDirectory(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
+      const departmentId = typeof req.query.departmentId === "string" ? req.query.departmentId : undefined;
+      const where: any = {
+        tenantId: req.tenantId!,
+        status: "active",
+        deletedAt: null,
+        ...(departmentId ? { departmentId } : {}),
+      };
+
+      if (q) {
+        where.OR = [
+          { employeeId: { contains: q, mode: "insensitive" } },
+          { firstName: { contains: q, mode: "insensitive" } },
+          { lastName: { contains: q, mode: "insensitive" } },
+          { email: { contains: q, mode: "insensitive" } },
+          { position: { contains: q, mode: "insensitive" } },
+        ];
+      }
+
+      const employees = await prisma.employee.findMany({
+        where,
+        include: {
+          department: { select: { id: true, name: true } },
+          shift: { select: { id: true, name: true } },
+        },
+        orderBy: [{ department: { name: "asc" } }, { firstName: "asc" }, { lastName: "asc" }],
+      });
+
+      res.json(
+        employees.map((employee) => ({
+          id: employee.id,
+          employeeId: employee.employeeId,
+          firstName: employee.firstName,
+          lastName: employee.lastName,
+          fullName: `${employee.firstName ?? ""} ${employee.lastName ?? ""}`.trim(),
+          email: employee.email ?? "",
+          phone: employee.phone ?? "",
+          photoUrl: employee.photoUrl ?? "",
+          position: employee.position ?? "",
+          department: employee.department,
+          shift: employee.shift,
+        })),
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getMyOrgChart(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const departments = await prisma.department.findMany({
+        where: {
+          tenantId: req.tenantId!,
+          isActive: true,
+        },
+        include: {
+          employees: {
+            where: { status: "active", deletedAt: null },
+            select: {
+              id: true,
+              employeeId: true,
+              firstName: true,
+              lastName: true,
+              email: true,
+              phone: true,
+              photoUrl: true,
+              position: true,
+            },
+            orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
+          },
+        },
+        orderBy: { name: "asc" },
+      });
+
+      res.json(
+        departments.map((department) => ({
+          id: department.id,
+          name: department.name,
+          employees: department.employees.map((employee) => ({
+            ...employee,
+            fullName: `${employee.firstName ?? ""} ${employee.lastName ?? ""}`.trim(),
+          })),
+        })),
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getMyAnnouncements(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const now = new Date();
+      const limit = Math.min(Number(req.query.limit ?? 50) || 50, 100);
+      const announcements = await (prisma as any).announcement.findMany({
+        where: {
+          tenantId: req.tenantId!,
+          isPublished: true,
+          publishedAt: { lte: now },
+          audience: { in: ["all", "employees"] },
+          OR: [{ expiresAt: null }, { expiresAt: { gte: now } }],
+        },
+        orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }],
+        take: limit,
+      });
+
+      res.json(
+        announcements.map((announcement: any) => ({
+          id: announcement.id,
+          title: announcement.title,
+          body: announcement.body,
+          audience: announcement.audience,
+          publishedAt: announcement.publishedAt.toISOString(),
+          expiresAt: toIsoOrNull(announcement.expiresAt),
+          createdAt: announcement.createdAt.toISOString(),
+        })),
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getMyTasks(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const employeeId = await this.getLinkedEmployeeId(req);
+      if (!employeeId) {
+        return res.status(400).json({ error: "Current user is not linked to an employee profile" });
+      }
+
+      const tasks = await (prisma as any).task.findMany({
+        where: {
+          tenantId: req.tenantId!,
+          assignedEmployeeId: employeeId,
+        },
+        orderBy: [{ status: "asc" }, { dueDate: "asc" }, { createdAt: "desc" }],
+      });
+
+      res.json(tasks.map((task: any) => ({
+        ...task,
+        status: normalizeTaskStatus(task.status),
+        dueDate: toIsoOrNull(task.dueDate),
+        completedAt: toIsoOrNull(task.completedAt),
+        createdAt: task.createdAt.toISOString(),
+        updatedAt: task.updatedAt.toISOString(),
+      })));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async createMyTask(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const employeeId = await this.getLinkedEmployeeId(req);
+      if (!employeeId) {
+        return res.status(400).json({ error: "Current user is not linked to an employee profile" });
+      }
+
+      const task = await (prisma as any).task.create({
+        data: {
+          tenantId: req.tenantId!,
+          assignedEmployeeId: employeeId,
+          createdByUserId: req.user!.id,
+          title: String(req.body.title).trim(),
+          description: req.body.description ? String(req.body.description).trim() : null,
+          priority: req.body.priority ?? "normal",
+          dueDate: req.body.dueDate ? new Date(req.body.dueDate) : null,
+        },
+      });
+
+      res.status(201).json({
+        ...task,
+        status: normalizeTaskStatus(task.status),
+        dueDate: toIsoOrNull(task.dueDate),
+        completedAt: toIsoOrNull(task.completedAt),
+        createdAt: task.createdAt.toISOString(),
+        updatedAt: task.updatedAt.toISOString(),
+      });
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || "Failed to create task" });
+    }
+  }
+
+  async updateMyTask(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const employeeId = await this.getLinkedEmployeeId(req);
+      if (!employeeId) {
+        return res.status(400).json({ error: "Current user is not linked to an employee profile" });
+      }
+
+      const existing = await (prisma as any).task.findFirst({
+        where: {
+          id: String(req.params.id),
+          tenantId: req.tenantId!,
+          assignedEmployeeId: employeeId,
+        },
+      });
+      if (!existing) {
+        return res.status(404).json({ error: "Task not found" });
+      }
+
+      const data: Record<string, unknown> = {};
+      if (typeof req.body.title === "string") data.title = req.body.title.trim();
+      if (typeof req.body.description === "string") data.description = req.body.description.trim() || null;
+      if (typeof req.body.priority === "string") data.priority = req.body.priority;
+      if (typeof req.body.status === "string") {
+        data.status = req.body.status;
+        data.completedAt = req.body.status === "done" ? new Date() : null;
+      }
+      if (Object.prototype.hasOwnProperty.call(req.body, "dueDate")) {
+        data.dueDate = req.body.dueDate ? new Date(req.body.dueDate) : null;
+      }
+
+      const task = await (prisma as any).task.update({
+        where: { id: existing.id },
+        data,
+      });
+
+      res.json({
+        ...task,
+        status: normalizeTaskStatus(task.status),
+        dueDate: toIsoOrNull(task.dueDate),
+        completedAt: toIsoOrNull(task.completedAt),
+        createdAt: task.createdAt.toISOString(),
+        updatedAt: task.updatedAt.toISOString(),
+      });
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || "Failed to update task" });
+    }
+  }
+
+  async deleteMyTask(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const employeeId = await this.getLinkedEmployeeId(req);
+      if (!employeeId) {
+        return res.status(400).json({ error: "Current user is not linked to an employee profile" });
+      }
+
+      const existing = await (prisma as any).task.findFirst({
+        where: {
+          id: String(req.params.id),
+          tenantId: req.tenantId!,
+          assignedEmployeeId: employeeId,
+        },
+      });
+      if (!existing) {
+        return res.status(404).json({ error: "Task not found" });
+      }
+
+      await (prisma as any).task.delete({ where: { id: existing.id } });
+      res.json({ success: true, deletedId: existing.id });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   // --- My attendance ---
   async getMyAttendance(req: AuthRequest, res: Response, next: NextFunction) {
     try {
@@ -847,24 +1248,11 @@ export class CompatController {
       const year =
         parseInt(String(req.query.year), 10) || new Date().getFullYear();
       const payrollService = new PayrollService();
-      const data = await payrollService.getEmployeePayrollSummary(
+      const entries = await payrollService.listEmployeePayslips(
         req.tenantId!,
         user.employeeId,
         year,
       );
-
-      const entries = data.history.map((record) => ({
-        id: record.id,
-        grossPay: Number(record.grossSalary || 0),
-        netPay: Number(record.netSalary || 0),
-        status: String(record.status || "DRAFT").toLowerCase(),
-        currency: "PKR",
-        periodStart: null,
-        periodEnd: null,
-        calculatedAt: record.createdAt,
-        month: record.month,
-        year: record.year,
-      }));
 
       res.json(entries);
     } catch (error) {
@@ -885,6 +1273,7 @@ export class CompatController {
       const pdf = await payrollService.generateSalarySlipPdf(
         req.tenantId!,
         payrollId,
+        user.employeeId,
       );
 
       res.setHeader("Content-Type", "application/pdf");
@@ -1294,6 +1683,25 @@ export class CompatController {
   async markAllNotificationsRead(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const result = await markAllNotificationsRead(req.tenantId!, req.user?.id);
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async clearNotifications(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String).filter(Boolean) : [];
+      const result = await clearNotifications(req.tenantId!, req.user?.id, ids);
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async clearAllNotifications(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const result = await clearAllNotifications(req.tenantId!, req.user?.id);
       res.json(result);
     } catch (error) {
       next(error);

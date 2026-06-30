@@ -2,6 +2,7 @@ import { Link, useLocation } from "wouter";
 import { useState, useEffect } from "react";
 import {
   LogOut,
+  Bell,
   ChevronLeft,
   ChevronRight,
   Users,
@@ -52,6 +53,7 @@ const imgIcon10 =
 
 // Navigation menu items (HR Management - Admin)
 const hrMenuItems = [
+  { title: "My Profile", url: "/my-profile", icon: "", lucideIcon: UserCog, required: HR_APP_PERMISSIONS },
   { title: "Employees", url: "/employees", icon: imgIcon2, lucideIcon: Users, required: ["employees:view"] },
   {
     title: "Departments",
@@ -105,6 +107,7 @@ const hrMenuItems = [
 // Navigation menu items (Employee Self-Service)
 const employeeMenuItems = [
   { title: "My Dashboard", url: "/", icon: "", lucideIcon: LayoutDashboard },
+  { title: "My Profile", url: "/my-profile", icon: "", lucideIcon: UserCog },
   {
     title: "My Attendance",
     url: "/my-attendance",
@@ -118,6 +121,11 @@ const employeeMenuItems = [
     lucideIcon: ClipboardList,
   },
   { title: "My Payroll", url: "/my-payroll", icon: "", lucideIcon: Wallet },
+  { title: "Notifications", url: "/notifications", icon: "", lucideIcon: Bell },
+  { title: "Holidays", url: "/holidays", icon: "", lucideIcon: CalendarDays },
+  { title: "Announcements", url: "/announcements", icon: "", lucideIcon: ScrollText },
+  { title: "Directory", url: "/directory", icon: "", lucideIcon: Building2 },
+  { title: "My Tasks", url: "/my-tasks", icon: "", lucideIcon: ListChecks },
 ];
 
 const sidebarModes = [
@@ -399,9 +407,15 @@ export function NewSidebar() {
                 Integrations: "w-[73.516px]",
                 Users: "w-[35.5px]",
                 "My Dashboard": "w-[90px]",
+                "My Profile": "w-[72px]",
                 "My Attendance": "w-[95px]",
                 "My Leaves": "w-[65px]",
                 "My Payroll": "w-[72px]",
+                Notifications: "w-[86px]",
+                Holidays: "w-[58px]",
+                Announcements: "w-[112px]",
+                Directory: "w-[66px]",
+                "My Tasks": "w-[66px]",
                 "New Payroll": "w-[96.375px]",
               };
               const textLefts: { [key: string]: string } = {
@@ -418,9 +432,15 @@ export function NewSidebar() {
                 Integrations: "left-[37px]",
                 Users: "left-[18px]",
                 "My Dashboard": "left-[45px]",
+                "My Profile": "left-[36px]",
                 "My Attendance": "left-[48px]",
                 "My Leaves": "left-[33px]",
                 "My Payroll": "left-[36px]",
+                Notifications: "left-[43px]",
+                Holidays: "left-[29px]",
+                Announcements: "left-[56px]",
+                Directory: "left-[33px]",
+                "My Tasks": "left-[33px]",
               };
               return (
                 <Link key={item.title} href={item.url}>
@@ -456,8 +476,7 @@ export function NewSidebar() {
                     <div
                       className={`absolute flex items-center justify-center shrink-0 ${isCollapsed ? "inset-0" : "left-3 top-3 w-4 h-4"}`}
                     >
-                      {item.lucideIcon &&
-                      (!item.icon || iconErrors[item.title]) ? (
+                      {!item.icon || iconErrors[item.title] ? (
                         <item.lucideIcon
                           className="w-4 h-4 shrink-0"
                           style={{

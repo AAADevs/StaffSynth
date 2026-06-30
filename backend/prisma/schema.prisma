@@ -75,7 +75,10 @@ model Tenant {
   leaveBalances        LeaveBalance[]
   loans                Loan[]
   payrolls             Payroll[]
+  payrollPeriods       PayrollPeriod[]
   subscriptions        Subscription[]
+  announcements        Announcement[]
+  tasks                Task[]
   whatsAppIntegration  WhatsAppIntegration?
   whatsAppMessageLogs  WhatsAppMessageLog[]
   whatsAppUsages       WhatsAppUsage[]
@@ -194,6 +197,7 @@ model Employee {
   leaveApplications LeaveApplication[]
   payrolls          Payroll[]
   loans             Loan[]
+  assignedTasks     Task[]
 
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -331,6 +335,44 @@ model Notification {
 
   @@unique([tenantId, dedupeHash])
   @@index([tenantId, readAt, createdAt])
+}
+
+model Announcement {
+  id          String    @id @default(uuid())
+  tenantId    String
+  tenant      Tenant    @relation(fields: [tenantId], references: [id])
+  title       String
+  body        String
+  audience    String    @default("all")
+  isPublished Boolean   @default(true)
+  publishedAt DateTime  @default(now())
+  expiresAt   DateTime?
+  createdBy   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([tenantId, isPublished, publishedAt])
+  @@index([tenantId, expiresAt])
+}
+
+model Task {
+  id                 String    @id @default(uuid())
+  tenantId           String
+  tenant             Tenant    @relation(fields: [tenantId], references: [id])
+  assignedEmployeeId String
+  assignedEmployee   Employee  @relation(fields: [assignedEmployeeId], references: [id])
+  createdByUserId    String?
+  title              String
+  description        String?
+  priority           String    @default("normal")
+  status             String    @default("todo")
+  dueDate            DateTime?
+  completedAt        DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([tenantId, assignedEmployeeId, status])
+  @@index([tenantId, dueDate])
 }
 
 model Shift {
@@ -659,14 +701,35 @@ model Payroll {
   id               String            @id @default(uuid())
   employeeId       String
   employee         Employee          @relation(fields: [employeeId], references: [id])
+  periodId         String?
+  period           PayrollPeriod?    @relation(fields: [periodId], references: [id])
   month            Int
   year             Int
-  totalHours       Decimal
+  totalHours       Decimal           @default(0)
   presentDays      Int
   absentDays       Int
   leaveDays        Int
-  grossSalary      Decimal
-  netSalary        Decimal
+  grossSalary      Decimal           @default(0)
+  netSalary        Decimal           @default(0)
+  baseSalary       Decimal           @default(0)
+  regularPay       Decimal           @default(0)
+  overtimeHours    Decimal           @default(0)
+  overtimeRate     Decimal           @default(0)
+  overtimePay      Decimal           @default(0)
+  medicalAllowance Decimal           @default(0)
+  transportationAllowance Decimal    @default(0)
+  absentDeduction  Decimal           @default(0)
+  taxDeduction     Decimal           @default(0)
+  loanDeduction    Decimal           @default(0)
+  advanceDeduction Decimal           @default(0)
+  otherDeductions  Decimal           @default(0)
+  totalDeductions  Decimal           @default(0)
+  currency         String            @default("PKR")
+  calculationType  String            @default("MONTHLY")
+  snapshotData     Json?
+  notes            String?
+  calculatedAt     DateTime?
+  calculatedBy     String?
   tenantId         String
   tenant           Tenant            @relation(fields: [tenantId], references: [id])
   createdAt        DateTime          @default(now())
@@ -675,8 +738,34 @@ model Payroll {
   status           PayrollStatus?    @default(DRAFT)
   approvedBy       String? // Track which admin approved it
   approvedAt       DateTime?
+  paidBy           String?
+  paidAt           DateTime?
 
   @@unique([employeeId, month, year])
+  @@unique([employeeId, periodId])
+  @@index([tenantId, periodId])
+}
+
+model PayrollPeriod {
+  id          String    @id @default(uuid())
+  tenantId    String
+  tenant      Tenant    @relation(fields: [tenantId], references: [id])
+  periodStart DateTime
+  periodEnd   DateTime
+  month       Int
+  year        Int
+  status      String    @default("draft") // draft, processing, approved, locked
+  notes       String?
+  approvedBy  String?
+  approvedAt  DateTime?
+  lockedBy    String?
+  lockedAt    DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  payrolls    Payroll[]
+
+  @@unique([tenantId, periodStart, periodEnd])
+  @@index([tenantId, status])
 }
 
 model Holiday {
@@ -835,6 +924,7 @@ enum PayrollStatus {
   DRAFT
   PENDING_APPROVAL
   APPROVED
+  PAID
 }
 
 enum SubscriptionStatus {

@@ -40,13 +40,13 @@ export default function NotificationBell({ mountTarget, fallbackClassName }: Not
         try {
           const data = JSON.parse(ev.data);
           if (data?.type === 'notification.created') {
-            queryClient.invalidateQueries({ queryKey: ['/api/notifications/unread-count'] });
-            queryClient.invalidateQueries({ queryKey: ['/api/notifications'] });
+            queryClient.invalidateQueries({ queryKey: ['notifications', 'unread-count'] });
+            queryClient.invalidateQueries({ queryKey: ['notifications'] });
           }
         } catch (e) {}
       });
       es.addEventListener('error', () => {
-        queryClient.invalidateQueries({ queryKey: ['/api/notifications/unread-count'] });
+        queryClient.invalidateQueries({ queryKey: ['notifications', 'unread-count'] });
       });
     } catch (e) {
       // ignore

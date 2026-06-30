@@ -28,7 +28,7 @@ export function useMarkRead() {
         return {
           ...old,
           items: old.items.map((it: any) =>
-            ids.includes(String(it._id)) ? { ...it, readAt: new Date().toISOString() } : it
+            ids.includes(String(it.id ?? it._id)) ? { ...it, readAt: new Date().toISOString() } : it
           ),
         };
       });
@@ -88,7 +88,7 @@ export function useClearNotifications(page = 1, limit = 20) {
         if (!old || !Array.isArray(old.items)) return old;
         const removeSet = new Set(ids.map(String));
         const nextItems = old.items.filter((it: any) => {
-          const shouldRemove = removeSet.has(String(it._id));
+          const shouldRemove = removeSet.has(String(it.id ?? it._id));
           if (shouldRemove && !it.readAt) removedUnread += 1;
           return !shouldRemove;
         });

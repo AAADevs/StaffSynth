@@ -239,3 +239,50 @@ export const createUserSchema = z.object({
     role: RoleEnum, // Restricts input to ADMIN, MANAGER, or USER
   })
 });
+
+const optionalTrimmedString = (max = 255) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .optional()
+    .or(z.literal(""));
+
+export const myProfileUpdateSchema = z.object({
+  firstName: optionalTrimmedString(80),
+  lastName: optionalTrimmedString(80),
+  email: z.string().trim().email("Invalid email address").max(255).optional().or(z.literal("")),
+  phone: optionalTrimmedString(30),
+  photoUrl: optionalTrimmedString(1000),
+});
+
+export const myHolidayQuerySchema = z.object({
+  year: z.coerce.number().int().min(1900).max(2200).optional(),
+  upcoming: z.coerce.boolean().optional(),
+});
+
+export const myDirectoryQuerySchema = z.object({
+  q: optionalTrimmedString(120),
+  departmentId: z.string().uuid("Invalid department ID").optional(),
+});
+
+export const myAnnouncementsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+});
+
+export const myTaskCreateSchema = z.object({
+  title: z.string().trim().min(2, "Title is required").max(160),
+  description: optionalTrimmedString(2000),
+  priority: z.enum(["low", "normal", "high"]).optional(),
+  dueDate: z.string().datetime().optional().or(z.literal("")),
+});
+
+export const myTaskUpdateSchema = z.object({
+  title: optionalTrimmedString(160),
+  description: optionalTrimmedString(2000),
+  priority: z.enum(["low", "normal", "high"]).optional(),
+  status: z.enum(["todo", "in_progress", "done"]).optional(),
+  dueDate: z.string().datetime().nullable().optional().or(z.literal("")),
+}).refine((value) => Object.keys(value).length > 0, {
+  message: "At least one field is required",
+});

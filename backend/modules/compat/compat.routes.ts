@@ -4,7 +4,17 @@ import { CompatController } from "./compat.controller";
 import { authMiddleware } from "../../src/middlewares/auth.middleware";
 import { tenantIsolationMiddleware } from "../../src/middlewares/tenant.middleware";
 import { validateRequest } from "../../src/middlewares/validation.middleware";
-import { registerSchema, loginSchema } from "../../src/common/validation";
+import {
+  registerSchema,
+  loginSchema,
+  myAnnouncementsQuerySchema,
+  myDirectoryQuerySchema,
+  myHolidayQuerySchema,
+  myProfileUpdateSchema,
+  myTaskCreateSchema,
+  myTaskUpdateSchema,
+  idParamSchema,
+} from "../../src/common/validation";
 import { RoleController } from "../role/role.controller";
 import { requireAnyPermission, requirePermission, requireSystemRole } from "../../src/middlewares/rbac.middleware";
 import { SubscriptionPlanController } from "../subscription-plans/subscription-plan.controller";
@@ -213,8 +223,43 @@ router.post("/employees/sync-from-device", requirePermission("employees", "edit"
 );
 router.get("/reports", requirePermission("reports", "view"), (req, res, next) => compat.getReports(req, res, next));
 
+router.get("/my/profile", (req, res, next) => compat.getMyProfile(req, res, next));
+router.patch("/my/profile", validateRequest(myProfileUpdateSchema), (req, res, next) =>
+  compat.updateMyProfile(req, res, next),
+);
+router.get("/employee/profile", (req, res, next) => compat.getMyProfile(req, res, next));
+router.patch("/employee/profile", validateRequest(myProfileUpdateSchema), (req, res, next) =>
+  compat.updateMyProfile(req, res, next),
+);
 router.get("/my/attendance", (req, res, next) => compat.getMyAttendance(req, res, next));
+router.get("/my/holidays", validateRequest(myHolidayQuerySchema, "query"), (req, res, next) =>
+  compat.getMyHolidays(req, res, next),
+);
+router.get("/my/directory", validateRequest(myDirectoryQuerySchema, "query"), (req, res, next) =>
+  compat.getMyDirectory(req, res, next),
+);
+router.get("/my/org-chart", (req, res, next) => compat.getMyOrgChart(req, res, next));
+router.get("/my/announcements", validateRequest(myAnnouncementsQuerySchema, "query"), (req, res, next) =>
+  compat.getMyAnnouncements(req, res, next),
+);
+router.get("/my/tasks", (req, res, next) => compat.getMyTasks(req, res, next));
+router.post("/my/tasks", validateRequest(myTaskCreateSchema), (req, res, next) =>
+  compat.createMyTask(req, res, next),
+);
+router.patch(
+  "/my/tasks/:id",
+  validateRequest(idParamSchema, "params"),
+  validateRequest(myTaskUpdateSchema),
+  (req, res, next) => compat.updateMyTask(req, res, next),
+);
+router.delete("/my/tasks/:id", validateRequest(idParamSchema, "params"), (req, res, next) =>
+  compat.deleteMyTask(req, res, next),
+);
 router.get("/my/payroll", (req, res, next) => compat.getMyPayroll(req, res, next));
+router.get("/my/payslips", (req, res, next) => compat.getMyPayroll(req, res, next));
+router.get("/my/payslips/:id/pdf", (req, res, next) =>
+  compat.getMySalarySlipPdf(req, res, next),
+);
 router.get("/my/salary-slip/:id/pdf", (req, res, next) =>
   compat.getMySalarySlipPdf(req, res, next),
 );
@@ -270,6 +315,12 @@ router.post("/notifications/read", (req, res, next) =>
 );
 router.post("/notifications/read-all", (req, res, next) =>
   compat.markAllNotificationsRead(req, res, next),
+);
+router.delete("/notifications", (req, res, next) =>
+  compat.clearNotifications(req, res, next),
+);
+router.delete("/notifications/all", (req, res, next) =>
+  compat.clearAllNotifications(req, res, next),
 );
 
 router.post("/device/sync-month", requirePermission("biometric_devices", "manage"), (req, res, next) => compat.syncMonth(req, res, next));

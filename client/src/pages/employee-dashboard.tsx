@@ -45,7 +45,7 @@ export default function EmployeeDashboard() {
   const [, setLocation] = useLocation();
 
   const { data: profile } = useQuery<any>({
-    queryKey: ["/api/my/profile"],
+    queryKey: ["/api/employee/profile"],
   });
 
   const { data: leaveBalance = [] } = useQuery<LeaveBalanceSummary[]>({

@@ -12,6 +12,13 @@ export interface CreateNotificationInput {
   dedupeHash?: string | null;
 }
 
+function mapNotification(notification: any) {
+  return {
+    ...notification,
+    _id: notification.id,
+  };
+}
+
 export async function createNotification(input: CreateNotificationInput) {
   const tenantId = input.tenantId.trim();
   const type = input.type.trim();
@@ -77,9 +84,11 @@ export async function listNotifications(
     prisma.notification.count({ where }),
   ]);
 
+  const mappedItems = items.map(mapNotification);
+
   return {
-    notifications: items,
-    items,
+    notifications: mappedItems,
+    items: mappedItems,
     total,
     page,
     limit,
@@ -137,4 +146,40 @@ export async function markAllNotificationsRead(
     data: { readAt: new Date() },
   });
   return { modified: result.count };
+}
+
+export async function clearNotifications(
+  tenantId: string,
+  userId: string | undefined,
+  ids: string[],
+) {
+  if (ids.length === 0) return { deleted: 0 };
+
+  const result = await prisma.notification.deleteMany({
+    where: {
+      tenantId,
+      id: { in: ids },
+      OR: userId
+        ? [{ userId }, { userId: null }]
+        : [{ userId: null }],
+    },
+  });
+
+  return { deleted: result.count };
+}
+
+export async function clearAllNotifications(
+  tenantId: string,
+  userId: string | undefined,
+) {
+  const result = await prisma.notification.deleteMany({
+    where: {
+      tenantId,
+      OR: userId
+        ? [{ userId }, { userId: null }]
+        : [{ userId: null }],
+    },
+  });
+
+  return { deleted: result.count };
 }
