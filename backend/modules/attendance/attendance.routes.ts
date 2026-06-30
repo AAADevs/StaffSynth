@@ -13,7 +13,6 @@ const router = Router();
 const attendanceController = new AttendanceController();
 
 // Read endpoints (specific paths before /:id)
-router.get('/activity-logs', requirePermission("attendance", "view"), (req, res, next) => attendanceController.getActivityLogs(req, res, next));
 router.get('/events', requirePermission("attendance", "view"), (req, res, next) => attendanceController.getEvents(req, res, next));
 router.get('/summary', requirePermission("attendance", "view"), (req, res, next) => attendanceController.getSummary(req, res, next));
 router.get('/list', requirePermission("attendance", "view"), (req, res, next) => attendanceController.getList(req, res, next));

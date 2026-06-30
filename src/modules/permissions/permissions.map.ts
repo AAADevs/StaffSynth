@@ -13,7 +13,6 @@ export const RESOURCES = [
   "roles",
   "permissions",
   "settings",
-  "integrations",
   "biometric_devices",
   "crm",
   "hr",

@@ -12,7 +12,6 @@ import {
 } from "../../src/attendance/punch-ingestion.service";
 import { prisma } from "../../src/services/prisma.service";
 import { runNightlyReconciliation } from "../../src/attendance/attendance-reconciliation.service";
-import { listAttendanceActivityLogs } from "../../src/attendance/activity-log.service";
 import { overrideRequestService } from "../../src/attendance/override-request.service";
 
 const attendanceService = new AttendanceService();
@@ -694,17 +693,4 @@ export class AttendanceController {
     }
   }
 
-  async getActivityLogs(req: AuthRequest, res: Response, next: NextFunction) {
-    try {
-      const limit = parseInt(String(req.query.limit ?? "50"), 10) || 50;
-      const cursor =
-        typeof req.query.cursor === "string" ? req.query.cursor : undefined;
-
-      res.json(
-        await listAttendanceActivityLogs(req.tenantId!, { limit, cursor }),
-      );
-    } catch (error) {
-      next(error);
-    }
-  }
 }

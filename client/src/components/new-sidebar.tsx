@@ -10,7 +10,6 @@ import {
   Calendar,
   DollarSign,
   FileText,
-  Plug,
   UserCog,
   Settings,
   Timer,
@@ -42,8 +41,6 @@ const imgIcon5 =
   "https://www.figma.com/api/mcp/asset/ef4e5abb-5592-4f76-8d37-314a3af8e727";
 const imgIcon6 =
   "https://www.figma.com/api/mcp/asset/b1a30b40-3c1c-4e2e-8403-deb942789837";
-const imgIcon7 =
-  "https://www.figma.com/api/mcp/asset/188d02b3-ed41-4bf4-b060-4b8d26ac8b8f";
 const imgIcon8 =
   "https://www.figma.com/api/mcp/asset/e8bef659-43ee-4a6d-a60a-b4148b47fa21";
 const imgIcon9 =
@@ -86,22 +83,8 @@ const hrMenuItems = [
     lucideIcon: ClipboardList,
     required: ["attendance:view"],
   },
-  {
-    title: "Integrations",
-    url: "/integrations",
-    icon: imgIcon7,
-    lucideIcon: Plug,
-    required: ["integrations:view"],
-  },
   { title: "Users", url: "/users", icon: imgIcon8, lucideIcon: UserCog, required: ["users:view", "roles:view"] },
 
-  {
-    title: "Activity Logs",
-    url: "/attendance-logs",
-    icon: "",
-    lucideIcon: ScrollText,
-    required: ["attendance:view"],
-  },
 ];
 
 // Navigation menu items (Employee Self-Service)
@@ -398,13 +381,11 @@ export function NewSidebar() {
                 Employees: "w-[68.125px]",
                 Departments: "w-[81.063px]",
                 Attendance: "w-[72.031px]",
-                "Activity Logs": "w-[88px]",
                 Shifts: "w-[40px]",
                 Stats: "w-[31.875px]",
                 Reports: "w-[48.188px]",
                 Payroll: "w-[48.188px]",
                 "Leave Management": "w-[130px]",
-                Integrations: "w-[73.516px]",
                 Users: "w-[35.5px]",
                 "My Dashboard": "w-[90px]",
                 "My Profile": "w-[72px]",
@@ -422,14 +403,12 @@ export function NewSidebar() {
                 Employees: "left-[34.5px]",
                 Departments: "left-[41px]",
                 Attendance: "left-[36px]",
-                "Activity Logs": "left-[44px]",
                 Shifts: "left-[20.5px]",
                 Stats: "left-[16px]",
                 Reports: "left-[24.5px]",
                 Payroll: "left-[24.5px]",
                 "New Payroll": "left-[24.5px]",
                 "Leave Management": "left-[65px]",
-                Integrations: "left-[37px]",
                 Users: "left-[18px]",
                 "My Dashboard": "left-[45px]",
                 "My Profile": "left-[36px]",
@@ -538,7 +517,6 @@ export function NewSidebar() {
                             Shifts: Timer,
                             Reports: FileText,
                             Payroll: DollarSign,
-                            Integrations: Plug,
                             Users: UserCog,
                           }[item.title];
 

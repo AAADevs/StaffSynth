@@ -12,7 +12,6 @@ export const RBAC_RESOURCES = [
   "roles",
   "permissions",
   "settings",
-  "integrations",
   "biometric_devices",
 ] as const;
 

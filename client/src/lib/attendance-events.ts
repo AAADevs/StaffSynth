@@ -50,7 +50,6 @@ function scheduleInvalidation(queryClient: QueryClient, employeeId?: number) {
             route === "/api/attendance/active" ||
             route === "/api/attendance/recent" ||
             route === "/api/attendance/summary" ||
-            route === "/api/attendance/activity-logs" ||
             route === "/api/stats"
           ) {
             return true;

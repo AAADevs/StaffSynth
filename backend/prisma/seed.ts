@@ -6,7 +6,7 @@ const prisma = new PrismaClient();
 const RESOURCES = [
   "dashboard", "employees", "departments", "shifts", 
   "attendance", "payroll", "reports", "users", 
-  "settings", "integrations", "biometric_devices"
+  "settings", "biometric_devices"
 ];
 const ACTIONS = ["view", "create", "edit", "delete"];
 

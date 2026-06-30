@@ -23,7 +23,6 @@ const imgIcon3 = "https://www.figma.com/api/mcp/asset/28a81487-983b-4967-84c5-43
 const imgIcon4 = "https://www.figma.com/api/mcp/asset/7fcc4439-63d2-4a0e-b75d-d927c1fa6f08";
 const imgIcon5 = "https://www.figma.com/api/mcp/asset/ef4e5abb-5592-4f76-8d37-314a3af8e727";
 const imgIcon6 = "https://www.figma.com/api/mcp/asset/b1a30b40-3c1c-4e2e-8403-deb942789837";
-const imgIcon7 = "https://www.figma.com/api/mcp/asset/188d02b3-ed41-4bf4-b060-4b8d26ac8b8f";
 const imgIcon8 = "https://www.figma.com/api/mcp/asset/e8bef659-43ee-4a6d-a60a-b4148b47fa21";
 const imgIcon9 = "https://www.figma.com/api/mcp/asset/ddf41df8-6f75-4ba8-996e-7c96c8a67b98";
 const imgIcon12 = "https://www.figma.com/api/mcp/asset/2dfe5404-014f-437d-971c-fe28f5321a80";
@@ -44,7 +43,6 @@ const menuItems = [
   { title: "Attendance", url: "/attendance", icon: imgIcon4 },
   { title: "Stats", url: "/stats", icon: imgIcon5 },
   { title: "Reports", url: "/reports", icon: imgIcon5 },
-  { title: "Integrations", url: "/integrations", icon: imgIcon7 },
   { title: "Users", url: "/users", icon: imgIcon8 },
   { title: "Settings", url: "/settings", icon: imgIcon9 },
 ];

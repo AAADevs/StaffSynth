@@ -3,7 +3,6 @@ import swaggerUi from 'swagger-ui-express';
 import { specs } from './src/common/swagger';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
-import { WhatsAppController } from './modules/whatsapp/whatsapp.controller';
 import { EmployeeController } from './modules/employee/employee.controller';
 import { ShiftController } from './modules/shift/shift.controller';
 import { UserController } from './modules/user/user.controller';
@@ -29,17 +28,6 @@ import path from 'path';
 
 const app = express();
 const apiRouter = express.Router();
-const whatsappController = new WhatsAppController();
-
-// WhatsApp webhook (must parse raw body before global JSON middleware)
-app.get('/api/integrations/whatsapp/webhook', (req, res) =>
-  whatsappController.verifyWebhook(req, res),
-);
-app.post(
-  '/api/integrations/whatsapp/webhook',
-  express.raw({ type: 'application/json' }),
-  (req, res, next) => whatsappController.handleWebhook(req, res, next),
-);
 
 app.use(cookieParser()); 
 app.use(cors({

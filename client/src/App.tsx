@@ -29,7 +29,6 @@ import Attendance from "@/pages/attendance";
 import BulkCalendar from "@/pages/bulk-calendar";
 import Shifts from "@/pages/shifts";
 import Reports from "@/pages/reports";
-import Integrations from "@/pages/integrations";
 import Settings from "@/pages/settings";
 import Users from "@/pages/users";
 import Payroll from "@/pages/payroll";
@@ -48,7 +47,6 @@ import Announcements from "@/pages/announcements";
 import CompanyDirectory from "@/pages/company-directory";
 import MyTasks from "@/pages/my-tasks";
 import LeaveManagement from "@/pages/leave-management";
-import AttendanceActivityLogs from "@/pages/attendance-activity-logs";
 
 function PageLoading() {
   return (
@@ -114,13 +112,11 @@ function Router() {
           <Route path="/departments/:id">{protectedPage(DepartmentEmployees, "/departments/:id")}</Route>
           <Route path="/departments">{protectedPage(Departments, "/departments")}</Route>
           <Route path="/attendance">{protectedPage(Attendance, "/attendance")}</Route>
-          <Route path="/attendance-logs">{protectedPage(AttendanceActivityLogs, "/attendance-logs")}</Route>
           <Route path="/bulk-calendar">{protectedPage(BulkCalendar, "/bulk-calendar")}</Route>
           <Route path="/shifts">{protectedPage(Shifts, "/shifts")}</Route>
           <Route path="/reports">{protectedPage(Reports, "/reports")}</Route>
           <Route path="/payroll/loans">{protectedPage(LoansAdvances, "/payroll/loans")}</Route>
           <Route path="/payroll">{protectedPage(Payroll, "/payroll")}</Route>
-          <Route path="/integrations">{protectedPage(Integrations, "/integrations")}</Route>
           <Route path="/users">{protectedPage(Users, "/users")}</Route>
           <Route path="/settings">{protectedPage(Settings, "/settings")}</Route>
           <Route path="/leave-management">{protectedPage(LeaveManagement, "/leave-management")}</Route>
@@ -217,11 +213,9 @@ function AuthenticatedLayout() {
   const isFullScreenPage = location === "/" || location === "/attendance";
   const isDepartmentPage =
     location === "/departments" || /^\/departments\/[^/]+$/.test(location);
-  const isActivityLogsPage = location === "/attendance-logs";
   const isWideContentPage =
     isDepartmentPage ||
     location === "/employees" ||
-    location === "/attendance-logs" ||
     location === "/payroll" ||
     location === "/payroll/loans" ||
     location === "/settings" ||
@@ -255,10 +249,6 @@ function AuthenticatedLayout() {
       title: "Attendance Records",
       description: "Track and manage employee clock-in and clock-out records"
     },
-    "/attendance-logs": {
-      title: "Activity Logs",
-      description: "Live audit trail of processed clock-ins and clock-outs",
-    },
     "/bulk-calendar": {
       title: "Bulk Attendance Calendars",
       description: "Select employee and mark attendance for the entire month"
@@ -270,10 +260,6 @@ function AuthenticatedLayout() {
     "/reports": {
       title: "Reports & Analytics",
       description: "Comprehensive attendance and performance insights"
-    },
-    "/integrations": {
-      title: "Integrations",
-      description: "Manage attendance notification integrations"
     },
     "/users": {
       title: "Users & Roles",
@@ -486,20 +472,12 @@ function AuthenticatedLayout() {
             <Router />
           </main>
         ) : (
-          <main
-            className={`flex-1 min-h-0 ${
-              isActivityLogsPage
-                ? "overflow-hidden flex flex-col"
-                : "overflow-auto"
-            }`}
-          >
+          <main className="flex-1 min-h-0 overflow-auto">
             <div
               className={
-                isActivityLogsPage
-                  ? "w-full px-6 py-6 flex-1 flex flex-col min-h-0"
-                  : isWideContentPage
-                    ? "w-full px-6 py-8"
-                    : "max-w-7xl mx-4 px-4 py-8"
+                isWideContentPage
+                  ? "w-full px-6 py-8"
+                  : "max-w-7xl mx-4 px-4 py-8"
               }
             >
               <Router />

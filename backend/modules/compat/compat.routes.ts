@@ -21,7 +21,6 @@ import { SubscriptionPlanController } from "../subscription-plans/subscription-p
 import { Role } from "@prisma/client";
 import { SubscriptionController } from "../subscriptions/subscription.controller";
 import { OnboardingController } from "../onboarding/onboarding.controller";
-import { WhatsAppController } from "../whatsapp/whatsapp.controller";
 import { upload } from "../../src/middlewares/upload.middleware";
 
 const router = Router();
@@ -31,7 +30,6 @@ const roleController = new RoleController();
 const subscriptionPlanController = new SubscriptionPlanController();
 const subscriptionController = new SubscriptionController();
 const onboardingController = new OnboardingController();
-const whatsappController = new WhatsAppController();
 
 router.post("/auth/signin", validateRequest(loginSchema), (req, res, next) =>
   userController.login(req, res, next),
@@ -122,44 +120,6 @@ router.post("/onboarding/complete", requirePermission("settings", "edit"), (req,
 );
 router.get("/onboarding/holiday-presets", (req, res, next) =>
   onboardingController.getHolidayPresets(req, res, next),
-);
-
-// WhatsApp integrations
-router.get("/integrations/whatsapp", requirePermission("integrations", "view"), (req, res, next) =>
-  whatsappController.getConfig(req, res, next),
-);
-router.post("/integrations/whatsapp", requirePermission("integrations", "edit"), (req, res, next) =>
-  whatsappController.upsertConfig(req, res, next),
-);
-router.put("/integrations/whatsapp", requirePermission("integrations", "edit"), (req, res, next) =>
-  whatsappController.upsertConfig(req, res, next),
-);
-router.delete("/integrations/whatsapp", requirePermission("integrations", "delete"), (req, res, next) =>
-  whatsappController.deleteConfig(req, res, next),
-);
-router.post("/integrations/whatsapp/test", requirePermission("integrations", "edit"), (req, res, next) =>
-  whatsappController.testConnection(req, res, next),
-);
-router.get("/integrations/whatsapp/logs", requirePermission("integrations", "view"), (req, res, next) =>
-  whatsappController.getLogs(req, res, next),
-);
-router.get("/integrations/whatsapp/stats", requirePermission("integrations", "view"), (req, res, next) =>
-  whatsappController.getStats(req, res, next),
-);
-router.get("/integrations/whatsapp/usage", requirePermission("integrations", "view"), (req, res, next) =>
-  whatsappController.getUsage(req, res, next),
-);
-router.get("/integrations/whatsapp/token-status", requirePermission("integrations", "view"), (req, res, next) =>
-  whatsappController.getTokenStatus(req, res, next),
-);
-router.post("/integrations/whatsapp/rotate-token", requirePermission("integrations", "manage"), (req, res, next) =>
-  whatsappController.rotateToken(req, res, next),
-);
-router.get("/integrations/whatsapp/audit-logs", requirePermission("integrations", "view"), (req, res, next) =>
-  whatsappController.getAuditLogs(req, res, next),
-);
-router.get("/health/whatsapp", (req, res, next) =>
-  whatsappController.getHealth(req, res, next),
 );
 
 router.get("/company-holidays", requirePermission("settings", "view"), (req, res, next) => compat.getCompanyHolidays(req, res, next));

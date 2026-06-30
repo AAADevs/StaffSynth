@@ -32,16 +32,6 @@ server.listen(port, async () => {
   }
 
   try {
-    const { startWhatsAppQueueScheduler } = await import(
-      "./src/integrations/whatsapp.service"
-    );
-    startWhatsAppQueueScheduler();
-    logger.info("WhatsApp queue scheduler started");
-  } catch (error) {
-    logger.error("Failed to start WhatsApp scheduler", error);
-  }
-
-  try {
     startAttendanceSchedulers();
     logger.info('Attendance schedulers started');
   } catch (error) {
