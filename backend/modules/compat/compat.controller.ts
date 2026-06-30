@@ -182,11 +182,17 @@ export class CompatController {
         }),
       ]);
 
-      const presentToday = todayAttendance.filter(
-        (a) => a.status === AttendanceStatus.PRESENT || a.status === AttendanceStatus.LATE || a.status === AttendanceStatus.HALF_DAY,
-      ).length;
-      const absentToday = todayAttendance.filter((a) => a.status === AttendanceStatus.ABSENT).length;
       const activeSessions = todayAttendance.filter((a) => a.checkIn && !a.checkOut).length;
+      const presentToday = todayAttendance.filter(
+        (a) =>
+          Boolean(a.checkIn) ||
+          a.status === AttendanceStatus.PRESENT ||
+          a.status === AttendanceStatus.LATE ||
+          a.status === AttendanceStatus.HALF_DAY,
+      ).length;
+      const absentToday = todayAttendance.filter(
+        (a) => a.status === AttendanceStatus.ABSENT && !a.checkIn,
+      ).length;
 
       res.json({
         totalEmployees,
