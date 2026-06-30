@@ -77,6 +77,10 @@ function Router() {
   const { isLoading: permissionsLoading, hasPermission, hasAnyPermission } = usePermissions();
   const hasHrAccess = hasAnyPermission(HR_APP_PERMISSIONS);
   const canViewDashboard = hasPermission("dashboard", "view");
+  const canViewAllAttendance = hasPermission("attendance", "view");
+  const canViewAllPayroll = hasPermission("payroll", "view");
+  const canManageLeaves = hasAnyPermission(["leaves:view", "leaves:edit", "leaves:manage"]);
+  const hasLinkedEmployee = Boolean(user?.employeeId);
 
   const protectedPage = (component: ComponentType, route: AppRouteKey) => (
     <ProtectedRoute component={component} anyOf={ROUTE_PERMISSIONS[route]} />
@@ -111,18 +115,42 @@ function Router() {
           <Route path="/employees">{protectedPage(Employees, "/employees")}</Route>
           <Route path="/departments/:id">{protectedPage(DepartmentEmployees, "/departments/:id")}</Route>
           <Route path="/departments">{protectedPage(Departments, "/departments")}</Route>
-          <Route path="/attendance">{protectedPage(Attendance, "/attendance")}</Route>
+          <Route path="/attendance">
+            {canViewAllAttendance ? (
+              protectedPage(Attendance, "/attendance")
+            ) : hasLinkedEmployee ? (
+              <MyAttendance />
+            ) : (
+              <AccessDenied />
+            )}
+          </Route>
           <Route path="/bulk-calendar">{protectedPage(BulkCalendar, "/bulk-calendar")}</Route>
           <Route path="/shifts">{protectedPage(Shifts, "/shifts")}</Route>
           <Route path="/reports">{protectedPage(Reports, "/reports")}</Route>
           <Route path="/payroll/loans">{protectedPage(LoansAdvances, "/payroll/loans")}</Route>
-          <Route path="/payroll">{protectedPage(Payroll, "/payroll")}</Route>
+          <Route path="/payroll">
+            {canViewAllPayroll ? (
+              protectedPage(Payroll, "/payroll")
+            ) : hasLinkedEmployee ? (
+              <MyPayroll />
+            ) : (
+              <AccessDenied />
+            )}
+          </Route>
           <Route path="/users">{protectedPage(Users, "/users")}</Route>
           <Route path="/settings">{protectedPage(Settings, "/settings")}</Route>
-          <Route path="/leave-management">{protectedPage(LeaveManagement, "/leave-management")}</Route>
+          <Route path="/leave-management">
+            {canManageLeaves ? (
+              <LeaveManagement />
+            ) : hasLinkedEmployee ? (
+              <MyLeaves />
+            ) : (
+              <AccessDenied />
+            )}
+          </Route>
           {/* HR users can also access employee self-service views */}
           <Route path="/my-attendance" component={MyAttendance} />
-          <Route path="/my-profile" component={MyProfile} />
+          {hasLinkedEmployee && <Route path="/my-profile" component={MyProfile} />}
           <Route path="/my-leaves" component={MyLeaves} />
           <Route path="/my-payroll" component={MyPayroll} />
           <Route path="/notifications" component={Notifications} />
@@ -136,7 +164,7 @@ function Router() {
         <>
           {/* Employee self-service routes */}
           <Route path="/" component={EmployeeDashboard} />
-          <Route path="/my-profile" component={MyProfile} />
+          {hasLinkedEmployee && <Route path="/my-profile" component={MyProfile} />}
           <Route path="/my-attendance" component={MyAttendance} />
           <Route path="/my-leaves" component={MyLeaves} />
           <Route path="/my-payroll" component={MyPayroll} />
@@ -156,7 +184,7 @@ function AuthenticatedLayout() {
   const { user } = useAuth();
   const [isInvitationRoute] = useRoute("/accept-invitation");
   const [location] = useLocation();
-  const { hasAnyPermission } = usePermissions();
+  const { hasAnyPermission, hasPermission } = usePermissions();
   
   // Never show layout for invitation page
   if (isInvitationRoute) {
@@ -211,6 +239,8 @@ function AuthenticatedLayout() {
   const isDeviceOnline = primaryDevice?.isOnline ?? false;
 
   const isFullScreenPage = location === "/" || location === "/attendance";
+  const isSelfServiceAttendancePage =
+    location === "/attendance" && !hasPermission("attendance", "view");
   const isDepartmentPage =
     location === "/departments" || /^\/departments\/[^/]+$/.test(location);
   const isWideContentPage =
@@ -332,6 +362,15 @@ function AuthenticatedLayout() {
     // Override "/" title for employee role
     if (location === "/" && !hasAnyPermission(["dashboard:view"])) {
       return { title: "My Dashboard", description: "Your personal portal overview" };
+    }
+    if (location === "/attendance" && !hasPermission("attendance", "view")) {
+      return { title: "My Attendance", description: "View your attendance records" };
+    }
+    if (location === "/payroll" && !hasPermission("payroll", "view")) {
+      return { title: "My Payroll", description: "View your salary history and download payslips" };
+    }
+    if (location === "/leave-management" && !hasAnyPermission(["leaves:view", "leaves:edit", "leaves:manage"])) {
+      return { title: "My Leaves", description: "Apply for leave and track your requests" };
     }
     return info;
   })();
@@ -467,16 +506,18 @@ function AuthenticatedLayout() {
                 </div>
               </div>
         </header>
-        {isFullScreenPage ? (
+        {isFullScreenPage && !isSelfServiceAttendancePage ? (
           <main className="flex-1 overflow-hidden relative min-h-0">
             <Router />
           </main>
         ) : (
-          <main className="flex-1 min-h-0 overflow-auto">
+          <main className={`flex-1 min-h-0 ${isSelfServiceAttendancePage ? "overflow-hidden" : "overflow-auto"}`}>
             <div
               className={
-                isWideContentPage
-                  ? "w-full px-6 py-8"
+                isWideContentPage || isSelfServiceAttendancePage
+                  ? isSelfServiceAttendancePage
+                    ? "h-full w-full px-3 py-3"
+                    : "w-full px-6 py-8"
                   : "max-w-7xl mx-4 px-4 py-8"
               }
             >

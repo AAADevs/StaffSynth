@@ -71,10 +71,6 @@ export class LeaveController {
   ) {
     try {
       const tenantId = req.tenantId as string;
-      const isAdmin =
-        req.user?.role === "admin" || req.user?.role === "SUPER_ADMIN";
-
-      // If not admin, force filter to their own employeeId
       const employeeId = req.query.employeeId as string;
 
       const filters = {
@@ -129,13 +125,6 @@ export class LeaveController {
   async getAllBalances(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req?.tenantId as string;
-      console.log("Fetching all balances for tenant:", req.user);
-      // Optional: Only allow admins to access this
-      if (req.user?.role !== "admin" && req.user?.role !== "SUPER_ADMIN") {
-        return res
-          .status(403)
-          .json({ message: "Forbidden: Admin access required" });
-      }
 
       // 1. Get query parameters with defaults
       const year = req.query.year
@@ -163,15 +152,6 @@ export class LeaveController {
   async adjustBalance(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.tenantId as string;
-
-      // 1. Optional: Authorization check
-      if (req.user?.role !== "admin" && req.user?.role !== "SUPER_ADMIN") {
-        return res
-          .status(403)
-          .json({
-            message: "Forbidden: Admin access required for adjustments",
-          });
-      }
 
       // 2. Validate required fields from req.body
       const { employeeId, leavePolicyId, year, adjustmentAmount } = req.body;

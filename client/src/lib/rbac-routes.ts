@@ -28,7 +28,7 @@ export const ROUTE_PERMISSIONS: Partial<Record<AppRouteKey, PermissionInput[]>> 
   "/payroll/loans": ["payroll:view"],
   "/users": ["users:view", "roles:view"],
   "/settings": ["settings:view", "settings:edit", "biometric_devices:view"],
-  "/leave-management": ["attendance:view"],
+  "/leave-management": ["leaves:view", "leaves:edit", "leaves:manage"],
 };
 
 export const HR_APP_PERMISSIONS = Object.values(ROUTE_PERMISSIONS).flat();

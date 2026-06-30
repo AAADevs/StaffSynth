@@ -24,7 +24,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Plus, Pencil, Trash2, Check, X, Clock, FileText, AlertCircle, History } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
-import { useAuth } from "@/hooks/useAuth";
+import { usePermissions } from "@/hooks/usePermissions";
 import MyLeaves from "./my-leaves";
 
 // ============================================================================
@@ -97,19 +97,16 @@ interface AuditLog {
 // ============================================================================
 
 export default function LeaveManagement() {
-  const queryClient = useQueryClient();
-  const { toast } = useToast();
-  const { user, isLoading } = useAuth();
+  const { hasAnyPermission, isLoading } = usePermissions();
   const [activeTab, setActiveTab] = useState("requests");
 
-  const role = String(user?.role ?? "").toLowerCase();
-  const isAdmin = role === "admin" || role === "super_admin";
+  const canManageLeaves = hasAnyPermission(["leaves:view", "leaves:edit", "leaves:manage"]);
 
   if (isLoading) {
     return <p className="text-[#c3c8d9] text-center py-8">Loading...</p>;
   }
 
-  if (!isAdmin) {
+  if (!canManageLeaves) {
     return <MyLeaves />;
   }
 
@@ -155,9 +152,11 @@ export default function LeaveManagement() {
 function LeaveRequestsTab() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const { hasAnyPermission } = usePermissions();
   const [statusFilter, setStatusFilter] = useState("all");
   const [rejectReason, setRejectReason] = useState("");
   const [rejectingId, setRejectingId] = useState<number | null>(null);
+  const canUpdateLeaveRequests = hasAnyPermission(["leaves:edit", "leaves:manage"]);
 
   const { data: requests = [], isLoading } = useQuery<LeaveRequest[]>({
     queryKey: ["/api/admin/leave-requests", { status: statusFilter }],
@@ -228,7 +227,9 @@ function LeaveRequestsTab() {
                   <th className="text-center py-3 px-3 text-xs font-medium text-[#c3c8d9] uppercase">Days</th>
                   <th className="text-center py-3 px-3 text-xs font-medium text-[#c3c8d9] uppercase">Status</th>
                   <th className="text-left py-3 px-3 text-xs font-medium text-[#c3c8d9] uppercase">Notes</th>
-                  <th className="text-center py-3 px-3 text-xs font-medium text-[#c3c8d9] uppercase">Actions</th>
+                  {canUpdateLeaveRequests && (
+                    <th className="text-center py-3 px-3 text-xs font-medium text-[#c3c8d9] uppercase">Actions</th>
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -250,56 +251,58 @@ function LeaveRequestsTab() {
                       </Badge>
                     </td>
                     <td className="py-3 px-3 text-sm text-[#c3c8d9] max-w-[150px] truncate">{req.notes || '-'}</td>
-                    <td className="py-3 px-3 text-center">
-                      {req.status === 'pending' && (
-                        <div className="flex items-center justify-center gap-1">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => statusMutation.mutate({ id: req.id, status: 'approved' })}
-                            disabled={statusMutation.isPending}
-                            className="text-green-400 hover:text-green-300 hover:bg-green-500/10"
-                          >
-                            <Check className="w-4 h-4" />
-                          </Button>
-                          {rejectingId === req.id ? (
-                            <div className="flex items-center gap-1">
-                              <Input
-                                value={rejectReason}
-                                onChange={(e) => setRejectReason(e.target.value)}
-                                placeholder="Reason..."
-                                className="h-8 w-32 text-xs bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.3)] text-[#f9faff]"
-                              />
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => statusMutation.mutate({ id: req.id, status: 'rejected', rejectedReason: rejectReason })}
-                                className="text-red-400"
-                              >
-                                <Check className="w-3 h-3" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => { setRejectingId(null); setRejectReason(""); }}
-                                className="text-[#c3c8d9]"
-                              >
-                                <X className="w-3 h-3" />
-                              </Button>
-                            </div>
-                          ) : (
+                    {canUpdateLeaveRequests && (
+                      <td className="py-3 px-3 text-center">
+                        {req.status === 'pending' && (
+                          <div className="flex items-center justify-center gap-1">
                             <Button
                               variant="ghost"
                               size="sm"
-                              onClick={() => setRejectingId(req.id)}
-                              className="text-red-400 hover:text-red-300 hover:bg-red-500/10"
+                              onClick={() => statusMutation.mutate({ id: req.id, status: 'approved' })}
+                              disabled={statusMutation.isPending}
+                              className="text-green-400 hover:text-green-300 hover:bg-green-500/10"
                             >
-                              <X className="w-4 h-4" />
+                              <Check className="w-4 h-4" />
                             </Button>
-                          )}
-                        </div>
-                      )}
-                    </td>
+                            {rejectingId === req.id ? (
+                              <div className="flex items-center gap-1">
+                                <Input
+                                  value={rejectReason}
+                                  onChange={(e) => setRejectReason(e.target.value)}
+                                  placeholder="Reason..."
+                                  className="h-8 w-32 text-xs bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.3)] text-[#f9faff]"
+                                />
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => statusMutation.mutate({ id: req.id, status: 'rejected', rejectedReason: rejectReason })}
+                                  className="text-red-400"
+                                >
+                                  <Check className="w-3 h-3" />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => { setRejectingId(null); setRejectReason(""); }}
+                                  className="text-[#c3c8d9]"
+                                >
+                                  <X className="w-3 h-3" />
+                                </Button>
+                              </div>
+                            ) : (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setRejectingId(req.id)}
+                                className="text-red-400 hover:text-red-300 hover:bg-red-500/10"
+                              >
+                                <X className="w-4 h-4" />
+                              </Button>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

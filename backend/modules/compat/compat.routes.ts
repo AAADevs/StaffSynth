@@ -236,17 +236,39 @@ router.post("/my/leave-requests", (req, res, next) =>
 router.delete("/my/leave-requests/:id", (req, res, next) =>
   compat.cancelMyLeaveRequest(req, res, next),
 );
-router.get("/admin/leave-requests", requirePermission("attendance", "view"), (req, res, next) =>
+router.get("/admin/leave-requests", requirePermission("leaves", "view"), (req, res, next) =>
   compat.getAdminLeaveRequests(req, res, next),
 );
-router.patch("/admin/leave-requests/:id/status", requirePermission("attendance", "edit"), (req, res, next) =>
+router.patch("/admin/leave-requests/:id/status", requirePermission("leaves", "edit"), (req, res, next) =>
   compat.updateAdminLeaveRequestStatus(req, res, next),
 );
 
-router.get("/leave-types", requirePermission("settings", "view"), (req, res, next) => compat.getLeaveTypes(req, res, next));
-router.post("/leave-types", requirePermission("settings", "create"), (req, res, next) => compat.createLeaveType(req, res, next));
-router.patch("/leave-types/:id", requirePermission("settings", "edit"), (req, res, next) => compat.updateLeaveType(req, res, next));
-router.delete("/leave-types/:id", requirePermission("settings", "delete"), (req, res, next) => compat.deleteLeaveType(req, res, next));
+router.get("/leave-types", requirePermission("leaves", "view"), (req, res, next) => compat.getLeaveTypes(req, res, next));
+router.post("/leave-types", requirePermission("leaves", "create"), (req, res, next) => compat.createLeaveType(req, res, next));
+router.patch("/leave-types/:id", requirePermission("leaves", "edit"), (req, res, next) => compat.updateLeaveType(req, res, next));
+router.delete("/leave-types/:id", requirePermission("leaves", "delete"), (req, res, next) => compat.deleteLeaveType(req, res, next));
+
+router.get("/leave-policies", requirePermission("leaves", "view"), (req, res, next) =>
+  compat.getLeavePolicies(req, res, next),
+);
+router.post("/leave-policies", requirePermission("leaves", "edit"), (req, res, next) =>
+  compat.createLeavePolicy(req, res, next),
+);
+router.patch("/leave-policies/:id", requirePermission("leaves", "edit"), (req, res, next) =>
+  compat.updateLeavePolicy(req, res, next),
+);
+router.delete("/leave-policies/:id", requirePermission("leaves", "delete"), (req, res, next) =>
+  compat.deleteLeavePolicy(req, res, next),
+);
+router.get("/admin/leave-balances", requirePermission("leaves", "view"), (req, res, next) =>
+  compat.getAdminLeaveBalances(req, res, next),
+);
+router.post("/admin/leave-balances/adjust", requirePermission("leaves", "edit"), (req, res, next) =>
+  compat.adjustAdminLeaveBalance(req, res, next),
+);
+router.get("/leave-settings-audit", requirePermission("leaves", "view"), (req, res) =>
+  compat.getLeaveSettingsAudit(req, res),
+);
 
 router.get("/system/super-admins/current", requireSystemRole(Role.SUPER_ADMIN), (req, res, next) =>
   compat.getCurrentSuperAdmin(req, res, next),

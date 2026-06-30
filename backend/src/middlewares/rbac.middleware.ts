@@ -49,15 +49,20 @@ async function resolvePermissions(req: AuthRequest): Promise<ResolvedPermissions
     return { isElevated: false, permissions: new Set() };
   }
 
-  const permissions = new Set<string>(SYSTEM_ROLE_PERMISSIONS[user.role] ?? []);
-  if (user.customRole?.tenantId === tenantId) {
+  const isElevated = isElevatedRole(user.role);
+  const hasTenantCustomRole = user.customRole?.tenantId === tenantId;
+  const permissions = new Set<string>(
+    isElevated || !hasTenantCustomRole ? SYSTEM_ROLE_PERMISSIONS[user.role] ?? [] : [],
+  );
+
+  if (hasTenantCustomRole && user.customRole) {
     for (const permission of user.customRole.permissions) {
       permissions.add(`${permission.resource}:${permission.action}`);
     }
   }
 
   const resolved = {
-    isElevated: isElevatedRole(user.role),
+    isElevated,
     permissions,
   };
 

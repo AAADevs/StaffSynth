@@ -112,6 +112,11 @@ type User = {
   firstName: string;
   lastName: string;
   role: string;
+  customRole?: {
+    id: string;
+    name: string;
+    description?: string | null;
+  } | null;
   // Whether the user account is active (can sign in and use the system)
   isActive?: boolean;
   employeeId?: string | null;
@@ -546,14 +551,13 @@ export default function UsersPage() {
 
   const normalizeRole = (role?: string | null) => role?.toLowerCase().replace(/[\s-]/g, "_") || "user";
 
-  const getRoleLabel = (role: string) => {
-    const normalized = normalizeRole(role);
-    const roleDef = ROLES.find(r => r.value === normalized) || ROLES[2];
-    return (
-      <span className="text-sm font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-        {roleDef.label}
-      </span>
-    );
+  const getAssignedRoleName = (user: User) => {
+    if (user.customRole?.name) {
+      return user.customRole.name;
+    }
+
+    const normalized = normalizeRole(user.role);
+    return ROLES.find(r => r.value === normalized)?.label || user.role;
   };
 
   const getRoleBadge = (role: string) => {
@@ -805,7 +809,11 @@ export default function UsersPage() {
                         {user.email}
                       </div>
                     </TableCell>
-                    <TableCell>{getRoleLabel(user.role)}</TableCell>
+                    <TableCell>
+                      <span className="text-sm font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        {getAssignedRoleName(user)}
+                      </span>
+                    </TableCell>
                       <TableCell className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       {user.employeeId ? (
                         (() => {

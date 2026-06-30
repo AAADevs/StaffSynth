@@ -94,6 +94,61 @@ function mapLeaveApplicationToLegacy(app: any) {
   };
 }
 
+function mapLeavePolicyToAdminLegacy(policy: any, tenantId: string) {
+  return {
+    ...mapLeavePolicyToLegacy(policy, tenantId),
+    leaveTypeId: policy.id,
+    methodType: policy.isAccrued ? "accrual" : "front_load",
+    accrualFrequency: "monthly",
+    accrualRate: Number(policy.accrualPerMonth ?? 0),
+    accrualCap: null,
+    carryOverType: Number(policy.carryForwardPercent ?? 0) > 0 ? "percentage" : "none",
+    carryOverValue: Number(policy.carryForwardPercent ?? 0) || null,
+    carryOverCap: null,
+    proRataEnabled: true,
+    allowNegativeBalance: false,
+    negativeBalanceLimit: null,
+  };
+}
+
+function mapAdminLeavePolicyPayload(body: any) {
+  const isAccrued = body.methodType
+    ? String(body.methodType).toLowerCase() === "accrual"
+    : Boolean(body.isAccrued);
+  const accrualPerMonth =
+    body.accrualRate ?? body.accrualPerMonth ?? (body.maxDaysPerYear ? Number(body.maxDaysPerYear) / 12 : 0);
+
+  return {
+    ...body,
+    isAccrued,
+    accrualPerMonth,
+    carryForwardPercent:
+      body.carryOverType === "percentage"
+        ? Number(body.carryOverValue ?? 0)
+        : Number(body.carryForwardPercent ?? 0),
+    requiresApproval: body.requiresApproval ?? true,
+    isPaid: body.isPaid ?? true,
+  };
+}
+
+function mapLeaveBalanceToAdminLegacy(balance: any) {
+  const entitlement = Number(balance.entitlement ?? balance.totalAllocated ?? 0);
+  return {
+    id: balance.id ?? `${balance.employeeId}:${balance.policyId}:${balance.year}`,
+    employeeId: balance.employeeId,
+    employeeName: balance.employeeName,
+    leaveTypeId: balance.policyId ?? balance.leavePolicyId,
+    leaveTypeName: balance.policyName ?? balance.policy?.name,
+    year: Number(balance.year ?? new Date().getFullYear()),
+    totalAccrued: 0,
+    frontLoadedAmount: entitlement,
+    used: Number(balance.used ?? 0),
+    carriedOver: Number(balance.carriedOver ?? 0),
+    forfeited: Number(balance.forfeited ?? 0),
+    adjustment: Number(balance.adjustment ?? 0),
+  };
+}
+
 export class CompatController {
   private async getLinkedEmployeeId(req: AuthRequest): Promise<string | null> {
     if (!req.user?.id || !req.tenantId) return null;
@@ -1529,6 +1584,141 @@ export class CompatController {
     } catch (error) {
       next(error);
     }
+  }
+
+  /** GET /api/leave-policies — admin policy list used by legacy UI */
+  async getLeavePolicies(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId!;
+      const policies = await leaveService.getLeavePolicies(tenantId);
+      res.json(policies.map((policy) => mapLeavePolicyToAdminLegacy(policy, tenantId)));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** POST /api/leave-policies — admin policy create used by legacy UI */
+  async createLeavePolicy(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId!;
+      const scopeError = assertLegacyTenantScope(req.body, tenantId);
+      if (scopeError) {
+        return res.status(403).json({ error: scopeError });
+      }
+      if (!req.body.name) {
+        return res.status(400).json({ error: "Policy name is required" });
+      }
+
+      const policy = await leaveService.createLeavePolicy(
+        tenantId,
+        mapAdminLeavePolicyPayload(req.body),
+      );
+      res.status(201).json(mapLeavePolicyToAdminLegacy(policy, tenantId));
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || "Failed to create leave policy" });
+    }
+  }
+
+  /** PATCH /api/leave-policies/:id — admin policy update used by legacy UI */
+  async updateLeavePolicy(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId!;
+      const scopeError = assertLegacyTenantScope(req.body, tenantId);
+      if (scopeError) {
+        return res.status(403).json({ error: scopeError });
+      }
+
+      const policy = await leaveService.updateLeavePolicy(
+        String(req.params.id),
+        tenantId,
+        mapAdminLeavePolicyPayload(req.body),
+      );
+      res.json(mapLeavePolicyToAdminLegacy(policy, tenantId));
+    } catch (error: any) {
+      if (error.message === "Leave type not found") {
+        return res.status(404).json({ error: "Leave policy not found" });
+      }
+      res.status(400).json({ error: error.message || "Failed to update leave policy" });
+    }
+  }
+
+  /** DELETE /api/leave-policies/:id — admin policy delete used by legacy UI */
+  async deleteLeavePolicy(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      await leaveService.deleteLeavePolicy(String(req.params.id), req.tenantId!);
+      res.json({ success: true });
+    } catch (error: any) {
+      if (error.message === "Leave type not found") {
+        return res.status(404).json({ error: "Leave policy not found" });
+      }
+      res.status(500).json({ error: error.message || "Failed to delete leave policy" });
+    }
+  }
+
+  /** GET /api/admin/leave-balances — admin balance list used by legacy UI */
+  async getAdminLeaveBalances(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const year = Number(req.query.year ?? new Date().getFullYear());
+      const page = Number(req.query.page ?? 1);
+      const limit = Number(req.query.limit ?? 100);
+      const result = await leaveService.getAllEmployeeBalances(req.tenantId!, year, page, limit);
+      res.json((result.data ?? []).map(mapLeaveBalanceToAdminLegacy));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** POST /api/admin/leave-balances/adjust — admin balance adjustment used by legacy UI */
+  async adjustAdminLeaveBalance(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId!;
+      const employeeInput = String(req.body.employeeId ?? "").trim();
+      const leavePolicyId = String(req.body.leavePolicyId ?? req.body.leaveTypeId ?? "").trim();
+      const adjustmentAmount = Number(req.body.adjustmentAmount ?? req.body.adjustment);
+      const year = Number(req.body.year ?? new Date().getFullYear());
+
+      if (!employeeInput || !leavePolicyId || !year || Number.isNaN(adjustmentAmount)) {
+        return res.status(400).json({ error: "Employee, leave type, year, and adjustment are required" });
+      }
+
+      const employee = await prisma.employee.findFirst({
+        where: {
+          tenantId,
+          deletedAt: null,
+          OR: [{ id: employeeInput }, { employeeId: employeeInput }],
+        },
+        select: { id: true },
+      });
+      if (!employee) {
+        return res.status(404).json({ error: "Employee not found" });
+      }
+
+      const updated = await leaveService.adjustBalance(tenantId, {
+        employeeId: employee.id,
+        leavePolicyId,
+        year,
+        adjustmentAmount,
+      });
+
+      res.json({
+        success: true,
+        data: mapLeaveBalanceToAdminLegacy({
+          id: updated.id,
+          employeeId: updated.employeeId,
+          policyId: updated.leavePolicyId,
+          year: updated.year,
+          entitlement: updated.totalAllocated,
+          used: updated.used,
+        }),
+      });
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || "Failed to adjust leave balance" });
+    }
+  }
+
+  /** GET /api/leave-settings-audit — no persisted audit table yet */
+  async getLeaveSettingsAudit(_req: AuthRequest, res: Response) {
+    res.json([]);
   }
 
   /** POST /api/leave-types */

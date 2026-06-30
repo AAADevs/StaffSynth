@@ -5,6 +5,7 @@ export const RESOURCES = [
   "departments",
   "shifts",
   "attendance",
+  "leaves",
   "payroll",
   "reports",
   "users",

@@ -81,7 +81,7 @@ const hrMenuItems = [
     url: "/leave-management",
     icon: "",
     lucideIcon: ClipboardList,
-    required: ["attendance:view"],
+    required: ["leaves:view", "leaves:edit", "leaves:manage"],
   },
   { title: "Users", url: "/users", icon: imgIcon8, lucideIcon: UserCog, required: ["users:view", "roles:view"] },
 
@@ -161,6 +161,7 @@ export function NewSidebar() {
   const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
 
   const hasHrAccess = !permissionsLoading && hasAnyPermission(HR_APP_PERMISSIONS);
+  const hasLinkedEmployee = Boolean(user?.employeeId);
   const canOpenSettings = !permissionsLoading && hasAnyPermission([
     "settings:view",
     "settings:edit",
@@ -182,11 +183,15 @@ export function NewSidebar() {
   const sidebarWidth = isCollapsed ? 80 : 256;
   const activeModeConfig =
     sidebarModes.find((mode) => mode.id === activeMode) || sidebarModes[0];
+  const isEmployeeSelfServiceHrItem = (url: string) =>
+    (url === "/attendance" || url === "/payroll" || url === "/leave-management") && hasLinkedEmployee;
   const modeItems = hasHrAccess
     ? (activeModeConfig?.items || []).filter((item) =>
-        hasAnyPermission((item.required ?? []) as PermissionInput[]),
+        (item.url !== "/my-profile" || hasLinkedEmployee) &&
+        (hasAnyPermission((item.required ?? []) as PermissionInput[]) ||
+          isEmployeeSelfServiceHrItem(item.url)),
       )
-    : employeeMenuItems;
+    : employeeMenuItems.filter((item) => item.url !== "/my-profile" || hasLinkedEmployee);
 
   return (
     <div

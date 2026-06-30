@@ -6,6 +6,7 @@ export const RBAC_RESOURCES = [
   "departments",
   "shifts",
   "attendance",
+  "leaves",
   "payroll",
   "reports",
   "users",

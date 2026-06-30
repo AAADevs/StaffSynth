@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "./useAuth";
-import { getUserPermissions } from "@/lib/permissions-utils";
 import {
   allPermissionsMatch,
   anyPermissionMatches,
@@ -21,8 +20,7 @@ export function usePermissions() {
         const res = await apiRequest("GET", "/api/user/permissions");
         return await res.json();
       } catch {
-        // Fallback to legacy role system if API fails
-        return getUserPermissions(user);
+        return [];
       }
     },
     enabled: !!user,

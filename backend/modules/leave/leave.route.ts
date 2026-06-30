@@ -6,18 +6,18 @@ const router = Router();
 const leaveController = new LeaveController();
 
 // Balance check
-router.get('/balance', requirePermission("attendance", "view"), (req, res, next) => leaveController.getBalance(req, res, next));
-router.get('/all-balances', requirePermission("attendance", "view"), (req, res, next) => leaveController.getAllBalances(req, res, next));
-router.post('/balance/adjust', requirePermission("attendance", "edit"), (req, res, next) => leaveController.adjustBalance(req, res, next));
+router.get('/balance', requirePermission("leaves", "view"), (req, res, next) => leaveController.getBalance(req, res, next));
+router.get('/all-balances', requirePermission("leaves", "view"), (req, res, next) => leaveController.getAllBalances(req, res, next));
+router.post('/balance/adjust', requirePermission("leaves", "edit"), (req, res, next) => leaveController.adjustBalance(req, res, next));
 
 // Leave Applications
-router.get('/applications', requirePermission("attendance", "view"), (req, res, next) => leaveController.getLeaveApplications(req, res, next));
-router.post('/apply', requirePermission("attendance", "create"), (req, res, next) => leaveController.apply(req, res, next));
-router.patch('/application/:id/status', requirePermission("attendance", "edit"), (req, res, next) => leaveController.updateStatus(req, res, next));
+router.get('/applications', requirePermission("leaves", "view"), (req, res, next) => leaveController.getLeaveApplications(req, res, next));
+router.post('/apply', requirePermission("leaves", "create"), (req, res, next) => leaveController.apply(req, res, next));
+router.patch('/application/:id/status', requirePermission("leaves", "edit"), (req, res, next) => leaveController.updateStatus(req, res, next));
 
 // Policies
-router.get('/policy', requirePermission("settings", "view"), (req, res, next) => leaveController.getLeavePolicy(req, res, next));
-router.post('/policy', requirePermission("settings", "edit"), (req, res, next) => leaveController.createPolicy(req, res, next));
+router.get('/policy', requirePermission("leaves", "view"), (req, res, next) => leaveController.getLeavePolicy(req, res, next));
+router.post('/policy', requirePermission("leaves", "edit"), (req, res, next) => leaveController.createPolicy(req, res, next));
 
 
 // --- Employee Self-Service Routes ---
