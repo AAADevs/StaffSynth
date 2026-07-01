@@ -72,25 +72,29 @@ const ROLES = [
   {
     value: "super_admin",
     label: "Super Admin",
-    description: "Full system access, can manage all users and settings",
+    description:
+      "Full system access — all modules, all employees, and the only role that can perform delete actions.",
     color: "destructive",
   },
   {
     value: "admin",
     label: "Admin",
-    description: "Can manage employees, attendance, payroll, and most settings",
+    description:
+      "Can manage employees, attendance, payroll, leaves, and settings. Cannot perform delete actions.",
     color: "default",
   },
   {
     value: "manager",
     label: "Manager",
-    description: "Can manage team members, view reports, and approve requests",
+    description:
+      "Views own attendance, leaves, and payroll. Can see and approve direct reports' leave requests. No company-wide payroll access.",
     color: "default",
   },
   {
     value: "user",
     label: "User",
-    description: "Limited access, can view own data and basic information",
+    description:
+      "Views only own attendance, leaves, and payroll. No access to other employees' HR data unless granted via a custom role.",
     color: "secondary",
   },
 ];

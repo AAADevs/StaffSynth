@@ -32,11 +32,12 @@ export function allPermissionKeys(): PermissionKey[] {
   );
 }
 
-const ADMIN_PERMISSIONS = allPermissionKeys();
+const ALL_PERMISSIONS = allPermissionKeys();
+const ALL_EXCEPT_DELETE = ALL_PERMISSIONS.filter((key) => !key.endsWith(":delete"));
 
 export const SYSTEM_ROLE_PERMISSIONS: Record<Role, PermissionKey[]> = {
-  [Role.SUPER_ADMIN]: ADMIN_PERMISSIONS,
-  [Role.ADMIN]: ADMIN_PERMISSIONS,
+  [Role.SUPER_ADMIN]: ALL_PERMISSIONS,
+  [Role.ADMIN]: ALL_EXCEPT_DELETE,
   [Role.MANAGER]: [
     "dashboard:view",
     "employees:view",
@@ -45,18 +46,19 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<Role, PermissionKey[]> = {
     "attendance:view",
     "attendance:create",
     "attendance:edit",
+    "leaves:view",
+    "leaves:edit",
     "reports:view",
-    "payroll:view",
     "biometric_devices:view",
   ],
-  [Role.USER]: [
-    "dashboard:view",
-    "attendance:view",
-    "payroll:view",
-  ],
+  [Role.USER]: ["dashboard:view"],
 };
 
 export function isElevatedRole(role?: string): boolean {
-  return role === Role.SUPER_ADMIN || role === Role.ADMIN;
+  return role === Role.SUPER_ADMIN;
+}
+
+export function isDeleteAction(action: RbacAction): boolean {
+  return action === "delete";
 }
 

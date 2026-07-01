@@ -4,6 +4,7 @@ import { AuthRequest } from "./auth.middleware";
 import { prisma } from "../services/prisma.service";
 import {
   isElevatedRole,
+  isDeleteAction,
   permissionKey,
   RbacAction,
   RbacResource,
@@ -62,7 +63,18 @@ async function resolvePermissions(req: AuthRequest): Promise<ResolvedPermissions
 
   if (hasTenantCustomRole && user.customRole) {
     for (const permission of user.customRole.permissions) {
+      if (systemRole !== Role.SUPER_ADMIN && permission.action === "delete") {
+        continue;
+      }
       permissions.add(`${permission.resource}:${permission.action}`);
+    }
+  }
+
+  if (systemRole !== Role.SUPER_ADMIN) {
+    for (const key of [...permissions]) {
+      if (key.endsWith(":delete")) {
+        permissions.delete(key);
+      }
     }
   }
 
@@ -90,6 +102,10 @@ function hasPermission(
   resource: RbacResource,
   action: RbacAction,
 ): boolean {
+  if (isDeleteAction(action) && resolved.systemRole !== Role.SUPER_ADMIN) {
+    return false;
+  }
+
   if (resolved.isElevated) return true;
 
   const required = permissionKey(resource, action);
