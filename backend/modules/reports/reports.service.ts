@@ -2,6 +2,27 @@
 import { prisma } from "../../src/services/prisma.service";
 import { AttendanceStatus } from "@prisma/client";
 
+const PRESENT_STATUSES = new Set<AttendanceStatus>([
+  AttendanceStatus.PRESENT,
+  AttendanceStatus.LATE,
+  AttendanceStatus.HALF_DAY,
+]);
+
+const NON_ATTENDANCE_STATUSES = new Set<AttendanceStatus>([
+  AttendanceStatus.ABSENT,
+  AttendanceStatus.HOLIDAY,
+  AttendanceStatus.LEAVE,
+  AttendanceStatus.PAID_LEAVE,
+]);
+
+function countsAsPresentForChart(record: {
+  status: AttendanceStatus;
+  checkIn: string | null;
+}): boolean {
+  if (PRESENT_STATUSES.has(record.status)) return true;
+  return Boolean(record.checkIn) && !NON_ATTENDANCE_STATUSES.has(record.status);
+}
+
 type ChartBucket = {
   name: string;
   month: string;
@@ -41,6 +62,78 @@ function daysBetween(startDate: string, endDate: string) {
   return Math.max(1, Math.round((end - start) / 86400000) + 1);
 }
 
+function addDaysUtc(dateKey: string, days: number): string {
+  const next = parseDateKey(dateKey);
+  next.setUTCDate(next.getUTCDate() + days);
+  return next.toISOString().slice(0, 10);
+}
+
+/** Every calendar day in [startDate, endDate], inclusive (UTC date keys). */
+function listDateKeysInRange(startDate: string, endDate: string): string[] {
+  const start = startDate.slice(0, 10);
+  const end = endDate.slice(0, 10);
+  const keys: string[] = [];
+  let current = start;
+  while (current <= end) {
+    keys.push(current);
+    current = addDaysUtc(current, 1);
+  }
+  return keys;
+}
+
+/** Every calendar month in [startDate, endDate], inclusive (YYYY-MM). */
+function listMonthKeysInRange(startDate: string, endDate: string): string[] {
+  const keys: string[] = [];
+  let year = Number(startDate.slice(0, 4));
+  let month = Number(startDate.slice(5, 7));
+  const endYear = Number(endDate.slice(0, 4));
+  const endMonth = Number(endDate.slice(5, 7));
+
+  while (year < endYear || (year === endYear && month <= endMonth)) {
+    keys.push(`${year}-${String(month).padStart(2, "0")}`);
+    month += 1;
+    if (month > 12) {
+      month = 1;
+      year += 1;
+    }
+  }
+  return keys;
+}
+
+function emptyBucket(key: string, bucketByMonth: boolean): ChartBucket {
+  const label = bucketByMonth
+    ? formatMonth(`${key}-01`)
+    : formatShortDate(key);
+  return {
+    name: label,
+    month: label,
+    present: 0,
+    absent: 0,
+    hours: 0,
+    payableHours: 0,
+  };
+}
+
+function buildChartSeries(
+  startDate: string,
+  endDate: string,
+  bucketMap: Map<string, ChartBucket>,
+): ChartBucket[] {
+  const bucketByMonth = daysBetween(startDate, endDate) > 45;
+  const keys = bucketByMonth
+    ? listMonthKeysInRange(startDate, endDate)
+    : listDateKeysInRange(startDate, endDate);
+
+  return keys.map((key) => {
+    const bucket = bucketMap.get(key) ?? emptyBucket(key, bucketByMonth);
+    return {
+      ...bucket,
+      hours: Number(bucket.hours.toFixed(2)),
+      payableHours: Number(bucket.payableHours.toFixed(2)),
+    };
+  });
+}
+
 export class ReportsService {
   async getHRStats(tenantId: string, filters: any) {
     const { departmentId, startDate, endDate, employeeType, status = 'active' } = filters;
@@ -71,7 +164,9 @@ export class ReportsService {
     const totalRecords = attendanceRecords.length;
     
     // Attendance Rate
-    const presentCount = attendanceRecords.filter(a => a.status === AttendanceStatus.PRESENT).length;
+    const presentCount = attendanceRecords.filter((record) =>
+      countsAsPresentForChart(record),
+    ).length;
     const attendanceRate = totalRecords > 0 ? (presentCount / totalRecords) * 100 : 0;
 
     // Absenteeism Rate
@@ -88,23 +183,20 @@ export class ReportsService {
     const bucketByMonth = daysBetween(startDate, endDate) > 45;
     const bucketMap = new Map<string, ChartBucket>();
 
+    const rangeKeys = bucketByMonth
+      ? listMonthKeysInRange(startDate, endDate)
+      : listDateKeysInRange(startDate, endDate);
+    for (const key of rangeKeys) {
+      bucketMap.set(key, emptyBucket(key, bucketByMonth));
+    }
+
     for (const record of attendanceRecords) {
       const workDate = String(record.workDate).slice(0, 10);
       const key = bucketByMonth ? monthKey(workDate) : workDate;
-      const label = bucketByMonth ? formatMonth(workDate) : formatShortDate(workDate);
-      const bucket = bucketMap.get(key) ?? {
-        name: label,
-        month: label,
-        present: 0,
-        absent: 0,
-        hours: 0,
-        payableHours: 0,
-      };
+      const bucket = bucketMap.get(key);
+      if (!bucket) continue;
       const statusToken = String(record.status).toUpperCase();
-      if (
-        statusToken === AttendanceStatus.PRESENT ||
-        statusToken === AttendanceStatus.HALF_DAY
-      ) {
+      if (countsAsPresentForChart(record)) {
         bucket.present += 1;
       }
       if (statusToken === AttendanceStatus.ABSENT) {
@@ -116,13 +208,7 @@ export class ReportsService {
       bucketMap.set(key, bucket);
     }
 
-    const sortedBuckets = Array.from(bucketMap.entries())
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([, bucket]) => ({
-        ...bucket,
-        hours: Number(bucket.hours.toFixed(2)),
-        payableHours: Number(bucket.payableHours.toFixed(2)),
-      }));
+    const sortedBuckets = buildChartSeries(startDate, endDate, bucketMap);
 
     const activeSessions = attendanceRecords.filter((record) => {
       const statusToken = String(record.status).toUpperCase();

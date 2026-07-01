@@ -51,23 +51,23 @@ const imgIcon10 =
 
 // Navigation menu items (HR Management - Admin)
 const hrMenuItems = [
-  { title: "My Profile", url: "/my-profile", icon: "", lucideIcon: UserCog, required: HR_APP_PERMISSIONS },
-  { title: "My Team", url: "/my-team", icon: "", lucideIcon: Users, required: HR_APP_PERMISSIONS },
-  { title: "Employees", url: "/employees", icon: imgIcon2, lucideIcon: Users, required: ["employees:view"] },
-  { title: "Org Chart", url: "/org-chart", icon: "", lucideIcon: Network, required: ["employees:manage"] },
-  {
-    title: "Departments",
-    url: "/departments",
-    icon: imgIcon3,
-    lucideIcon: Building2,
-    required: ["departments:view"],
-  },
   {
     title: "Attendance",
     url: "/attendance",
     icon: imgIcon4,
     lucideIcon: Calendar,
     required: ["attendance:view"],
+  },
+  { title: "My Profile", url: "/my-profile", icon: "", lucideIcon: UserCog, required: HR_APP_PERMISSIONS },
+  { title: "My Team", url: "/my-team", icon: "", lucideIcon: Users, required: HR_APP_PERMISSIONS },
+  { title: "Employees", url: "/employees", icon: imgIcon2, lucideIcon: Users, required: ["employees:view"] },
+  { title: "Organization Chart", url: "/org-chart", icon: "", lucideIcon: Network, required: ["employees:manage"] },
+  {
+    title: "Departments",
+    url: "/departments",
+    icon: imgIcon3,
+    lucideIcon: Building2,
+    required: ["departments:view"],
   },
 
   { title: "Shifts", url: "/shifts", icon: imgIcon10, lucideIcon: Timer, required: ["shifts:view"] },
@@ -393,7 +393,7 @@ export function NewSidebar() {
               // Calculate text width based on item title (approximate from Figma)
               const textWidths: { [key: string]: string } = {
                 Employees: "w-[68.125px]",
-                "Org Chart": "w-[68px]",
+                "Organization Chart": "w-[130px]",
                 Departments: "w-[81.063px]",
                 Attendance: "w-[72.031px]",
                 Shifts: "w-[40px]",
@@ -417,7 +417,7 @@ export function NewSidebar() {
               };
               const textLefts: { [key: string]: string } = {
                 Employees: "left-[34.5px]",
-                "Org Chart": "left-[34px]",
+                "Organization Chart": "left-[65px]",
                 Departments: "left-[41px]",
                 Attendance: "left-[36px]",
                 Shifts: "left-[20.5px]",
@@ -530,7 +530,7 @@ export function NewSidebar() {
                         (() => {
                           const IconComponent = {
                             Employees: Users,
-                            "Org Chart": Network,
+                            "Organization Chart": Network,
                             Departments: Building2,
                             Attendance: Calendar,
                             Shifts: Timer,

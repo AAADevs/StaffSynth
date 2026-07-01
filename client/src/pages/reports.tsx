@@ -36,6 +36,8 @@ import {
   ResponsiveContainer,
   LineChart,
   Line,
+  AreaChart,
+  Area,
   PieChart,
   Pie,
   Cell,
@@ -65,44 +67,120 @@ const COLORS = [
 
 const chartGridProps = {
   vertical: false,
-  stroke: "rgba(195,200,217,0.08)",
-  strokeDasharray: "0",
+  horizontal: true,
+  stroke: "rgba(255,255,255,0.035)",
+  strokeDasharray: "3 8",
 };
 
 const chartAxisProps = {
   axisLine: false,
   tickLine: false,
-  tickMargin: 10,
-  stroke: "rgba(195,200,217,0.48)",
-  fontSize: 11,
+  tickMargin: 8,
+  stroke: "rgba(195,200,217,0.28)",
+  fontSize: 10,
+  fontFamily: "'Aeonik', sans-serif",
+};
+
+const chartYAxisTickFormatter = (value: number) => {
+  if (Number.isInteger(value)) return String(value);
+  if (value < 1) return value.toFixed(2).replace(/\.?0+$/, "");
+  return String(Math.round(value * 10) / 10);
 };
 
 const chartTooltipProps = {
-  cursor: { fill: "rgba(255,255,255,0.035)", stroke: "transparent" },
+  cursor: { fill: "rgba(255,255,255,0.02)", radius: 8 },
   contentStyle: {
-    backgroundColor: "rgba(8,13,31,0.88)",
-    border: "1px solid rgba(255,255,255,0.08)",
-    borderRadius: "12px",
-    boxShadow: "0 18px 45px rgba(0,0,0,0.28)",
+    backgroundColor: "rgba(8,13,31,0.92)",
+    border: "1px solid rgba(255,255,255,0.06)",
+    borderRadius: "10px",
+    boxShadow: "0 12px 32px rgba(0,0,0,0.22)",
     color: "#f9faff",
-    backdropFilter: "blur(14px)",
+    backdropFilter: "blur(16px)",
+    padding: "10px 12px",
+    fontSize: "12px",
   },
   labelStyle: {
-    color: "rgba(249,250,255,0.86)",
-    fontWeight: 600,
+    color: "rgba(249,250,255,0.72)",
+    fontWeight: 500,
+    fontSize: "11px",
+    marginBottom: "4px",
   },
   itemStyle: {
-    color: "rgba(249,250,255,0.76)",
+    color: "rgba(249,250,255,0.88)",
+    fontSize: "12px",
+    padding: 0,
   },
 };
 
-const chartMargin = { top: 14, right: 12, left: -14, bottom: 8 };
+const chartMargin = { top: 8, right: 10, left: 2, bottom: 0 };
+const chartHeight = 280;
+
+function denseChartXAxisProps(pointCount: number) {
+  if (pointCount <= 10) return {};
+  if (pointCount <= 16) {
+    return {
+      interval: 0,
+      angle: -40,
+      textAnchor: "end" as const,
+      height: 52,
+    };
+  }
+  return {
+    interval: Math.max(0, Math.floor(pointCount / 10) - 1),
+    angle: -40,
+    textAnchor: "end" as const,
+    height: 52,
+  };
+}
 const chartPanelClass =
-  "relative overflow-hidden rounded-[18px] border border-white/[0.07] bg-[rgba(10,16,34,0.58)] p-6 shadow-[0_20px_70px_rgba(0,0,0,0.18)]";
+  "relative overflow-hidden rounded-[16px] border border-white/[0.05] bg-[rgba(10,16,34,0.42)] p-5 shadow-[0_8px_32px_rgba(0,0,0,0.12)]";
 const chartGlowClass =
-  "pointer-events-none absolute -right-20 -top-24 h-56 w-56 rounded-full bg-[rgba(47,140,255,0.08)] blur-3xl";
-const chartTitleClass = "text-[15px] font-semibold leading-6 text-[#f9faff]";
-const chartSubtitleClass = "text-[12px] leading-5 text-[#8a90a3]";
+  "pointer-events-none absolute -right-16 -top-20 h-48 w-48 rounded-full bg-[rgba(47,140,255,0.05)] blur-3xl";
+const chartTitleClass = "text-[14px] font-medium leading-5 text-[#f9faff]";
+const chartSubtitleClass = "mt-0.5 text-[11px] leading-4 text-[#8a90a3]/80";
+
+const barRadius: [number, number, number, number] = [8, 8, 8, 8];
+const barMaxSize = 14;
+
+const barFills = {
+  present: "rgba(92,255,113,0.78)",
+  absent: "rgba(255,90,140,0.78)",
+  hours: "rgba(178,76,255,0.78)",
+  expected: "rgba(195,200,217,0.14)",
+  exceptions: "rgba(178,76,255,0.78)",
+};
+
+function lineActiveDot(color: string) {
+  return {
+    r: 4,
+    fill: color,
+    stroke: "rgba(249,250,255,0.9)",
+    strokeWidth: 1.5,
+  };
+}
+
+function ChartAreaGradient({ id, color }: { id: string; color: string }) {
+  return (
+    <linearGradient id={`${id}-area`} x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stopColor={color} stopOpacity={0.24} />
+      <stop offset="92%" stopColor={color} stopOpacity={0.02} />
+      <stop offset="100%" stopColor={color} stopOpacity={0} />
+    </linearGradient>
+  );
+}
+
+function ChartEmptyState({ message }: { message: string }) {
+  return (
+    <div className="flex h-[280px] flex-col items-center justify-center gap-2 px-6 text-center">
+      <div className="flex h-9 w-9 items-center justify-center rounded-full border border-white/[0.06] bg-white/[0.03]">
+        <Activity className="h-4 w-4 text-[#8a90a3]/70" />
+      </div>
+      <p className="max-w-[220px] text-[12px] leading-5 text-[#8a90a3]/80" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+        {message}
+      </p>
+    </div>
+  );
+}
 
 type NormalizedOverallReportData = {
   totalEmployees: number;
@@ -399,8 +477,8 @@ export default function Reports() {
         customDateRange.from &&
         customDateRange.to
       ) {
-        params.set("startDate", customDateRange.from.toISOString());
-        params.set("endDate", customDateRange.to.toISOString());
+        params.set("startDate", format(customDateRange.from, "yyyy-MM-dd"));
+        params.set("endDate", format(customDateRange.to, "yyyy-MM-dd"));
       }
 
       const url =
@@ -1231,19 +1309,16 @@ export default function Reports() {
                     </div>
                   </div>
 
-                  <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-                    <h3
-                      className="text-lg text-[#f9faff] mb-4"
-                      style={{
-                        fontFamily: "'Aeonik', sans-serif",
-                        fontWeight: 600,
-                      }}
-                    >
-                      Daily Hours Trend
-                    </h3>
+                  <div className={chartPanelClass}>
+                    <div className={chartGlowClass} />
+                    <div className="relative mb-4">
+                      <h3 className={chartTitleClass} style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        Daily Hours Trend
+                      </h3>
+                    </div>
                     <div>
                       {reportLoading ? (
-                        <Skeleton className="h-[250px] w-full" />
+                        <Skeleton className="h-[250px] w-full rounded-xl" />
                       ) : employeeData.charts?.hours?.length > 0 ? (
                         <ResponsiveContainer width="100%" height={250}>
                           <BarChart
@@ -1255,69 +1330,55 @@ export default function Reports() {
                               },
                             )}
                             margin={chartMargin}
-                            barGap={6}
-                            barCategoryGap="34%"
+                            barGap={4}
+                            barCategoryGap="38%"
                           >
                             <CartesianGrid {...chartGridProps} />
                             <XAxis
                               dataKey="name"
                               {...chartAxisProps}
-                              fontSize={10}
                               angle={-45}
                               textAnchor="end"
                               height={60}
                             />
-                            <YAxis {...chartAxisProps} />
+                            <YAxis {...chartAxisProps} tickFormatter={chartYAxisTickFormatter} width={28} />
                             <Tooltip {...chartTooltipProps} />
                             <Bar
                               dataKey="hours"
-                              fill="rgba(178,76,255,0.78)"
-                              radius={[10, 10, 4, 4]}
-                              maxBarSize={18}
+                              fill={barFills.hours}
+                              radius={barRadius}
+                              maxBarSize={barMaxSize}
                             />
                             <Bar
                               dataKey="expected"
-                              fill="rgba(195,200,217,0.16)"
-                              radius={[10, 10, 4, 4]}
-                              opacity={0.5}
-                              maxBarSize={18}
+                              fill={barFills.expected}
+                              radius={barRadius}
+                              maxBarSize={barMaxSize}
                             />
                           </BarChart>
                         </ResponsiveContainer>
                       ) : (
-                        <div className="flex items-center justify-center h-[250px] text-muted-foreground">
-                          <p
-                            className="text-[#c3c8d9]"
-                            style={{ fontFamily: "'Aeonik', sans-serif" }}
-                          >
-                            No data available
-                          </p>
-                        </div>
+                        <ChartEmptyState message="No data available" />
                       )}
                     </div>
                   </div>
 
-                  <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-                    <h3
-                      className="text-lg text-[#f9faff] mb-4"
-                      style={{
-                        fontFamily: "'Aeonik', sans-serif",
-                        fontWeight: 600,
-                      }}
-                    >
-                      Weekly Summary
-                    </h3>
+                  <div className={chartPanelClass}>
+                    <div className={chartGlowClass} />
+                    <div className="relative mb-4">
+                      <h3 className={chartTitleClass} style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        Weekly Summary
+                      </h3>
+                    </div>
                     <div>
                       {reportLoading ? (
-                        <Skeleton className="h-[250px] w-full" />
+                        <Skeleton className="h-[250px] w-full rounded-xl" />
                       ) : employeeData.charts?.weeklyHours?.length > 0 ? (
                         <ResponsiveContainer width="100%" height={250}>
-                          <LineChart
+                          <AreaChart
                             data={[
                               ...(employeeData.charts.weeklyHours || []),
                             ].sort((a, b) => {
-                              // Sort by week string alphabetically (which works for "Week of Dec 14" format)
-                              // Or extract and compare dates if available
                               if (a.week && b.week) {
                                 return a.week.localeCompare(b.week);
                               }
@@ -1325,6 +1386,9 @@ export default function Reports() {
                             })}
                             margin={chartMargin}
                           >
+                            <defs>
+                              <ChartAreaGradient id="emp-weekly" color="#2f8cff" />
+                            </defs>
                             <CartesianGrid {...chartGridProps} />
                             <XAxis
                               dataKey="week"
@@ -1334,37 +1398,30 @@ export default function Reports() {
                               textAnchor="end"
                               height={60}
                             />
-                            <YAxis {...chartAxisProps} />
+                            <YAxis {...chartAxisProps} tickFormatter={chartYAxisTickFormatter} width={28} />
                             <Tooltip {...chartTooltipProps} />
-                            <Line
+                            <Area
                               type="monotone"
                               dataKey="hours"
-                              stroke="rgba(178,76,255,0.86)"
-                              strokeWidth={2.5}
-                              strokeLinecap="round"
+                              stroke="rgba(47,140,255,0.82)"
+                              strokeWidth={2}
+                              fill="url(#emp-weekly-area)"
                               dot={false}
-                              activeDot={{ r: 5, fill: "#b24cff", stroke: "#f9faff", strokeWidth: 2 }}
+                              activeDot={lineActiveDot("#2f8cff")}
                             />
                             <Line
                               type="monotone"
                               dataKey="expected"
-                              stroke="rgba(195,200,217,0.26)"
-                              strokeWidth={2}
+                              stroke="rgba(195,200,217,0.22)"
+                              strokeWidth={1.5}
                               strokeLinecap="round"
-                              strokeDasharray="5 5"
+                              strokeDasharray="4 6"
                               dot={false}
                             />
-                          </LineChart>
+                          </AreaChart>
                         </ResponsiveContainer>
                       ) : (
-                        <div className="flex items-center justify-center h-[250px] text-muted-foreground">
-                          <p
-                            className="text-[#c3c8d9]"
-                            style={{ fontFamily: "'Aeonik', sans-serif" }}
-                          >
-                            No data available
-                          </p>
-                        </div>
+                        <ChartEmptyState message="No data available" />
                       )}
                     </div>
                   </div>
@@ -1439,93 +1496,57 @@ export default function Reports() {
 
               {reportMode === "hr" && (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                  <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-                    <h4
-                      className="text-sm text-[#c3c8d9] mb-2"
-                      style={{ fontFamily: "'Aeonik', sans-serif" }}
-                    >
+                  <div className="relative rounded-[16px] border border-white/[0.05] bg-[rgba(10,16,34,0.42)] p-5">
+                    <h4 className="text-[11px] font-medium uppercase tracking-[0.08em] text-[#8a90a3]/80 mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       Headcount
                     </h4>
-                    <div
-                      className="text-2xl font-semibold text-[#f9faff]"
-                      style={{ fontFamily: "'Aeonik', sans-serif" }}
-                    >
+                    <div className="text-[26px] font-semibold leading-none text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       {overallData?.totalEmployees ??
                         stats?.totalEmployees ??
                         0}
                     </div>
-                    <p
-                      className="text-xs text-[#8a90a3]"
-                      style={{ fontFamily: "'Aeonik', sans-serif" }}
-                    >
+                    <p className="mt-2 text-[11px] text-[#8a90a3]/70" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       Active employees
                     </p>
                   </div>
-                  <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-                    <h4
-                      className="text-sm text-[#c3c8d9] mb-2"
-                      style={{ fontFamily: "'Aeonik', sans-serif" }}
-                    >
+                  <div className="relative rounded-[16px] border border-white/[0.05] bg-[rgba(10,16,34,0.42)] p-5">
+                    <h4 className="text-[11px] font-medium uppercase tracking-[0.08em] text-[#8a90a3]/80 mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       Attendance Rate
                     </h4>
-                    <div
-                      className="text-2xl font-semibold text-[#f9faff]"
-                      style={{ fontFamily: "'Aeonik', sans-serif" }}
-                    >
+                    <div className="text-[26px] font-semibold leading-none text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       {isEmployeeView
                         ? (employeeData.stats?.attendanceRate ?? 0)
                         : (overallData?.attendanceRate ?? 0)}
                       %
                     </div>
-                    <p
-                      className="text-xs text-[#8a90a3]"
-                      style={{ fontFamily: "'Aeonik', sans-serif" }}
-                    >
+                    <p className="mt-2 text-[11px] text-[#8a90a3]/70" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       {overallData?.actualPresentDays ?? 0} /{" "}
                       {overallData?.expectedAttendanceDays ?? 0} days
                     </p>
                   </div>
-                  <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-                    <h4
-                      className="text-sm text-[#c3c8d9] mb-2"
-                      style={{ fontFamily: "'Aeonik', sans-serif" }}
-                    >
+                  <div className="relative rounded-[16px] border border-white/[0.05] bg-[rgba(10,16,34,0.42)] p-5">
+                    <h4 className="text-[11px] font-medium uppercase tracking-[0.08em] text-[#8a90a3]/80 mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       Absenteeism Rate
                     </h4>
-                    <div
-                      className="text-2xl font-semibold text-[#f9faff]"
-                      style={{ fontFamily: "'Aeonik', sans-serif" }}
-                    >
+                    <div className="text-[26px] font-semibold leading-none text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       {isEmployeeView
                         ? 100 - (employeeData.stats?.attendanceRate ?? 0)
                         : (overallData?.absenteeismRate ?? 0)}
                       %
                     </div>
-                    <p
-                      className="text-xs text-[#8a90a3]"
-                      style={{ fontFamily: "'Aeonik', sans-serif" }}
-                    >
+                    <p className="mt-2 text-[11px] text-[#8a90a3]/70" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       {overallData?.workingDaysInPeriod ?? 0} working days in
                       period
                     </p>
                   </div>
-                  <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
-                    <h4
-                      className="text-sm text-[#c3c8d9] mb-2"
-                      style={{ fontFamily: "'Aeonik', sans-serif" }}
-                    >
+                  <div className="relative rounded-[16px] border border-white/[0.05] bg-[rgba(10,16,34,0.42)] p-5">
+                    <h4 className="text-[11px] font-medium uppercase tracking-[0.08em] text-[#8a90a3]/80 mb-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       Late Arrivals
                     </h4>
-                    <div
-                      className="text-2xl font-semibold text-[#f9faff]"
-                      style={{ fontFamily: "'Aeonik', sans-serif" }}
-                    >
+                    <div className="text-[26px] font-semibold leading-none text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       {overallData?.lateArrivals ?? 0}
                     </div>
-                    <p
-                      className="text-xs text-[#8a90a3]"
-                      style={{ fontFamily: "'Aeonik', sans-serif" }}
-                    >
+                    <p className="mt-2 text-[11px] text-[#8a90a3]/70" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       After 9:00 AM
                     </p>
                   </div>
@@ -1644,7 +1665,7 @@ export default function Reports() {
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     <div className={chartPanelClass}>
                       <div className={chartGlowClass} />
-                      <div className="relative mb-5 flex items-start justify-between gap-4">
+                      <div className="relative mb-4 flex items-start justify-between gap-4">
                         <div>
                           <h3 className={chartTitleClass} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                             Daily Attendance Overview
@@ -1653,67 +1674,61 @@ export default function Reports() {
                             Present vs absent movement for {periodLabel}
                           </p>
                         </div>
-                        <div className="flex items-center gap-3 text-[11px] text-[#c3c8d9]">
+                        <div className="flex items-center gap-3 text-[10px] text-[#8a90a3]/80">
                           <span className="inline-flex items-center gap-1.5">
-                            <span className="h-2 w-2 rounded-full bg-[#5cff71]" />
+                            <span className="h-1.5 w-1.5 rounded-full bg-[#5cff71]" />
                             Present
                           </span>
                           <span className="inline-flex items-center gap-1.5">
-                            <span className="h-2 w-2 rounded-full bg-[#ff3e7a]" />
+                            <span className="h-1.5 w-1.5 rounded-full bg-[#ff5a8c]" />
                             Absent
                           </span>
                         </div>
                       </div>
                       <div>
                         {reportLoading ? (
-                          <Skeleton className="h-80 w-full" />
+                          <Skeleton className="h-[280px] w-full rounded-xl" />
                         ) : overallData.chartData?.length > 0 ? (
-                          <ResponsiveContainer width="100%" height={300}>
+                          <ResponsiveContainer width="100%" height={chartHeight}>
                             <BarChart
                               data={overallData.chartData}
                               margin={chartMargin}
-                              barGap={8}
-                              barCategoryGap="38%"
+                              barGap={4}
+                              barCategoryGap="42%"
                             >
                               <CartesianGrid {...chartGridProps} />
                               <XAxis
                                 dataKey="name"
                                 {...chartAxisProps}
+                                {...denseChartXAxisProps(overallData.chartData.length)}
                               />
-                              <YAxis {...chartAxisProps} />
+                              <YAxis {...chartAxisProps} tickFormatter={chartYAxisTickFormatter} width={28} />
                               <Tooltip {...chartTooltipProps} />
                               <Bar
                                 dataKey="present"
-                                fill="rgba(92,255,113,0.72)"
+                                fill={barFills.present}
                                 name="Present"
-                                radius={[10, 10, 4, 4]}
-                                maxBarSize={18}
+                                radius={barRadius}
+                                maxBarSize={barMaxSize}
                               />
                               <Bar
                                 dataKey="absent"
-                                fill="rgba(255,62,122,0.72)"
+                                fill={barFills.absent}
                                 name="Absent"
-                                radius={[10, 10, 4, 4]}
-                                maxBarSize={18}
+                                radius={barRadius}
+                                maxBarSize={barMaxSize}
                               />
                             </BarChart>
                           </ResponsiveContainer>
                         ) : (
-                          <div className="flex items-center justify-center h-[300px]">
-                            <p
-                              className="text-[#c3c8d9]"
-                              style={{ fontFamily: "'Aeonik', sans-serif" }}
-                            >
-                              No attendance data available for this period
-                            </p>
-                          </div>
+                          <ChartEmptyState message="No attendance data available for this period" />
                         )}
                       </div>
                     </div>
 
                     <div className={chartPanelClass}>
                       <div className={chartGlowClass} />
-                      <div className="relative mb-5">
+                      <div className="relative mb-4">
                         <h3 className={chartTitleClass} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                           Work Hours Trend
                         </h3>
@@ -1723,38 +1738,35 @@ export default function Reports() {
                       </div>
                       <div>
                         {reportLoading ? (
-                          <Skeleton className="h-80 w-full" />
+                          <Skeleton className="h-[280px] w-full rounded-xl" />
                         ) : payrollTrendData.length > 0 ? (
-                          <ResponsiveContainer width="100%" height={300}>
-                            <LineChart data={payrollTrendData} margin={chartMargin}>
+                          <ResponsiveContainer width="100%" height={chartHeight}>
+                            <AreaChart data={payrollTrendData} margin={chartMargin}>
+                              <defs>
+                                <ChartAreaGradient id="att-hours" color="#b24cff" />
+                              </defs>
                               <CartesianGrid {...chartGridProps} />
                               <XAxis
                                 dataKey={payrollXAxisKey}
                                 {...chartAxisProps}
+                                {...denseChartXAxisProps(payrollTrendData.length)}
                               />
-                              <YAxis {...chartAxisProps} />
+                              <YAxis {...chartAxisProps} tickFormatter={chartYAxisTickFormatter} width={28} />
                               <Tooltip {...chartTooltipProps} />
-                              <Line
+                              <Area
                                 type="monotone"
                                 dataKey="hours"
-                                stroke="rgba(178,76,255,0.86)"
-                                strokeWidth={2.5}
-                                strokeLinecap="round"
+                                stroke="rgba(178,76,255,0.82)"
+                                strokeWidth={2}
+                                fill="url(#att-hours-area)"
                                 dot={false}
-                                activeDot={{ r: 5, fill: "#b24cff", stroke: "#f9faff", strokeWidth: 2 }}
+                                activeDot={lineActiveDot("#b24cff")}
                                 name="Total Hours"
                               />
-                            </LineChart>
+                            </AreaChart>
                           </ResponsiveContainer>
                         ) : (
-                          <div className="flex items-center justify-center h-[300px]">
-                            <p
-                              className="text-[#c3c8d9]"
-                              style={{ fontFamily: "'Aeonik', sans-serif" }}
-                            >
-                              No trend data available for this period
-                            </p>
-                          </div>
+                          <ChartEmptyState message="No trend data available for this period" />
                         )}
                       </div>
                     </div>
@@ -1763,7 +1775,7 @@ export default function Reports() {
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     <div className={chartPanelClass}>
                       <div className={chartGlowClass} />
-                      <div className="relative mb-5">
+                      <div className="relative mb-4">
                         <h3 className={chartTitleClass} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                           Absenteeism Trend
                         </h3>
@@ -1773,46 +1785,40 @@ export default function Reports() {
                       </div>
                       <div>
                         {reportLoading ? (
-                          <Skeleton className="h-80 w-full" />
+                          <Skeleton className="h-[280px] w-full rounded-xl" />
                         ) : overallData.chartData?.length > 0 ? (
-                          <ResponsiveContainer width="100%" height={300}>
+                          <ResponsiveContainer width="100%" height={chartHeight}>
                             <BarChart
                               data={overallData.chartData}
                               margin={chartMargin}
-                              barCategoryGap="48%"
+                              barCategoryGap="56%"
                             >
                               <CartesianGrid {...chartGridProps} />
                               <XAxis
                                 dataKey="name"
                                 {...chartAxisProps}
+                                {...denseChartXAxisProps(overallData.chartData.length)}
                               />
-                              <YAxis {...chartAxisProps} />
+                              <YAxis {...chartAxisProps} tickFormatter={chartYAxisTickFormatter} width={28} />
                               <Tooltip {...chartTooltipProps} />
                               <Bar
                                 dataKey="absent"
-                                fill="rgba(255,62,122,0.72)"
+                                fill={barFills.absent}
                                 name="Absent"
-                                radius={[10, 10, 4, 4]}
-                                maxBarSize={20}
+                                radius={barRadius}
+                                maxBarSize={barMaxSize}
                               />
                             </BarChart>
                           </ResponsiveContainer>
                         ) : (
-                          <div className="flex items-center justify-center h-[300px]">
-                            <p
-                              className="text-[#c3c8d9]"
-                              style={{ fontFamily: "'Aeonik', sans-serif" }}
-                            >
-                              No absenteeism data available for this period
-                            </p>
-                          </div>
+                          <ChartEmptyState message="No absenteeism data available for this period" />
                         )}
                       </div>
                     </div>
 
                     <div className={chartPanelClass}>
                       <div className={chartGlowClass} />
-                      <div className="relative mb-5">
+                      <div className="relative mb-4">
                         <h3 className={chartTitleClass} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                           Workforce Utilization
                         </h3>
@@ -1822,38 +1828,35 @@ export default function Reports() {
                       </div>
                       <div>
                         {reportLoading ? (
-                          <Skeleton className="h-80 w-full" />
+                          <Skeleton className="h-[280px] w-full rounded-xl" />
                         ) : payrollTrendData.length > 0 ? (
-                          <ResponsiveContainer width="100%" height={300}>
-                            <LineChart data={payrollTrendData} margin={chartMargin}>
+                          <ResponsiveContainer width="100%" height={chartHeight}>
+                            <AreaChart data={payrollTrendData} margin={chartMargin}>
+                              <defs>
+                                <ChartAreaGradient id="hr-utilization" color="#60a5fa" />
+                              </defs>
                               <CartesianGrid {...chartGridProps} />
                               <XAxis
                                 dataKey="month"
                                 {...chartAxisProps}
+                                {...denseChartXAxisProps(payrollTrendData.length)}
                               />
-                              <YAxis {...chartAxisProps} />
+                              <YAxis {...chartAxisProps} tickFormatter={chartYAxisTickFormatter} width={28} />
                               <Tooltip {...chartTooltipProps} />
-                              <Line
+                              <Area
                                 type="monotone"
                                 dataKey="hours"
-                                stroke="rgba(47,140,255,0.86)"
-                                strokeWidth={2.5}
-                                strokeLinecap="round"
+                                stroke="rgba(96,165,250,0.85)"
+                                strokeWidth={2}
+                                fill="url(#hr-utilization-area)"
                                 dot={false}
-                                activeDot={{ r: 5, fill: "#2f8cff", stroke: "#f9faff", strokeWidth: 2 }}
+                                activeDot={lineActiveDot("#60a5fa")}
                                 name="Hours Logged"
                               />
-                            </LineChart>
+                            </AreaChart>
                           </ResponsiveContainer>
                         ) : (
-                          <div className="flex items-center justify-center h-[300px]">
-                            <p
-                              className="text-[#c3c8d9]"
-                              style={{ fontFamily: "'Aeonik', sans-serif" }}
-                            >
-                              No utilization data available for this period
-                            </p>
-                          </div>
+                          <ChartEmptyState message="No utilization data available for this period" />
                         )}
                       </div>
                     </div>
@@ -1862,7 +1865,7 @@ export default function Reports() {
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     <div className={chartPanelClass}>
                       <div className={chartGlowClass} />
-                      <div className="relative mb-5">
+                      <div className="relative mb-4">
                         <h3 className={chartTitleClass} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                           Payable Hours Trend
                         </h3>
@@ -1872,45 +1875,42 @@ export default function Reports() {
                       </div>
                       <div>
                         {reportLoading ? (
-                          <Skeleton className="h-80 w-full" />
+                          <Skeleton className="h-[280px] w-full rounded-xl" />
                         ) : overallData.trendData?.length > 0 ? (
-                          <ResponsiveContainer width="100%" height={300}>
-                            <LineChart data={overallData.trendData} margin={chartMargin}>
+                          <ResponsiveContainer width="100%" height={chartHeight}>
+                            <AreaChart data={overallData.trendData} margin={chartMargin}>
+                              <defs>
+                                <ChartAreaGradient id="pay-hours" color="#b24cff" />
+                              </defs>
                               <CartesianGrid {...chartGridProps} />
                               <XAxis
                                 dataKey="month"
                                 {...chartAxisProps}
+                                {...denseChartXAxisProps(overallData.trendData.length)}
                               />
-                              <YAxis {...chartAxisProps} />
+                              <YAxis {...chartAxisProps} tickFormatter={chartYAxisTickFormatter} width={28} />
                               <Tooltip {...chartTooltipProps} />
-                              <Line
+                              <Area
                                 type="monotone"
                                 dataKey={payrollTrendKey}
-                                stroke="rgba(178,76,255,0.86)"
-                                strokeWidth={2.5}
-                                strokeLinecap="round"
+                                stroke="rgba(178,76,255,0.82)"
+                                strokeWidth={2}
+                                fill="url(#pay-hours-area)"
                                 dot={false}
-                                activeDot={{ r: 5, fill: "#b24cff", stroke: "#f9faff", strokeWidth: 2 }}
+                                activeDot={lineActiveDot("#b24cff")}
                                 name="Payable Hours"
                               />
-                            </LineChart>
+                            </AreaChart>
                           </ResponsiveContainer>
                         ) : (
-                          <div className="flex items-center justify-center h-[300px]">
-                            <p
-                              className="text-[#c3c8d9]"
-                              style={{ fontFamily: "'Aeonik', sans-serif" }}
-                            >
-                              No payroll trend data available for this period
-                            </p>
-                          </div>
+                          <ChartEmptyState message="No payroll trend data available for this period" />
                         )}
                       </div>
                     </div>
 
                     <div className={chartPanelClass}>
                       <div className={chartGlowClass} />
-                      <div className="relative mb-5">
+                      <div className="relative mb-4">
                         <h3 className={chartTitleClass} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                           Payroll Exceptions
                         </h3>
@@ -1919,24 +1919,21 @@ export default function Reports() {
                         </p>
                       </div>
                       <div>
-                        <ResponsiveContainer width="100%" height={300}>
+                        <ResponsiveContainer width="100%" height={chartHeight}>
                           <BarChart
                             data={payrollExceptionChartData}
                             margin={chartMargin}
-                            barCategoryGap="52%"
+                            barCategoryGap="56%"
                           >
                             <CartesianGrid {...chartGridProps} />
-                            <XAxis
-                              dataKey="name"
-                              {...chartAxisProps}
-                            />
-                            <YAxis {...chartAxisProps} />
+                            <XAxis dataKey="name" {...chartAxisProps} />
+                            <YAxis {...chartAxisProps} tickFormatter={chartYAxisTickFormatter} width={28} />
                             <Tooltip {...chartTooltipProps} />
                             <Bar
                               dataKey="value"
-                              fill="rgba(178,76,255,0.78)"
-                              radius={[10, 10, 4, 4]}
-                              maxBarSize={22}
+                              fill={barFills.exceptions}
+                              radius={barRadius}
+                              maxBarSize={barMaxSize}
                             />
                           </BarChart>
                         </ResponsiveContainer>
