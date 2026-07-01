@@ -2,8 +2,8 @@ import { Role } from "@prisma/client";
 import { prisma } from "../../src/services/prisma.service";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
+import crypto from "crypto";
 import { sendInviteEmail } from "../../src/services/email.service";
-
 function httpError(message: string, statusCode = 400): Error & { statusCode: number } {
   const err = new Error(message) as Error & { statusCode: number };
   err.statusCode = statusCode;
@@ -47,9 +47,60 @@ function getFrontendUrl() {
   return frontendUrl.replace(/\/+$/, "");
 }
 
+const PENDING_INVITE_PASSWORD = "INVITED_USER_PENDING_SET_UP";
+
+type InvitationTokenPayload = {
+  userId: string;
+  type?: string;
+  v?: number;
+};
+
+async function isPendingInvitationPassword(passwordHash: string) {
+  return bcrypt.compare(PENDING_INVITE_PASSWORD, passwordHash);
+}
 export class UserService {
-  private async assertEmployeeCanBeLinked(
-    tenantId: string,
+  private async validateInvitationToken(token: string) {
+    let decoded: InvitationTokenPayload;
+    try {
+      decoded = jwt.verify(token, process.env.JWT_SECRET!) as InvitationTokenPayload;
+    } catch {
+      throw httpError("Invalid or expired invitation link.");
+    }
+
+    if (decoded.type !== "INVITATION") {
+      throw httpError("Invalid or expired invitation link.");
+    }
+
+    const user = await prisma.user.findFirst({
+      where: { id: decoded.userId, isActive: true },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        invitationTokenVersion: true,
+        role: true,
+        customRoleId: true,
+      },
+    });
+
+    if (!user) {
+      throw httpError("Invalid or expired invitation link.");
+    }
+
+    const tokenVersion = decoded.v ?? 0;
+    if (tokenVersion !== user.invitationTokenVersion) {
+      throw httpError("Invalid or expired invitation link.");
+    }
+
+    if (!user.role && !user.customRoleId) {
+      throw httpError("This invitation is no longer valid because the assigned role was removed.");
+    }
+
+    return user;
+  }
+
+  private async assertEmployeeCanBeLinked(    tenantId: string,
     employeeId: string | null | undefined,
     currentUserId?: string,
   ) {
@@ -94,28 +145,20 @@ export class UserService {
 
     // CASE 1: User is accepting an invitation
     if (invitationToken) {
-      try {
-        const decoded = jwt.verify(
-          invitationToken,
-          process.env.JWT_SECRET!,
-        ) as { userId: string };
+      const invitedUser = await this.validateInvitationToken(invitationToken);
 
-        const user = await prisma.user.update({
-          where: { id: decoded.userId },
-          data: {
-            password: hashedPassword,
-            firstName: firstName,
-            lastName: lastName,
-            name: fullName,
-          },
-        });
+      const user = await prisma.user.update({
+        where: { id: invitedUser.id },
+        data: {
+          password: hashedPassword,
+          firstName: firstName,
+          lastName: lastName,
+          name: fullName,
+        },
+      });
 
-        return { user };
-      } catch (err) {
-        throw new Error("Invalid or expired invitation token.");
-      }
+      return { user };
     }
-
     // CASE 2: New Company Signup
     return await prisma.$transaction(async (tx) => {
       const tenant = await tx.tenant.create({
@@ -208,7 +251,7 @@ export class UserService {
 
     await this.assertEmployeeCanBeLinked(tenantId, employeeId);
 
-    const password = "INVITED_USER_PENDING_SET_UP";
+    const password = PENDING_INVITE_PASSWORD;
     const hashedPassword = await bcrypt.hash(password, 10);
 
     const newUser = await prisma.user
@@ -289,7 +332,7 @@ export class UserService {
 
     return Promise.all(
       users.map(async ({ password, ...user }) => {
-        const isPendingInvite = await bcrypt.compare("INVITED_USER_PENDING_SET_UP", password);
+        const isPendingInvite = await isPendingInvitationPassword(password);
         return {
           ...user,
           invitationStatus: user.role === Role.SUPER_ADMIN ? null : isPendingInvite ? "requested" : "accepted",
@@ -320,14 +363,26 @@ export class UserService {
   }
 
   async generateInvitation(tenantId: string, userId: string) {
-    // 1. Find user and verify tenant ownership
-    const user = await prisma.user.findFirst({
+    const existing = await prisma.user.findFirst({
       where: { id: userId, tenantId },
+      select: { id: true },
+    });
+
+    if (!existing) {
+      throw new Error("User not found or access denied");
+    }
+
+    const user = await prisma.user.update({
+      where: { id: userId },
+      data: {
+        invitationTokenVersion: { increment: 1 },
+      },
       select: {
         id: true,
         email: true,
         firstName: true,
         role: true,
+        invitationTokenVersion: true,
         customRole: {
           select: {
             name: true,
@@ -337,19 +392,12 @@ export class UserService {
       },
     });
 
-    if (!user) {
-      throw new Error("User not found or access denied");
-    }
-
-    // 2. Generate a secure token (expires in 48 hours)
     const inviteToken = jwt.sign(
-      { userId: user.id, type: "INVITATION" },
+      { userId: user.id, type: "INVITATION", v: user.invitationTokenVersion },
       process.env.JWT_SECRET || "your_secret_key",
       { expiresIn: "48h" },
     );
 
-    // 3. Construct the setup URL
-    // Ensure FRONTEND_URL or VITE_FRONTEND_URL is in your .env (e.g., http://localhost:5173)
     const setupUrl = `${getFrontendUrl()}/accept-invitation?token=${inviteToken}`;
     const roleName = user.customRole?.name || formatRoleName(user.role);
 
@@ -361,7 +409,6 @@ export class UserService {
       roleDescription: user.customRole?.description,
     };
   }
-
   async sendInvitationEmail(tenantId: string, userId: string) {
     const invite = await this.generateInvitation(tenantId, userId);
     await sendInviteEmail(invite, invite);
@@ -369,17 +416,11 @@ export class UserService {
   }
 
   async setupPassword(token: string, password: string) {
-    // 1. Verify the JWT token
-    const decoded = jwt.verify(token, process.env.JWT_SECRET!) as {
-      userId: string;
-    };
-
-    // 2. Hash the new password
+    const invitedUser = await this.validateInvitationToken(token);
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    // 3. Update the user
     return prisma.user.update({
-      where: { id: decoded.userId },
+      where: { id: invitedUser.id },
       data: {
         password: hashedPassword,
       },
@@ -387,21 +428,8 @@ export class UserService {
   }
 
   async verifyInvitation(token: string) {
-    try {
-      const decoded = jwt.verify(token, process.env.JWT_SECRET!) as {
-        userId: string;
-      };
-      const user = await prisma.user.findUnique({
-        where: { id: decoded.userId },
-        select: { firstName: true, lastName: true, email: true, id: true },
-      });
-      if (!user) throw new Error("User not found");
-      return user;
-    } catch (err) {
-      throw new Error("Invalid or expired invitation link.");
-    }
+    return this.validateInvitationToken(token);
   }
-
   // modules/user/user.service.ts
 
   async getUserRoles(userId: string) {
@@ -420,12 +448,13 @@ export class UserService {
 
     const roles = [];
 
-    // Add the base system role
-    roles.push({
-      id: user.role,
-      name: user.role,
-      isSystemRole: true,
-    });
+    if (user.role) {
+      roles.push({
+        id: user.role,
+        name: user.role,
+        isSystemRole: true,
+      });
+    }
 
     // Now 'permissions' will exist on customRole
     if (user.customRole) {
@@ -499,6 +528,54 @@ export class UserService {
     }
 
     return updatedUser;
+  }
+
+  async removeUserRole(tenantId: string, userId: string, requestingUserRole?: Role) {
+    const user = await prisma.user.findFirst({
+      where: { id: userId, tenantId, isActive: true },
+      select: { id: true, role: true, customRoleId: true, password: true },
+    });
+    if (!user) {
+      throw httpError("User not found or access denied", 404);
+    }
+
+    if (user.role === Role.SUPER_ADMIN) {
+      throw httpError("Cannot remove role from a Super Admin account", 400);
+    }
+
+    if (
+      user.role === Role.ADMIN &&
+      requestingUserRole !== Role.SUPER_ADMIN
+    ) {
+      throw httpError("Forbidden: Only super admins can modify admin roles", 403);
+    }
+
+    if (requestingUserRole === Role.MANAGER && user.role === Role.ADMIN) {
+      throw httpError("Forbidden: Manager cannot modify Admin users", 403);
+    }
+
+    const isPendingInvite = await isPendingInvitationPassword(user.password);
+    const revokedPassword = isPendingInvite
+      ? await bcrypt.hash(crypto.randomUUID(), 10)
+      : undefined;
+
+    return prisma.user.update({
+      where: { id: userId },
+      data: {
+        customRole: { disconnect: true },
+        role: null,
+        invitationTokenVersion: { increment: 1 },
+        ...(revokedPassword ? { password: revokedPassword } : {}),
+      },
+      include: {
+        customRole: {
+          include: {
+            permissions: true,
+          },
+        },
+        employee: true,
+      },
+    });
   }
 
   // modules/user/user.service.ts

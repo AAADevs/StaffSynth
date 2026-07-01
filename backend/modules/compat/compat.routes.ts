@@ -165,6 +165,7 @@ router.get("/users", requirePermission("users", "view"), (req, res, next) => com
 router.post("/users", requirePermission("users", "create"), (req, res, next) => userController.createMember(req, res, next));
 router.get("/users/:id/roles", requireAnyPermission([{ resource: "users", action: "view" }, { resource: "roles", action: "view" }]), (req, res, next) => userController.getUserRoles(req, res, next));
 router.patch("/users/:id", requirePermission("users", "edit"), (req, res, next) => userController.updateUser(req, res, next));
+router.delete("/users/:id/role", requirePermission("users", "edit"), (req, res, next) => userController.removeUserRole(req, res, next));
 router.delete("/users/:id", requirePermission("users", "delete"), (req, res, next) => userController.deleteUser(req, res, next));
 router.post("/users/:id/invite", requirePermission("users", "edit"), (req, res, next) => userController.sendInvitation(req, res, next));
 router.put("/users/:id/roles", requirePermission("users", "edit"), (req, res, next) => {

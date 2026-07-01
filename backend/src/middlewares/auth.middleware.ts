@@ -14,6 +14,7 @@ export interface AuthRequest extends Request {
   rbac?: {
     isElevated: boolean;
     permissions: string[];
+    systemRole?: string | null;
   };
   file?: Express.Multer.File; 
 }

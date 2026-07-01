@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { UserService } from "./user.service";
 import { AuthRequest } from "../../src/middlewares/auth.middleware";
+import { isRequesterSuperAdmin } from "../../src/middlewares/rbac.middleware";
 import jwt from "jsonwebtoken";
 import { Role } from "@prisma/client";
 
@@ -49,7 +50,7 @@ export class UserController {
 
       if (
         (requestedRole === Role.ADMIN || requestedRole === Role.SUPER_ADMIN) &&
-        req.user?.role !== Role.SUPER_ADMIN
+        !isRequesterSuperAdmin(req)
       ) {
         return res
           .status(403)
@@ -216,7 +217,7 @@ export class UserController {
         const requestedRole = String(role ?? "").toUpperCase();
         if (
           (requestedRole === Role.ADMIN || requestedRole === Role.SUPER_ADMIN) &&
-          req.user?.role !== Role.SUPER_ADMIN
+          !isRequesterSuperAdmin(req)
         ) {
           return res.status(403).json({ message: "Forbidden: Only super admins can assign admin roles" });
         }
@@ -227,6 +228,21 @@ export class UserController {
       }
 
       const user = await userService.update(req.tenantId!, id as string, updateData);
+      res.json(user);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async removeUserRole(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const id = req.params.id as string;
+
+      if (req.user?.id === id) {
+        return res.status(400).json({ message: "You cannot remove your own role" });
+      }
+
+      const user = await userService.removeUserRole(req.tenantId!, id, req.rbac?.systemRole as Role | undefined);
       res.json(user);
     } catch (error) {
       next(error);

@@ -94,8 +94,9 @@ model User {
   name      String?
   firstName String?
   lastName  String?
-  role      Role    @default(USER)
+  role      Role?   @default(USER)
   isActive  Boolean @default(true)
+  invitationTokenVersion Int @default(0)
 
   customRoleId String?
   customRole   RoleDefinition? @relation(fields: [customRoleId], references: [id])

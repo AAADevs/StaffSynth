@@ -1,6 +1,6 @@
 import type { Device, LeavePolicy, TenantSetting } from "@prisma/client";
 
-export function isSuperAdminRole(role: string | undefined): boolean {
+export function isSuperAdminRole(role: string | null | undefined): boolean {
   if (!role) return false;
   const normalized = role.toLowerCase().replace(/[\s-]/g, "_");
   return normalized === "super_admin" || /super.*admin/i.test(role);

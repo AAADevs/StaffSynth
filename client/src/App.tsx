@@ -279,7 +279,7 @@ function AuthenticatedLayout() {
       description: "Manage your workforce and employee information"
     },
     "/org-chart": {
-      title: "Org Chart",
+      title: "Organization Chart",
       description: "View reporting hierarchy and manager relationships",
     },
     "/departments": {

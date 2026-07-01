@@ -39,6 +39,20 @@ export async function parseApiErrorResponse(res: Response): Promise<string> {
   }
 
   if (res.status === 403) {
+    try {
+      const contentType = res.headers.get("content-type");
+      if (contentType?.includes("application/json")) {
+        const data = await res.clone().json();
+        if (typeof data.message === "string" && data.message.trim()) {
+          return data.message;
+        }
+        if (typeof data.error === "string" && data.error.trim()) {
+          return data.error;
+        }
+      }
+    } catch {
+      // fall through to generic message
+    }
     return "You do not have permission to perform this action.";
   }
 

@@ -13,6 +13,7 @@ import {
 type ResolvedPermissions = {
   isElevated: boolean;
   permissions: Set<string>;
+  systemRole: Role | null;
 };
 
 async function resolvePermissions(req: AuthRequest): Promise<ResolvedPermissions> {
@@ -21,13 +22,14 @@ async function resolvePermissions(req: AuthRequest): Promise<ResolvedPermissions
     return {
       isElevated: cached.isElevated,
       permissions: new Set(cached.permissions),
+      systemRole: (cached.systemRole as Role | null | undefined) ?? null,
     };
   }
 
   const userId = req.user?.id;
   const tenantId = req.tenantId ?? req.user?.tenantId;
   if (!userId || !tenantId) {
-    return { isElevated: false, permissions: new Set() };
+    return { isElevated: false, permissions: new Set(), systemRole: null };
   }
 
   const user = await prisma.user.findFirst({
@@ -46,13 +48,16 @@ async function resolvePermissions(req: AuthRequest): Promise<ResolvedPermissions
   });
 
   if (!user) {
-    return { isElevated: false, permissions: new Set() };
+    return { isElevated: false, permissions: new Set(), systemRole: null };
   }
 
-  const isElevated = isElevatedRole(user.role);
+  const systemRole = user.role ?? null;
+  const isElevated = isElevatedRole(systemRole ?? undefined);
   const hasTenantCustomRole = user.customRole?.tenantId === tenantId;
   const permissions = new Set<string>(
-    isElevated || !hasTenantCustomRole ? SYSTEM_ROLE_PERMISSIONS[user.role] ?? [] : [],
+    user.role && (isElevated || !hasTenantCustomRole)
+      ? SYSTEM_ROLE_PERMISSIONS[user.role] ?? []
+      : [],
   );
 
   if (hasTenantCustomRole && user.customRole) {
@@ -64,14 +69,20 @@ async function resolvePermissions(req: AuthRequest): Promise<ResolvedPermissions
   const resolved = {
     isElevated,
     permissions,
+    systemRole,
   };
 
   req.rbac = {
     isElevated: resolved.isElevated,
     permissions: [...resolved.permissions],
+    systemRole: resolved.systemRole,
   };
 
   return resolved;
+}
+
+export function isRequesterSuperAdmin(req: AuthRequest): boolean {
+  return req.rbac?.systemRole === Role.SUPER_ADMIN;
 }
 
 function hasPermission(
@@ -129,15 +140,20 @@ export function requireAnyPermission(
 }
 
 export function requireSystemRole(...roles: Role[]) {
-  return (req: AuthRequest, res: Response, next: NextFunction) => {
-    if (!req.user?.role || !roles.includes(req.user.role as Role)) {
-      return res.status(403).json({
-        success: false,
-        message: "Forbidden: Insufficient role",
-      });
-    }
+  return async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const resolved = await resolvePermissions(req);
+      if (!resolved.systemRole || !roles.includes(resolved.systemRole)) {
+        return res.status(403).json({
+          success: false,
+          message: "Forbidden: Insufficient role",
+        });
+      }
 
-    next();
+      next();
+    } catch (error) {
+      next(error);
+    }
   };
 }
 

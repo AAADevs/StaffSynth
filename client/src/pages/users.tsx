@@ -57,6 +57,7 @@ import {
   Key,
   Loader2,
   X,
+  Trash2,
 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { RoleManagement } from "@/components/role-management";
@@ -64,6 +65,7 @@ import { UserRoleAssignment } from "@/components/user-role-assignment";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import { Textarea } from "@/components/ui/textarea";
 import { usePermissions } from "@/hooks/usePermissions";
+import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 
 // Role definitions with permissions
 const ROLES = [
@@ -111,7 +113,7 @@ type User = {
   email: string;
   firstName: string;
   lastName: string;
-  role: string;
+  role: string | null;
   customRole?: {
     id: string;
     name: string;
@@ -226,6 +228,8 @@ export default function UsersPage() {
   });
   const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
   const [invitingUserId, setInvitingUserId] = useState<string | null>(null);
+  const [removingRoleUserId, setRemovingRoleUserId] = useState<string | null>(null);
+  const [userToRemoveRole, setUserToRemoveRole] = useState<User | null>(null);
 
   // Fetch current user to check role
   const { data: currentUser } = useQuery<User>({
@@ -487,6 +491,64 @@ export default function UsersPage() {
     });
   };
 
+  const removeRoleMutation = useMutation({
+    mutationFn: async (userId: string) => {
+      const res = await apiRequest("DELETE", `/api/users/${userId}/role`);
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({ message: "Failed to remove role" }));
+        throw new Error(errorData.message || errorData.error || "Failed to remove role");
+      }
+      return await res.json();
+    },
+    onMutate: (userId) => {
+      setRemovingRoleUserId(userId);
+    },
+    onSettled: () => {
+      setRemovingRoleUserId(null);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/users"] });
+      toast({
+        title: "Role removed",
+        description: "The user's role has been removed and any pending invitation link has been expired.",
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to remove role",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const canRemoveUserRole = (user: User) => {
+    if (!canEditUsers) return false;
+    if (user.id === currentUser?.id) return false;
+
+    const normalizedUserRole = normalizeRole(user.role);
+    if (normalizedUserRole === "super_admin") return false;
+    if (normalizedUserRole === "admin" && !isSuperAdmin) return false;
+    if (isManager && (normalizedUserRole === "admin" || normalizedUserRole === "super_admin")) {
+      return false;
+    }
+
+    return !!user.customRole?.id || !!user.role;
+  };
+
+  const handleRemoveRole = (user: User) => {
+    if (isManager && (normalizeRole(user.role) === "admin" || normalizeRole(user.role) === "super_admin")) {
+      toast({
+        title: "Permission Denied",
+        description: "Manager cannot modify Admin or Super Admin users",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setUserToRemoveRole(user);
+  };
+
   const handleEdit = async (user: User) => {
     // Manager cannot edit Admin or Super Admin users
     const userRole = user.role?.toLowerCase().replace(/[\s-]/g, "_");
@@ -549,11 +611,15 @@ export default function UsersPage() {
     }
   };
 
-  const normalizeRole = (role?: string | null) => role?.toLowerCase().replace(/[\s-]/g, "_") || "user";
+  const normalizeRole = (role?: string | null) => role?.toLowerCase().replace(/[\s-]/g, "_") || "";
 
   const getAssignedRoleName = (user: User) => {
     if (user.customRole?.name) {
       return user.customRole.name;
+    }
+
+    if (!user.role) {
+      return "—";
     }
 
     const normalized = normalizeRole(user.role);
@@ -1015,6 +1081,22 @@ export default function UsersPage() {
                             <Edit className="w-4 h-4" />
                           </Button>
                         )}
+                        {canRemoveUserRole(user) && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="bg-[rgba(8,13,31,0.6)] border-[rgba(255,62,122,0.3)] text-[#ff3e7a] hover:bg-[rgba(255,62,122,0.1)]"
+                            onClick={() => handleRemoveRole(user)}
+                            disabled={removingRoleUserId === user.id}
+                            title="Remove role"
+                          >
+                            {removingRoleUserId === user.id ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-4 h-4" />
+                            )}
+                          </Button>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -1299,6 +1381,26 @@ export default function UsersPage() {
           onOpenChange={(open) => setCooldownDialog({ ...cooldownDialog, open })}
           initialSeconds={cooldownDialog.remainingSeconds}
           expiresAt={cooldownDialog.expiresAt}
+        />
+
+        <DeleteConfirmDialog
+          open={!!userToRemoveRole}
+          onOpenChange={(open) => {
+            if (!open) setUserToRemoveRole(null);
+          }}
+          onConfirm={() => {
+            if (userToRemoveRole) {
+              removeRoleMutation.mutate(userToRemoveRole.id);
+              setUserToRemoveRole(null);
+            }
+          }}
+          title="Remove User Role"
+          description={
+            userToRemoveRole
+              ? `Remove the "${getAssignedRoleName(userToRemoveRole)}" role from ${userToRemoveRole.firstName} ${userToRemoveRole.lastName}? Their user account and employee link will be kept.`
+              : ""
+          }
+          confirmLabel="Remove Role"
         />
 
         <AI />

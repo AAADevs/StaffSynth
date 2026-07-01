@@ -34,6 +34,7 @@ router.post('/:id/invite', requirePermission("users", "edit"), (req, res, next) 
 // app.ts or user.routes.ts
 
 router.get("/:id/roles", requireAnyPermission([{ resource: "users", action: "view" }, { resource: "roles", action: "view" }]), (req, res, next) => userController.getUserRoles(req, res, next));
+router.delete("/:id/role", requirePermission("users", "edit"), (req, res, next) => userController.removeUserRole(req, res, next));
 
 router.delete("/:id", requirePermission("users", "delete"), userController.deleteUser);
 

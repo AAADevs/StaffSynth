@@ -1,5 +1,6 @@
 import { Response, NextFunction } from "express";
 import { AuthRequest } from "../../src/middlewares/auth.middleware";
+import { isRequesterSuperAdmin } from "../../src/middlewares/rbac.middleware";
 import { RoleService } from "./role.service";
 import { Role } from "@prisma/client";
 
@@ -90,7 +91,7 @@ async update(req: AuthRequest, res: Response, next: NextFunction) {
 
   async initializePermissions(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      if (req.user?.role !== Role.SUPER_ADMIN) {
+      if (!isRequesterSuperAdmin(req)) {
         return res.status(403).json({ error: "Forbidden: Super Admin access required" });
       }
       await roleService.initializePermissions();
