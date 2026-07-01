@@ -27,7 +27,7 @@ export default function HolidayCalendar() {
   });
 
   return (
-    <div className="space-y-6">
+    <div className="w-full max-w-none space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-sm text-[#c3c8d9]">Company holidays are read-only and maintained by HR.</p>
         <Select value={String(year)} onValueChange={(value) => setYear(Number(value))}>

@@ -41,12 +41,19 @@ export function usePermissions() {
     return allPermissionsMatch(permissions, required);
   };
 
+  const normalizedRole = user?.role?.toLowerCase().replace(/[\s-]/g, "_");
+  const isSuperAdmin = normalizedRole === "super_admin";
+  const canViewHrDashboard =
+    isSuperAdmin || permissionMatches(permissions, "dashboard:view");
+
   return {
     permissions,
     isLoading,
     hasPermission,
     hasAnyPermission,
     hasAllPermissions,
+    isSuperAdmin,
+    canViewHrDashboard,
   };
 }
 

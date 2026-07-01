@@ -104,7 +104,10 @@ const userFormSchema = z.object({
   email: z.string().email("Invalid email address"),
   firstName: z.string().min(1, "First name is required"),
   lastName: z.string().min(1, "Last name is required"),
-  role: z.string().default("user"), // Can be system role or "custom_role_<id>"
+  role: z
+    .union([z.string(), z.null()])
+    .optional()
+    .transform((val) => val ?? "user"), // Can be system role or "custom_role_<id>"
   employeeId: z.string().optional(),
 });
 
@@ -566,30 +569,33 @@ export default function UsersPage() {
     }
     
     setEditingUser(user);
-    
+
     // Fetch user's custom roles
-    let selectedRole = user.role as string;
-    try {
-      const rolesRes = await apiRequest("GET", `/api/users/${user.id}/roles`);
-      if (rolesRes.ok) {
-        const userRoles = await rolesRes.json();
-        if (userRoles && userRoles.length > 0) {
-          // If user has custom roles, use the first one
-          const customRole = userRoles.find((role: any) => role.isSystemRole === false);
-          if (customRole?.id) {
-            selectedRole = `custom_role_${customRole.id}`;
+    let selectedRole = user.role ? normalizeRole(user.role) : "user";
+    if (user.customRole?.id) {
+      selectedRole = `custom_role_${user.customRole.id}`;
+    } else {
+      try {
+        const rolesRes = await apiRequest("GET", `/api/users/${user.id}/roles`);
+        if (rolesRes.ok) {
+          const userRoles = await rolesRes.json();
+          if (userRoles && userRoles.length > 0) {
+            const customRole = userRoles.find((role: any) => role.isSystemRole === false);
+            if (customRole?.id) {
+              selectedRole = `custom_role_${customRole.id}`;
+            }
           }
         }
+      } catch (error) {
+        console.error("Error fetching user roles:", error);
       }
-    } catch (error) {
-      console.error("Error fetching user roles:", error);
     }
-    
+
     form.reset({
       email: user.email,
       firstName: user.firstName,
       lastName: user.lastName,
-      role: selectedRole,
+      role: selectedRole || "user",
       employeeId: user.employeeId || undefined,
     });
     setIsDialogOpen(true);

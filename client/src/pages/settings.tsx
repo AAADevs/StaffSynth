@@ -48,25 +48,22 @@ export default function Settings() {
 
   return (
     <div className="relative w-full max-w-none" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-      {/* Main Container */}
-      <div className="relative bg-[rgba(8,13,31,0.6)] rounded-[16px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-hidden px-[25px] py-[25px]">
-        {/* Background blur effects */}
+      <div className="ss-page-shell">
         <div className="absolute bg-[rgba(178,76,255,0.1)] blur-[100px] filter left-[-179px] rounded-full w-[461px] h-[461px] top-[116px]" />
         
-        {/* Header Section */}
         <div className="relative mb-6">
-          <h2 className="text-[16px] leading-[24px] text-[#f9faff] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+          <h2 className="text-[16px] leading-[24px] text-brand-text-primary mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
             Settings
           </h2>
         </div>
 
         <Tabs value={activeTab} onValueChange={setActiveTab} className="relative">
-          <TabsList className={`grid w-full gap-1 h-auto p-1 bg-[rgba(14,22,42,0.6)] mb-6 ${isBasicUser ? "grid-cols-1" : "grid-cols-5"}`} data-testid="tabs-settings">
+          <TabsList className={`grid w-full gap-1 h-auto p-1 mb-6 ${isBasicUser ? "grid-cols-1" : "grid-cols-5"}`} data-testid="tabs-settings">
             {canViewSettings && (
               <>
                 <TabsTrigger 
                   value="company" 
-                  className="gap-1 sm:gap-2 px-2 sm:px-3 py-2 text-xs sm:text-sm text-[#c3c8d9] data-[state=active]:text-[#f9faff] data-[state=active]:bg-[rgba(178,76,255,0.1)]" 
+                  className="gap-1 sm:gap-2 px-2 sm:px-3 py-2 text-xs sm:text-sm" 
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                   data-testid="tab-company"
                 >
@@ -78,7 +75,7 @@ export default function Settings() {
             )}
             <TabsTrigger 
               value="security" 
-              className="gap-1 sm:gap-2 px-2 sm:px-3 py-2 text-xs sm:text-sm text-[#c3c8d9] data-[state=active]:text-[#f9faff] data-[state=active]:bg-[rgba(178,76,255,0.1)]" 
+              className="gap-1 sm:gap-2 px-2 sm:px-3 py-2 text-xs sm:text-sm"
               style={{ fontFamily: "'Aeonik', sans-serif" }}
               data-testid="tab-security"
             >
@@ -92,7 +89,7 @@ export default function Settings() {
                 <>
                 <TabsTrigger 
                   value="notifications" 
-                  className="gap-1 sm:gap-2 px-2 sm:px-3 py-2 text-xs sm:text-sm text-[#c3c8d9] data-[state=active]:text-[#f9faff] data-[state=active]:bg-[rgba(178,76,255,0.1)]" 
+                  className="gap-1 sm:gap-2 px-2 sm:px-3 py-2 text-xs sm:text-sm" 
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                   data-testid="tab-notifications"
                 >
@@ -102,7 +99,7 @@ export default function Settings() {
                 </TabsTrigger>
                 <TabsTrigger 
                   value="system" 
-                  className="gap-1 sm:gap-2 px-2 sm:px-3 py-2 text-xs sm:text-sm text-[#c3c8d9] data-[state=active]:text-[#f9faff] data-[state=active]:bg-[rgba(178,76,255,0.1)]" 
+                  className="gap-1 sm:gap-2 px-2 sm:px-3 py-2 text-xs sm:text-sm" 
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                   data-testid="tab-system"
                 >
@@ -115,7 +112,7 @@ export default function Settings() {
                 {canViewDevices && (
                 <TabsTrigger 
                   value="devices" 
-                  className="gap-1 sm:gap-2 px-2 sm:px-3 py-2 text-xs sm:text-sm text-[#c3c8d9] data-[state=active]:text-[#f9faff] data-[state=active]:bg-[rgba(178,76,255,0.1)]" 
+                  className="gap-1 sm:gap-2 px-2 sm:px-3 py-2 text-xs sm:text-sm" 
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                   data-testid="tab-devices"
                 >

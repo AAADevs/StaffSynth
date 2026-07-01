@@ -6,11 +6,48 @@ export default {
   theme: {
     extend: {
       borderRadius: {
-        lg: ".5625rem", /* 9px */
-        md: ".375rem", /* 6px */
-        sm: ".1875rem", /* 3px */
+        lg: "var(--radius)",
+        md: "calc(var(--radius) - 2px)",
+        sm: "calc(var(--radius) - 4px)",
       },
       colors: {
+        brand: {
+          primary: {
+            DEFAULT: "#2F8CFF",
+            400: "#76B4FF",
+            500: "#2F8CFF",
+            600: "#1C5ED6",
+          },
+          secondary: {
+            DEFAULT: "#B24CFF",
+            400: "#D08CFF",
+            500: "#B24CFF",
+            600: "#8E31D9",
+          },
+          accent: {
+            DEFAULT: "#FF3FBF",
+            400: "#FF7BD4",
+            500: "#FF3FBF",
+          },
+          bg: {
+            900: "#050814",
+            800: "#080D1F",
+            700: "#0E162A",
+          },
+          border: {
+            subtle: "#141B2B",
+            strong: "#263453",
+          },
+          text: {
+            primary: "#F9FAFF",
+            secondary: "#C3C8D9",
+            muted: "#8A90A3",
+          },
+          success: "#5CFF71",
+          warning: "#FFC94A",
+          error: "#FF3E7A",
+          info: "#21E0C2",
+        },
         // Flat / base colors (regular buttons)
         background: "hsl(var(--background) / <alpha-value>)",
         foreground: "hsl(var(--foreground) / <alpha-value>)",

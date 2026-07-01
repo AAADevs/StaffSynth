@@ -76,9 +76,8 @@ function ProtectedRoute({
 
 function Router() {
   const { isAuthenticated, isLoading, user } = useAuth();
-  const { isLoading: permissionsLoading, hasPermission, hasAnyPermission } = usePermissions();
+  const { isLoading: permissionsLoading, hasPermission, hasAnyPermission, canViewHrDashboard } = usePermissions();
   const hasHrAccess = hasAnyPermission(HR_APP_PERMISSIONS);
-  const canViewDashboard = hasPermission("dashboard", "view");
   const canViewAllAttendance = hasPermission("attendance", "view");
   const canViewAllPayroll = hasPermission("payroll", "view");
   const canManageLeaves = hasAnyPermission(["leaves:view", "leaves:edit", "leaves:manage"]);
@@ -108,7 +107,7 @@ function Router() {
         <>
           {/* Permission-protected HR routes */}
           <Route path="/">
-            {canViewDashboard ? (
+            {canViewHrDashboard ? (
               protectedPage(HrManagementDashboard, "/")
             ) : (
               <EmployeeDashboard />
@@ -189,7 +188,7 @@ function AuthenticatedLayout() {
   const { user } = useAuth();
   const [isInvitationRoute] = useRoute("/accept-invitation");
   const [location] = useLocation();
-  const { hasAnyPermission, hasPermission } = usePermissions();
+  const { hasAnyPermission, hasPermission, canViewHrDashboard } = usePermissions();
   
   // Never show layout for invitation page
   if (isInvitationRoute) {
@@ -243,26 +242,12 @@ function AuthenticatedLayout() {
   const primaryDevice = devices.find(d => d.isActive) || devices[0];
   const isDeviceOnline = primaryDevice?.isOnline ?? false;
 
-  const isFullScreenPage = location === "/" || location === "/attendance";
+  const isHrDashboardPage = location === "/" && canViewHrDashboard;
+  const isAdminAttendancePage =
+    location === "/attendance" && hasPermission("attendance", "view");
+  const isFullScreenPage = isHrDashboardPage || isAdminAttendancePage;
   const isSelfServiceAttendancePage =
     location === "/attendance" && !hasPermission("attendance", "view");
-  const isDepartmentPage =
-    location === "/departments" || /^\/departments\/[^/]+$/.test(location);
-  const isWideContentPage =
-    isDepartmentPage ||
-    location === "/employees" ||
-    location === "/org-chart" ||
-    location === "/payroll" ||
-    location === "/payroll/loans" ||
-    location === "/settings" ||
-    location === "/shifts" ||
-    location === "/reports" ||
-    location === "/leave-management" ||
-    location === "/my-profile" ||
-    location === "/directory" ||
-    location === "/my-team" ||
-    location === "/my-tasks" ||
-    location === "/users";
   const [bellAnchor, setBellAnchor] = useState<HTMLDivElement | null>(null);
   const setBellAnchorRef = useCallback((node: HTMLDivElement | null) => {
     setBellAnchor(node);
@@ -375,7 +360,7 @@ function AuthenticatedLayout() {
 
     const info = pageInfo[location] || { title: "", description: "" };
     // Override "/" title for employee role
-    if (location === "/" && !hasAnyPermission(["dashboard:view"])) {
+    if (location === "/" && !canViewHrDashboard) {
       return { title: "My Dashboard", description: "Your personal portal overview" };
     }
     if (location === "/attendance" && !hasPermission("attendance", "view")) {
@@ -391,7 +376,7 @@ function AuthenticatedLayout() {
   })();
 
   return (
-    <div className="flex h-screen w-full bg-[#050814] overflow-hidden">
+    <div className="flex h-screen w-full bg-brand-bg-900 overflow-hidden">
       {/* New Figma Sidebar - Always visible for all pages */}
       <NewSidebar />
       
@@ -521,21 +506,13 @@ function AuthenticatedLayout() {
                 </div>
               </div>
         </header>
-        {isFullScreenPage && !isSelfServiceAttendancePage ? (
+        {isFullScreenPage ? (
           <main className="flex-1 overflow-hidden relative min-h-0">
             <Router />
           </main>
         ) : (
           <main className={`flex-1 min-h-0 ${isSelfServiceAttendancePage ? "overflow-hidden" : "overflow-auto"}`}>
-            <div
-              className={
-                isWideContentPage || isSelfServiceAttendancePage
-                  ? isSelfServiceAttendancePage
-                    ? "h-full w-full px-3 py-3"
-                    : "w-full px-6 py-8"
-                  : "max-w-7xl mx-4 px-4 py-8"
-              }
-            >
+            <div className={isSelfServiceAttendancePage ? "ss-main-content--compact" : "ss-main-content"}>
               <Router />
             </div>
           </main>
@@ -640,7 +617,7 @@ function AppContent() {
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <ThemeProvider defaultTheme="light">
+      <ThemeProvider defaultTheme="dark">
         <TooltipProvider>
           <ErrorBoundary>
             <AppContent />

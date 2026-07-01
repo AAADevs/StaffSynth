@@ -27,7 +27,7 @@ export default function Notifications() {
   };
 
   return (
-    <Card className="rounded-[16px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)]">
+    <Card className="w-full max-w-none rounded-[16px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)]">
       <CardHeader className="gap-4 sm:flex-row sm:items-center sm:justify-between">
         <CardTitle className="flex items-center gap-2 text-[#f9faff]">
           <Bell className="h-5 w-5 text-[#8fc4ff]" />

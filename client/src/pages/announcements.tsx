@@ -31,7 +31,7 @@ export default function Announcements() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="w-full max-w-none space-y-4">
       {announcements.length === 0 ? (
         <Card className="rounded-[16px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)]">
           <CardContent className="p-10 text-center">

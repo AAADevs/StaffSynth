@@ -39,7 +39,6 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<Role, PermissionKey[]> = {
   [Role.SUPER_ADMIN]: ALL_PERMISSIONS,
   [Role.ADMIN]: ALL_EXCEPT_DELETE,
   [Role.MANAGER]: [
-    "dashboard:view",
     "employees:view",
     "departments:view",
     "shifts:view",
@@ -51,7 +50,7 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<Role, PermissionKey[]> = {
     "reports:view",
     "biometric_devices:view",
   ],
-  [Role.USER]: ["dashboard:view"],
+  [Role.USER]: [],
 };
 
 export function isElevatedRole(role?: string): boolean {

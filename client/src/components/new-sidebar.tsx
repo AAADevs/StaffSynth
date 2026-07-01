@@ -52,6 +52,13 @@ const imgIcon10 =
 // Navigation menu items (HR Management - Admin)
 const hrMenuItems = [
   {
+    title: "Dashboard",
+    url: "/",
+    icon: "",
+    lucideIcon: LayoutDashboard,
+    required: ["dashboard:view"],
+  },
+  {
     title: "Attendance",
     url: "/attendance",
     icon: imgIcon4,
@@ -149,7 +156,7 @@ const sidebarModes = [
 export function NewSidebar() {
   const [location, setLocation] = useLocation();
   const { user } = useAuth();
-  const { hasAnyPermission, isLoading: permissionsLoading } = usePermissions();
+  const { hasAnyPermission, isLoading: permissionsLoading, canViewHrDashboard } = usePermissions();
   const [isCollapsed, setIsCollapsed] = useState(() => {
     try {
       const saved = localStorage.getItem("sidebarCollapsed");
@@ -320,7 +327,7 @@ export function NewSidebar() {
                       onClick={() => {
                         setActiveMode(mode.id);
                         if (mode.id === "hr") {
-                          setLocation("/");
+                          setLocation(canViewHrDashboard ? "/" : "/my-attendance");
                         }
                       }}
                       className={`relative rounded-[10px] transition-all duration-300 ${isCollapsed ? "h-10 w-10 mx-auto" : "h-10 w-full"}`}
@@ -392,6 +399,7 @@ export function NewSidebar() {
               const isActive = location === item.url;
               // Calculate text width based on item title (approximate from Figma)
               const textWidths: { [key: string]: string } = {
+                Dashboard: "w-[72px]",
                 Employees: "w-[68.125px]",
                 "Organization Chart": "w-[130px]",
                 Departments: "w-[81.063px]",
@@ -416,6 +424,7 @@ export function NewSidebar() {
                 "New Payroll": "w-[96.375px]",
               };
               const textLefts: { [key: string]: string } = {
+                Dashboard: "left-[36px]",
                 Employees: "left-[34.5px]",
                 "Organization Chart": "left-[65px]",
                 Departments: "left-[41px]",

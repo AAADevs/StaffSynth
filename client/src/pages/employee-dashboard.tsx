@@ -99,7 +99,7 @@ export default function EmployeeDashboard() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="w-full max-w-none space-y-6">
       {/* Welcome Section */}
       <div className="bg-gradient-to-r from-[rgba(47,140,255,0.1)] to-[rgba(178,76,255,0.1)] rounded-xl p-6 border border-[rgba(38,52,83,0.3)]">
         <h2 className="text-2xl font-semibold text-[#f9faff]">

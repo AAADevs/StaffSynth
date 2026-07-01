@@ -147,84 +147,69 @@
   --button-outline: rgba(255,255,255, .10);
   --badge-outline: rgba(255,255,255, .05);
 
-  --opaque-button-border-intensity: 9;  /* In terms of percentages */
+  --opaque-button-border-intensity: 9;
 
-  /* Backgrounds applied on top of other backgrounds when hovered/active */
   --elevate-1: rgba(255,255,255, .04);
   --elevate-2: rgba(255,255,255, .09);
 
-  --background: 0 0% 12%;
+  /* StaffSynth Figma palette */
+  --background: 228 57% 5%;          /* BG-900 #050814 */
+  --foreground: 228 100% 98%;        /* Text-Primary #F9FAFF */
 
-  --foreground: 0 0% 98%;
+  --border: 219 38% 23%;             /* Border-Strong #263453 */
 
-  --border: 0 0% 25%;
+  --card: 223 49% 11%;               /* BG-700 #0E162A */
+  --card-foreground: 228 100% 98%;
+  --card-border: 219 38% 23%;
 
-  --card: 0 0% 15%;
+  --sidebar: 228 51% 8%;             /* BG-800 #080D1F */
+  --sidebar-foreground: 228 100% 98%;
+  --sidebar-border: 225 43% 12%;     /* Border-Subtle #141B2B */
 
-  --card-foreground: 0 0% 98%;
-
-  --card-border: 0 0% 25%;
-
-  --sidebar: 0 0% 8%;
-
-  --sidebar-foreground: 0 0% 98%;
-
-  --sidebar-border: 0 0% 18%;
-
-  --sidebar-primary: 210 100% 60%;
-
+  --sidebar-primary: 214 100% 59%;   /* Primary-500 #2F8CFF */
   --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-accent: 276 100% 65%;    /* Secondary-500 #B24CFF */
+  --sidebar-accent-foreground: 228 100% 98%;
+  --sidebar-ring: 214 100% 59%;
 
-  --sidebar-accent: 0 0% 25%;
+  --popover: 223 49% 11%;
+  --popover-foreground: 228 100% 98%;
+  --popover-border: 219 38% 23%;
 
-  --sidebar-accent-foreground: 0 0% 98%;
-
-  --sidebar-ring: 210 100% 60%;
-
-  --popover: 0 0% 15%;
-
-  --popover-foreground: 0 0% 98%;
-
-  --popover-border: 0 0% 25%;
-
-  --primary: 210 100% 60%;
-
+  --primary: 214 100% 59%;           /* #2F8CFF */
   --primary-foreground: 0 0% 100%;
 
-  --secondary: 0 0% 25%;
+  --secondary: 276 100% 65%;         /* #B24CFF */
+  --secondary-foreground: 228 100% 98%;
 
-  --secondary-foreground: 0 0% 98%;
+  --muted: 228 51% 8%;               /* BG-800 */
+  --muted-foreground: 227 12% 59%;   /* Text-Muted #8A90A3 */
 
-  --muted: 0 0% 25%;
+  --accent: 276 100% 65%;
+  --accent-foreground: 228 100% 98%;
 
-  --muted-foreground: 0 0% 65%;
-
-  --accent: 221 37% 24%;
-
-  --accent-foreground: 0 0% 100%;
-
-  --destructive: 0 72% 60%;
-
+  --destructive: 343 100% 62%;       /* Error-500 #FF3E7A */
   --destructive-foreground: 0 0% 100%;
 
-  --input: 0 0% 25%;
-  --ring: 210 100% 60%;
-  --chart-1: 210 100% 60%;
-  --chart-2: 142 71% 50%;
-  --chart-3: 262 52% 60%;
-  --chart-4: 38 92% 58%;
-  --chart-5: 340 75% 62%;
+  --input: 219 38% 23%;
+  --ring: 214 100% 59%;
+  --chart-1: 214 100% 59%;
+  --chart-2: 130 100% 68%;
+  --chart-3: 276 100% 65%;
+  --chart-4: 43 100% 64%;
+  --chart-5: 343 100% 62%;
 
-  --shadow-2xs: 0px 1px 2px 0px hsl(210 10% 5% / 0.30);
-  --shadow-xs: 0px 1px 2px 0px hsl(210 10% 5% / 0.35);
-  --shadow-sm: 0px 1px 2px 0px hsl(210 10% 5% / 0.30), 0px 1px 3px -1px hsl(210 10% 5% / 0.40);
-  --shadow: 0px 1px 2px 0px hsl(210 10% 5% / 0.25), 0px 2px 4px -1px hsl(210 10% 5% / 0.40);
-  --shadow-md: 0px 2px 4px -1px hsl(210 10% 5% / 0.35), 0px 4px 6px -1px hsl(210 10% 5% / 0.42);
-  --shadow-lg: 0px 4px 6px -2px hsl(210 10% 5% / 0.30), 0px 10px 15px -3px hsl(210 10% 5% / 0.45);
-  --shadow-xl: 0px 10px 10px -5px hsl(210 10% 5% / 0.28), 0px 20px 25px -5px hsl(210 10% 5% / 0.48);
-  --shadow-2xl: 0px 25px 50px -12px hsl(210 10% 5% / 0.55);
+  --radius: 0.875rem; /* 14px — Figma card radius */
 
-  /* Automatically computed borders - fallback for older browsers */
+  --shadow-2xs: 0px 1px 2px 0px rgba(5, 8, 20, 0.35);
+  --shadow-xs: 0px 1px 2px 0px rgba(5, 8, 20, 0.4);
+  --shadow-sm: 0px 4px 6px -1px rgba(5, 8, 20, 0.35), 0px 2px 4px -2px rgba(5, 8, 20, 0.3);
+  --shadow: 0px 10px 15px -3px rgba(5, 8, 20, 0.4), 0px 4px 6px -4px rgba(5, 8, 20, 0.3);
+  --shadow-md: 0px 12px 20px -4px rgba(5, 8, 20, 0.45), 0px 4px 8px -4px rgba(5, 8, 20, 0.35);
+  --shadow-lg: 0px 20px 25px -5px rgba(0, 0, 0, 0.35), 0px 8px 10px -6px rgba(0, 0, 0, 0.25);
+  --shadow-xl: 0px 25px 50px -12px rgba(5, 8, 20, 0.55);
+  --shadow-2xl: 0px 25px 50px -12px rgba(5, 8, 20, 0.65);
+
   --sidebar-primary-border: hsl(var(--sidebar-primary));
   --sidebar-accent-border: hsl(var(--sidebar-accent));
   --primary-border: hsl(var(--primary));
@@ -305,6 +290,30 @@
  * need to be distinguished from eachother visually.
  */
 @layer utilities {
+  /* StaffSynth layout primitives (Figma) */
+  .ss-main-content {
+    @apply w-full min-w-0 max-w-none h-full px-6 py-6 box-border;
+  }
+
+  .ss-main-content--compact {
+    @apply w-full min-w-0 max-w-none h-full px-3 py-3 box-border;
+  }
+
+  .ss-page-shell {
+    @apply relative w-full max-w-none rounded-[16px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)] px-[25px] py-[25px] shadow-lg overflow-hidden;
+  }
+
+  .ss-panel {
+    @apply relative rounded-[14px] border border-[rgba(38,52,83,0.5)] bg-[rgba(14,22,42,0.6)] p-6;
+  }
+
+  .ss-glow-primary {
+    box-shadow: 0 0 24px rgba(47, 140, 255, 0.25);
+  }
+
+  .ss-glow-secondary {
+    box-shadow: 0 0 24px rgba(178, 76, 255, 0.2);
+  }
 
   /* Hide ugly search cancel button in Chrome until we can style it properly */
   input[type="search"]::-webkit-search-cancel-button {
