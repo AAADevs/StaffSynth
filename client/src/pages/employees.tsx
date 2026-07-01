@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { Plus, Search, Edit, Trash2, Mail, Phone, RefreshCw, X } from "lucide-react";
+import { Plus, Search, Edit, Trash2, Mail, Phone, RefreshCw, X, UserRoundCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import { Input } from "@/components/ui/input";
@@ -29,6 +29,16 @@ import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import type { EmployeeWithDepartment } from "@shared/schema";
 import { usePermissions } from "@/hooks/usePermissions";
+import {
+  assignReportingManager,
+  employeeDisplayName,
+  type ReportingEmployee,
+} from "@/lib/reporting-hierarchy";
+
+type EmployeeRow = EmployeeWithDepartment & {
+  reportingManagerId?: string | null;
+  reportingManager?: ReportingEmployee | null;
+};
 
 export default function Employees() {
   const [location] = useLocation();
@@ -38,6 +48,8 @@ export default function Employees() {
   const [deletingEmployee, setDeletingEmployee] = useState<EmployeeWithDepartment | null>(null);
   const [viewingEmployee, setViewingEmployee] = useState<EmployeeWithDepartment | null>(null);
   const [addingToDeviceEmployee, setAddingToDeviceEmployee] = useState<EmployeeWithDepartment | null>(null);
+  const [managingEmployee, setManagingEmployee] = useState<EmployeeRow | null>(null);
+  const [selectedReportingManagerId, setSelectedReportingManagerId] = useState("__none");
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
   const { toast } = useToast();
   
@@ -51,6 +63,7 @@ export default function Employees() {
   const { data: employees, isLoading } = useQuery<EmployeeWithDepartment[]>({
     queryKey: ["/api/employees"],
   });
+  const employeeRows = (employees ?? []) as unknown as EmployeeRow[];
 
   // Fetch biometric devices
   const { data: devices = [] } = useQuery<any[]>({
@@ -78,6 +91,14 @@ export default function Employees() {
     }
   }, [location, employees]);
 
+  useEffect(() => {
+    if (!managingEmployee) {
+      setSelectedReportingManagerId("__none");
+      return;
+    }
+    setSelectedReportingManagerId(managingEmployee.reportingManagerId || "__none");
+  }, [managingEmployee]);
+
   const deleteMutation = useMutation({
     mutationFn: async (id: number) => {
       await apiRequest("DELETE", `/api/employees/${id}`);
@@ -95,6 +116,33 @@ export default function Employees() {
       toast({
         title: "Error",
         description: "Failed to delete employee",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const assignManagerMutation = useMutation({
+    mutationFn: async ({
+      employeeId,
+      reportingManagerId,
+    }: {
+      employeeId: string;
+      reportingManagerId: string | null;
+    }) => assignReportingManager(employeeId, reportingManagerId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/employees/org-tree"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/employees/me/direct-reports"] });
+      toast({
+        title: "Success",
+        description: "Reporting manager updated successfully",
+      });
+      setManagingEmployee(null);
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to update reporting manager",
         variant: "destructive",
       });
     },
@@ -173,12 +221,12 @@ export default function Employees() {
     },
   });
 
-  const filteredEmployees = employees?.filter((emp) => {
+  const filteredEmployees = employeeRows.filter((emp) => {
     const searchLower = searchTerm.toLowerCase();
     return (
       emp.firstName.toLowerCase().includes(searchLower) ||
       emp.lastName.toLowerCase().includes(searchLower) ||
-      emp.email.toLowerCase().includes(searchLower) ||
+      (emp.email || "").toLowerCase().includes(searchLower) ||
       emp.employeeId.toLowerCase().includes(searchLower)
     );
   });
@@ -303,6 +351,7 @@ export default function Employees() {
                     <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[1.2] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>Shift</p>
                     <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[1] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>Salary Type</p>
                     <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[1.5] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>Total salary</p>
+                    <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[1.4] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>Manager</p>
                     <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[1] min-w-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>Status</p>
                     <p className="text-[16px] leading-[24px] text-[#c3c8d9] font-medium flex-[0.8] min-w-0 text-right" style={{ fontFamily: "'Aeonik', sans-serif" }}>Actions</p>
                   </div>
@@ -403,6 +452,18 @@ export default function Employees() {
                           </div>
                         </div>
 
+                        {/* Manager Column */}
+                        <div className="flex-[1.4] min-w-0">
+                          <p className="text-[14px] leading-[20px] text-[#f9faff] truncate" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                            {employee.reportingManager ? employeeDisplayName(employee.reportingManager) : "Unassigned"}
+                          </p>
+                          {employee.reportingManager?.employeeId && (
+                            <p className="text-[10px] leading-[16px] text-[#8a90a3] truncate" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                              {employee.reportingManager.employeeId}
+                            </p>
+                          )}
+                        </div>
+
                         {/* Status Column */}
                         <div className="flex-[1] min-w-0 flex items-center">
                           <div className="relative h-[30px] overflow-hidden rounded-full bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
@@ -452,6 +513,28 @@ export default function Employees() {
                               <Edit className="relative z-10 h-4 w-4 text-[#c3c8d9] m-auto" />
                             </button>
                           )}
+                          {canEditEmployee && (
+                            <button
+                              onClick={() => setManagingEmployee(employee)}
+                              data-testid={`button-assign-manager-${employee.id}`}
+                              className="relative w-[30px] h-[30px] rounded-full bg-transparent overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] transition hover:opacity-90"
+                              title="Assign reporting manager"
+                            >
+                              <div 
+                                className="absolute inset-0 rounded-full"
+                                style={{
+                                  padding: '1px',
+                                  background: 'linear-gradient(-45deg, rgba(47,140,255,0.55) 0%, rgba(47,140,255,0.15) 35%, rgba(178,76,255,0.15) 65%, rgba(178,76,255,0.55) 100%)',
+                                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                  WebkitMaskComposite: 'xor',
+                                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                                  maskComposite: 'exclude',
+                                  pointerEvents: 'none'
+                                }}
+                              />
+                              <UserRoundCheck className="relative z-10 h-4 w-4 text-[#8fc4ff] m-auto" />
+                            </button>
+                          )}
                           {canDeleteEmployee && (
                             <button
                               onClick={() => setDeletingEmployee(employee)}
@@ -493,6 +576,90 @@ export default function Employees() {
           </div>
         </div>
       </div>
+
+      {/* Reporting Manager Dialog */}
+      {managingEmployee && (
+        <Dialog open={!!managingEmployee} onOpenChange={(open) => !open && setManagingEmployee(null)}>
+          <DialogContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
+            <DialogHeader>
+              <DialogTitle className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Assign Reporting Manager
+              </DialogTitle>
+              <DialogDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                Choose the manager for {managingEmployee.firstName} {managingEmployee.lastName}.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-4 py-4">
+              <div className="rounded-[12px] border border-[rgba(38,52,83,0.5)] bg-[rgba(14,22,42,0.55)] p-4">
+                <p className="text-sm text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  Current manager
+                </p>
+                <p className="mt-1 text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  {managingEmployee.reportingManager
+                    ? employeeDisplayName(managingEmployee.reportingManager)
+                    : "Unassigned"}
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-sm font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  Reporting Manager
+                </label>
+                <Select value={selectedReportingManagerId} onValueChange={setSelectedReportingManagerId}>
+                  <SelectTrigger className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]">
+                    <SelectValue placeholder="Select a reporting manager" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)]">
+                    <SelectItem value="__none" className="text-[#f9faff] hover:bg-[rgba(38,52,83,0.3)]">
+                      No manager
+                    </SelectItem>
+                    {employeeRows
+                      .filter((employee) => employee.id !== managingEmployee.id && employee.status === "active")
+                      .map((employee) => (
+                        <SelectItem
+                          key={employee.id}
+                          value={String(employee.id)}
+                          className="text-[#f9faff] hover:bg-[rgba(38,52,83,0.3)]"
+                        >
+                          {employee.firstName} {employee.lastName} · {employee.employeeId}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  Circular and cross-tenant assignments are validated by the backend.
+                </p>
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <Button
+                  variant="outline"
+                  onClick={() => setManagingEmployee(null)}
+                  className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff] hover:bg-[rgba(14,22,42,0.8)] h-[36px]"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
+                >
+                  Cancel
+                </Button>
+                <PurpleLiquidButton
+                  onClick={() => {
+                    assignManagerMutation.mutate({
+                      employeeId: String(managingEmployee.id),
+                      reportingManagerId:
+                        selectedReportingManagerId === "__none"
+                          ? null
+                          : selectedReportingManagerId,
+                    });
+                  }}
+                  disabled={assignManagerMutation.isPending}
+                  height={36}
+                >
+                  {assignManagerMutation.isPending ? "Saving..." : "Save Manager"}
+                </PurpleLiquidButton>
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {/* Add Employee to Device Dialog */}
       {addingToDeviceEmployee && (

@@ -8,6 +8,7 @@ vite.config.ts.*
 # Runtime logs
 *.log
 backend/combined.log
+backend/error.log
 
 # Local Cursor project guidance
 .cursor/rules/backend-monolith.mdc

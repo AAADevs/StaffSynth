@@ -58,6 +58,7 @@ router.use(tenantIsolationMiddleware);
 
 router.get("/auth/user", (req, res, next) => compat.getAuthUser(req, res, next));
 router.get("/stats", requirePermission("dashboard", "view"), (req, res, next) => compat.getStats(req, res, next));
+router.get("/settings/timezone", (req, res, next) => compat.getCompanyTimezone(req, res, next));
 router.get("/settings/company", requirePermission("settings", "view"), (req, res, next) => compat.getCompanySettings(req, res, next));
 router.put("/settings/company", requirePermission("settings", "edit"), (req, res, next) => compat.updateCompanySettings(req, res, next));
 router.put("/settings/company/logo", requirePermission("settings", "edit"), (req, res, next) => compat.updateCompanyLogo(req, res, next));
@@ -235,6 +236,12 @@ router.post("/my/leave-requests", (req, res, next) =>
 );
 router.delete("/my/leave-requests/:id", (req, res, next) =>
   compat.cancelMyLeaveRequest(req, res, next),
+);
+router.get("/my/team/leave-requests", (req, res, next) =>
+  compat.getMyTeamLeaveRequests(req, res, next),
+);
+router.patch("/my/team/leave-requests/:id/status", (req, res, next) =>
+  compat.updateMyTeamLeaveRequestStatus(req, res, next),
 );
 router.get("/admin/leave-requests", requirePermission("leaves", "view"), (req, res, next) =>
   compat.getAdminLeaveRequests(req, res, next),

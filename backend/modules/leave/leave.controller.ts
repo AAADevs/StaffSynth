@@ -91,7 +91,11 @@ export class LeaveController {
       const id = req.params.id as string;
       const { status } = req.body;
       const tenantId = req?.tenantId as string;
-      const leave = await leaveService.updateLeaveStatus(id, tenantId, status);
+      const leave = await leaveService.updateLeaveStatus(id, tenantId, status, {
+        reviewedByUserId: req.user?.id,
+        isAdminOverride: true,
+        approvalComment: req.body.approvalComment ?? req.body.rejectedReason ?? null,
+      });
       res.json(leave);
     } catch (error) {
       next(error);

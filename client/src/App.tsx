@@ -47,6 +47,8 @@ import Announcements from "@/pages/announcements";
 import CompanyDirectory from "@/pages/company-directory";
 import MyTasks from "@/pages/my-tasks";
 import LeaveManagement from "@/pages/leave-management";
+import MyTeam from "@/pages/my-team";
+import OrgChart from "@/pages/org-chart";
 
 function PageLoading() {
   return (
@@ -113,6 +115,7 @@ function Router() {
             )}
           </Route>
           <Route path="/employees">{protectedPage(Employees, "/employees")}</Route>
+          <Route path="/org-chart">{protectedPage(OrgChart, "/org-chart")}</Route>
           <Route path="/departments/:id">{protectedPage(DepartmentEmployees, "/departments/:id")}</Route>
           <Route path="/departments">{protectedPage(Departments, "/departments")}</Route>
           <Route path="/attendance">
@@ -158,6 +161,7 @@ function Router() {
           <Route path="/announcements" component={Announcements} />
           <Route path="/directory" component={CompanyDirectory} />
           <Route path="/my-tasks" component={MyTasks} />
+          <Route path="/my-team" component={MyTeam} />
           <Route component={NotFound} />
         </>
       ) : (
@@ -173,6 +177,7 @@ function Router() {
           <Route path="/announcements" component={Announcements} />
           <Route path="/directory" component={CompanyDirectory} />
           <Route path="/my-tasks" component={MyTasks} />
+          <Route path="/my-team" component={MyTeam} />
           <Route component={NotFound} />
         </>
       )}
@@ -246,6 +251,7 @@ function AuthenticatedLayout() {
   const isWideContentPage =
     isDepartmentPage ||
     location === "/employees" ||
+    location === "/org-chart" ||
     location === "/payroll" ||
     location === "/payroll/loans" ||
     location === "/settings" ||
@@ -254,6 +260,7 @@ function AuthenticatedLayout() {
     location === "/leave-management" ||
     location === "/my-profile" ||
     location === "/directory" ||
+    location === "/my-team" ||
     location === "/my-tasks" ||
     location === "/users";
   const [bellAnchor, setBellAnchor] = useState<HTMLDivElement | null>(null);
@@ -270,6 +277,10 @@ function AuthenticatedLayout() {
     "/employees": {
       title: "Employees",
       description: "Manage your workforce and employee information"
+    },
+    "/org-chart": {
+      title: "Org Chart",
+      description: "View reporting hierarchy and manager relationships",
     },
     "/departments": {
       title: "Departments",
@@ -346,6 +357,10 @@ function AuthenticatedLayout() {
     "/my-tasks": {
       title: "My Tasks",
       description: "Manage your assigned and personal tasks",
+    },
+    "/my-team": {
+      title: "My Team",
+      description: "View your reporting manager and direct reports",
     }
   };
 

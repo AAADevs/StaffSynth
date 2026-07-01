@@ -2,19 +2,19 @@ import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 
 export function useCompanyTimezone() {
-  const { data: timezone = "UTC" } = useQuery<string>({
-    queryKey: ["/api/settings/company", "timezone"],
+  const { data: timezone = "Asia/Karachi" } = useQuery<string>({
+    queryKey: ["/api/settings/timezone"],
     queryFn: async () => {
       try {
-        const res = await apiRequest("GET", "/api/settings/company");
-        if (!res.ok) return "UTC";
-        const settings = await res.json();
-        return settings?.timezone || "UTC";
+        const res = await apiRequest("GET", "/api/settings/timezone");
+        if (!res.ok) return "Asia/Karachi";
+        const data = await res.json();
+        return data?.timezone || "Asia/Karachi";
       } catch {
-        return "UTC";
+        return "Asia/Karachi";
       }
     },
-    staleTime: 5 * 60 * 1000, // Cache for 5 minutes
+    staleTime: 5 * 60 * 1000,
     retry: false,
   });
 

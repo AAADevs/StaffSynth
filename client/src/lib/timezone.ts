@@ -7,12 +7,12 @@ import { format as formatDate } from 'date-fns';
  */
 export async function getCompanyTimezone(): Promise<string> {
   try {
-    const response = await fetch('/api/settings/company');
-    if (!response.ok) return 'UTC';
-    const settings = await response.json();
-    return settings?.timezone || 'UTC';
+    const response = await fetch('/api/settings/timezone');
+    if (!response.ok) return 'Asia/Karachi';
+    const data = await response.json();
+    return data?.timezone || 'Asia/Karachi';
   } catch {
-    return 'UTC';
+    return 'Asia/Karachi';
   }
 }
 

@@ -89,6 +89,18 @@ function mapLeaveApplicationToLegacy(app: any) {
     status: String(app.status ?? "").toLowerCase(),
     notes: app.reason ?? app.notes ?? null,
     rejectedReason: app.rejectedReason ?? null,
+    assignedApproverEmployeeId: app.assignedApproverEmployeeId ?? null,
+    assignedApproverName: app.assignedApprover
+      ? `${app.assignedApprover.firstName ?? ""} ${app.assignedApprover.lastName ?? ""}`.trim()
+      : null,
+    reviewedByUserId: app.reviewedByUserId ?? null,
+    reviewedByName: app.reviewedByUser
+      ? `${app.reviewedByUser.firstName ?? ""} ${app.reviewedByUser.lastName ?? ""}`.trim() ||
+        app.reviewedByUser.name
+      : null,
+    reviewedAt: app.reviewedAt ?? null,
+    approvedAt: app.reviewedAt ?? null,
+    approvalComment: app.approvalComment ?? null,
     createdAt: app.createdAt,
     updatedAt: app.updatedAt,
   };
@@ -278,6 +290,17 @@ export class CompatController {
         prisma.tenant.findUnique({ where: { id: tenantId } }),
       ]);
       res.json(mapCompanySettings(settings, tenant?.name));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** GET /api/settings/timezone — readable by any authenticated tenant user */
+  async getCompanyTimezone(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId!;
+      const settings = await settingService.getByTenantId(tenantId);
+      res.json({ timezone: settings?.timezone || "Asia/Karachi" });
     } catch (error) {
       next(error);
     }
@@ -1425,7 +1448,7 @@ export class CompatController {
     try {
       const tenantId = req.tenantId!;
       const policies = await prisma.leavePolicy.findMany({
-        where: { tenantId, deletedAt: null },
+        where: { tenantId },
         orderBy: { createdAt: "desc" },
       });
       res.json(policies.map((policy) => mapLeavePolicyToLegacy(policy, tenantId)));
@@ -1570,6 +1593,62 @@ export class CompatController {
     }
   }
 
+  /** GET /api/my/team/leave-requests — manager queue for direct-report leave requests */
+  async getMyTeamLeaveRequests(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const managerEmployeeId = await this.getLinkedEmployeeId(req);
+      if (!managerEmployeeId) {
+        return res.status(400).json({ error: "Current user is not linked to an employee profile" });
+      }
+
+      const filters: Record<string, unknown> = {
+        ...req.query,
+        limit: req.query.limit ?? 100,
+      };
+      if (typeof filters.status === "string") {
+        filters.status = String(filters.status).toUpperCase();
+      }
+
+      const result = await leaveService.getTeamLeaveApplications(
+        req.tenantId!,
+        managerEmployeeId,
+        filters,
+      );
+      res.json((result.data ?? []).map(mapLeaveApplicationToLegacy));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** PATCH /api/my/team/leave-requests/:id/status — manager approve/reject for own team */
+  async updateMyTeamLeaveRequestStatus(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const managerEmployeeId = await this.getLinkedEmployeeId(req);
+      if (!managerEmployeeId) {
+        return res.status(400).json({ error: "Current user is not linked to an employee profile" });
+      }
+
+      const status = String(req.body.status ?? "").toUpperCase();
+      if (!["APPROVED", "REJECTED"].includes(status)) {
+        return res.status(400).json({ error: "Invalid leave status" });
+      }
+
+      const leave = await leaveService.updateLeaveStatus(
+        String(req.params.id),
+        req.tenantId!,
+        status,
+        {
+          reviewedByUserId: req.user?.id,
+          reviewerEmployeeId: managerEmployeeId,
+          approvalComment: req.body.approvalComment ?? req.body.rejectedReason ?? null,
+        },
+      );
+      res.json(mapLeaveApplicationToLegacy(leave));
+    } catch (error) {
+      next(error);
+    }
+  }
+
   /** PATCH /api/admin/leave-requests/:id/status — approve/reject legacy request */
   async updateAdminLeaveRequestStatus(req: AuthRequest, res: Response, next: NextFunction) {
     try {
@@ -1582,6 +1661,11 @@ export class CompatController {
         String(req.params.id),
         req.tenantId!,
         status,
+        {
+          reviewedByUserId: req.user?.id,
+          isAdminOverride: true,
+          approvalComment: req.body.approvalComment ?? req.body.rejectedReason ?? null,
+        },
       );
       res.json(mapLeaveApplicationToLegacy(leave));
     } catch (error) {
@@ -1594,7 +1678,7 @@ export class CompatController {
     try {
       const tenantId = req.tenantId!;
       const policies = await prisma.leavePolicy.findMany({
-        where: { tenantId, deletedAt: null },
+        where: { tenantId },
         orderBy: { createdAt: "desc" },
       });
       res.json(policies.map((policy) => mapLeavePolicyToAdminLegacy(policy, tenantId)));

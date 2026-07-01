@@ -2,9 +2,29 @@ import { prisma } from "../../src/services/prisma.service";
 import { activeEmployeeFilter } from "./employee.filters";
 import { archiveEmployeeOperationalData } from "./employee-archive.service";
 
+type EmployeeTreeNode = {
+  id: string;
+  employeeId: string;
+  firstName: string;
+  lastName: string;
+  email: string | null;
+  phone: string | null;
+  position: string | null;
+  status: string;
+  department: { id: string; name: string } | null;
+  reportingManagerId: string | null;
+  directReports: EmployeeTreeNode[];
+};
+
 function employeeNotFoundError(): Error {
   const err = new Error("Employee not found") as Error & { statusCode: number };
   err.statusCode = 404;
+  return err;
+}
+
+function badRequestError(message: string): Error {
+  const err = new Error(message) as Error & { statusCode: number };
+  err.statusCode = 400;
   return err;
 }
 
@@ -27,6 +47,19 @@ async function assertActiveDepartment(departmentId: string, tenantId: string) {
 }
 
 export class EmployeeService {
+  private employeeSummarySelect = {
+    id: true,
+    employeeId: true,
+    firstName: true,
+    lastName: true,
+    email: true,
+    phone: true,
+    position: true,
+    status: true,
+    reportingManagerId: true,
+    department: { select: { id: true, name: true } },
+  } as const;
+
   async create(data: any, tenantId: string) {
     await assertActiveDepartment(data.departmentId, tenantId);
 
@@ -78,6 +111,9 @@ export class EmployeeService {
       include: {
         department: true,
         shift: true,
+        reportingManager: {
+          select: this.employeeSummarySelect,
+        },
       },
     });
   }
@@ -88,6 +124,9 @@ export class EmployeeService {
       include: {
         department: true,
         shift: true,
+        reportingManager: {
+          select: this.employeeSummarySelect,
+        },
       },
     });
   }
@@ -102,14 +141,28 @@ export class EmployeeService {
       await assertActiveDepartment(data.departmentId, tenantId);
     }
 
-    return prisma.employee.update({
+    const { reportingManagerId: _reportingManagerId, ...employeeData } = data;
+
+    const updatedEmployee = await prisma.employee.update({
       where: { id },
-      data,
+      data: employeeData,
       include: {
         department: true,
         shift: true,
+        reportingManager: {
+          select: this.employeeSummarySelect,
+        },
       },
     });
+
+    if (employeeData.status && employeeData.status !== "active") {
+      await prisma.employee.updateMany({
+        where: { tenantId, reportingManagerId: id },
+        data: { reportingManagerId: null },
+      });
+    }
+
+    return updatedEmployee;
   }
 
   async softDelete(id: string, tenantId: string) {
@@ -128,6 +181,11 @@ export class EmployeeService {
         data: { employeeId: null },
       });
 
+      await tx.employee.updateMany({
+        where: { tenantId, reportingManagerId: id },
+        data: { reportingManagerId: null },
+      });
+
       await tx.employee.update({
         where: { id },
         data: {
@@ -141,5 +199,161 @@ export class EmployeeService {
 
       return archived;
     });
+  }
+
+  async assignReportingManager(
+    employeeId: string,
+    reportingManagerId: string | null,
+    tenantId: string,
+  ) {
+    const employee = await prisma.employee.findFirst({
+      where: { id: employeeId, tenantId, status: "active", ...activeEmployeeFilter },
+      select: { id: true },
+    });
+
+    if (!employee) {
+      throw employeeNotFoundError();
+    }
+
+    if (!reportingManagerId) {
+      return prisma.employee.update({
+        where: { id: employeeId },
+        data: { reportingManagerId: null },
+        include: {
+          department: true,
+          shift: true,
+          reportingManager: { select: this.employeeSummarySelect },
+        },
+      });
+    }
+
+    if (employeeId === reportingManagerId) {
+      throw badRequestError("An employee cannot be their own reporting manager.");
+    }
+
+    const manager = await prisma.employee.findFirst({
+      where: {
+        id: reportingManagerId,
+        tenantId,
+        status: "active",
+        ...activeEmployeeFilter,
+      },
+      select: { id: true },
+    });
+
+    if (!manager) {
+      throw badRequestError("Reporting manager must be an active employee in the same tenant.");
+    }
+
+    await this.assertNoCircularReporting(employeeId, reportingManagerId, tenantId);
+
+    return prisma.employee.update({
+      where: { id: employeeId },
+      data: { reportingManagerId },
+      include: {
+        department: true,
+        shift: true,
+        reportingManager: { select: this.employeeSummarySelect },
+      },
+    });
+  }
+
+  async getMyReportingManager(userId: string, tenantId: string) {
+    const employeeId = await this.getLinkedEmployeeId(userId, tenantId);
+
+    const employee = await prisma.employee.findFirst({
+      where: { id: employeeId, tenantId, ...activeEmployeeFilter },
+      select: {
+        id: true,
+        reportingManager: { select: this.employeeSummarySelect },
+      },
+    });
+
+    if (!employee) {
+      throw employeeNotFoundError();
+    }
+
+    return employee.reportingManager;
+  }
+
+  async getMyDirectReports(userId: string, tenantId: string) {
+    const managerEmployeeId = await this.getLinkedEmployeeId(userId, tenantId);
+
+    return prisma.employee.findMany({
+      where: {
+        tenantId,
+        reportingManagerId: managerEmployeeId,
+        status: "active",
+        ...activeEmployeeFilter,
+      },
+      select: this.employeeSummarySelect,
+      orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
+    });
+  }
+
+  async getOrgTree(tenantId: string): Promise<EmployeeTreeNode[]> {
+    const employees = await prisma.employee.findMany({
+      where: { tenantId, status: "active", ...activeEmployeeFilter },
+      select: this.employeeSummarySelect,
+      orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
+    });
+
+    const nodes = new Map<string, EmployeeTreeNode>();
+    for (const employee of employees) {
+      nodes.set(employee.id, { ...employee, directReports: [] });
+    }
+
+    const roots: EmployeeTreeNode[] = [];
+    for (const node of nodes.values()) {
+      const manager = node.reportingManagerId ? nodes.get(node.reportingManagerId) : null;
+      if (manager) {
+        manager.directReports.push(node);
+      } else {
+        roots.push(node);
+      }
+    }
+
+    return roots;
+  }
+
+  private async getLinkedEmployeeId(userId: string, tenantId: string): Promise<string> {
+    const user = await prisma.user.findFirst({
+      where: { id: userId, tenantId, isActive: true },
+      select: { employeeId: true },
+    });
+
+    if (!user?.employeeId) {
+      throw badRequestError("User is not linked to an employee profile.");
+    }
+
+    return user.employeeId;
+  }
+
+  private async assertNoCircularReporting(
+    employeeId: string,
+    reportingManagerId: string,
+    tenantId: string,
+  ) {
+    const visited = new Set<string>();
+    let currentManagerId: string | null = reportingManagerId;
+
+    while (currentManagerId) {
+      if (currentManagerId === employeeId) {
+        throw badRequestError("Circular reporting hierarchy is not allowed.");
+      }
+
+      if (visited.has(currentManagerId)) {
+        throw badRequestError("Existing reporting hierarchy contains a cycle.");
+      }
+      visited.add(currentManagerId);
+
+      const manager: { reportingManagerId: string | null } | null =
+        await prisma.employee.findFirst({
+          where: { id: currentManagerId, tenantId, ...activeEmployeeFilter },
+          select: { reportingManagerId: true },
+        });
+
+      currentManagerId = manager?.reportingManagerId ?? null;
+    }
   }
 }

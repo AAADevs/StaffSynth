@@ -14,12 +14,17 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { CalendarDays, ChevronLeft, ChevronRight, Clock, Loader2, Timer } from "lucide-react";
+import { formatInCompanyTimezone } from "@/lib/timezone";
+import { formatNaiveDateTimeTime } from "@/lib/shift-times";
+import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 
 interface AttendanceDay {
   workDate: string;
   status: string;
   firstIn?: string;
   lastOut?: string;
+  clockIn?: string;
+  clockOut?: string;
   workHours?: number;
   overtimeHours?: number;
   breakMinutes?: number;
@@ -36,11 +41,6 @@ const dateFormatter = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
 });
 
-const timeFormatter = new Intl.DateTimeFormat("en-US", {
-  hour: "2-digit",
-  minute: "2-digit",
-});
-
 function parseDate(value?: string) {
   if (!value) return null;
   const date = new Date(value);
@@ -52,9 +52,17 @@ function formatDate(value?: string) {
   return date ? dateFormatter.format(date) : "-";
 }
 
-function formatTime(value?: string) {
-  const date = parseDate(value);
-  return date ? timeFormatter.format(date) : "-";
+function formatAttendanceTime(value?: string, timezone = "Asia/Karachi") {
+  if (!value) return "-";
+  const naiveTime = formatNaiveDateTimeTime(value);
+  if (naiveTime) return naiveTime;
+  try {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "-";
+    return formatInCompanyTimezone(date, "hh:mm a", timezone);
+  } catch {
+    return "-";
+  }
 }
 
 function formatStatus(status: string) {
@@ -62,6 +70,7 @@ function formatStatus(status: string) {
 }
 
 export default function MyAttendance() {
+  const companyTimezone = useCompanyTimezone();
   const now = new Date();
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [year, setYear] = useState(now.getFullYear());
@@ -258,10 +267,10 @@ export default function MyAttendance() {
                         {formatDate(day.workDate)}
                       </td>
                       <td className="px-4 py-2.5 text-xs text-[#c3c8d9]">
-                        {formatTime(day.firstIn)}
+                        {formatAttendanceTime(day.clockIn ?? day.firstIn, companyTimezone)}
                       </td>
                       <td className="px-4 py-2.5 text-xs text-[#c3c8d9]">
-                        {formatTime(day.lastOut)}
+                        {formatAttendanceTime(day.clockOut ?? day.lastOut, companyTimezone)}
                       </td>
                       <td className="px-4 py-2.5">
                         <Badge className={`h-5 rounded-md border px-2 text-[10px] font-medium capitalize ${getStatusColor(day.status)}`}>

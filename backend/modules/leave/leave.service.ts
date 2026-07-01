@@ -12,6 +12,18 @@ function inferLeaveType(name: string): LeaveType {
   return LeaveType.ANNUAL;
 }
 
+function forbiddenError(message: string): Error {
+  const err = new Error(message) as Error & { statusCode: number };
+  err.statusCode = 403;
+  return err;
+}
+
+function notFoundError(message: string): Error {
+  const err = new Error(message) as Error & { statusCode: number };
+  err.statusCode = 404;
+  return err;
+}
+
 export class LeaveService {
   async createLeavePolicy(tenantId: string, data: any) {
     return prisma.leavePolicy.create({
@@ -40,25 +52,101 @@ export class LeaveService {
       );
     }
 
+    const employee = await prisma.employee.findFirst({
+      where: {
+        id: data.employeeId,
+        tenantId: data.tenantId,
+        deletedAt: null,
+      },
+      select: {
+        id: true,
+        reportingManagerId: true,
+      },
+    });
+
+    if (!employee) {
+      throw notFoundError("Employee not found");
+    }
+
     return prisma.leaveApplication.create({
       data: {
         ...data,
         totalDays: new Decimal(data.totalDays || 0),
+        assignedApproverEmployeeId: employee.reportingManagerId ?? null,
       },
     });
   }
 
-  async updateLeaveStatus(id: string, tenantId: string, status: string) {
+  async updateLeaveStatus(
+    id: string,
+    tenantId: string,
+    status: string,
+    options: {
+      reviewedByUserId?: string;
+      reviewerEmployeeId?: string;
+      isAdminOverride?: boolean;
+      approvalComment?: string | null;
+    } = {},
+  ) {
   const normalizedStatus = status.toUpperCase() as LeaveStatus;
 
   return prisma.$transaction(async (tx) => {
+    const existingLeave = await tx.leaveApplication.findFirst({
+      where: { id, tenantId },
+      include: {
+        employee: {
+          select: {
+            reportingManagerId: true,
+          },
+        },
+      },
+    });
+
+    if (!existingLeave) {
+      throw notFoundError("Leave application not found");
+    }
+
+    const leaveWithApproval = existingLeave as typeof existingLeave & {
+      assignedApproverEmployeeId?: string | null;
+    };
+
+    if (!options.isAdminOverride) {
+      const reviewerEmployeeId = options.reviewerEmployeeId;
+      const assignedApproverEmployeeId =
+        leaveWithApproval.assignedApproverEmployeeId ??
+        existingLeave.employee.reportingManagerId;
+
+      if (!reviewerEmployeeId || assignedApproverEmployeeId !== reviewerEmployeeId) {
+        throw forbiddenError("You can only review leave requests assigned to your team.");
+      }
+    }
+
+    const reviewData =
+      normalizedStatus === LeaveStatus.PENDING
+        ? {
+            reviewedByUserId: null,
+            reviewedAt: null,
+            approvalComment: null,
+          }
+        : {
+            reviewedByUserId: options.reviewedByUserId ?? null,
+            reviewedAt: new Date(),
+            approvalComment: options.approvalComment ?? null,
+          };
+
     // 1. Update the leave application status
     const leave = await tx.leaveApplication.update({
       where: { id, tenantId },
-      data: { status: normalizedStatus },
+      data: {
+        status: normalizedStatus,
+        ...reviewData,
+      },
     });
 
-    if (normalizedStatus === LeaveStatus.APPROVED) {
+    if (
+      normalizedStatus === LeaveStatus.APPROVED &&
+      existingLeave.status !== LeaveStatus.APPROVED
+    ) {
       // 2. Upsert Attendance rows so approved leave never appears as absent.
       const settings = await tx.tenantSetting.findUnique({ where: { tenantId } });
       const timezone = settings?.timezone || "UTC";
@@ -140,7 +228,6 @@ export class LeaveService {
       where: {
         tenantId,
         isActive: true,
-        deletedAt: null,
       },
       orderBy: { createdAt: "desc" },
     });
@@ -148,12 +235,12 @@ export class LeaveService {
 
   async getLeavePolicyById(id: string, tenantId: string) {
     return prisma.leavePolicy.findFirst({
-      where: { id, tenantId, deletedAt: null },
+      where: { id, tenantId },
     });
   }
 
   async updateLeavePolicy(id: string, tenantId: string, data: Record<string, unknown>) {
-    const existing = await prisma.leavePolicy.findFirst({ where: { id, tenantId, deletedAt: null } });
+    const existing = await prisma.leavePolicy.findFirst({ where: { id, tenantId } });
     if (!existing) throw new Error("Leave type not found");
 
     return prisma.leavePolicy.update({
@@ -183,12 +270,20 @@ export class LeaveService {
   }
 
   async deleteLeavePolicy(id: string, tenantId: string) {
-    const existing = await prisma.leavePolicy.findFirst({ where: { id, tenantId, deletedAt: null } });
+    const existing = await prisma.leavePolicy.findFirst({ where: { id, tenantId } });
     if (!existing) throw new Error("Leave type not found");
 
-    await prisma.leavePolicy.update({
+    const [balanceCount, applicationCount] = await Promise.all([
+      prisma.leaveBalance.count({ where: { tenantId, leavePolicyId: id } }),
+      prisma.leaveApplication.count({ where: { tenantId, leavePolicyId: id } }),
+    ]);
+
+    if (balanceCount > 0 || applicationCount > 0) {
+      throw new Error("This leave type is already allotted to employees and cannot be deleted. Mark it inactive instead.");
+    }
+
+    await prisma.leavePolicy.delete({
       where: { id },
-      data: { deletedAt: new Date(), isActive: false },
     });
   }
 
@@ -216,7 +311,7 @@ async getEmployeeBalance(tenantId: string, employeeId: string, year: number) {
       include: { policy: { select: { name: true } } }
     }),
     prisma.leavePolicy.findMany({
-      where: { tenantId, isActive: true, deletedAt: null }
+      where: { tenantId, isActive: true }
     })
   ]);
 
@@ -317,6 +412,7 @@ async getAllEmployeeBalances(tenantId: string, year: number, page: number, limit
     try {
       const {
         employeeId,
+        assignedApproverEmployeeId,
         status,
         startDate,
         endDate,
@@ -333,6 +429,7 @@ async getAllEmployeeBalances(tenantId: string, year: number, page: number, limit
         employee: { deletedAt: null },
       };
       if (employeeId) where.employeeId = employeeId;
+      if (assignedApproverEmployeeId) where.assignedApproverEmployeeId = assignedApproverEmployeeId;
       if (status) where.status = status.toUpperCase() as LeaveStatus;
       if (startDate || endDate) {
         where.startDate = {
@@ -351,6 +448,8 @@ async getAllEmployeeBalances(tenantId: string, year: number, page: number, limit
         include: {
           employee: { select: { firstName: true, lastName: true } },
           policy: { select: { name: true } },
+          assignedApprover: { select: { id: true, firstName: true, lastName: true } },
+          reviewedByUser: { select: { id: true, firstName: true, lastName: true, name: true } },
         },
         orderBy: { createdAt: "desc" },
       });
@@ -368,6 +467,59 @@ async getAllEmployeeBalances(tenantId: string, year: number, page: number, limit
       console.error("Leave search error:", error);
       throw new Error("Failed to fetch leave applications. Database connection may be unstable.");
     }
+  }
+
+  async getTeamLeaveApplications(tenantId: string, managerEmployeeId: string, filters: any) {
+    const {
+      status,
+      page = 1,
+      limit = 100,
+    } = filters;
+
+    const skip = Math.max(0, (Number(page) - 1) * Number(limit));
+    const take = Number(limit);
+    const where: any = {
+      tenantId,
+      employee: { deletedAt: null },
+      OR: [
+        { assignedApproverEmployeeId: managerEmployeeId },
+        {
+          assignedApproverEmployeeId: null,
+          employee: {
+            reportingManagerId: managerEmployeeId,
+            deletedAt: null,
+          },
+        },
+      ],
+    };
+
+    if (status) where.status = String(status).toUpperCase() as LeaveStatus;
+
+    const [total, data] = await Promise.all([
+      prisma.leaveApplication.count({ where }),
+      prisma.leaveApplication.findMany({
+        where,
+        skip,
+        take,
+        include: {
+          employee: { select: { firstName: true, lastName: true } },
+          policy: { select: { name: true } },
+          assignedApprover: { select: { id: true, firstName: true, lastName: true } },
+          reviewedByUser: { select: { id: true, firstName: true, lastName: true, name: true } },
+        },
+        orderBy: { createdAt: "desc" },
+      }),
+    ]);
+
+    return {
+      data,
+      meta: {
+        total,
+        page: Number(page),
+        limit: take,
+        totalPages: Math.ceil(total / take),
+      },
+    };
   }
 
 
@@ -431,7 +583,7 @@ async getAllEmployeeBalances(tenantId: string, year: number, page: number, limit
   }
 
   async initializeDefaultLeaveTypes(tenantId: string) {
-    const existing = await prisma.leavePolicy.count({ where: { tenantId, deletedAt: null } });
+    const existing = await prisma.leavePolicy.count({ where: { tenantId } });
     if (existing > 0) return;
 
     const defaults = [

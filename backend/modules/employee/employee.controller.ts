@@ -46,6 +46,59 @@ export class EmployeeController {
     }
   }
 
+  async assignReportingManager(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const employeeId = req.params.id as string;
+      const tenantId = req.tenantId as string;
+      const reportingManagerId =
+        req.body.reportingManagerId === undefined || req.body.reportingManagerId === ""
+          ? null
+          : (req.body.reportingManagerId as string | null);
+
+      const employee = await employeeService.assignReportingManager(
+        employeeId,
+        reportingManagerId,
+        tenantId,
+      );
+
+      res.json(employee);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getMyDirectReports(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId as string;
+      const userId = req.user?.id as string;
+      const directReports = await employeeService.getMyDirectReports(userId, tenantId);
+      res.json(directReports);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getOrgTree(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId as string;
+      const tree = await employeeService.getOrgTree(tenantId);
+      res.json(tree);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getMyReportingManager(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId as string;
+      const userId = req.user?.id as string;
+      const reportingManager = await employeeService.getMyReportingManager(userId, tenantId);
+      res.json(reportingManager);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async update(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       // FIX: Cast id as string to solve TS2345

@@ -21,6 +21,7 @@ import {
   CalendarDays,
   Wallet,
   ScrollText,
+  Network,
 } from "lucide-react";
 import { APP_LOGO } from "@/lib/constants";
 import { useAuth } from "@/hooks/useAuth";
@@ -51,7 +52,9 @@ const imgIcon10 =
 // Navigation menu items (HR Management - Admin)
 const hrMenuItems = [
   { title: "My Profile", url: "/my-profile", icon: "", lucideIcon: UserCog, required: HR_APP_PERMISSIONS },
+  { title: "My Team", url: "/my-team", icon: "", lucideIcon: Users, required: HR_APP_PERMISSIONS },
   { title: "Employees", url: "/employees", icon: imgIcon2, lucideIcon: Users, required: ["employees:view"] },
+  { title: "Org Chart", url: "/org-chart", icon: "", lucideIcon: Network, required: ["employees:manage"] },
   {
     title: "Departments",
     url: "/departments",
@@ -108,6 +111,7 @@ const employeeMenuItems = [
   { title: "Holidays", url: "/holidays", icon: "", lucideIcon: CalendarDays },
   { title: "Announcements", url: "/announcements", icon: "", lucideIcon: ScrollText },
   { title: "Directory", url: "/directory", icon: "", lucideIcon: Building2 },
+  { title: "My Team", url: "/my-team", icon: "", lucideIcon: Users },
   { title: "My Tasks", url: "/my-tasks", icon: "", lucideIcon: ListChecks },
 ];
 
@@ -184,10 +188,15 @@ export function NewSidebar() {
   const activeModeConfig =
     sidebarModes.find((mode) => mode.id === activeMode) || sidebarModes[0];
   const isEmployeeSelfServiceHrItem = (url: string) =>
-    (url === "/attendance" || url === "/payroll" || url === "/leave-management") && hasLinkedEmployee;
+    (url === "/attendance" ||
+      url === "/payroll" ||
+      url === "/leave-management" ||
+      url === "/my-team") &&
+    hasLinkedEmployee;
   const modeItems = hasHrAccess
     ? (activeModeConfig?.items || []).filter((item) =>
         (item.url !== "/my-profile" || hasLinkedEmployee) &&
+        (item.url !== "/my-team" || hasLinkedEmployee) &&
         (hasAnyPermission((item.required ?? []) as PermissionInput[]) ||
           isEmployeeSelfServiceHrItem(item.url)),
       )
@@ -384,6 +393,7 @@ export function NewSidebar() {
               // Calculate text width based on item title (approximate from Figma)
               const textWidths: { [key: string]: string } = {
                 Employees: "w-[68.125px]",
+                "Org Chart": "w-[68px]",
                 Departments: "w-[81.063px]",
                 Attendance: "w-[72.031px]",
                 Shifts: "w-[40px]",
@@ -401,11 +411,13 @@ export function NewSidebar() {
                 Holidays: "w-[58px]",
                 Announcements: "w-[112px]",
                 Directory: "w-[66px]",
+                "My Team": "w-[64px]",
                 "My Tasks": "w-[66px]",
                 "New Payroll": "w-[96.375px]",
               };
               const textLefts: { [key: string]: string } = {
                 Employees: "left-[34.5px]",
+                "Org Chart": "left-[34px]",
                 Departments: "left-[41px]",
                 Attendance: "left-[36px]",
                 Shifts: "left-[20.5px]",
@@ -424,6 +436,7 @@ export function NewSidebar() {
                 Holidays: "left-[29px]",
                 Announcements: "left-[56px]",
                 Directory: "left-[33px]",
+                "My Team": "left-[32px]",
                 "My Tasks": "left-[33px]",
               };
               return (
@@ -517,6 +530,7 @@ export function NewSidebar() {
                         (() => {
                           const IconComponent = {
                             Employees: Users,
+                            "Org Chart": Network,
                             Departments: Building2,
                             Attendance: Calendar,
                             Shifts: Timer,

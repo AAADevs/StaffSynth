@@ -103,6 +103,7 @@ model User {
   tenant       Tenant          @relation(fields: [tenantId], references: [id])
   employeeId   String?         @unique // Optional link
   employee     Employee?       @relation(fields: [employeeId], references: [id])
+  reviewedLeaveApplications LeaveApplication[] @relation("LeaveReviewedBy")
   createdAt    DateTime        @default(now())
   updatedAt    DateTime        @updatedAt
   deletedAt    DateTime?
@@ -191,10 +192,15 @@ model Employee {
   leaveBalances LeaveBalance[]
   user          User? // Inverse relation
 
+  reportingManagerId String?
+  reportingManager   Employee?  @relation("EmployeeReportingHierarchy", fields: [tenantId, reportingManagerId], references: [tenantId, id], onDelete: NoAction)
+  directReports      Employee[] @relation("EmployeeReportingHierarchy")
+
   photoUrl          String? // Employee's profile picture
   documents         EmployeeDocument[]
   attendances       Attendance[]
   leaveApplications LeaveApplication[]
+  assignedLeaveApprovals LeaveApplication[] @relation("LeaveAssignedApprover")
   payrolls          Payroll[]
   loans             Loan[]
   assignedTasks     Task[]
@@ -205,7 +211,9 @@ model Employee {
 
   @@unique([tenantId, employeeId])
   @@unique([tenantId, deviceUserId])
+  @@unique([tenantId, id])
   @@index([tenantId, policyId])
+  @@index([tenantId, reportingManagerId])
 }
 
 model EmployeeDocument {
@@ -630,7 +638,6 @@ model LeavePolicy {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-  deletedAt DateTime?
 }
 
 model LeaveApplication {
@@ -648,11 +655,21 @@ model LeaveApplication {
   reason    String?
   status    LeaveStatus @default(PENDING)
 
+  assignedApproverEmployeeId String?
+  assignedApprover           Employee? @relation("LeaveAssignedApprover", fields: [assignedApproverEmployeeId], references: [id], onDelete: SetNull)
+  reviewedByUserId           String?
+  reviewedByUser             User?     @relation("LeaveReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+  reviewedAt                 DateTime?
+  approvalComment            String?
+
   tenantId String
   tenant   Tenant @relation(fields: [tenantId], references: [id])
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([tenantId, assignedApproverEmployeeId])
+  @@index([tenantId, status])
 }
 
 // Track current available leave for each employee

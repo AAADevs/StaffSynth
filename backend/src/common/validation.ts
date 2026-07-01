@@ -68,6 +68,15 @@ export const deleteEmployeeSchema = z.object({
   id: z.string().uuid("Invalid employee ID format"),
 });
 
+export const assignReportingManagerSchema = z.object({
+  reportingManagerId: z
+    .string()
+    .uuid("Invalid reporting manager ID format")
+    .nullable()
+    .optional()
+    .or(z.literal("")),
+});
+
 
 export const createEmployeeSchema = z.object({
   employeeId: z.string().min(1, "Employee ID is required"), // e.g., "CC021"
