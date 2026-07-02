@@ -17,6 +17,8 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AccessDenied } from "@/components/access-denied";
 import { usePermissions } from "@/hooks/usePermissions";
 import { HR_APP_PERMISSIONS, ROUTE_PERMISSIONS, type AppRouteKey } from "@/lib/rbac-routes";
+import { isEmployeePortalRoute } from "@/lib/employee-portal-routes";
+import { EssPortalBackground } from "@/components/ess/ess-page-shell";
 import type { PermissionInput } from "@/lib/rbac";
 import type { ComponentType } from "react";
 
@@ -246,8 +248,16 @@ function AuthenticatedLayout() {
   const isAdminAttendancePage =
     location === "/attendance" && hasPermission("attendance", "view");
   const isFullScreenPage = isHrDashboardPage || isAdminAttendancePage;
+  const isEmployeePortalPage = isEmployeePortalRoute(location, {
+    canViewHrDashboard,
+    canViewAllAttendance: hasPermission("attendance", "view"),
+    canViewAllPayroll: hasPermission("payroll", "view"),
+    canManageLeaves: hasAnyPermission(["leaves:view", "leaves:edit", "leaves:manage"]),
+  });
   const isSelfServiceAttendancePage =
     location === "/attendance" && !hasPermission("attendance", "view");
+  const isEmployeeAttendanceFullPage =
+    location === "/my-attendance" || isSelfServiceAttendancePage;
   const [bellAnchor, setBellAnchor] = useState<HTMLDivElement | null>(null);
   const setBellAnchorRef = useCallback((node: HTMLDivElement | null) => {
     setBellAnchor(node);
@@ -308,19 +318,19 @@ function AuthenticatedLayout() {
       description: "Manage leave policies, requests, and balances"
     },
     "/my-attendance": {
-      title: "My Attendance",
+      title: "Attendance",
       description: "View your attendance records"
     },
     "/my-profile": {
-      title: "My Profile",
+      title: "Profile",
       description: "View and update your employee profile",
     },
     "/my-leaves": {
-      title: "My Leaves",
+      title: "Leaves",
       description: "Manage your leave requests and balances"
     },
     "/my-payroll": {
-      title: "My Payroll",
+      title: "Payroll",
       description: "View your salary history and download payslips"
     },
     "/notifications": {
@@ -340,11 +350,11 @@ function AuthenticatedLayout() {
       description: "Find teammates and view your org structure",
     },
     "/my-tasks": {
-      title: "My Tasks",
+      title: "Tasks",
       description: "Manage your assigned and personal tasks",
     },
     "/my-team": {
-      title: "My Team",
+      title: "Team",
       description: "View your reporting manager and direct reports",
     }
   };
@@ -361,22 +371,22 @@ function AuthenticatedLayout() {
     const info = pageInfo[location] || { title: "", description: "" };
     // Override "/" title for employee role
     if (location === "/" && !canViewHrDashboard) {
-      return { title: "My Dashboard", description: "Your personal portal overview" };
+      return { title: "Dashboard", description: "Your personal portal overview" };
     }
     if (location === "/attendance" && !hasPermission("attendance", "view")) {
-      return { title: "My Attendance", description: "View your attendance records" };
+      return { title: "Attendance", description: "View your attendance records" };
     }
     if (location === "/payroll" && !hasPermission("payroll", "view")) {
-      return { title: "My Payroll", description: "View your salary history and download payslips" };
+      return { title: "Payroll", description: "View your salary history and download payslips" };
     }
     if (location === "/leave-management" && !hasAnyPermission(["leaves:view", "leaves:edit", "leaves:manage"])) {
-      return { title: "My Leaves", description: "Apply for leave and track your requests" };
+      return { title: "Leaves", description: "Apply for leave and track your requests" };
     }
     return info;
   })();
 
   return (
-    <div className="flex h-screen w-full bg-brand-bg-900 overflow-hidden">
+    <div className="flex h-screen w-full overflow-hidden bg-[#050814]">
       {/* New Figma Sidebar - Always visible for all pages */}
       <NewSidebar />
       
@@ -386,7 +396,11 @@ function AuthenticatedLayout() {
           mountTarget={bellAnchor}
           fallbackClassName="notification-bell-wrapper fixed top-6 right-8 z-50 pointer-events-auto"
         />
-        <header data-header className="relative h-[88px] border-b border-[rgba(38,52,83,0.3)] bg-[rgba(8,13,31,0.9)] backdrop-blur-sm flex-shrink-0 z-30">
+        <header data-header className={`relative h-[88px] border-b flex-shrink-0 z-30 backdrop-blur-sm ${
+          isEmployeePortalPage
+            ? "border-[rgba(38,52,83,0.35)] bg-[rgba(5,8,20,0.92)]"
+            : "border-[rgba(38,52,83,0.3)] bg-[rgba(8,13,31,0.9)]"
+        }`}>
               <div className="absolute inset-0 bg-gradient-to-r from-[rgba(47,140,255,0.05)] to-[rgba(178,76,255,0.05)]" />
               <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-[#2f8cff] to-transparent opacity-60" />
               <div className="relative flex items-center justify-between h-full px-8">
@@ -509,6 +523,21 @@ function AuthenticatedLayout() {
         {isFullScreenPage ? (
           <main className="flex-1 overflow-hidden relative min-h-0">
             <Router />
+          </main>
+        ) : isEmployeePortalPage ? (
+          <main
+            className={`ess-portal-canvas flex-1 min-h-0 relative ${
+              isEmployeeAttendanceFullPage ? "overflow-hidden" : "overflow-auto"
+            }`}
+          >
+            <EssPortalBackground />
+            <div
+              className={`ess-portal-content ${
+                isEmployeeAttendanceFullPage ? "ss-main-content--compact" : "ss-main-content"
+              } min-h-full`}
+            >
+              <Router />
+            </div>
           </main>
         ) : (
           <main className={`flex-1 min-h-0 ${isSelfServiceAttendancePage ? "overflow-hidden" : "overflow-auto"}`}>

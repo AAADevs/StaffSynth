@@ -4,6 +4,7 @@ import { CalendarDays, Repeat } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { EssPageShell, ESS_CARD_CLASS } from "@/components/ess/ess-page-shell";
 
 interface Holiday {
   id: string;
@@ -27,7 +28,7 @@ export default function HolidayCalendar() {
   });
 
   return (
-    <div className="w-full max-w-none space-y-6">
+    <EssPageShell className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-sm text-[#c3c8d9]">Company holidays are read-only and maintained by HR.</p>
         <Select value={String(year)} onValueChange={(value) => setYear(Number(value))}>
@@ -44,7 +45,7 @@ export default function HolidayCalendar() {
         </Select>
       </div>
 
-      <Card className="rounded-[16px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)]">
+      <Card className={`rounded-[16px] ${ESS_CARD_CLASS}`}>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-[#f9faff]">
             <CalendarDays className="h-5 w-5 text-[#8fc4ff]" />
@@ -85,6 +86,6 @@ export default function HolidayCalendar() {
           )}
         </CardContent>
       </Card>
-    </div>
+    </EssPageShell>
   );
 }

@@ -1,5 +1,5 @@
 /**
- * My Leaves Page
+ * Leaves Page (employee self-service)
  * 
  * Employee self-service page for leave management:
  * - Leave balance summary per type
@@ -10,8 +10,6 @@
 
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -22,6 +20,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Plus, X, Calendar, Trash2, AlertCircle } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
+import { EssPageShell } from "@/components/ess/ess-page-shell";
 
 interface LeaveType {
   id: string;
@@ -56,6 +55,75 @@ interface LeaveRequest {
   rejectedReason?: string;
   approvedAt?: string;
   createdAt: string;
+}
+
+const selectTriggerClass =
+  "h-10 w-[108px] rounded-[10px] border border-[rgba(255,255,255,0.08)] bg-[#12162d] text-sm text-[#f9faff] shadow-none focus:ring-0 focus:ring-offset-0";
+const selectContentClassName = "border-[rgba(38,52,83,0.5)] bg-[#0a0c1b] text-[#f9faff]";
+const selectItemClassName = "text-[#f9faff] focus:bg-[rgba(47,140,255,0.12)]";
+
+function LeaveBalanceCard({ balance }: { balance: LeaveBalanceSummary }) {
+  const usedPercent =
+    balance.total > 0 ? Math.min(100, (balance.used / balance.total) * 100) : 0;
+
+  return (
+    <div
+      className="rounded-[12px] border border-[rgba(255,255,255,0.06)] bg-[#12162d] p-5"
+      style={{ fontFamily: "'Aeonik', sans-serif" }}
+    >
+      <div className="mb-4 flex items-start justify-between gap-3">
+        <h3 className="text-[15px] font-semibold leading-5 text-[#f9faff]">
+          {balance.leaveTypeName}
+        </h3>
+        <span className="shrink-0 rounded-full bg-[rgba(47,140,255,0.16)] px-2.5 py-1 text-[11px] font-medium text-[#76b4ff]">
+          {balance.remaining.toFixed(1)} left
+        </span>
+      </div>
+
+      <div className="mb-4 h-1.5 w-full overflow-hidden rounded-full bg-[rgba(255,255,255,0.06)]">
+        <div
+          className="h-full rounded-full bg-gradient-to-r from-[#2f8cff] via-[#5b9dff] to-[#b24cff] transition-all duration-300"
+          style={{ width: `${usedPercent}%` }}
+        />
+      </div>
+
+      <div className="grid grid-cols-3 gap-3">
+        {[
+          { label: "Total", value: balance.total },
+          { label: "Used", value: balance.used },
+          { label: "Carried", value: balance.carriedOver },
+        ].map((item) => (
+          <div key={item.label}>
+            <p className="text-[14px] font-medium leading-5 text-[#f9faff]">
+              {item.value.toFixed(1)}
+            </p>
+            <p className="mt-0.5 text-[11px] leading-4 text-[#8a90a3]">{item.label}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function LeaveStatusPill({ status }: { status: string }) {
+  const normalized = status.toLowerCase();
+  const styles =
+    normalized === "approved"
+      ? "bg-[rgba(92,255,113,0.16)] text-[#c4ffd0] border-[rgba(92,255,113,0.28)]"
+      : normalized === "pending"
+        ? "bg-[rgba(250,204,21,0.14)] text-[#facc15] border-[rgba(250,204,21,0.28)]"
+        : normalized === "rejected"
+          ? "bg-[rgba(255,62,122,0.16)] text-[#ff7bd4] border-[rgba(255,62,122,0.28)]"
+          : "bg-[rgba(107,114,128,0.16)] text-[#9ca3af] border-[rgba(107,114,128,0.28)]";
+
+  return (
+    <span
+      className={`inline-flex h-6 items-center rounded-full border px-2.5 text-[11px] font-medium capitalize ${styles}`}
+      style={{ fontFamily: "'Aeonik', sans-serif" }}
+    >
+      {status}
+    </span>
+  );
 }
 
 export default function MyLeaves() {
@@ -149,46 +217,37 @@ export default function MyLeaves() {
     });
   };
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'approved': return 'bg-green-500/20 text-green-400';
-      case 'pending': return 'bg-yellow-500/20 text-yellow-400';
-      case 'rejected': return 'bg-red-500/20 text-red-400';
-      default: return 'bg-gray-500/20 text-gray-400';
-    }
-  };
-
   const getLeaveTypeName = (id?: string) => {
     if (!id) return 'Unknown';
     return leaveTypes.find(lt => lt.id === id)?.name || `Type #${id}`;
   };
 
-  const fieldClassName = "h-[50px] rounded-[10px] border-0 bg-[rgba(14,22,42,0.6)] px-[15px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0";
-  const selectContentClassName = "bg-[rgba(14,22,42,0.95)] border-[rgba(38,52,83,0.5)] text-[#f9faff]";
-  const selectItemClassName = "text-[#f9faff] hover:bg-[rgba(38,52,83,0.35)] focus:bg-[rgba(38,52,83,0.35)]";
+  const fieldClassName =
+    "h-[50px] rounded-[10px] border border-[rgba(255,255,255,0.06)] bg-[#12162d] px-[15px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0";
 
   return (
-    <div className="relative w-full space-y-6" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-      {/* Header with Actions */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Select value={String(selectedYear)} onValueChange={(v) => setSelectedYear(parseInt(v))}>
-            <SelectTrigger className="h-[42px] w-[120px] rounded-[10px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)] text-[#f9faff] focus:ring-0 focus:ring-offset-0">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent className={selectContentClassName}>
-              {[0, -1, -2].map(offset => {
-                const y = new Date().getFullYear() + offset;
-                return <SelectItem key={y} value={String(y)} className={selectItemClassName}>{y}</SelectItem>;
-              })}
-            </SelectContent>
-          </Select>
-        </div>
+    <EssPageShell variant="flush" className="space-y-5">
+      <div className="flex items-center justify-between gap-4">
+        <Select value={String(selectedYear)} onValueChange={(v) => setSelectedYear(parseInt(v))}>
+          <SelectTrigger className={selectTriggerClass} style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent className={selectContentClassName}>
+            {[0, -1, -2].map((offset) => {
+              const y = new Date().getFullYear() + offset;
+              return (
+                <SelectItem key={y} value={String(y)} className={selectItemClassName}>
+                  {y}
+                </SelectItem>
+              );
+            })}
+          </SelectContent>
+        </Select>
 
         <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
           <DialogTrigger asChild>
-            <PurpleLiquidButton icon={Plus} iconSize={16}>
-              New Leave Request
+            <PurpleLiquidButton icon={Plus} iconSize={16} height={40} borderRadius={12} width={140}>
+              New Leave
             </PurpleLiquidButton>
           </DialogTrigger>
           <DialogContent className="max-w-[640px] p-0 bg-transparent border-0 shadow-none [&>button]:hidden overflow-hidden">
@@ -325,135 +384,104 @@ export default function MyLeaves() {
         </Dialog>
       </div>
 
-      {/* Leave Balance Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {leaveBalance.map(b => (
-          <Card key={b.leaveTypeId} className="relative overflow-hidden rounded-[14px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)] shadow-[inset_0_0_10px_rgba(255,255,255,0.03)]">
-            <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[rgba(47,140,255,0.45)] to-transparent" />
-            <div className="absolute right-[-44px] top-[-44px] size-[120px] rounded-full bg-[rgba(47,140,255,0.12)] blur-[60px]" />
-            <CardContent className="relative p-5">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-sm font-medium text-[#f9faff]">{b.leaveTypeName}</h3>
-                <Badge className="border border-[rgba(47,140,255,0.25)] bg-[rgba(47,140,255,0.18)] text-[#8fc4ff]">{b.remaining.toFixed(1)} left</Badge>
-              </div>
-              {/* Progress bar */}
-              <div className="w-full h-2 bg-[rgba(38,52,83,0.45)] rounded-full mb-3 overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#2f8cff] to-[#b24cff] transition-all"
-                  style={{ width: `${b.total > 0 ? Math.min(100, (b.used / b.total) * 100) : 0}%` }}
-                />
-              </div>
-              <div className="grid grid-cols-3 gap-2 text-xs text-[#c3c8d9]">
-                <div>
-                  <p className="font-medium text-[#f9faff]">{b.total.toFixed(1)}</p>
-                  <p>Total</p>
-                </div>
-                <div>
-                  <p className="font-medium text-[#f9faff]">{b.used.toFixed(1)}</p>
-                  <p>Used</p>
-                </div>
-                <div>
-                  <p className="font-medium text-[#f9faff]">{b.carriedOver.toFixed(1)}</p>
-                  <p>Carried</p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {leaveBalance.map((balance) => (
+          <LeaveBalanceCard key={balance.leaveTypeId} balance={balance} />
         ))}
         {leaveBalance.length === 0 && (
-          <Card className="col-span-full rounded-[14px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)]">
-            <CardContent className="p-8 text-center">
-              <Calendar className="w-8 h-8 text-[#c3c8d9] mx-auto mb-2" />
-              <p className="text-[#c3c8d9]">No leave balance data for {selectedYear}</p>
-            </CardContent>
-          </Card>
+          <div className="col-span-full rounded-[12px] border border-[rgba(255,255,255,0.06)] bg-[#12162d] px-6 py-12 text-center">
+            <Calendar className="mx-auto mb-3 h-8 w-8 text-[#8a90a3]" />
+            <p className="text-sm text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              No leave balance for {selectedYear}
+            </p>
+          </div>
         )}
       </div>
 
-      {/* Leave Request History */}
-      <Card className="overflow-hidden rounded-[14px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)]">
-        <CardHeader className="pb-4">
-          <CardTitle className="text-[#f9faff] text-lg">Leave Request History</CardTitle>
-        </CardHeader>
-        <CardContent className="px-2 pb-6">
-          {isLoading ? (
-            <p className="text-[#c3c8d9] text-center py-8">Loading...</p>
-          ) : leaveRequests.length > 0 ? (
-            <div className="relative overflow-hidden rounded-[14px]">
-              <div className="relative h-[56px] overflow-hidden rounded-t-[14px] bg-[#080d1f]">
-                <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)]" />
-                <div className="absolute left-[-19px] top-[44px] h-[137px] w-[137px] rounded-[10px] bg-[rgba(178,76,255,0.35)] blur-[100px] filter" />
-                <div className="absolute left-[60%] top-[-74px] h-[92px] w-[376px] rounded-[10px] bg-[rgba(47,140,255,0.35)] blur-[100px] filter" />
-                <div className="relative flex h-full min-w-[880px] items-center gap-4 px-[20px]">
-                  <p className="flex-[1.2] text-[13px] font-medium leading-[24px] text-[#c3c8d9]">Type</p>
-                  <p className="flex-1 text-[13px] font-medium leading-[24px] text-[#c3c8d9]">From</p>
-                  <p className="flex-1 text-[13px] font-medium leading-[24px] text-[#c3c8d9]">To</p>
-                  <p className="flex-[0.7] text-center text-[13px] font-medium leading-[24px] text-[#c3c8d9]">Days</p>
-                  <p className="flex-[0.9] text-center text-[13px] font-medium leading-[24px] text-[#c3c8d9]">Status</p>
-                  <p className="flex-[1.8] text-[13px] font-medium leading-[24px] text-[#c3c8d9]">Notes</p>
-                  <p className="flex-[0.8] text-right text-[13px] font-medium leading-[24px] text-[#c3c8d9]">Actions</p>
-                </div>
+      <div
+        className="overflow-hidden rounded-[12px] border border-[rgba(255,255,255,0.06)] bg-[#12162d]"
+        style={{ fontFamily: "'Aeonik', sans-serif" }}
+      >
+        <div className="border-b border-[rgba(255,255,255,0.06)] px-5 py-4">
+          <h3 className="text-[15px] font-semibold leading-5 text-[#f9faff]">Leave Requests</h3>
+          <p className="mt-0.5 text-[12px] leading-4 text-[#8a90a3]">
+            Track submitted requests and their approval status
+          </p>
+        </div>
+
+        {isLoading ? (
+          <p className="px-5 py-10 text-center text-sm text-[#8a90a3]">Loading...</p>
+        ) : leaveRequests.length > 0 ? (
+          <div className="overflow-x-auto">
+            <div className="min-w-[760px]">
+              <div className="grid h-12 grid-cols-[1.2fr_1fr_1fr_0.6fr_0.8fr_1.4fr_0.5fr] items-center gap-3 border-b border-[rgba(255,255,255,0.06)] bg-[#0a0c1b] px-5">
+                {["Type", "From", "To", "Days", "Status", "Notes", ""].map((label) => (
+                  <p key={label || "actions"} className="text-[12px] font-medium text-[#8a90a3]">
+                    {label}
+                  </p>
+                ))}
               </div>
 
-              <div className="overflow-x-auto">
-                <div className="min-w-[880px]">
-                  {leaveRequests.map((leave, index) => (
-                    <div
-                      key={leave.id}
-                      className={`relative flex min-h-[50px] items-center gap-4 px-[20px] ${index % 2 === 1 ? 'bg-[rgba(20,27,43,0.7)]' : 'bg-[rgba(38,52,83,0.7)]'}`}
-                    >
-                      <p className="flex-[1.2] truncate text-[14px] leading-[24px] text-[#f9faff]">
-                        {getLeaveTypeName(leave.leaveTypeId)}
-                      </p>
-                      <p className="flex-1 truncate text-[13px] leading-[24px] text-[#c3c8d9]">
-                        {new Date(leave.startDate).toLocaleDateString()}
-                      </p>
-                      <p className="flex-1 truncate text-[13px] leading-[24px] text-[#c3c8d9]">
-                        {new Date(leave.endDate).toLocaleDateString()}
-                      </p>
-                      <div className="flex-[0.7] text-center">
-                        <p className="text-[14px] leading-[20px] text-[#f9faff]">{leave.totalDays || '-'}</p>
-                        {leave.halfDayType && leave.halfDayType !== 'none' && (
-                          <span className="block text-[11px] text-[#c3c8d9]">({leave.halfDayType.replace('_', ' ')})</span>
-                        )}
-                      </div>
-                      <div className="flex-[0.9] text-center">
-                        <Badge className={`${getStatusColor(leave.status)} border text-xs capitalize`}>
-                          {leave.status}
-                        </Badge>
-                      </div>
-                      <div className="flex-[1.8] min-w-0">
-                        {leave.rejectedReason ? (
-                          <span className="flex items-center gap-1 truncate text-[13px] text-[#ff3e7a]">
-                            <AlertCircle className="h-3 w-3 flex-shrink-0" /> {leave.rejectedReason}
-                          </span>
-                        ) : (
-                          <p className="truncate text-[13px] text-[#c3c8d9]">{leave.notes || '-'}</p>
-                        )}
-                      </div>
-                      <div className="flex-[0.8] text-right">
-                        {leave.status === 'pending' && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => cancelMutation.mutate(leave.id)}
-                            disabled={cancelMutation.isPending}
-                            className="h-[30px] w-[30px] rounded-full p-0 text-[#ff3e7a] shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] hover:bg-[rgba(255,62,122,0.1)] hover:text-[#ff6b9c]"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
+              {leaveRequests.map((leave, index) => (
+                <div
+                  key={leave.id}
+                  className={`grid min-h-[52px] grid-cols-[1.2fr_1fr_1fr_0.6fr_0.8fr_1.4fr_0.5fr] items-center gap-3 px-5 ${
+                    index % 2 === 0 ? "bg-[rgba(18,22,45,0.55)]" : "bg-[rgba(10,12,27,0.55)]"
+                  }`}
+                >
+                  <p className="truncate text-[13px] text-[#f9faff]">
+                    {getLeaveTypeName(leave.leaveTypeId)}
+                  </p>
+                  <p className="truncate text-[13px] text-[#c3c8d9]">
+                    {new Date(leave.startDate).toLocaleDateString()}
+                  </p>
+                  <p className="truncate text-[13px] text-[#c3c8d9]">
+                    {new Date(leave.endDate).toLocaleDateString()}
+                  </p>
+                  <p className="text-[13px] text-[#f9faff]">
+                    {leave.totalDays ?? "—"}
+                    {leave.halfDayType && leave.halfDayType !== "none" && (
+                      <span className="mt-0.5 block text-[10px] text-[#8a90a3]">
+                        {leave.halfDayType.replace("_", " ")}
+                      </span>
+                    )}
+                  </p>
+                  <div>
+                    <LeaveStatusPill status={leave.status} />
+                  </div>
+                  <div className="min-w-0">
+                    {leave.rejectedReason ? (
+                      <span className="flex items-center gap-1 truncate text-[12px] text-[#ff7bd4]">
+                        <AlertCircle className="h-3 w-3 shrink-0" />
+                        {leave.rejectedReason}
+                      </span>
+                    ) : (
+                      <p className="truncate text-[12px] text-[#8a90a3]">{leave.notes || "—"}</p>
+                    )}
+                  </div>
+                  <div className="text-right">
+                    {leave.status === "pending" && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => cancelMutation.mutate(Number(leave.id))}
+                        disabled={cancelMutation.isPending}
+                        className="h-8 w-8 rounded-full p-0 text-[#ff7bd4] hover:bg-[rgba(255,62,122,0.12)] hover:text-[#ff9ecf]"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    )}
+                  </div>
                 </div>
-              </div>
+              ))}
             </div>
-          ) : (
-            <p className="text-[#c3c8d9] text-sm py-8 text-center">No leave requests for {selectedYear}</p>
-          )}
-        </CardContent>
-      </Card>
-    </div>
+          </div>
+        ) : (
+          <p className="px-5 py-10 text-center text-sm text-[#8a90a3]">
+            No leave requests for {selectedYear}
+          </p>
+        )}
+      </div>
+    </EssPageShell>
   );
 }

@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { EssPageShell, ESS_CARD_CLASS } from "@/components/ess/ess-page-shell";
 
 interface MyTask {
   id: string;
@@ -83,8 +84,9 @@ export default function MyTasks() {
   };
 
   return (
+    <EssPageShell>
     <div className="grid gap-6 xl:grid-cols-[380px_1fr]">
-      <Card className="h-fit rounded-[16px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)]">
+      <Card className={`h-fit rounded-[16px] ${ESS_CARD_CLASS}`}>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-[#f9faff]">
             <Plus className="h-5 w-5 text-[#8fc4ff]" />
@@ -143,6 +145,7 @@ export default function MyTasks() {
         )}
       </div>
     </div>
+    </EssPageShell>
   );
 }
 
@@ -162,7 +165,7 @@ function TaskSection({
   deleteTask: (id: string) => void;
 }) {
   return (
-    <Card className="rounded-[16px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)]">
+    <Card className={`rounded-[16px] ${ESS_CARD_CLASS}`}>
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-[#f9faff]">
           <Icon className="h-5 w-5 text-[#8fc4ff]" />

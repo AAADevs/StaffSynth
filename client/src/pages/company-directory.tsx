@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { EssPageShell, ESS_CARD_CLASS } from "@/components/ess/ess-page-shell";
 
 interface DirectoryEmployee {
   id: string;
@@ -57,7 +58,7 @@ export default function CompanyDirectory() {
   const hasError = mode === "directory" ? directoryError : orgError;
 
   return (
-    <div className="space-y-6">
+    <EssPageShell className="space-y-6">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="relative max-w-xl flex-1">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8a90a3]" />
@@ -97,7 +98,7 @@ export default function CompanyDirectory() {
             <EmptyState text="No departments found." />
           ) : (
             departments.map((department) => (
-              <Card key={department.id} className="rounded-[16px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)]">
+              <Card key={department.id} className={`rounded-[16px] ${ESS_CARD_CLASS}`}>
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2 text-[#f9faff]">
                     <Building2 className="h-5 w-5 text-[#8fc4ff]" />
@@ -119,14 +120,14 @@ export default function CompanyDirectory() {
           )}
         </div>
       )}
-    </div>
+    </EssPageShell>
   );
 }
 
 function EmployeeCard({ employee, compact = false }: { employee: DirectoryEmployee; compact?: boolean }) {
   const initials = `${employee.firstName?.[0] ?? ""}${employee.lastName?.[0] ?? ""}`.toUpperCase() || "SS";
   return (
-    <Card className="rounded-[16px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)]">
+    <Card className={`rounded-[16px] ${ESS_CARD_CLASS}`}>
       <CardContent className={compact ? "p-4" : "p-5"}>
         <div className="flex items-start gap-3">
           <Avatar className="h-12 w-12 border border-[rgba(91,112,151,0.35)]">
@@ -152,7 +153,7 @@ function EmployeeCard({ employee, compact = false }: { employee: DirectoryEmploy
 
 function EmptyState({ text }: { text: string }) {
   return (
-    <Card className="col-span-full rounded-[16px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)]">
+    <Card className={`col-span-full rounded-[16px] ${ESS_CARD_CLASS}`}>
       <CardContent className="p-10 text-center">
         <Users className="mx-auto mb-3 h-9 w-9 text-[#8fc4ff]" />
         <p className="text-[#c3c8d9]">{text}</p>

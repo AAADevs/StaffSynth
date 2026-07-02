@@ -65,8 +65,8 @@ const hrMenuItems = [
     lucideIcon: Calendar,
     required: ["attendance:view"],
   },
-  { title: "My Profile", url: "/my-profile", icon: "", lucideIcon: UserCog, required: HR_APP_PERMISSIONS },
-  { title: "My Team", url: "/my-team", icon: "", lucideIcon: Users, required: HR_APP_PERMISSIONS },
+  { title: "Profile", url: "/my-profile", icon: "", lucideIcon: UserCog, required: HR_APP_PERMISSIONS },
+  { title: "Team", url: "/my-team", icon: "", lucideIcon: Users, required: HR_APP_PERMISSIONS },
   { title: "Employees", url: "/employees", icon: imgIcon2, lucideIcon: Users, required: ["employees:view"] },
   { title: "Organization Chart", url: "/org-chart", icon: "", lucideIcon: Network, required: ["employees:manage"] },
   {
@@ -99,27 +99,27 @@ const hrMenuItems = [
 
 // Navigation menu items (Employee Self-Service)
 const employeeMenuItems = [
-  { title: "My Dashboard", url: "/", icon: "", lucideIcon: LayoutDashboard },
-  { title: "My Profile", url: "/my-profile", icon: "", lucideIcon: UserCog },
+  { title: "Dashboard", url: "/", icon: "", lucideIcon: LayoutDashboard },
+  { title: "Profile", url: "/my-profile", icon: "", lucideIcon: UserCog },
   {
-    title: "My Attendance",
+    title: "Attendance",
     url: "/my-attendance",
     icon: "",
     lucideIcon: CalendarDays,
   },
   {
-    title: "My Leaves",
+    title: "Leaves",
     url: "/my-leaves",
     icon: "",
     lucideIcon: ClipboardList,
   },
-  { title: "My Payroll", url: "/my-payroll", icon: "", lucideIcon: Wallet },
+  { title: "Payroll", url: "/my-payroll", icon: "", lucideIcon: Wallet },
   { title: "Notifications", url: "/notifications", icon: "", lucideIcon: Bell },
   { title: "Holidays", url: "/holidays", icon: "", lucideIcon: CalendarDays },
   { title: "Announcements", url: "/announcements", icon: "", lucideIcon: ScrollText },
   { title: "Directory", url: "/directory", icon: "", lucideIcon: Building2 },
-  { title: "My Team", url: "/my-team", icon: "", lucideIcon: Users },
-  { title: "My Tasks", url: "/my-tasks", icon: "", lucideIcon: ListChecks },
+  { title: "Team", url: "/my-team", icon: "", lucideIcon: Users },
+  { title: "Tasks", url: "/my-tasks", icon: "", lucideIcon: ListChecks },
 ];
 
 const sidebarModes = [
@@ -410,17 +410,14 @@ export function NewSidebar() {
                 Payroll: "w-[48.188px]",
                 "Leave Management": "w-[130px]",
                 Users: "w-[35.5px]",
-                "My Dashboard": "w-[90px]",
-                "My Profile": "w-[72px]",
-                "My Attendance": "w-[95px]",
-                "My Leaves": "w-[65px]",
-                "My Payroll": "w-[72px]",
+                Profile: "w-[72px]",
+                Leaves: "w-[65px]",
+                Team: "w-[64px]",
+                Tasks: "w-[66px]",
                 Notifications: "w-[86px]",
                 Holidays: "w-[58px]",
                 Announcements: "w-[112px]",
                 Directory: "w-[66px]",
-                "My Team": "w-[64px]",
-                "My Tasks": "w-[66px]",
                 "New Payroll": "w-[96.375px]",
               };
               const textLefts: { [key: string]: string } = {
@@ -436,17 +433,14 @@ export function NewSidebar() {
                 "New Payroll": "left-[24.5px]",
                 "Leave Management": "left-[65px]",
                 Users: "left-[18px]",
-                "My Dashboard": "left-[45px]",
-                "My Profile": "left-[36px]",
-                "My Attendance": "left-[48px]",
-                "My Leaves": "left-[33px]",
-                "My Payroll": "left-[36px]",
+                Profile: "left-[36px]",
+                Leaves: "left-[33px]",
+                Team: "left-[32px]",
+                Tasks: "left-[33px]",
                 Notifications: "left-[43px]",
                 Holidays: "left-[29px]",
                 Announcements: "left-[56px]",
                 Directory: "left-[33px]",
-                "My Team": "left-[32px]",
-                "My Tasks": "left-[33px]",
               };
               return (
                 <Link key={item.title} href={item.url}>

@@ -303,7 +303,27 @@
     @apply relative w-full max-w-none rounded-[16px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)] px-[25px] py-[25px] shadow-lg overflow-hidden;
   }
 
-  .ss-panel {
+  .ess-portal-canvas {
+    @apply relative bg-[#050814];
+  }
+
+  .ess-portal-content {
+    @apply relative z-10;
+  }
+
+  .ess-page-shell {
+    @apply relative w-full max-w-none rounded-[16px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)] px-[25px] py-[25px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-hidden;
+  }
+
+  .ess-glass-card {
+    @apply relative rounded-[14px] border border-white/[0.05] bg-[rgba(10,16,34,0.42)] shadow-[0_8px_32px_rgba(0,0,0,0.12)] overflow-hidden;
+  }
+
+  .ess-chart-panel {
+    @apply relative overflow-hidden rounded-[16px] border border-white/[0.05] bg-[rgba(10,16,34,0.42)] p-5 shadow-[0_8px_32px_rgba(0,0,0,0.12)];
+  }
+
+  .ess-panel {
     @apply relative rounded-[14px] border border-[rgba(38,52,83,0.5)] bg-[rgba(14,22,42,0.6)] p-6;
   }
 

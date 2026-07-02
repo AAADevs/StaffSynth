@@ -1,10 +1,20 @@
 import { useState } from "react";
-import { UsersRound, UserCheck, UserX, Activity, Clock } from "lucide-react";
+import { UsersRound, UserCheck, UserX, Activity, Palmtree, CalendarDays } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 
+export type StatCardTitle =
+  | "total employees"
+  | "present today"
+  | "Absent today"
+  | "active sessions"
+  | "present days"
+  | "absent days"
+  | "leave balance"
+  | "upcoming event";
+
 interface StatCardProps {
-  title: "total employees" | "present today" | "Absent today" | "active sessions";
-  value: number;
+  title: StatCardTitle;
+  value: number | string;
   icon?: string;
   vectorWaveIcon?: string;
   isLoading?: boolean;
@@ -38,20 +48,16 @@ export function StatCard({
 
   // Get Figma gradient style for each card
   const getFigmaGradient = () => {
-    if (title === "total employees") {
-      // Node 367:2 - Total Employees gradient
+    if (title === "total employees" || title === "leave balance") {
       return "from-[#2f8cff] to-[#76b4ff]";
     }
-    if (title === "present today") {
-      // Node 367:5 - Present Today gradient
+    if (title === "present today" || title === "present days") {
       return "from-[#b24cff] to-[#d08cff]";
     }
-    if (title === "Absent today") {
-      // Node 367:3 - Absent Today gradient
+    if (title === "Absent today" || title === "absent days") {
       return "from-[#ff3fbf] to-[#ff7bd4]";
     }
-    if (title === "active sessions") {
-      // Node 367:4 - Active Sessions gradient
+    if (title === "active sessions" || title === "upcoming event") {
       return "from-[#8e31d9] to-[#b24cff]";
     }
     return `${gradientFrom} ${gradientTo}`;
@@ -59,10 +65,10 @@ export function StatCard({
 
   // Get icon key for error tracking
   const getIconKey = () => {
-    if (title === "total employees") return "icon12";
-    if (title === "present today") return "icon15";
-    if (title === "Absent today") return "icon13";
-    if (title === "active sessions") return "icon14";
+    if (title === "total employees" || title === "leave balance") return "icon12";
+    if (title === "present today" || title === "present days") return "icon15";
+    if (title === "Absent today" || title === "absent days") return "icon13";
+    if (title === "active sessions" || title === "upcoming event") return "icon14";
     return "icon";
   };
 
@@ -100,13 +106,42 @@ export function StatCard({
     if (title === "total employees") {
       return <UsersRound className="w-5 h-5 text-[#76b4ff]" />;
     }
-    if (title === "present today") {
+    if (title === "leave balance") {
+      return <Palmtree className="w-5 h-5 text-[#76b4ff]" />;
+    }
+    if (title === "present today" || title === "present days") {
       return <UserCheck className="w-5 h-5 text-[#d08cff]" />;
     }
-    if (title === "Absent today") {
+    if (title === "Absent today" || title === "absent days") {
       return <UserX className="w-5 h-5 text-[#ff7bd4]" />;
     }
+    if (title === "upcoming event") {
+      return <CalendarDays className="w-5 h-5 text-[#b24cff]" />;
+    }
     return <Activity className="w-5 h-5 text-[#b24cff]" />;
+  };
+
+  const getDefaultTrendText = () => {
+    switch (title) {
+      case "total employees":
+        return "Active employees";
+      case "present today":
+        return "Attendance rate";
+      case "Absent today":
+        return "Absence rate";
+      case "active sessions":
+        return "Currently clocked in";
+      case "present days":
+        return "This month";
+      case "absent days":
+        return "This month";
+      case "leave balance":
+        return "Days remaining";
+      case "upcoming event":
+        return "Next company holiday";
+      default:
+        return "";
+    }
   };
 
   return (
@@ -185,10 +220,7 @@ export function StatCard({
             </>
           ) : (
             <span className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik'" }}>
-              {title === "total employees" && "Active employees"}
-              {title === "present today" && "Attendance rate"}
-              {title === "Absent today" && "Absence rate"}
-              {title === "active sessions" && "Currently clocked in"}
+              {getDefaultTrendText()}
             </span>
           )}
         </div>

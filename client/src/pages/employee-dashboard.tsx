@@ -1,20 +1,24 @@
 /**
  * Employee Dashboard Page
- * 
+ *
  * Landing page for employees showing:
  * - Welcome message
- * - Quick leave balance summary
- * - Recent attendance summary
- * - Pending leave requests status
+ * - Quick stats (present, absent, leave balance, upcoming event)
+ * - Attendance bar chart
  */
 
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Calendar, Clock, FileText, DollarSign, ArrowRight } from "lucide-react";
 import { useLocation } from "wouter";
 import { asApiArray } from "@/lib/api-normalize";
+import { EmployeeAttendanceBarChart } from "@/components/attendance/EmployeeAttendanceBarChart";
+import { StatCard, type StatCardTitle } from "@/components/stat-card";
+import { EssPageShell } from "@/components/ess/ess-page-shell";
+
+const imgIcon12 = "https://www.figma.com/api/mcp/asset/2dfe5404-014f-437d-971c-fe28f5321a80";
+const imgIcon13 = "https://www.figma.com/api/mcp/asset/5d114014-39be-4fd0-afdc-b8c6178a0621";
+const imgIcon14 = "https://www.figma.com/api/mcp/asset/753e7c3a-9197-422a-9ded-05bed1fde08d";
+const imgIcon15 = "https://www.figma.com/api/mcp/asset/5c34fc2c-fee7-4521-958a-fcf2bf6a305c";
 
 interface LeaveBalanceSummary {
   leaveTypeId: number;
@@ -32,23 +36,39 @@ interface AttendanceDay {
   workHours?: number;
 }
 
-interface LeaveRequest {
-  id: number;
+interface Holiday {
+  id: string;
+  name: string;
   startDate: string;
-  endDate: string;
-  status: string;
-  totalDays?: number;
-  notes?: string;
+  endDate: string | null;
+  isRecurring: boolean;
+}
+
+function getNextHoliday(holidays: Holiday[]) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const upcoming = holidays
+    .map((holiday) => {
+      const start = new Date(holiday.startDate);
+      start.setHours(0, 0, 0, 0);
+      return { ...holiday, start };
+    })
+    .filter((holiday) => holiday.start >= today)
+    .sort((a, b) => a.start.getTime() - b.start.getTime());
+
+  return upcoming[0] ?? null;
 }
 
 export default function EmployeeDashboard() {
   const [, setLocation] = useLocation();
+  const currentYear = new Date().getFullYear();
 
   const { data: profile } = useQuery<any>({
     queryKey: ["/api/employee/profile"],
   });
 
-  const { data: leaveBalance = [] } = useQuery<LeaveBalanceSummary[]>({
+  const { data: leaveBalance = [], isLoading: leaveBalanceLoading } = useQuery<LeaveBalanceSummary[]>({
     queryKey: ["/api/my/leave-balance"],
     queryFn: async () => {
       const res = await fetch("/api/my/leave-balance", { credentials: "include" });
@@ -57,7 +77,7 @@ export default function EmployeeDashboard() {
     },
   });
 
-  const { data: attendance = [] } = useQuery<AttendanceDay[]>({
+  const { data: attendance = [], isLoading: attendanceLoading } = useQuery<AttendanceDay[]>({
     queryKey: ["/api/my/attendance"],
     queryFn: async () => {
       const res = await fetch("/api/my/attendance", { credentials: "include" });
@@ -66,213 +86,144 @@ export default function EmployeeDashboard() {
     },
   });
 
-  const { data: leaveRequests = [] } = useQuery<LeaveRequest[]>({
-    queryKey: ["/api/my/leave-requests"],
+  const { data: holidays = [], isLoading: holidaysLoading } = useQuery<Holiday[]>({
+    queryKey: ["/api/my/holidays", { upcoming: true, year: currentYear }],
     queryFn: async () => {
-      const res = await fetch("/api/my/leave-requests", { credentials: "include" });
+      const res = await fetch(`/api/my/holidays?upcoming=true&year=${currentYear}`, {
+        credentials: "include",
+      });
       if (!res.ok) return [];
-      return asApiArray<LeaveRequest>(await res.json());
+      return res.json();
     },
   });
 
-  const pendingLeaves = leaveRequests.filter(l => l.status === 'pending');
-  const recentAttendance = attendance.slice(0, 7);
+  const presentDays = attendance.filter(
+    (day) => day.status === "present" || day.status === "half_day",
+  ).length;
+  const absentDays = attendance.filter((day) => day.status === "absent").length;
+  const totalLeaveRemaining = leaveBalance.reduce((sum, balance) => sum + balance.remaining, 0);
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'present': return 'bg-green-500/20 text-green-400 border-green-500/30';
-      case 'absent': return 'bg-red-500/20 text-red-400 border-red-500/30';
-      case 'paid_leave': return 'bg-blue-500/20 text-blue-400 border-blue-500/30';
-      case 'half_day': return 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30';
-      case 'holiday': return 'bg-purple-500/20 text-purple-400 border-purple-500/30';
-      default: return 'bg-gray-500/20 text-gray-400 border-gray-500/30';
-    }
-  };
+  const nextHoliday = useMemo(() => getNextHoliday(holidays), [holidays]);
+  const daysUntilHoliday = useMemo(() => {
+    if (!nextHoliday) return null;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return Math.ceil((nextHoliday.start.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+  }, [nextHoliday]);
 
-  const getLeaveStatusColor = (status: string) => {
-    switch (status) {
-      case 'approved': return 'bg-green-500/20 text-green-400';
-      case 'pending': return 'bg-yellow-500/20 text-yellow-400';
-      case 'rejected': return 'bg-red-500/20 text-red-400';
-      default: return 'bg-gray-500/20 text-gray-400';
-    }
-  };
+  const statsCards: Array<{
+    title: StatCardTitle;
+    value: number | string;
+    icon: string;
+    customTrendText?: string;
+    gradientFrom: string;
+    gradientTo: string;
+    bgBlur1: string;
+    bgBlur2: string;
+    onClick?: () => void;
+  }> = [
+    {
+      title: "present days",
+      value: presentDays,
+      icon: imgIcon15,
+      customTrendText: "Marked present this month",
+      gradientFrom: "from-[#b24cff]",
+      gradientTo: "to-[#d08cff]",
+      bgBlur1: "bg-[rgba(178,76,255,0.4)]",
+      bgBlur2: "bg-[rgba(47,140,255,0.4)]",
+      onClick: () => setLocation("/my-attendance"),
+    },
+    {
+      title: "absent days",
+      value: absentDays,
+      icon: imgIcon13,
+      customTrendText: "Marked absent this month",
+      gradientFrom: "from-[#ff3fbf]",
+      gradientTo: "to-[#ff7bd4]",
+      bgBlur1: "bg-[rgba(47,140,255,0.4)]",
+      bgBlur2: "bg-[rgba(47,140,255,0.4)]",
+      onClick: () => setLocation("/my-attendance"),
+    },
+    {
+      title: "leave balance",
+      value: totalLeaveRemaining % 1 === 0 ? totalLeaveRemaining : totalLeaveRemaining.toFixed(1),
+      icon: imgIcon12,
+      customTrendText: "Days remaining across all types",
+      gradientFrom: "from-[#2f8cff]",
+      gradientTo: "to-[#76b4ff]",
+      bgBlur1: "bg-[rgba(178,76,255,0.4)]",
+      bgBlur2: "bg-[rgba(47,140,255,0.4)]",
+      onClick: () => setLocation("/my-leaves"),
+    },
+    {
+      title: "upcoming event",
+      value: nextHoliday ? (daysUntilHoliday ?? 0) : "—",
+      icon: imgIcon14,
+      customTrendText: nextHoliday
+        ? `${nextHoliday.name} · ${nextHoliday.start.toLocaleDateString("en-US", {
+            month: "short",
+            day: "numeric",
+          })}`
+        : "No upcoming holidays",
+      gradientFrom: "from-[#8e31d9]",
+      gradientTo: "to-[#b24cff]",
+      bgBlur1: "bg-[rgba(178,76,255,0.4)]",
+      bgBlur2: "bg-[rgba(47,140,255,0.4)]",
+      onClick: () => setLocation("/holidays"),
+    },
+  ];
+
+  const statsLoading = attendanceLoading || leaveBalanceLoading || holidaysLoading;
+
+  const now = new Date();
+  const chartYear = now.getFullYear();
+  const chartMonth = now.getMonth() + 1;
+  const currentMonthLabel = now.toLocaleDateString("en-US", {
+    month: "long",
+    year: "numeric",
+  });
 
   return (
-    <div className="w-full max-w-none space-y-6">
-      {/* Welcome Section */}
-      <div className="bg-gradient-to-r from-[rgba(47,140,255,0.1)] to-[rgba(178,76,255,0.1)] rounded-xl p-6 border border-[rgba(38,52,83,0.3)]">
-        <h2 className="text-2xl font-semibold text-[#f9faff]">
-          Welcome back, {profile?.firstName || 'Employee'}!
-        </h2>
-        <p className="text-[#c3c8d9] mt-1">Here's your work overview at a glance.</p>
+    <EssPageShell>
+      <div className="flex flex-col gap-6">
+        <div className="bg-gradient-to-r from-[rgba(47,140,255,0.1)] to-[rgba(178,76,255,0.1)] rounded-xl p-6 border border-[rgba(38,52,83,0.3)]">
+          <h2 className="text-2xl font-semibold text-[#f9faff]">
+            Welcome back, {profile?.firstName || "Employee"}!
+          </h2>
+          <p className="text-[#c3c8d9] mt-1">Real-time overview of your attendance and leave.</p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+          {statsCards.map((stat) => (
+            <button
+              key={stat.title}
+              type="button"
+              onClick={stat.onClick}
+              className="w-full text-left cursor-pointer rounded-2xl transition-transform hover:scale-[1.01] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2f8cff]/50"
+            >
+              <StatCard
+                title={stat.title}
+                value={stat.value}
+                icon={stat.icon}
+                isLoading={statsLoading}
+                customTrendText={stat.customTrendText}
+                gradientFrom={stat.gradientFrom}
+                gradientTo={stat.gradientTo}
+                bgBlur1={stat.bgBlur1}
+                bgBlur2={stat.bgBlur2}
+              />
+            </button>
+          ))}
+        </div>
+
+        <EmployeeAttendanceBarChart
+          records={attendance}
+          year={chartYear}
+          month={chartMonth}
+          periodLabel={currentMonthLabel}
+          isLoading={attendanceLoading}
+        />
       </div>
-
-      {/* Quick Stats Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Leave Balance Card */}
-        <Card className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.3)] hover:border-[rgba(47,140,255,0.3)] transition-colors cursor-pointer" onClick={() => setLocation('/my-leaves')}>
-          <CardContent className="p-5">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-lg bg-blue-500/20 flex items-center justify-center">
-                <Calendar className="w-5 h-5 text-blue-400" />
-              </div>
-              <div>
-                <p className="text-sm text-[#c3c8d9]">Leave Balance</p>
-                <p className="text-xl font-semibold text-[#f9faff]">
-                  {leaveBalance.reduce((sum, b) => sum + b.remaining, 0).toFixed(1)} days
-                </p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Pending Requests */}
-        <Card className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.3)] hover:border-[rgba(47,140,255,0.3)] transition-colors cursor-pointer" onClick={() => setLocation('/my-leaves')}>
-          <CardContent className="p-5">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-lg bg-yellow-500/20 flex items-center justify-center">
-                <Clock className="w-5 h-5 text-yellow-400" />
-              </div>
-              <div>
-                <p className="text-sm text-[#c3c8d9]">Pending Requests</p>
-                <p className="text-xl font-semibold text-[#f9faff]">{pendingLeaves.length}</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* This Month Attendance */}
-        <Card className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.3)] hover:border-[rgba(47,140,255,0.3)] transition-colors cursor-pointer" onClick={() => setLocation('/my-attendance')}>
-          <CardContent className="p-5">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-lg bg-green-500/20 flex items-center justify-center">
-                <FileText className="w-5 h-5 text-green-400" />
-              </div>
-              <div>
-                <p className="text-sm text-[#c3c8d9]">Present Days</p>
-                <p className="text-xl font-semibold text-[#f9faff]">
-                  {attendance.filter(a => a.status === 'present' || a.status === 'half_day').length}
-                </p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Payroll */}
-        <Card className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.3)] hover:border-[rgba(47,140,255,0.3)] transition-colors cursor-pointer" onClick={() => setLocation('/my-payroll')}>
-          <CardContent className="p-5">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-lg bg-purple-500/20 flex items-center justify-center">
-                <DollarSign className="w-5 h-5 text-purple-400" />
-              </div>
-              <div>
-                <p className="text-sm text-[#c3c8d9]">Salary History</p>
-                <p className="text-xl font-semibold text-[#f9faff]">View</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Leave Balance Breakdown + Pending Requests */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Leave Balance Breakdown */}
-        <Card className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.3)]">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-[#f9faff] text-lg">Leave Balance</CardTitle>
-            <Button variant="ghost" size="sm" className="text-[#2f8cff]" onClick={() => setLocation('/my-leaves')}>
-              View All <ArrowRight className="w-4 h-4 ml-1" />
-            </Button>
-          </CardHeader>
-          <CardContent>
-            {leaveBalance.length > 0 ? (
-              <div className="space-y-3">
-                {leaveBalance.map(b => (
-                  <div key={b.leaveTypeId} className="flex items-center justify-between p-3 rounded-lg bg-[rgba(38,52,83,0.2)]">
-                    <div>
-                      <p className="text-sm font-medium text-[#f9faff]">{b.leaveTypeName}</p>
-                      <p className="text-xs text-[#c3c8d9]">{b.used} used of {b.total}</p>
-                    </div>
-                    <div className="text-right">
-                      <p className="text-lg font-semibold text-[#2f8cff]">{b.remaining.toFixed(1)}</p>
-                      <p className="text-xs text-[#c3c8d9]">remaining</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-[#c3c8d9] text-sm py-4 text-center">No leave balance data available</p>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Pending Leave Requests */}
-        <Card className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.3)]">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-[#f9faff] text-lg">Leave Requests</CardTitle>
-            <Button variant="ghost" size="sm" className="text-[#2f8cff]" onClick={() => setLocation('/my-leaves')}>
-              New Request <ArrowRight className="w-4 h-4 ml-1" />
-            </Button>
-          </CardHeader>
-          <CardContent>
-            {leaveRequests.length > 0 ? (
-              <div className="space-y-3">
-                {leaveRequests.slice(0, 5).map(leave => (
-                  <div key={leave.id} className="flex items-center justify-between p-3 rounded-lg bg-[rgba(38,52,83,0.2)]">
-                    <div>
-                      <p className="text-sm text-[#f9faff]">
-                        {new Date(leave.startDate).toLocaleDateString()} - {new Date(leave.endDate).toLocaleDateString()}
-                      </p>
-                      <p className="text-xs text-[#c3c8d9]">{leave.totalDays || '-'} days</p>
-                    </div>
-                    <Badge className={getLeaveStatusColor(leave.status)}>
-                      {leave.status}
-                    </Badge>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-[#c3c8d9] text-sm py-4 text-center">No leave requests yet</p>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Recent Attendance */}
-      <Card className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.3)]">
-        <CardHeader className="flex flex-row items-center justify-between pb-2">
-          <CardTitle className="text-[#f9faff] text-lg">Recent Attendance</CardTitle>
-          <Button variant="ghost" size="sm" className="text-[#2f8cff]" onClick={() => setLocation('/my-attendance')}>
-            View All <ArrowRight className="w-4 h-4 ml-1" />
-          </Button>
-        </CardHeader>
-        <CardContent>
-          {recentAttendance.length > 0 ? (
-            <div className="space-y-2">
-              {recentAttendance.map((day, i) => (
-                <div key={i} className="flex items-center justify-between p-3 rounded-lg bg-[rgba(38,52,83,0.2)]">
-                  <div className="flex items-center gap-3">
-                    <Badge className={getStatusColor(day.status)}>
-                      {day.status.replace('_', ' ')}
-                    </Badge>
-                    <p className="text-sm text-[#f9faff]">
-                      {new Date(day.workDate).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-sm text-[#c3c8d9]">
-                      {day.workHours ? `${day.workHours.toFixed(1)}h` : '-'}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-[#c3c8d9] text-sm py-4 text-center">No attendance records this month</p>
-          )}
-        </CardContent>
-      </Card>
-    </div>
+    </EssPageShell>
   );
 }

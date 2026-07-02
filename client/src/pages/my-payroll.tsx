@@ -1,5 +1,5 @@
 /**
- * My Payroll Page
+ * Payroll Page (employee self-service)
  * 
  * Employee self-service page showing:
  * - Salary history with period details
@@ -15,6 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Download, DollarSign, FileText, Loader2 } from "lucide-react";
+import { EssPageShell, ESS_CARD_CLASS } from "@/components/ess/ess-page-shell";
 
 interface PayrollEntry {
   id: string | number;
@@ -97,7 +98,7 @@ export default function MyPayroll() {
   const currency = payrollEntries[0]?.currency || 'USD';
 
   return (
-    <div className="w-full max-w-none space-y-6">
+    <EssPageShell className="space-y-6">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
@@ -117,7 +118,7 @@ export default function MyPayroll() {
 
       {/* Yearly Summary */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Card className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.3)]">
+        <Card className={ESS_CARD_CLASS}>
           <CardContent className="p-5">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-lg bg-green-500/20 flex items-center justify-center">
@@ -130,7 +131,7 @@ export default function MyPayroll() {
             </div>
           </CardContent>
         </Card>
-        <Card className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.3)]">
+        <Card className={ESS_CARD_CLASS}>
           <CardContent className="p-5">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-lg bg-red-500/20 flex items-center justify-center">
@@ -143,7 +144,7 @@ export default function MyPayroll() {
             </div>
           </CardContent>
         </Card>
-        <Card className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.3)]">
+        <Card className={ESS_CARD_CLASS}>
           <CardContent className="p-5">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-lg bg-blue-500/20 flex items-center justify-center">
@@ -159,7 +160,7 @@ export default function MyPayroll() {
       </div>
 
       {/* Payroll Records */}
-      <Card className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.3)]">
+      <Card className={ESS_CARD_CLASS}>
         <CardHeader>
           <CardTitle className="text-[#f9faff] text-lg">Salary History</CardTitle>
         </CardHeader>
@@ -261,6 +262,6 @@ export default function MyPayroll() {
           )}
         </CardContent>
       </Card>
-    </div>
+    </EssPageShell>
   );
 }

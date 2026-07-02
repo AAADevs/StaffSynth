@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Megaphone } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { EssPageShell, ESS_CARD_CLASS } from "@/components/ess/ess-page-shell";
 
 interface Announcement {
   id: string;
@@ -23,17 +24,25 @@ export default function Announcements() {
   });
 
   if (isLoading) {
-    return <div className="py-12 text-center text-[#c3c8d9]">Loading announcements...</div>;
+    return (
+      <EssPageShell>
+        <div className="py-12 text-center text-[#c3c8d9]">Loading announcements...</div>
+      </EssPageShell>
+    );
   }
 
   if (error) {
-    return <div className="py-12 text-center text-[#ff6b9c]">Unable to load announcements.</div>;
+    return (
+      <EssPageShell>
+        <div className="py-12 text-center text-[#ff6b9c]">Unable to load announcements.</div>
+      </EssPageShell>
+    );
   }
 
   return (
-    <div className="w-full max-w-none space-y-4">
+    <EssPageShell className="space-y-4">
       {announcements.length === 0 ? (
-        <Card className="rounded-[16px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)]">
+        <Card className={`rounded-[16px] ${ESS_CARD_CLASS}`}>
           <CardContent className="p-10 text-center">
             <Megaphone className="mx-auto mb-3 h-9 w-9 text-[#8fc4ff]" />
             <p className="text-[#c3c8d9]">No active announcements right now.</p>
@@ -41,7 +50,7 @@ export default function Announcements() {
         </Card>
       ) : (
         announcements.map((announcement) => (
-          <Card key={announcement.id} className="rounded-[16px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)]">
+          <Card key={announcement.id} className={`rounded-[16px] ${ESS_CARD_CLASS}`}>
             <CardContent className="p-6">
               <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div className="flex items-start gap-3">
@@ -69,6 +78,6 @@ export default function Announcements() {
           </Card>
         ))
       )}
-    </div>
+    </EssPageShell>
   );
 }

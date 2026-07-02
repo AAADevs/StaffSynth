@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { EssPageShell, ESS_CARD_CLASS } from "@/components/ess/ess-page-shell";
 import {
   employeeDisplayName,
   getMyDirectReports,
@@ -71,13 +72,13 @@ export default function MyTeam() {
   const isLoading = reportsLoading || managerLoading;
 
   return (
-    <div className="space-y-6">
+    <EssPageShell className="space-y-6">
       <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="rounded-[16px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)] lg:col-span-2">
+        <Card className={`rounded-[16px] ${ESS_CARD_CLASS} lg:col-span-2`}>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-[#f9faff]">
               <Users className="h-5 w-5 text-[#8fc4ff]" />
-              My Direct Reports
+              Direct Reports
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -88,11 +89,11 @@ export default function MyTeam() {
           </CardContent>
         </Card>
 
-        <Card className="rounded-[16px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)]">
+        <Card className={`rounded-[16px] ${ESS_CARD_CLASS}`}>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-[#f9faff]">
               <UserRound className="h-5 w-5 text-[#b24cff]" />
-              My Manager
+              Manager
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -105,7 +106,7 @@ export default function MyTeam() {
         </Card>
       </div>
 
-      <Card className="rounded-[16px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)]">
+      <Card className={`rounded-[16px] ${ESS_CARD_CLASS}`}>
         <CardHeader>
           <CardTitle className="text-[#f9faff]">Team Members</CardTitle>
         </CardHeader>
@@ -130,7 +131,7 @@ export default function MyTeam() {
         </CardContent>
       </Card>
 
-      <Card className="rounded-[16px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.6)]">
+      <Card className={`rounded-[16px] ${ESS_CARD_CLASS}`}>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-[#f9faff]">
             <Clock className="h-5 w-5 text-[#facc15]" />
@@ -195,7 +196,7 @@ export default function MyTeam() {
           )}
         </CardContent>
       </Card>
-    </div>
+    </EssPageShell>
   );
 }
 

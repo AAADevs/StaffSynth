@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { EssPageShell, ESS_CARD_CLASS } from "@/components/ess/ess-page-shell";
 
 interface MyProfileData {
   id: string;
@@ -72,17 +73,25 @@ export default function MyProfile() {
   });
 
   if (isLoading) {
-    return <div className="py-12 text-center text-[#c3c8d9]">Loading profile...</div>;
+    return (
+      <EssPageShell>
+        <div className="py-12 text-center text-[#c3c8d9]">Loading profile...</div>
+      </EssPageShell>
+    );
   }
 
   if (error || !profile) {
-    return <div className="py-12 text-center text-[#ff6b9c]">Unable to load your profile.</div>;
+    return (
+      <EssPageShell>
+        <div className="py-12 text-center text-[#ff6b9c]">Unable to load your profile.</div>
+      </EssPageShell>
+    );
   }
 
   const initials = `${profile.firstName?.[0] ?? ""}${profile.lastName?.[0] ?? ""}`.toUpperCase() || "ME";
 
   return (
-    <div className="relative flex min-h-[calc(100vh-152px)] w-full flex-col gap-5" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+    <EssPageShell className="flex min-h-[calc(100vh-152px)] w-full flex-col gap-5">
       <section className="flex w-full flex-col gap-4 rounded-2xl border border-[rgba(91,112,151,0.16)] bg-[rgba(8,13,31,0.42)] px-5 py-4 md:flex-row md:items-center md:justify-between">
         <div className="flex min-w-0 items-center gap-4">
           <Avatar className="h-14 w-14 border border-[rgba(143,196,255,0.2)] bg-[rgba(47,140,255,0.1)]">
@@ -153,7 +162,7 @@ export default function MyProfile() {
           </CardContent>
         </Card>
       </div>
-    </div>
+    </EssPageShell>
   );
 }
 
