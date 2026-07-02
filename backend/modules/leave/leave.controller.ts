@@ -1,8 +1,6 @@
-import { Request, Response, NextFunction } from "express";
+import { Response, NextFunction } from "express";
 import { LeaveService } from "./leave.service";
 import { AuthRequest } from "../../src/middlewares/auth.middleware";
-import { start } from "repl";
-import { differenceInDays } from "date-fns";
 
 const leaveService = new LeaveService();
 
@@ -26,44 +24,38 @@ export class LeaveController {
     }
   }
 
-   async apply(req: AuthRequest, res: Response, next: NextFunction) {
+  async apply(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.tenantId as string;
-      const { startDate, endDate, ...rest } = req.body;
-      // Force session employeeId for non-admins to prevent spoofing
-      const employeeId = req.body.employeeId;
-      const startObj = new Date(startDate);
-      const endObj = new Date(endDate);
+      const { startDate, endDate, leavePolicyId, employeeId, reason } = req.body;
+
       if (!employeeId) {
         return res.status(400).json({ message: "Employee ID is required." });
       }
-
-      // 1. Calculate totalDays if not provided
-      let totalDays = req.body.totalDays;
-      if (!totalDays) {
-         // Using new Date() on "YYYY-MM-DD" strings can sometimes shift the day. 
-         // differenceInDays with parseISO is safer.
-         totalDays = differenceInDays(new Date(req.body.endDate), new Date(req.body.startDate)) + 1;
+      if (!leavePolicyId) {
+        return res.status(400).json({ message: "Leave policy is required." });
       }
 
-      // 2. IMPORTANT: Spread totalDays into the object passed to the service
+      const startObj = new Date(startDate);
+      const endObj = new Date(endDate);
+
       const leave = await leaveService.applyLeave({
-        ...req.body,
-        startDate: startObj,
-        endDate: endObj,
-        totalDays, // You must explicitly add this here
         tenantId,
         employeeId,
+        leavePolicyId,
+        startDate: startObj,
+        endDate: endObj,
+        reason: reason ?? null,
+        reviewedByUserId: req.user?.id,
       });
 
       res.status(201).json(leave);
     } catch (error: any) {
-      res.status(400).json({ message: error.message });
+      const status = error.statusCode ?? 400;
+      res.status(status).json({ message: error.message });
     }
   }
 
-
-  // modules/leave/leave.controller.ts
   async getLeaveApplications(
     req: AuthRequest,
     res: Response,
@@ -102,14 +94,12 @@ export class LeaveController {
     }
   }
 
-  // modules/leave/leave.controller.ts
   async getBalance(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req?.tenantId as string;
       const employeeId =
         (req.query.employeeId as string) || (req.user?.id as string);
 
-      // Extract year from query parameter (e.g., ?year=2026)
       const year = req.query.year
         ? parseInt(req.query.year as string)
         : new Date().getFullYear();
@@ -125,19 +115,16 @@ export class LeaveController {
     }
   }
 
-  // modules/leave/leave.controller.ts
   async getAllBalances(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req?.tenantId as string;
 
-      // 1. Get query parameters with defaults
       const year = req.query.year
         ? parseInt(req.query.year as string)
         : new Date().getFullYear();
       const page = parseInt(req.query.page as string) || 1;
       const limit = parseInt(req.query.limit as string) || 20;
 
-      // 2. Fetch data from service
       const result = await leaveService.getAllEmployeeBalances(
         tenantId,
         year,
@@ -151,13 +138,10 @@ export class LeaveController {
     }
   }
 
-  // modules/leave/leave.controller.ts
-
   async adjustBalance(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.tenantId as string;
 
-      // 2. Validate required fields from req.body
       const { employeeId, leavePolicyId, year, adjustmentAmount } = req.body;
 
       if (
@@ -171,7 +155,6 @@ export class LeaveController {
           .json({ message: "Missing required fields for adjustment" });
       }
 
-      // 3. Call the service
       const updatedBalance = await leaveService.adjustBalance(tenantId, {
         employeeId,
         leavePolicyId,
@@ -185,6 +168,25 @@ export class LeaveController {
       });
     } catch (error) {
       next(error);
+    }
+  }
+
+  /** GET /api/leaves/preview-days?startDate=&endDate= */
+  async previewDays(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId as string;
+      const startDate = new Date(String(req.query.startDate));
+      const endDate = new Date(String(req.query.endDate));
+
+      const preview = await leaveService.previewLeaveDays(
+        tenantId,
+        startDate,
+        endDate,
+      );
+      res.json(preview);
+    } catch (error: any) {
+      const status = error.statusCode ?? 400;
+      res.status(status).json({ message: error.message });
     }
   }
 }

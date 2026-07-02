@@ -1536,10 +1536,8 @@ export class CompatController {
         leavePolicyId: req.body.leaveTypeId ?? req.body.leavePolicyId,
         startDate,
         endDate,
-        totalDays:
-          req.body.totalDays ??
-          Math.floor((endDate.getTime() - startDate.getTime()) / 86_400_000) + 1,
         reason: req.body.notes ?? req.body.reason ?? null,
+        reviewedByUserId: req.user?.id,
       });
 
       res.status(201).json(mapLeaveApplicationToLegacy(leave));
@@ -1556,20 +1554,12 @@ export class CompatController {
         return res.status(400).json({ error: "Current user is not linked to an employee profile" });
       }
 
-      const existing = await prisma.leaveApplication.findFirst({
-        where: {
-          id: String(req.params.id),
-          tenantId: req.tenantId!,
-          employeeId,
-          status: LeaveStatus.PENDING,
-        },
-      });
-      if (!existing) {
-        return res.status(404).json({ error: "Pending leave request not found" });
-      }
-
-      await prisma.leaveApplication.delete({ where: { id: existing.id } });
-      res.json({ success: true, deletedId: existing.id });
+      const result = await leaveService.cancelPendingLeave(
+        req.tenantId!,
+        String(req.params.id),
+        employeeId,
+      );
+      res.json(result);
     } catch (error) {
       next(error);
     }

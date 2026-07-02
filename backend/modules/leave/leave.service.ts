@@ -1,8 +1,16 @@
 import { Decimal } from "@prisma/client/runtime/library";
 import { prisma } from "../../src/services/prisma.service";
-import { AttendanceStatus, LeaveStatus, LeaveType } from "@prisma/client";
-import { eachDayOfInterval } from "date-fns";
+import {
+  AttendanceStatus,
+  LeaveStatus,
+  LeaveType,
+  Prisma,
+} from "@prisma/client";
 import { formatInTimeZone } from "date-fns-tz";
+import {
+  computeCountableLeaveDays,
+  type HolidayDateRange,
+} from "./leave-days.util";
 
 function inferLeaveType(name: string): LeaveType {
   const normalized = name.toLowerCase();
@@ -24,7 +32,278 @@ function notFoundError(message: string): Error {
   return err;
 }
 
+function validationError(message: string): Error {
+  const err = new Error(message) as Error & { statusCode: number };
+  err.statusCode = 400;
+  return err;
+}
+
+type LeaveCalendarContext = {
+  timezone: string;
+  workingDays: Record<string, boolean> | null;
+  holidays: HolidayDateRange[];
+};
+
+type TxClient = Prisma.TransactionClient;
+
 export class LeaveService {
+  private async loadLeaveCalendarContext(
+    tenantId: string,
+  ): Promise<LeaveCalendarContext> {
+    const [settings, holidays] = await Promise.all([
+      prisma.tenantSetting.findUnique({ where: { tenantId } }),
+      prisma.holiday.findMany({ where: { tenantId } }),
+    ]);
+
+    return {
+      timezone: settings?.timezone || "UTC",
+      workingDays: (settings?.workingDays as Record<string, boolean> | null) ?? null,
+      holidays,
+    };
+  }
+
+  private resolveLeaveDays(
+    startDate: Date,
+    endDate: Date,
+    calendar: LeaveCalendarContext,
+  ) {
+    const result = computeCountableLeaveDays({
+      startDate,
+      endDate,
+      timezone: calendar.timezone,
+      workingDays: calendar.workingDays,
+      holidays: calendar.holidays,
+    });
+
+    if (result.totalDays <= 0) {
+      throw validationError(
+        "Leave range has no countable working days (weekends/holidays only).",
+      );
+    }
+
+    return result;
+  }
+
+  private async assertNoOverlappingLeave(
+    tenantId: string,
+    employeeId: string,
+    startDate: Date,
+    endDate: Date,
+    excludeLeaveId?: string,
+  ) {
+    const overlapping = await prisma.leaveApplication.findFirst({
+      where: {
+        tenantId,
+        employeeId,
+        status: { in: [LeaveStatus.PENDING, LeaveStatus.APPROVED] },
+        ...(excludeLeaveId ? { id: { not: excludeLeaveId } } : {}),
+        startDate: { lte: endDate },
+        endDate: { gte: startDate },
+      },
+      select: { id: true, startDate: true, endDate: true, status: true },
+    });
+
+    if (overlapping) {
+      throw validationError(
+        `Leave dates overlap an existing ${overlapping.status.toLowerCase()} request (${formatInTimeZone(overlapping.startDate, "UTC", "yyyy-MM-dd")} – ${formatInTimeZone(overlapping.endDate, "UTC", "yyyy-MM-dd")}).`,
+      );
+    }
+  }
+
+  private async ensureLeaveBalanceRecord(
+    tx: TxClient,
+    tenantId: string,
+    employeeId: string,
+    leavePolicyId: string,
+    year: number,
+  ) {
+    const existing = await tx.leaveBalance.findUnique({
+      where: {
+        employeeId_leavePolicyId_year: {
+          employeeId,
+          leavePolicyId,
+          year,
+        },
+      },
+    });
+    if (existing) return existing;
+
+    const policy = await tx.leavePolicy.findFirst({
+      where: { id: leavePolicyId, tenantId },
+    });
+    if (!policy) {
+      throw notFoundError("Leave policy not found");
+    }
+
+    const entitlement = Number(policy.maxDaysPerYear || 0);
+    return tx.leaveBalance.create({
+      data: {
+        tenantId,
+        employeeId,
+        leavePolicyId,
+        year,
+        totalAllocated: entitlement,
+        used: 0,
+        available: entitlement,
+      },
+    });
+  }
+
+  private async applyApprovedLeaveSideEffects(
+    tx: TxClient,
+    tenantId: string,
+    leave: {
+      employeeId: string;
+      leavePolicyId: string;
+      startDate: Date;
+      endDate: Date;
+      totalDays: number;
+    },
+    workDateKeys: string[],
+  ) {
+    for (const workDate of workDateKeys) {
+      await tx.attendance.upsert({
+        where: {
+          employeeId_workDate: {
+            employeeId: leave.employeeId,
+            workDate,
+          },
+        },
+        update: {
+          status: AttendanceStatus.LEAVE,
+          checkIn: null,
+          checkOut: null,
+          totalHours: new Decimal(0),
+          breakMinutes: 0,
+          lateMinutes: 0,
+          earlyOutMinutes: 0,
+          overtimeMinutes: 0,
+          approvedOvertimeMinutes: 0,
+          totalWorkedMinutes: 0,
+          payableMinutes: 0,
+          statusReason: "Approved leave",
+          method: "LEAVE",
+          source: "system",
+        },
+        create: {
+          tenantId,
+          employeeId: leave.employeeId,
+          workDate,
+          status: AttendanceStatus.LEAVE,
+          totalHours: new Decimal(0),
+          breakMinutes: 0,
+          lateMinutes: 0,
+          earlyOutMinutes: 0,
+          overtimeMinutes: 0,
+          approvedOvertimeMinutes: 0,
+          totalWorkedMinutes: 0,
+          payableMinutes: 0,
+          statusReason: "Approved leave",
+          method: "LEAVE",
+          source: "system",
+        },
+      });
+    }
+
+    const leaveYear = new Date(leave.startDate).getFullYear();
+    const days = Number(leave.totalDays);
+
+    await this.ensureLeaveBalanceRecord(
+      tx,
+      tenantId,
+      leave.employeeId,
+      leave.leavePolicyId,
+      leaveYear,
+    );
+
+    const balance = await tx.leaveBalance.update({
+      where: {
+        employeeId_leavePolicyId_year: {
+          employeeId: leave.employeeId,
+          leavePolicyId: leave.leavePolicyId,
+          year: leaveYear,
+        },
+      },
+      data: {
+        used: { increment: days },
+        available: { decrement: days },
+      },
+    });
+
+    const allocated = Number(balance.totalAllocated);
+    const used = Number(balance.used);
+    if (used < 0 || Number(balance.available) < 0) {
+      throw validationError("Leave balance cannot go negative.");
+    }
+    if (used > allocated && allocated > 0) {
+      throw validationError("Insufficient leave balance for approval.");
+    }
+  }
+
+  private async revertApprovedLeaveSideEffects(
+    tx: TxClient,
+    tenantId: string,
+    leave: {
+      employeeId: string;
+      leavePolicyId: string;
+      startDate: Date;
+      endDate: Date;
+      totalDays: number;
+    },
+    workDateKeys: string[],
+  ) {
+    for (const workDate of workDateKeys) {
+      const row = await tx.attendance.findUnique({
+        where: {
+          employeeId_workDate: {
+            employeeId: leave.employeeId,
+            workDate,
+          },
+        },
+      });
+
+      if (
+        row &&
+        row.method === "LEAVE" &&
+        row.source === "system" &&
+        row.status === AttendanceStatus.LEAVE
+      ) {
+        await tx.attendance.delete({
+          where: { id: row.id },
+        });
+      }
+    }
+
+    const leaveYear = new Date(leave.startDate).getFullYear();
+    const days = Number(leave.totalDays);
+
+    const balance = await tx.leaveBalance.findUnique({
+      where: {
+        employeeId_leavePolicyId_year: {
+          employeeId: leave.employeeId,
+          leavePolicyId: leave.leavePolicyId,
+          year: leaveYear,
+        },
+      },
+    });
+
+    if (!balance) return;
+
+    await tx.leaveBalance.update({
+      where: {
+        employeeId_leavePolicyId_year: {
+          employeeId: leave.employeeId,
+          leavePolicyId: leave.leavePolicyId,
+          year: leaveYear,
+        },
+      },
+      data: {
+        used: { decrement: days },
+        available: { increment: days },
+      },
+    });
+  }
+
   async createLeavePolicy(tenantId: string, data: any) {
     return prisma.leavePolicy.create({
       data: {
@@ -41,21 +320,32 @@ export class LeaveService {
     });
   }
 
-  async applyLeave(data: any) {
-    if (data.leavePolicyId && data.totalDays) {
-      await this.validateLeaveRequest(
-        data.tenantId,
-        data.employeeId,
-        data.leavePolicyId,
-        Number(data.totalDays),
-        data.startDate, // Pass the date from the request body
-      );
+  async applyLeave(data: {
+    tenantId: string;
+    employeeId: string;
+    leavePolicyId: string;
+    startDate: Date;
+    endDate: Date;
+    reason?: string | null;
+    reviewedByUserId?: string;
+  }) {
+    const { tenantId, employeeId, leavePolicyId, startDate, endDate } = data;
+
+    if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
+      throw validationError("Invalid leave date range.");
+    }
+
+    const policy = await prisma.leavePolicy.findFirst({
+      where: { id: leavePolicyId, tenantId, isActive: true },
+    });
+    if (!policy) {
+      throw notFoundError("Leave policy not found");
     }
 
     const employee = await prisma.employee.findFirst({
       where: {
-        id: data.employeeId,
-        tenantId: data.tenantId,
+        id: employeeId,
+        tenantId,
         deletedAt: null,
       },
       select: {
@@ -68,13 +358,73 @@ export class LeaveService {
       throw notFoundError("Employee not found");
     }
 
-    return prisma.leaveApplication.create({
+    const calendar = await this.loadLeaveCalendarContext(tenantId);
+    const { totalDays, workDateKeys } = this.resolveLeaveDays(
+      startDate,
+      endDate,
+      calendar,
+    );
+
+    await this.assertNoOverlappingLeave(
+      tenantId,
+      employeeId,
+      startDate,
+      endDate,
+    );
+
+    await this.validateLeaveRequest(
+      tenantId,
+      employeeId,
+      leavePolicyId,
+      totalDays,
+      startDate,
+    );
+
+    const leave = await prisma.leaveApplication.create({
       data: {
-        ...data,
-        totalDays: new Decimal(data.totalDays || 0),
+        tenantId,
+        employeeId,
+        leavePolicyId,
+        startDate,
+        endDate,
+        totalDays,
+        reason: data.reason ?? null,
+        status: LeaveStatus.PENDING,
         assignedApproverEmployeeId: employee.reportingManagerId ?? null,
       },
     });
+
+    if (!policy.requiresApproval) {
+      return this.updateLeaveStatus(leave.id, tenantId, LeaveStatus.APPROVED, {
+        isAdminOverride: true,
+        reviewedByUserId: data.reviewedByUserId,
+        workDateKeys,
+      });
+    }
+
+    return leave;
+  }
+
+  async cancelPendingLeave(
+    tenantId: string,
+    leaveId: string,
+    employeeId: string,
+  ) {
+    const existing = await prisma.leaveApplication.findFirst({
+      where: {
+        id: leaveId,
+        tenantId,
+        employeeId,
+        status: LeaveStatus.PENDING,
+      },
+    });
+
+    if (!existing) {
+      throw notFoundError("Pending leave request not found");
+    }
+
+    await prisma.leaveApplication.delete({ where: { id: existing.id } });
+    return { success: true, deletedId: existing.id };
   }
 
   async updateLeaveStatus(
@@ -86,142 +436,139 @@ export class LeaveService {
       reviewerEmployeeId?: string;
       isAdminOverride?: boolean;
       approvalComment?: string | null;
+      /** Precomputed at apply time to keep approval consistent */
+      workDateKeys?: string[];
     } = {},
   ) {
-  const normalizedStatus = status.toUpperCase() as LeaveStatus;
+    const normalizedStatus = status.toUpperCase() as LeaveStatus;
 
-  return prisma.$transaction(async (tx) => {
-    const existingLeave = await tx.leaveApplication.findFirst({
-      where: { id, tenantId },
-      include: {
-        employee: {
-          select: {
-            reportingManagerId: true,
-          },
-        },
-      },
-    });
-
-    if (!existingLeave) {
-      throw notFoundError("Leave application not found");
-    }
-
-    const leaveWithApproval = existingLeave as typeof existingLeave & {
-      assignedApproverEmployeeId?: string | null;
-    };
-
-    if (!options.isAdminOverride) {
-      const reviewerEmployeeId = options.reviewerEmployeeId;
-      const assignedApproverEmployeeId =
-        leaveWithApproval.assignedApproverEmployeeId ??
-        existingLeave.employee.reportingManagerId;
-
-      if (!reviewerEmployeeId || assignedApproverEmployeeId !== reviewerEmployeeId) {
-        throw forbiddenError("You can only review leave requests assigned to your team.");
-      }
-    }
-
-    const reviewData =
-      normalizedStatus === LeaveStatus.PENDING
-        ? {
-            reviewedByUserId: null,
-            reviewedAt: null,
-            approvalComment: null,
-          }
-        : {
-            reviewedByUserId: options.reviewedByUserId ?? null,
-            reviewedAt: new Date(),
-            approvalComment: options.approvalComment ?? null,
-          };
-
-    // 1. Update the leave application status
-    const leave = await tx.leaveApplication.update({
-      where: { id, tenantId },
-      data: {
-        status: normalizedStatus,
-        ...reviewData,
-      },
-    });
-
-    if (
-      normalizedStatus === LeaveStatus.APPROVED &&
-      existingLeave.status !== LeaveStatus.APPROVED
-    ) {
-      // 2. Upsert Attendance rows so approved leave never appears as absent.
-      const settings = await tx.tenantSetting.findUnique({ where: { tenantId } });
-      const timezone = settings?.timezone || "UTC";
-      const leaveDays = eachDayOfInterval({
-        start: leave.startDate,
-        end: leave.endDate,
-      });
-
-      for (const day of leaveDays) {
-        const workDate = formatInTimeZone(day, timezone, "yyyy-MM-dd");
-        await tx.attendance.upsert({
-          where: {
-            employeeId_workDate: {
-              employeeId: leave.employeeId,
-              workDate,
+    return prisma.$transaction(async (tx) => {
+      const existingLeave = await tx.leaveApplication.findFirst({
+        where: { id, tenantId },
+        include: {
+          employee: {
+            select: {
+              reportingManagerId: true,
             },
           },
-          update: {
-            status: AttendanceStatus.LEAVE,
-            checkIn: null,
-            checkOut: null,
-            totalHours: new Decimal(0),
-            breakMinutes: 0,
-            lateMinutes: 0,
-            earlyOutMinutes: 0,
-            overtimeMinutes: 0,
-            approvedOvertimeMinutes: 0,
-            totalWorkedMinutes: 0,
-            payableMinutes: 0,
-            statusReason: "Approved leave",
-            method: "LEAVE",
-            source: "system",
-          },
-          create: {
-            tenantId,
-            employeeId: leave.employeeId,
-            workDate,
-            status: AttendanceStatus.LEAVE,
-            totalHours: new Decimal(0),
-            breakMinutes: 0,
-            lateMinutes: 0,
-            earlyOutMinutes: 0,
-            overtimeMinutes: 0,
-            approvedOvertimeMinutes: 0,
-            totalWorkedMinutes: 0,
-            payableMinutes: 0,
-            statusReason: "Approved leave",
-            method: "LEAVE",
-            source: "system",
-          },
-        });
-      }
-
-      // 3. Update the LeaveBalance table (Stateful update)
-      const leaveYear = new Date(leave.startDate).getFullYear();
-
-      await tx.leaveBalance.update({
-        where: {
-          employeeId_leavePolicyId_year: {
-            employeeId: leave.employeeId,
-            leavePolicyId: leave.leavePolicyId,
-            year: leaveYear,
-          },
-        },
-        data: {
-          used: { increment: leave.totalDays },
-          available: { decrement: leave.totalDays },
         },
       });
-    }
 
-    return leave;
-  });
-}
+      if (!existingLeave) {
+        throw notFoundError("Leave application not found");
+      }
 
+      const leaveWithApproval = existingLeave as typeof existingLeave & {
+        assignedApproverEmployeeId?: string | null;
+      };
+
+      if (!options.isAdminOverride) {
+        const reviewerEmployeeId = options.reviewerEmployeeId;
+        const assignedApproverEmployeeId =
+          leaveWithApproval.assignedApproverEmployeeId ??
+          existingLeave.employee.reportingManagerId;
+
+        if (
+          !reviewerEmployeeId ||
+          assignedApproverEmployeeId !== reviewerEmployeeId
+        ) {
+          throw forbiddenError(
+            "You can only review leave requests assigned to your team.",
+          );
+        }
+      }
+
+      const wasApproved = existingLeave.status === LeaveStatus.APPROVED;
+      const willBeApproved = normalizedStatus === LeaveStatus.APPROVED;
+      const isReversal =
+        wasApproved &&
+        (normalizedStatus === LeaveStatus.REJECTED ||
+          normalizedStatus === LeaveStatus.PENDING);
+
+      if (willBeApproved && !wasApproved) {
+        const calendar = await this.loadLeaveCalendarContext(tenantId);
+        const { workDateKeys } = this.resolveLeaveDays(
+          existingLeave.startDate,
+          existingLeave.endDate,
+          calendar,
+        );
+
+        await this.assertNoOverlappingLeave(
+          tenantId,
+          existingLeave.employeeId,
+          existingLeave.startDate,
+          existingLeave.endDate,
+          existingLeave.id,
+        );
+
+        await this.validateLeaveRequest(
+          tenantId,
+          existingLeave.employeeId,
+          existingLeave.leavePolicyId,
+          Number(existingLeave.totalDays),
+          existingLeave.startDate,
+        );
+
+        options.workDateKeys = workDateKeys;
+      }
+
+      const reviewData =
+        normalizedStatus === LeaveStatus.PENDING
+          ? {
+              reviewedByUserId: null,
+              reviewedAt: null,
+              approvalComment: null,
+            }
+          : {
+              reviewedByUserId: options.reviewedByUserId ?? null,
+              reviewedAt: new Date(),
+              approvalComment: options.approvalComment ?? null,
+            };
+
+      const leave = await tx.leaveApplication.update({
+        where: { id, tenantId },
+        data: {
+          status: normalizedStatus,
+          ...reviewData,
+        },
+      });
+
+      if (isReversal) {
+        const calendar = await this.loadLeaveCalendarContext(tenantId);
+        const { workDateKeys } = this.resolveLeaveDays(
+          existingLeave.startDate,
+          existingLeave.endDate,
+          calendar,
+        );
+
+        await this.revertApprovedLeaveSideEffects(
+          tx,
+          tenantId,
+          existingLeave,
+          workDateKeys,
+        );
+      }
+
+      if (willBeApproved && !wasApproved) {
+        const workDateKeys =
+          options.workDateKeys ??
+          this.resolveLeaveDays(
+            existingLeave.startDate,
+            existingLeave.endDate,
+            await this.loadLeaveCalendarContext(tenantId),
+          ).workDateKeys;
+
+        await this.applyApprovedLeaveSideEffects(
+          tx,
+          tenantId,
+          existingLeave,
+          workDateKeys,
+        );
+      }
+
+      return leave;
+    });
+  }
 
   async getLeavePolicies(tenantId: string) {
     return prisma.leavePolicy.findMany({
@@ -279,7 +626,9 @@ export class LeaveService {
     ]);
 
     if (balanceCount > 0 || applicationCount > 0) {
-      throw new Error("This leave type is already allotted to employees and cannot be deleted. Mark it inactive instead.");
+      throw new Error(
+        "This leave type is already allotted to employees and cannot be deleted. Mark it inactive instead.",
+      );
     }
 
     await prisma.leavePolicy.delete({
@@ -287,127 +636,122 @@ export class LeaveService {
     });
   }
 
-  // modules/leave/leave.service.ts
-  // modules/leave/leave.service.ts
-async getEmployeeBalance(tenantId: string, employeeId: string, year: number) {
-  // 1. Fetch employee, existing balances, and global policies in parallel
+  async getEmployeeBalance(tenantId: string, employeeId: string, year: number) {
     if (!employeeId) {
-    throw new Error("User is not linked to an employee profile.");
-  }
-
-  const employee = await prisma.employee.findUnique({
-    where: { id: employeeId },
-    select: { firstName: true, lastName: true }
-  });
-
-  // If no employee record is found, return empty or throw error
-  if (!employee) {
-    console.warn(`No employee found for ID: ${employeeId}`);
-    return []; 
-  }
-  const [existingBalances, policies] = await Promise.all([
-    prisma.leaveBalance.findMany({
-      where: { tenantId, employeeId, year },
-      include: { policy: { select: { name: true } } }
-    }),
-    prisma.leavePolicy.findMany({
-      where: { tenantId, isActive: true }
-    })
-  ]);
-
-  const employeeName = employee ? `${employee.firstName} ${employee.lastName}` : "Unknown";
-
-  // 2. If records exist in LeaveBalance, return them
-  if (existingBalances.length > 0) {
-    return existingBalances.map((b) => ({
-      entitlement: Number(b.totalAllocated || 0),
-      policyId: b.leavePolicyId,
-      policyName: b.policy?.name || "Unknown Policy",
-      remaining: Number(b.available || 0),
-      used: Number(b.used || 0),
-      year: b.year,
-      employeeId: b.employeeId,
-      employeeName: employeeName
-    }));
-  }
-
-  // 3. Fallback: Create balance records from Policies if they don't exist yet
-  // This ensures your table gets populated automatically
-  const newBalances = await Promise.all(
-    policies.map(async (policy) => {
-      const entitlement = Number(policy.maxDaysPerYear || 0);
-      
-      const created = await prisma.leaveBalance.create({
-        data: {
-          tenantId,
-          employeeId,
-          leavePolicyId: policy.id,
-          year: year,
-          totalAllocated: entitlement,
-          used: 0,
-          available: entitlement,
-        },
-        include: { policy: { select: { name: true } } }
-      });
-
-      return {
-        entitlement: Number(created.totalAllocated),
-        policyId: created.leavePolicyId,
-        policyName: created.policy?.name,
-        remaining: Number(created.available),
-        used: Number(created.used),
-        year: created.year,
-        employeeId: employeeId,
-        employeeName: employeeName
-      };
-    })
-  );
-
-  return newBalances;
-}
-
-async getAllEmployeeBalances(tenantId: string, year: number, page: number, limit: number) {
-  const skip = (page - 1) * limit;
-
-  // 1. Get paginated active employees
-  const [employees, total] = await Promise.all([
-    prisma.employee.findMany({
-      where: { tenantId, status: "active", deletedAt: null },
-      skip,
-      take: limit,
-      select: { id: true, firstName: true, lastName: true },
-    }),
-    prisma.employee.count({ where: { tenantId, status: "active", deletedAt: null } }),
-  ]);
-
-  // 2. Map through employees and collect all policy balances
-  const flatBalances = [];
-
-  for (const emp of employees) {
-    // This will now either fetch or INITIALIZE the balances
-    const balances = await this.getEmployeeBalance(tenantId, emp.id, year);
-    
-    for (const b of balances) {
-      flatBalances.push({
-        ...b,
-        employeeId: emp.id,
-        employeeName: `${emp.firstName} ${emp.lastName}`
-      });
+      throw new Error("User is not linked to an employee profile.");
     }
+
+    const employee = await prisma.employee.findUnique({
+      where: { id: employeeId },
+      select: { firstName: true, lastName: true },
+    });
+
+    if (!employee) {
+      console.warn(`No employee found for ID: ${employeeId}`);
+      return [];
+    }
+
+    const [existingBalances, policies] = await Promise.all([
+      prisma.leaveBalance.findMany({
+        where: { tenantId, employeeId, year },
+        include: { policy: { select: { name: true } } },
+      }),
+      prisma.leavePolicy.findMany({
+        where: { tenantId, isActive: true },
+      }),
+    ]);
+
+    const employeeName = `${employee.firstName} ${employee.lastName}`;
+
+    if (existingBalances.length > 0) {
+      return existingBalances.map((b) => ({
+        entitlement: Number(b.totalAllocated || 0),
+        policyId: b.leavePolicyId,
+        policyName: b.policy?.name || "Unknown Policy",
+        remaining: Number(b.available || 0),
+        used: Number(b.used || 0),
+        year: b.year,
+        employeeId: b.employeeId,
+        employeeName,
+      }));
+    }
+
+    const newBalances = await Promise.all(
+      policies.map(async (policy) => {
+        const entitlement = Number(policy.maxDaysPerYear || 0);
+
+        const created = await prisma.leaveBalance.create({
+          data: {
+            tenantId,
+            employeeId,
+            leavePolicyId: policy.id,
+            year,
+            totalAllocated: entitlement,
+            used: 0,
+            available: entitlement,
+          },
+          include: { policy: { select: { name: true } } },
+        });
+
+        return {
+          entitlement: Number(created.totalAllocated),
+          policyId: created.leavePolicyId,
+          policyName: created.policy?.name,
+          remaining: Number(created.available),
+          used: Number(created.used),
+          year: created.year,
+          employeeId,
+          employeeName,
+        };
+      }),
+    );
+
+    return newBalances;
   }
 
-  return {
-    data: flatBalances,
-    meta: {
-      total,
-      page,
-      limit,
-      totalPages: Math.ceil(total / limit),
-    },
-  };
-}
+  async getAllEmployeeBalances(
+    tenantId: string,
+    year: number,
+    page: number,
+    limit: number,
+  ) {
+    const skip = (page - 1) * limit;
 
-  // modules/leave/leave.service.ts
+    const [employees, total] = await Promise.all([
+      prisma.employee.findMany({
+        where: { tenantId, status: "active", deletedAt: null },
+        skip,
+        take: limit,
+        select: { id: true, firstName: true, lastName: true },
+      }),
+      prisma.employee.count({ where: { tenantId, status: "active", deletedAt: null } }),
+    ]);
+
+    const flatBalances = [];
+
+    for (const emp of employees) {
+      const balances = await this.getEmployeeBalance(tenantId, emp.id, year);
+
+      for (const b of balances) {
+        flatBalances.push({
+          ...b,
+          employeeId: emp.id,
+          employeeName: `${emp.firstName} ${emp.lastName}`,
+        });
+      }
+    }
+
+    return {
+      data: flatBalances,
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
+  }
+
   async getLeaveApplications(tenantId: string, filters: any) {
     try {
       const {
@@ -419,17 +763,18 @@ async getAllEmployeeBalances(tenantId: string, year: number, page: number, limit
         page = 1,
         limit = 10,
       } = filters;
-      
+
       const skip = Math.max(0, (Number(page) - 1) * Number(limit));
       const take = Number(limit);
 
-      // Build dynamic where clause
       const where: any = {
         tenantId,
         employee: { deletedAt: null },
       };
       if (employeeId) where.employeeId = employeeId;
-      if (assignedApproverEmployeeId) where.assignedApproverEmployeeId = assignedApproverEmployeeId;
+      if (assignedApproverEmployeeId) {
+        where.assignedApproverEmployeeId = assignedApproverEmployeeId;
+      }
       if (status) where.status = status.toUpperCase() as LeaveStatus;
       if (startDate || endDate) {
         where.startDate = {
@@ -438,9 +783,8 @@ async getAllEmployeeBalances(tenantId: string, year: number, page: number, limit
         };
       }
 
-      // Execute sequentially to prevent "Server closed connection" during high load
       const total = await prisma.leaveApplication.count({ where });
-      
+
       const data = await prisma.leaveApplication.findMany({
         where,
         skip,
@@ -454,27 +798,29 @@ async getAllEmployeeBalances(tenantId: string, year: number, page: number, limit
         orderBy: { createdAt: "desc" },
       });
 
-      return { 
-        data, 
-        meta: { 
-          total, 
-          page: Number(page), 
+      return {
+        data,
+        meta: {
+          total,
+          page: Number(page),
           limit: Number(limit),
-          totalPages: Math.ceil(total / take)
-        } 
+          totalPages: Math.ceil(total / take),
+        },
       };
     } catch (error) {
       console.error("Leave search error:", error);
-      throw new Error("Failed to fetch leave applications. Database connection may be unstable.");
+      throw new Error(
+        "Failed to fetch leave applications. Database connection may be unstable.",
+      );
     }
   }
 
-  async getTeamLeaveApplications(tenantId: string, managerEmployeeId: string, filters: any) {
-    const {
-      status,
-      page = 1,
-      limit = 100,
-    } = filters;
+  async getTeamLeaveApplications(
+    tenantId: string,
+    managerEmployeeId: string,
+    filters: any,
+  ) {
+    const { status, page = 1, limit = 100 } = filters;
 
     const skip = Math.max(0, (Number(page) - 1) * Number(limit));
     const take = Number(limit);
@@ -522,14 +868,13 @@ async getAllEmployeeBalances(tenantId: string, year: number, page: number, limit
     };
   }
 
-
   async adjustBalance(
     tenantId: string,
     data: {
       employeeId: string;
       leavePolicyId: string;
       year: number;
-      adjustmentAmount: number; // e.g., 2 to add, -2 to remove
+      adjustmentAmount: number;
     },
   ) {
     return prisma.leaveBalance.upsert({
@@ -561,25 +906,31 @@ async getAllEmployeeBalances(tenantId: string, year: number, page: number, limit
     employeeId: string,
     policyId: string,
     requestedDays: number,
-    startDate: Date, // Add startDate to determine which year's balance to check
+    startDate: Date,
   ) {
-    // 1. Get the year from the leave start date
     const year = new Date(startDate).getFullYear();
-
-    // 2. Pass the year to the balance checker
     const balances = await this.getEmployeeBalance(tenantId, employeeId, year);
-
     const targetPolicy = balances.find((b) => b.policyId === policyId);
 
-    // 3. Validation logic
     if (targetPolicy && targetPolicy.entitlement > 0) {
       if (targetPolicy.remaining < requestedDays) {
-        throw new Error(
+        throw validationError(
           `Insufficient leave balance for ${year}. Remaining: ${targetPolicy.remaining} days.`,
         );
       }
     }
+
     return true;
+  }
+
+  /** Preview countable days for a date range (ESS / admin UI). */
+  async previewLeaveDays(
+    tenantId: string,
+    startDate: Date,
+    endDate: Date,
+  ) {
+    const calendar = await this.loadLeaveCalendarContext(tenantId);
+    return this.resolveLeaveDays(startDate, endDate, calendar);
   }
 
   async initializeDefaultLeaveTypes(tenantId: string) {

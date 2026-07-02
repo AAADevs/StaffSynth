@@ -5,6 +5,9 @@ import { requirePermission } from '../../src/middlewares/rbac.middleware';
 const router = Router();
 const leaveController = new LeaveController();
 
+// Preview countable leave days for a date range
+router.get('/preview-days', (req, res, next) => leaveController.previewDays(req, res, next));
+
 // Balance check
 router.get('/balance', requirePermission("leaves", "view"), (req, res, next) => leaveController.getBalance(req, res, next));
 router.get('/all-balances', requirePermission("leaves", "view"), (req, res, next) => leaveController.getAllBalances(req, res, next));
