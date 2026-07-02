@@ -12,6 +12,10 @@ import {
   toAttendanceAuditSnapshot,
   validateOverrideReason,
 } from "./manual-audit.service";
+import {
+  assertAttendanceMutable,
+  isAttendancePayrollLocked,
+} from "../payroll/payroll-period-lock.service";
 import { resolveLogicalWorkDateKey } from "./shift-window.service";
 import { buildShiftConfig } from "./shift-punch-classifier";
 
@@ -118,6 +122,14 @@ export async function applyManualUpsertWithAudit(
     },
   });
 
+  if (existing && isAttendancePayrollLocked(existing.flags)) {
+    throw new Error(
+      `Attendance for ${payload.workDate} is locked by an approved payroll period.`,
+    );
+  }
+
+  await assertAttendanceMutable(tenantId, payload.workDate);
+
   const needsReason =
     !!existing || normalizeStatus(payload.status) === AttendanceStatus.ABSENT;
   const reason = resolveOverrideReason(
@@ -215,6 +227,12 @@ export async function applyManualUpdateByIdWithAudit(
     throw new Error("Attendance record not found");
   }
 
+  if (isAttendancePayrollLocked(existing.flags)) {
+    throw new Error(
+      `Attendance for ${existing.workDate} is locked by an approved payroll period.`,
+    );
+  }
+
   const before = toAttendanceAuditSnapshot(existing);
   const employee = existing.employee;
   const shift = employee?.shift ?? null;
@@ -274,6 +292,8 @@ export async function applyManualUpdateByIdWithAudit(
     overrideReason: reason,
   };
 
+  await assertAttendanceMutable(tenantId, workDate);
+
   const record = await prisma.attendance.upsert(
     buildUpsert(tenantId, payload, adminId, employee),
   );
@@ -307,6 +327,14 @@ export async function applyManualDeleteWithAudit(
   if (!existing) {
     throw new Error("Attendance record not found");
   }
+
+  if (isAttendancePayrollLocked(existing.flags)) {
+    throw new Error(
+      `Attendance for ${existing.workDate} is locked by an approved payroll period.`,
+    );
+  }
+
+  await assertAttendanceMutable(tenantId, existing.workDate);
 
   const before = toAttendanceAuditSnapshot(existing);
 

@@ -8,6 +8,7 @@ import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { prisma } from "../services/prisma.service";
 import { getDateKey } from "../common/date-key";
 import logger from "../common/logger";
+import { isAttendancePayrollLocked } from "../payroll/payroll-period-lock.service";
 
 export interface AbsenceEvaluationResult {
   employeeId: string;
@@ -20,6 +21,7 @@ export interface AbsenceEvaluationResult {
     | "SKIPPED_ALREADY_EXISTS"
     | "SKIPPED_HAS_CLOCKIN"
     | "SKIPPED_NO_HISTORY"
+    | "SKIPPED_PAYROLL_LOCKED"
     | "ERROR";
   absentDate?: string;
   reason?: string;
@@ -135,6 +137,15 @@ export async function evaluateAbsence(
     });
 
     if (existingRecord) {
+      if (isAttendancePayrollLocked(existingRecord.flags)) {
+        return {
+          employeeId,
+          action: "SKIPPED_PAYROLL_LOCKED",
+          absentDate: absentDateKey,
+          reason: "Payroll-locked record exists",
+        };
+      }
+
       if (
         existingRecord.isManualEdit ||
         existingRecord.source === "manual" ||

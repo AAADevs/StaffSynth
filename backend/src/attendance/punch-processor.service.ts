@@ -17,6 +17,7 @@ import {
   type AttendanceState,
 } from "./attendance-engine";
 import { getShiftWindowForPunch } from "./shift-window.service";
+import { isAttendancePayrollLocked } from "../payroll/payroll-period-lock.service";
 
 export interface ProcessRawPunchInput {
   id: string;
@@ -309,6 +310,18 @@ export async function processRawPunchForPrisma(
         },
       },
     });
+
+    if (existing && isAttendancePayrollLocked(existing.flags)) {
+      await prisma.rawPunch.update({
+        where: { id: punch.id },
+        data: { isProcessed: true, rejectedReason: "PAYROLL_LOCKED" },
+      });
+      return {
+        success: false,
+        reason: "PAYROLL_LOCKED",
+        workDate: workDateStr,
+      };
+    }
 
     if (
       existing?.checkIn &&

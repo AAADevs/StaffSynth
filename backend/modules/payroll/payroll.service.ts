@@ -3,6 +3,10 @@ import { prisma } from "../../src/services/prisma.service";
 import { payrollSnapshotBuilder } from "../../src/payroll/payroll-snapshot-builder.service";
 import { payrollRuleEngine } from "../../src/payroll/payroll-rule-engine";
 import { generateSalarySlipPDF } from "../../src/payroll/salary-slip-pdf.service";
+import {
+  isPeriodClosed,
+  lockAttendanceForPeriod,
+} from "../../src/payroll/payroll-period-lock.service";
 
 const db = prisma as any;
 
@@ -283,6 +287,17 @@ export class PayrollService {
       throw new Error("Paid payroll entries cannot be edited");
     }
 
+    if ((existing as any).periodId) {
+      const period = await db.payrollPeriod.findFirst({
+        where: { id: (existing as any).periodId, tenantId },
+      });
+      if (period && isPeriodClosed(period.status)) {
+        throw new Error(
+          "Payroll entries in approved or locked periods cannot be edited",
+        );
+      }
+    }
+
     const grossPay =
       data.grossPay !== undefined ? toNumber(data.grossPay) : toNumber((existing as any).grossSalary);
     const taxDeduction =
@@ -345,13 +360,18 @@ export class PayrollService {
           approvedAt: new Date(),
         },
       });
-      return { update, updatedPeriod };
+      const attendanceRecordsLocked = await lockAttendanceForPeriod(
+        tenantId,
+        periodId,
+        tx,
+      );
+      return { update, updatedPeriod, attendanceRecordsLocked };
     });
 
     return {
       periodId,
       entriesApproved: result.update.count,
-      attendanceRecordsLocked: 0,
+      attendanceRecordsLocked: result.attendanceRecordsLocked,
       period: mapPeriod(result.updatedPeriod),
     };
   }
@@ -409,12 +429,19 @@ export class PayrollService {
         data: { status: "locked", lockedBy: userId || null, lockedAt: now },
       });
 
-      return { updatedPeriod, paidCount: payrollIds.length };
+      const attendanceRecordsLocked = await lockAttendanceForPeriod(
+        tenantId,
+        periodId,
+        tx,
+      );
+
+      return { updatedPeriod, paidCount: payrollIds.length, attendanceRecordsLocked };
     });
 
     return {
       periodId,
       entriesPaid: result.paidCount,
+      attendanceRecordsLocked: result.attendanceRecordsLocked,
       period: mapPeriod(result.updatedPeriod),
     };
   }

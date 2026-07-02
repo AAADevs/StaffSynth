@@ -11,6 +11,7 @@ import {
   computeCountableLeaveDays,
   type HolidayDateRange,
 } from "./leave-days.util";
+import { assertWorkDatesMutable } from "../../src/payroll/payroll-period-lock.service";
 
 function inferLeaveType(name: string): LeaveType {
   const normalized = name.toLowerCase();
@@ -161,6 +162,8 @@ export class LeaveService {
     },
     workDateKeys: string[],
   ) {
+    await assertWorkDatesMutable(tenantId, workDateKeys);
+
     for (const workDate of workDateKeys) {
       await tx.attendance.upsert({
         where: {
