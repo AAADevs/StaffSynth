@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/popover";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import DatePicker from "react-datepicker";
 import "react-datepicker/dist/react-datepicker.css";
@@ -51,6 +52,16 @@ import { getShiftTimeDefaults } from "@/lib/shift-times";
 import { AttendanceHeatmap } from "@/components/attendance-heatmap";
 import { AttendanceOverrideModal } from "@/components/attendance-override-modal";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+
+function hasLateAttendanceFlag(record: AttendanceWithEmployee | null): boolean {
+  if (!record) return false;
+  const attendanceFlag = (record as any).attendanceFlag;
+  if (attendanceFlag?.code === "LATE") return true;
+  const flags = (record as any).flags;
+  if (flags && typeof flags === "object" && flags.LATE && !flags.LATE_WAIVED) return true;
+  return false;
+}
+
 export default function Attendance() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -83,6 +94,7 @@ export default function Attendance() {
     clockOut: string;
     attendanceStatus: string;
     reason: string;
+    waiveLate: boolean;
   } | null>(null);
   const [overrideRecord, setOverrideRecord] = useState<AttendanceWithEmployee | null>(null);
   const [expandedEmployeeId, setExpandedEmployeeId] = useState<string | null>(null);
@@ -124,6 +136,8 @@ export default function Attendance() {
   const { hasPermission } = usePermissions();
   const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
   const isSuperAdmin = normalizedRole === 'super_admin';
+  const isAdmin = normalizedRole === 'admin';
+  const canWaiveLateFlag = isSuperAdmin || isAdmin;
   const canEditAttendance = hasPermission("attendance", "edit");
 
   const { data: companySettings } = useQuery<{ logoUrl?: string; companyName?: string } | null>({
@@ -663,6 +677,7 @@ export default function Attendance() {
         clockOut: clockOutCompanyTz ? formatLocalDateTime(clockOutCompanyTz) : "",
         attendanceStatus: (record as any).attendanceStatus || 'present',
         reason: (record as any).overrideReason || '',
+        waiveLate: false,
       });
     }
   };
@@ -727,6 +742,7 @@ export default function Attendance() {
         overrideReason: editFormData.reason.trim(),
         employeeId: editingRecord.employeeId,
         workDate: workDateValue,
+        ...(canWaiveLateFlag && editFormData.waiveLate ? { waiveLate: true } : {}),
       };
     }
     
@@ -1677,6 +1693,37 @@ export default function Attendance() {
                   })()}
 
                   {/* Reason Field (Mandatory) */}
+                  {canWaiveLateFlag &&
+                    hasLateAttendanceFlag(editingRecord) &&
+                    editFormData.attendanceStatus !== "absent" &&
+                    editFormData.attendanceStatus !== "paid_leave" && (
+                    <div className="mb-[15px] rounded-[10px] border border-[rgba(234,179,8,0.25)] bg-[rgba(234,179,8,0.08)] p-3">
+                      <div className="flex items-start gap-3">
+                        <Checkbox
+                          id="waive-late-flag"
+                          checked={editFormData.waiveLate}
+                          onCheckedChange={(checked) =>
+                            setEditFormData({ ...editFormData, waiveLate: checked === true })
+                          }
+                          className="mt-0.5 border-[rgba(234,179,8,0.5)] data-[state=checked]:bg-[#eab308] data-[state=checked]:border-[#eab308]"
+                        />
+                        <div>
+                          <Label
+                            htmlFor="waive-late-flag"
+                            className="text-[13px] leading-[20px] text-[#f9faff] cursor-pointer"
+                            style={{ fontFamily: "'Aeonik', sans-serif" }}
+                          >
+                            Remove late arrival flag
+                          </Label>
+                          <p className="text-[12px] leading-[18px] text-[#c3c8d9] mt-1">
+                            Use when the employee completed required hours despite arriving late.
+                            This action is logged for audit.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="mb-[15px]">
                     <Label 
                       htmlFor="edit-reason"

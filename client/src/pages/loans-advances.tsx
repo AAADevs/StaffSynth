@@ -80,6 +80,10 @@ function getInitials(name: string) {
   return `${parts[0]?.[0] ?? ""}${parts[1]?.[0] ?? ""}`.toUpperCase() || "EE";
 }
 
+function recordLabel(type: "loan" | "advance") {
+  return type === "advance" ? "Advance" : "Loan";
+}
+
 function statusBadgeClass(status: string) {
   switch (status) {
     case "active":
@@ -180,7 +184,10 @@ export default function LoansAdvancesPage() {
       return await res.json();
     },
     onSuccess: () => {
-      toast({ title: "Created", description: "Loan/advance record saved successfully." });
+      toast({
+        title: "Success",
+        description: `${recordLabel(form.loanType)} created successfully.`,
+      });
       closeDialog();
       queryClient.invalidateQueries({ queryKey: loansQueryKey });
       queryClient.invalidateQueries({ queryKey: statsQueryKey });
@@ -209,7 +216,10 @@ export default function LoansAdvancesPage() {
       return await res.json();
     },
     onSuccess: () => {
-      toast({ title: "Updated", description: "Loan/advance record updated successfully." });
+      toast({
+        title: "Success",
+        description: `${recordLabel(form.loanType)} updated successfully.`,
+      });
       closeDialog();
       queryClient.invalidateQueries({ queryKey: ["/api/employee-loans"] });
     },
@@ -431,8 +441,7 @@ export default function LoansAdvancesPage() {
                 />
               </div>
 
-              <PurpleLiquidButton onClick={openCreateDialog} className="h-[36px] px-4">
-                <Plus className="w-4 h-4 mr-2" />
+              <PurpleLiquidButton onClick={openCreateDialog} icon={Plus} iconSize={16} height={36}>
                 Add New
               </PurpleLiquidButton>
             </div>
@@ -605,7 +614,9 @@ export default function LoansAdvancesPage() {
         <DialogContent className="bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)] text-[#f9faff] sm:max-w-[480px]">
           <DialogHeader>
             <DialogTitle style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              {isEditMode ? "Edit Loan or Advance" : "Add Loan or Advance"}
+              {isEditMode
+                ? `Edit ${recordLabel(form.loanType)}`
+                : `Add ${recordLabel(form.loanType)}`}
             </DialogTitle>
           </DialogHeader>
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -749,7 +760,7 @@ export default function LoansAdvancesPage() {
                 Cancel
               </Button>
               <PurpleLiquidButton type="submit" disabled={isSaving}>
-                {isSaving ? "Saving..." : isEditMode ? "Update" : "Save"}
+                {isSaving ? "Saving..." : isEditMode ? "Save Changes" : "Save"}
               </PurpleLiquidButton>
             </DialogFooter>
           </form>

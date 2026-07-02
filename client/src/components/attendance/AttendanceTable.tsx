@@ -114,6 +114,16 @@ function getAttendanceFlag(record: any): {
   if (flags.SESSION_CONFLICT) {
     return { severity: "red", label: "Punch sequence conflict" };
   }
+  if (flags.LATE_WAIVED) {
+    if (flags.EARLY_EXIT || flags.OT) {
+      return {
+        severity: "yellow",
+        code: flags.EARLY_EXIT ? "EARLY_EXIT" : "OT",
+        label: flags.EARLY_EXIT ? "Early exit punch" : "Overtime punch",
+      };
+    }
+    return null;
+  }
   if (flags.LATE || flags.EARLY_EXIT || flags.OT) {
     return {
       severity: "yellow",
@@ -206,11 +216,9 @@ function SkeletonTableRow({
       <div className="min-w-0 flex items-center">
         <Skeleton className={`${textHeight} w-full max-w-[68px]`} />
       </div>
-      {isAttendanceVariant && (
-        <div className="min-w-0 flex items-center">
-          <Skeleton className={`${textHeight} w-full max-w-[76px]`} />
-        </div>
-      )}
+      <div className="min-w-0 flex items-center">
+        <Skeleton className={`${textHeight} w-full max-w-[76px]`} />
+      </div>
       <div className="min-w-0 flex items-center">
         <Skeleton className={`${compact ? "h-6" : "h-7"} w-full max-w-[92px] rounded-full`} />
       </div>
@@ -398,8 +406,7 @@ export function AttendanceTable({
   // Attendance: Avatar + Employee + Clock In + Work Hours + Clock Out + Date + Status + Edit + Delete + Device + Flag
   const gridTemplateColumns = useMemo(() => {
     if (variant === "dashboard") {
-      // Dashboard: Avatar, Employee, Clock In, Work Hours, Clock Out, Status
-      return "32px 30% 16% 14% 16% 12%";
+      return "32px minmax(100px, 1.15fr) minmax(68px, 0.7fr) minmax(60px, 0.6fr) minmax(68px, 0.7fr) minmax(76px, 0.65fr) minmax(88px, 0.75fr)";
     } else {
       // Attendance: fixed widths for action columns; minmax so Status badge doesn't overlap Edit
       return "32px minmax(110px, 1.45fr) minmax(72px, 0.75fr) minmax(64px, 0.65fr) minmax(72px, 0.75fr) minmax(84px, 0.7fr) minmax(104px, 0.85fr) 40px 40px minmax(72px, 0.7fr) 40px";
@@ -440,12 +447,10 @@ export function AttendanceTable({
             Clock out
           </div>
 
-          {/* Date - attendance only */}
-          {isAttendanceVariant && (
-            <div className="text-[#c3c8d9] text-[14px] leading-[24px]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
-              Date
-            </div>
-          )}
+          {/* Date */}
+          <div className="text-[#c3c8d9] text-[14px] leading-[24px]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+            Date
+          </div>
           
           {/* Status - for both dashboard and attendance */}
           <div className="text-[#c3c8d9] text-[14px] leading-[24px]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
@@ -566,22 +571,20 @@ export function AttendanceTable({
                     <div />
                     <div
                       className="flex items-center justify-center min-w-0"
-                      style={{ gridColumn: isAttendanceVariant ? "3 / 6" : "3 / 5" }}
+                      style={{ gridColumn: "3 / 6" }}
                     >
                       <span className="text-[12px] font-bold tracking-[0.08em] text-[#d084ff] uppercase truncate">
                         {(record as any).holidayName || "HOLIDAY"}
                       </span>
                     </div>
-                    {isAttendanceVariant && (
-                      <div className="flex items-center justify-start">
-                        <p
-                          className="text-[12px] leading-[24px] text-[#f9faff]"
-                          style={{ fontFamily: "'Aeonik', sans-serif" }}
-                        >
-                          {formatWorkDateDisplay(workDateForDisplay)}
-                        </p>
-                      </div>
-                    )}
+                    <div className="flex items-center justify-start">
+                      <p
+                        className="text-[12px] leading-[24px] text-[#f9faff]"
+                        style={{ fontFamily: "'Aeonik', sans-serif" }}
+                      >
+                        {formatWorkDateDisplay(workDateForDisplay)}
+                      </p>
+                    </div>
                     <div className="flex items-center justify-start min-w-0 overflow-hidden">
                       <div className="relative h-[28px] inline-flex items-center justify-center max-w-full">
                         <div className="relative flex items-center justify-center px-[11px] py-[5px] rounded-full h-full max-w-full overflow-hidden bg-[rgba(107,114,128,0.55)] border border-[rgba(255,255,255,0.2)]">
@@ -745,17 +748,15 @@ export function AttendanceTable({
                     </p>
                   </div>
 
-                  {/* Date Column - attendance only */}
-                  {isAttendanceVariant && (
-                    <div className="flex items-center justify-start">
-                      <p
-                        className="text-[12px] leading-[24px] text-[#f9faff]"
-                        style={{ fontFamily: "'Aeonik', sans-serif" }}
-                      >
-                        {formatWorkDateDisplay(workDateForDisplay)}
-                      </p>
-                    </div>
-                  )}
+                  {/* Date Column */}
+                  <div className="flex items-center justify-start">
+                    <p
+                      className="text-[12px] leading-[24px] text-[#f9faff]"
+                      style={{ fontFamily: "'Aeonik', sans-serif" }}
+                    >
+                      {formatWorkDateDisplay(workDateForDisplay)}
+                    </p>
+                  </div>
 
                   {/* Status Column - for both dashboard and attendance, no wrapping */}
                   <div className="flex items-center justify-start min-w-0 overflow-hidden">

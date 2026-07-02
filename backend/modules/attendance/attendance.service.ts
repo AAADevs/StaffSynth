@@ -1302,6 +1302,8 @@ export class AttendanceService {
       checkIn?: string | null;
       checkOut?: string | null;
       overrideReason?: string;
+      waiveLate?: boolean;
+      existingFlags?: Record<string, unknown>;
     },
     adminId: string,
     employee?: {
@@ -1341,7 +1343,7 @@ export class AttendanceService {
       } | null;
     },
   ) {
-    const { employeeId, workDate, status, checkIn, checkOut, overrideReason } =
+    const { employeeId, workDate, status, checkIn, checkOut, overrideReason, waiveLate, existingFlags } =
       update;
 
     if (!employeeId || !workDate) {
@@ -1412,7 +1414,7 @@ export class AttendanceService {
     const grace = policy?.gracePeriodMinutes ?? shift?.clockInLateMargin ?? shift?.gracePeriod ?? 0;
     const earlyGrace = policy?.earlyOutThresholdMinutes ?? 0;
     const otThreshold = policy?.otThresholdMinutes ?? 8 * 60;
-    const lateMinutes =
+    let lateMinutes =
       checkInMinutes == null
         ? 0
         : Math.max(0, checkInMinutes - shiftStartMinutes - grace);
@@ -1423,7 +1425,31 @@ export class AttendanceService {
     const overtimeMinutes = Math.max(0, payableMinutes - otThreshold);
     const approvedOvertimeMinutes = policy?.requireOtApproval ? 0 : overtimeMinutes;
     const totalHours = new Decimal(Math.max(0, payableMinutes / 60)).toDecimalPlaces(2);
-    const statusReason =
+
+    const baseFlags =
+      existingFlags && typeof existingFlags === "object" ? { ...existingFlags } : {};
+    const flags: Record<string, unknown> = { ...baseFlags };
+    const shouldWaiveLate = waiveLate === true || flags.LATE_WAIVED === true;
+
+    if (shouldWaiveLate) {
+      if (waiveLate === true) {
+        flags.LATE = false;
+        flags.LATE_WAIVED = true;
+        flags.LATE_WAIVED_AT = new Date().toISOString();
+        flags.LATE_WAIVED_BY = adminId;
+      }
+      lateMinutes = 0;
+      if (finalStatus === AttendanceStatus.LATE) {
+        finalStatus = AttendanceStatus.PRESENT;
+      }
+    } else if (lateMinutes > 0) {
+      flags.LATE = true;
+      delete flags.LATE_WAIVED;
+      delete flags.LATE_WAIVED_AT;
+      delete flags.LATE_WAIVED_BY;
+    }
+
+    let statusReason =
       lateMinutes > 0
         ? `Late by ${lateMinutes} minute(s)`
         : earlyOutMinutes > 0
@@ -1452,6 +1478,7 @@ export class AttendanceService {
         totalWorkedMinutes,
         payableMinutes,
         statusReason,
+        flags,
         method: "MANUAL",
         isManualEdit: true,
         updatedBy: adminId,
@@ -1478,6 +1505,7 @@ export class AttendanceService {
         totalWorkedMinutes,
         payableMinutes,
         statusReason,
+        flags,
         method: "MANUAL",
         isManualEdit: true,
         updatedBy: adminId,
@@ -1499,6 +1527,8 @@ export class AttendanceService {
         checkIn?: string | null;
         checkOut?: string | null;
         overrideReason?: string;
+        waiveLate?: boolean;
+        existingFlags?: Record<string, unknown>;
       },
       adminId: string,
       employee: any,

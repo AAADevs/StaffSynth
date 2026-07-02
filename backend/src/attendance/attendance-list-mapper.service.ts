@@ -131,7 +131,7 @@ function buildAttendanceFlag(record: any): AttendanceListItem["attendanceFlag"] 
     };
   }
 
-  const isLate = flags.LATE || isLateArrival(record);
+  const isLate = !flags.LATE_WAIVED && (flags.LATE || isLateArrival(record));
   if (isLate || flags.EARLY_EXIT || flags.OT) {
     return {
       severity: "yellow",

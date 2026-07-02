@@ -27,6 +27,8 @@ export interface ManualUpsertPayload {
   checkOut?: string | null;
   overrideReason?: string;
   reason?: string;
+  waiveLate?: boolean;
+  existingFlags?: Record<string, unknown>;
 }
 
 export interface ManualUpdatePayload {
@@ -40,6 +42,7 @@ export interface ManualUpdatePayload {
   checkIn?: string | null;
   checkOut?: string | null;
   status?: string;
+  waiveLate?: boolean;
 }
 
 function normalizeStatus(raw?: string): AttendanceStatus {
@@ -290,6 +293,11 @@ export async function applyManualUpdateByIdWithAudit(
     checkIn: checkInHHmm,
     checkOut: checkOutHHmm,
     overrideReason: reason,
+    waiveLate: body.waiveLate === true,
+    existingFlags:
+      existing.flags && typeof existing.flags === "object"
+        ? (existing.flags as Record<string, unknown>)
+        : {},
   };
 
   await assertAttendanceMutable(tenantId, workDate);

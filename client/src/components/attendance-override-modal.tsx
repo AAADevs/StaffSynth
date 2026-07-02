@@ -26,12 +26,23 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
 import DatePicker from "react-datepicker";
 import "react-datepicker/dist/react-datepicker.css";
 import "@/datepicker-custom.css";
 import { formatInCompanyTimezone, toCompanyTimezone, fromCompanyTimezone } from "@/lib/timezone";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
+import { useAuth } from "@/hooks/useAuth";
 import type { AttendanceWithEmployee } from "@shared/schema";
+
+function hasLateAttendanceFlag(record: AttendanceWithEmployee | null): boolean {
+  if (!record) return false;
+  const attendanceFlag = (record as any).attendanceFlag;
+  if (attendanceFlag?.code === "LATE") return true;
+  const flags = (record as any).flags;
+  if (flags && typeof flags === "object" && flags.LATE && !flags.LATE_WAIVED) return true;
+  return false;
+}
 
 interface AttendanceOverrideModalProps {
   open: boolean;
@@ -49,9 +60,13 @@ export function AttendanceOverrideModal({
   onError,
 }: AttendanceOverrideModalProps) {
   const companyTimezone = useCompanyTimezone();
+  const { user: currentUser } = useAuth();
+  const normalizedRole = currentUser?.role?.toLowerCase().replace(/[\s-]/g, "_");
+  const canWaiveLateFlag = normalizedRole === "super_admin" || normalizedRole === "admin";
   const [clockIn, setClockIn] = useState<string>("");
   const [clockOut, setClockOut] = useState<string>("");
   const [overrideReason, setOverrideReason] = useState<string>("");
+  const [waiveLate, setWaiveLate] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState<{ clockIn?: string; clockOut?: string; overrideReason?: string }>({});
 
@@ -84,6 +99,7 @@ export function AttendanceOverrideModal({
       setClockIn(clockInCompanyTz ? formatLocalDateTime(clockInCompanyTz) : "");
       setClockOut(clockOutCompanyTz ? formatLocalDateTime(clockOutCompanyTz) : "");
       setOverrideReason("");
+      setWaiveLate(false);
       setErrors({});
     }
   }, [record, open, companyTimezone]);
@@ -236,6 +252,7 @@ export function AttendanceOverrideModal({
               clockOut: clockOutUTC ? clockOutUTC.toISOString() : null,
               attendanceStatus: "PRESENT",
               overrideReason: overrideReason.trim(),
+              ...(canWaiveLateFlag && waiveLate ? { waiveLate: true } : {}),
             }),
           });
       
@@ -248,6 +265,7 @@ export function AttendanceOverrideModal({
       onSuccess?.();
       onOpenChange(false);
       setOverrideReason("");
+      setWaiveLate(false);
     } catch (error: any) {
       onError?.(error.message || "Failed to create override record");
     } finally {
@@ -492,6 +510,31 @@ export function AttendanceOverrideModal({
                   </div>
                 </div>
               </div>
+
+              {canWaiveLateFlag && hasLateAttendanceFlag(record) && (
+                <div className="mb-5 rounded-[10px] border border-[rgba(234,179,8,0.25)] bg-[rgba(234,179,8,0.08)] p-3">
+                  <div className="flex items-start gap-3">
+                    <Checkbox
+                      id="override-waive-late-flag"
+                      checked={waiveLate}
+                      onCheckedChange={(checked) => setWaiveLate(checked === true)}
+                      className="mt-0.5 border-[rgba(234,179,8,0.5)] data-[state=checked]:bg-[#eab308] data-[state=checked]:border-[#eab308]"
+                    />
+                    <div>
+                      <Label
+                        htmlFor="override-waive-late-flag"
+                        className="text-[13px] leading-[20px] text-[#f9faff] cursor-pointer"
+                        style={{ fontFamily: "'Aeonik', sans-serif" }}
+                      >
+                        Remove late arrival flag
+                      </Label>
+                      <p className="text-[12px] leading-[18px] text-[#c3c8d9] mt-1">
+                        Employee completed required hours despite late arrival.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Override Reason Field */}
               <div className="mb-5">
