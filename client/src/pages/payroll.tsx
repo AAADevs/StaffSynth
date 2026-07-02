@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import PayrollTable from "@/components/payroll/PayrollTable";
@@ -11,19 +11,15 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { usePermissions } from "@/hooks/usePermissions";
 
-export type PayrollDraftRow = {
-  employeeId: string;
-  employeeName: string;
-  totalHours: string;
-  basicSalary: string;
-  medical: string;
-  transport: string;
-  hoursPay: string;
-  grossSalary: string;
-  tax: string;
-  netSalary: string;
-  presentDays?: number;
-};
+import type { PayrollDraftRow } from "@/components/payroll/payroll-types";
+import {
+  computePayrollNetSalary,
+  draftDeductionToInput,
+  parseDeductionInput,
+  type PayrollDeductionInputs,
+} from "@/components/payroll/payroll-types";
+
+export type { PayrollDraftRow, PayrollDeductionInputs } from "@/components/payroll/payroll-types";
 
 function getMonthPeriod(year: string, month: string) {
   const startDate = `${year}-${month}-01`;
@@ -51,6 +47,9 @@ export default function PayrollPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [selectedRow, setSelectedRow] = useState<PayrollDraftRow | null>(null);
+  const [deductionInputs, setDeductionInputs] = useState<
+    Record<string, PayrollDeductionInputs>
+  >({});
 
   const { startDate, endDate } = useMemo(() => getMonthPeriod(year, month), [year, month]);
 
@@ -66,6 +65,17 @@ export default function PayrollPage() {
       return await res.json();
     },
   });
+
+  useEffect(() => {
+    const next: Record<string, PayrollDeductionInputs> = {};
+    for (const row of payrollDrafts) {
+      next[row.employeeId] = {
+        loan: draftDeductionToInput(row.loanDeduction),
+        advance: draftDeductionToInput(row.advanceDeduction),
+      };
+    }
+    setDeductionInputs(next);
+  }, [payrollDrafts, year, month]);
 
   const calculateMutation = useMutation({
     mutationFn: async () => {
@@ -92,15 +102,32 @@ export default function PayrollPage() {
   });
 
   const saveMutation = useMutation({
-    mutationFn: async (row: PayrollDraftRow) => {
+    mutationFn: async (payload: {
+      row: PayrollDraftRow;
+      deductions: PayrollDeductionInputs;
+    }) => {
+      const { row, deductions } = payload;
+      const loanDeduction = parseDeductionInput(deductions.loan);
+      const advanceDeduction = parseDeductionInput(deductions.advance);
+      const netSalary = computePayrollNetSalary(row, deductions);
+
       const res = await apiRequest("POST", "/api/payroll/save", {
         employeeId: row.employeeId,
         month: parseInt(month, 10),
         year: parseInt(year, 10),
         totalHours: row.totalHours,
         grossSalary: row.grossSalary,
-        netSalary: row.netSalary,
+        netSalary: netSalary.toFixed(2),
+        taxDeduction: row.tax,
+        loanDeduction,
+        advanceDeduction,
+        basicSalary: row.basicSalary,
+        medical: row.medical,
+        transport: row.transport,
+        hoursPay: row.hoursPay,
         presentDays: row.presentDays ?? 0,
+        absentDays: row.absentDays ?? 0,
+        leaveDays: row.leaveDays ?? 0,
       });
       return await res.json();
     },
@@ -128,13 +155,51 @@ export default function PayrollPage() {
       String(emp.employeeId).toLowerCase().includes(searchTerm.toLowerCase()),
   );
 
-  const totalNet = payrollDrafts.reduce((sum, row) => sum + Number(row.netSalary || 0), 0);
+  const tableRows = useMemo(
+    () =>
+      filteredReport.map((row) => {
+        const inputs = deductionInputs[row.employeeId] ?? { loan: "", advance: "" };
+        return {
+          ...row,
+          loanInput: inputs.loan,
+          advanceInput: inputs.advance,
+          displayNetSalary: computePayrollNetSalary(row, inputs).toFixed(2),
+        };
+      }),
+    [filteredReport, deductionInputs],
+  );
+
+  const totalNet = tableRows.reduce(
+    (sum, row) => sum + Number(row.displayNetSalary || 0),
+    0,
+  );
   const totalGross = payrollDrafts.reduce((sum, row) => sum + Number(row.grossSalary || 0), 0);
+
+  const handleDeductionChange = (
+    employeeId: string,
+    field: "loan" | "advance",
+    value: string,
+  ) => {
+    setDeductionInputs((prev) => ({
+      ...prev,
+      [employeeId]: {
+        loan: field === "loan" ? value : (prev[employeeId]?.loan ?? ""),
+        advance: field === "advance" ? value : (prev[employeeId]?.advance ?? ""),
+      },
+    }));
+  };
 
   const handleOpenSaveDialog = (row: PayrollDraftRow) => {
     setSelectedRow(row);
     setIsDialogOpen(true);
   };
+
+  const selectedDeductions = selectedRow
+    ? (deductionInputs[selectedRow.employeeId] ?? { loan: "", advance: "" })
+    : { loan: "", advance: "" };
+  const selectedNetSalary = selectedRow
+    ? computePayrollNetSalary(selectedRow, selectedDeductions).toFixed(2)
+    : "0";
 
   return (
     <div className="relative w-full max-w-none" style={{ fontFamily: "'Aeonik', sans-serif" }}>
@@ -180,7 +245,17 @@ export default function PayrollPage() {
               ))}
             </div>
           ) : (
-            <PayrollTable data={filteredReport} onSave={handleOpenSaveDialog} canSave={canSavePayroll} />
+            <PayrollTable
+              data={tableRows}
+              onSave={handleOpenSaveDialog}
+              onLoanChange={(employeeId, value) =>
+                handleDeductionChange(employeeId, "loan", value)
+              }
+              onAdvanceChange={(employeeId, value) =>
+                handleDeductionChange(employeeId, "advance", value)
+              }
+              canSave={canSavePayroll}
+            />
           )}
 
           {!isLoading && filteredReport.length > 0 && (
@@ -200,10 +275,15 @@ export default function PayrollPage() {
           }
         }}
         onConfirm={() => {
-          if (selectedRow) saveMutation.mutate(selectedRow);
+          if (selectedRow) {
+            saveMutation.mutate({
+              row: selectedRow,
+              deductions: selectedDeductions,
+            });
+          }
         }}
         employeeName={selectedRow?.employeeName}
-        netSalary={selectedRow?.netSalary}
+        netSalary={selectedNetSalary}
         isSaving={saveMutation.isPending}
       />
     </div>

@@ -50,15 +50,23 @@ export function mapLoanToLegacy(
     updatedAt: loan.updatedAt,
     employee: loan.employee,
     employeeName: `${loan.employee.firstName} ${loan.employee.lastName}`.trim(),
+    isArchived: loan.archivedAt != null,
+    archivedAt: loan.archivedAt,
   };
 }
 
 export class LoanService {
   async getAll(
     tenantId: string,
-    filters?: { employeeId?: string; loanType?: string },
+    filters?: { employeeId?: string; loanType?: string; archived?: boolean },
   ) {
     const where: Prisma.LoanWhereInput = { tenantId };
+
+    if (filters?.archived === true) {
+      where.archivedAt = { not: null };
+    } else if (filters?.archived === false) {
+      where.archivedAt = null;
+    }
 
     if (filters?.employeeId) {
       where.employeeId = filters.employeeId;
@@ -129,9 +137,12 @@ export class LoanService {
     tenantId: string,
     id: string,
     data: Partial<{
-      status: string;
+      loanType: string;
+      totalAmount: number;
       monthlyDeduction: number;
       remainingBalance: number;
+      startDate: string;
+      status: string;
       notes: string;
     }>,
   ) {
@@ -139,16 +150,57 @@ export class LoanService {
     if (!existing) {
       throw new Error("Loan not found");
     }
+    if (existing.archivedAt) {
+      throw new Error("Cannot edit an archived loan");
+    }
 
     const updateData: Prisma.LoanUpdateInput = {};
 
-    if (data.notes !== undefined) updateData.reason = data.notes;
+    if (data.notes !== undefined) updateData.reason = data.notes || null;
+
+    if (data.loanType !== undefined) {
+      updateData.type = data.loanType.toLowerCase() === "advance" ? "ADVANCE" : "LOAN";
+    }
+
+    let amount = Number(existing.amount);
+    let installmentAmount = Number(existing.installmentAmount);
+    let remainingBalance = Number(existing.remainingBalance);
+
+    if (data.totalAmount !== undefined) {
+      amount = Number(data.totalAmount);
+      if (amount <= 0) {
+        throw new Error("Total amount must be greater than zero");
+      }
+      updateData.amount = amount;
+    }
+
     if (data.monthlyDeduction !== undefined) {
-      updateData.installmentAmount = data.monthlyDeduction;
+      installmentAmount = Number(data.monthlyDeduction);
+      if (installmentAmount <= 0) {
+        throw new Error("Monthly deduction must be greater than zero");
+      }
+      updateData.installmentAmount = installmentAmount;
     }
+
     if (data.remainingBalance !== undefined) {
-      updateData.remainingBalance = data.remainingBalance;
+      remainingBalance = Number(data.remainingBalance);
+      if (remainingBalance < 0) {
+        throw new Error("Remaining balance cannot be negative");
+      }
+      updateData.remainingBalance = remainingBalance;
+    } else if (data.totalAmount !== undefined && remainingBalance > amount) {
+      updateData.remainingBalance = amount;
+      remainingBalance = amount;
     }
+
+    if (data.totalAmount !== undefined || data.monthlyDeduction !== undefined) {
+      updateData.totalInstallments = Math.max(1, Math.ceil(amount / installmentAmount));
+    }
+
+    if (data.startDate !== undefined) {
+      updateData.disbursementDate = new Date(data.startDate);
+    }
+
     if (data.status !== undefined) {
       const statusMap: Record<string, LoanStatus> = {
         active: "ACTIVE",
@@ -163,6 +215,50 @@ export class LoanService {
     const loan = await prisma.loan.update({
       where: { id },
       data: updateData,
+      include: {
+        employee: {
+          select: { id: true, firstName: true, lastName: true, employeeId: true },
+        },
+      },
+    });
+
+    return mapLoanToLegacy(loan);
+  }
+
+  async archive(tenantId: string, id: string) {
+    const existing = await prisma.loan.findFirst({ where: { id, tenantId } });
+    if (!existing) {
+      throw new Error("Loan not found");
+    }
+    if (existing.archivedAt) {
+      throw new Error("Loan is already archived");
+    }
+
+    const loan = await prisma.loan.update({
+      where: { id },
+      data: { archivedAt: new Date() },
+      include: {
+        employee: {
+          select: { id: true, firstName: true, lastName: true, employeeId: true },
+        },
+      },
+    });
+
+    return mapLoanToLegacy(loan);
+  }
+
+  async restore(tenantId: string, id: string) {
+    const existing = await prisma.loan.findFirst({ where: { id, tenantId } });
+    if (!existing) {
+      throw new Error("Loan not found");
+    }
+    if (!existing.archivedAt) {
+      throw new Error("Loan is not archived");
+    }
+
+    const loan = await prisma.loan.update({
+      where: { id },
+      data: { archivedAt: null },
       include: {
         employee: {
           select: { id: true, firstName: true, lastName: true, employeeId: true },

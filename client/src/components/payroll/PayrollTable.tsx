@@ -1,17 +1,11 @@
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import { Users } from "lucide-react";
+import type { PayrollDraftRow } from "@/components/payroll/payroll-types";
 
-type PayrollRow = {
-  employeeId: string;
-  employeeName: string;
-  totalHours: string;
-  basicSalary: string;
-  medical: string;
-  transport: string;
-  hoursPay: string;
-  grossSalary: string;
-  tax: string;
-  netSalary: string;
+export type PayrollTableRow = PayrollDraftRow & {
+  loanInput: string;
+  advanceInput: string;
+  displayNetSalary: string;
 };
 
 function formatAmount(value: string | number) {
@@ -29,15 +23,19 @@ function getInitials(name: string) {
 }
 
 const deductionInputClass =
-  "w-[88px] h-[36px] px-2 text-center text-[13px] text-[#f9faff] bg-[rgba(14,22,42,0.8)] border border-[rgba(38,52,83,0.5)] rounded-[8px] outline-none focus:border-[#b24cff] focus:ring-1 focus:ring-[#b24cff] shadow-[0px_8px_16px_-4px_rgba(0,0,0,0.3)]";
+  "w-[88px] h-[36px] px-2 text-center text-[13px] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.35)] bg-[rgba(14,22,42,0.8)] border border-[rgba(38,52,83,0.5)] rounded-[8px] outline-none focus:border-[#b24cff] focus:ring-1 focus:ring-[#b24cff] shadow-[0px_8px_16px_-4px_rgba(0,0,0,0.3)]";
 
 export default function PayrollTable({
   data = [],
   onSave = () => {},
+  onLoanChange = () => {},
+  onAdvanceChange = () => {},
   canSave = true,
 }: {
-  data?: PayrollRow[];
-  onSave?: (row: PayrollRow) => void;
+  data?: PayrollTableRow[];
+  onSave?: (row: PayrollDraftRow) => void;
+  onLoanChange?: (employeeId: string, value: string) => void;
+  onAdvanceChange?: (employeeId: string, value: string) => void;
   canSave?: boolean;
 }) {
   return (
@@ -118,14 +116,32 @@ export default function PayrollTable({
                 </p>
 
                 <div className="w-[100px] flex-shrink-0 flex justify-center">
-                  <input type="number" defaultValue={0} min={0} className={deductionInputClass} />
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min={0}
+                    value={row.loanInput}
+                    placeholder=""
+                    onChange={(e) => onLoanChange(row.employeeId, e.target.value)}
+                    className={deductionInputClass}
+                    aria-label={`Loan deduction for ${row.employeeName}`}
+                  />
                 </div>
                 <div className="w-[100px] flex-shrink-0 flex justify-center">
-                  <input type="number" defaultValue={0} min={0} className={deductionInputClass} />
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min={0}
+                    value={row.advanceInput}
+                    placeholder=""
+                    onChange={(e) => onAdvanceChange(row.employeeId, e.target.value)}
+                    className={deductionInputClass}
+                    aria-label={`Advance deduction for ${row.employeeName}`}
+                  />
                 </div>
 
                 <p className="w-[110px] flex-shrink-0 text-[14px] text-[#2f8cff] font-semibold truncate tabular-nums">
-                  {formatNetSalary(row.netSalary)}
+                  {formatNetSalary(row.displayNetSalary)}
                 </p>
 
                 {canSave && (

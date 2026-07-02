@@ -247,8 +247,12 @@ model Loan {
 
   installments LoanInstallment[]
 
+  archivedAt DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([tenantId, archivedAt])
 }
 
 model LoanInstallment {

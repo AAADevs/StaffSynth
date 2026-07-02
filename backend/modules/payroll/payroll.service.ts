@@ -831,6 +831,7 @@ export class PayrollService {
           tenantId,
           employeeId,
           status: { in: ["APPROVED", "ACTIVE"] },
+          archivedAt: null,
         },
       },
       include: { loan: true },
@@ -843,6 +844,7 @@ export class PayrollService {
         employeeId,
         status: { in: ["APPROVED", "ACTIVE"] },
         remainingBalance: { gt: 0 },
+        archivedAt: null,
         NOT: { id: { in: Array.from(loansWithInstallments) } },
       },
     } as any);

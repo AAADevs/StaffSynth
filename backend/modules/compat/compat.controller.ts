@@ -1374,10 +1374,13 @@ export class CompatController {
   /** GET /api/employee-loans */
   async getEmployeeLoans(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const { employeeId, loanType } = req.query;
+      const { employeeId, loanType, archived } = req.query;
+      const archivedFilter =
+        archived === "true" ? true : archived === "false" ? false : false;
       const loans = await loanService.getAll(req.tenantId!, {
         employeeId: employeeId ? String(employeeId) : undefined,
         loanType: loanType ? String(loanType) : undefined,
+        archived: archivedFilter,
       });
       res.json(loans);
     } catch (error) {
@@ -1426,6 +1429,34 @@ export class CompatController {
         return res.status(404).json({ error: error.message });
       }
       res.status(400).json({ error: error.message || "Failed to update loan" });
+    }
+  }
+
+  /** PATCH /api/employee-loans/:id/archive */
+  async archiveEmployeeLoan(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const id = req.params.id as string;
+      const loan = await loanService.archive(req.tenantId!, id);
+      res.json(loan);
+    } catch (error: any) {
+      if (error.message === "Loan not found") {
+        return res.status(404).json({ error: error.message });
+      }
+      res.status(400).json({ error: error.message || "Failed to archive loan" });
+    }
+  }
+
+  /** PATCH /api/employee-loans/:id/restore */
+  async restoreEmployeeLoan(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const id = req.params.id as string;
+      const loan = await loanService.restore(req.tenantId!, id);
+      res.json(loan);
+    } catch (error: any) {
+      if (error.message === "Loan not found") {
+        return res.status(404).json({ error: error.message });
+      }
+      res.status(400).json({ error: error.message || "Failed to restore loan" });
     }
   }
 

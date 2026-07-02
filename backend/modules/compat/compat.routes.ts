@@ -288,6 +288,8 @@ router.delete("/system/super-admins/current", requireSystemRole(Role.SUPER_ADMIN
 router.get("/employee-loans", requirePermission("payroll", "view"), (req, res, next) => compat.getEmployeeLoans(req, res, next));
 router.post("/employee-loans", requirePermission("payroll", "create"), (req, res, next) => compat.createEmployeeLoan(req, res, next));
 router.patch("/employee-loans/:id", requirePermission("payroll", "edit"), (req, res, next) => compat.updateEmployeeLoan(req, res, next));
+router.patch("/employee-loans/:id/archive", requirePermission("payroll", "edit"), (req, res, next) => compat.archiveEmployeeLoan(req, res, next));
+router.patch("/employee-loans/:id/restore", requirePermission("payroll", "edit"), (req, res, next) => compat.restoreEmployeeLoan(req, res, next));
 router.delete("/employee-loans/:id", requirePermission("payroll", "delete"), (req, res, next) => compat.deleteEmployeeLoan(req, res, next));
 
 // Notifications
