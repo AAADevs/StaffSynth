@@ -103,6 +103,61 @@ export async function assertWorkDatesMutable(
   }
 }
 
+export async function findClosedPeriodOverlappingRange(
+  tenantId: string,
+  rangeStart: Date,
+  rangeEnd: Date,
+): Promise<PayrollPeriodLike | null> {
+  const timezone = await getTenantTimezone(tenantId);
+  const startKey = formatInTimeZone(rangeStart, timezone, "yyyy-MM-dd");
+  const endKey = formatInTimeZone(rangeEnd, timezone, "yyyy-MM-dd");
+
+  const periods = await prisma.payrollPeriod.findMany({
+    where: {
+      tenantId,
+      status: { in: ["approved", "locked"] },
+      periodStart: { lte: rangeEnd },
+      periodEnd: { gte: rangeStart },
+    },
+    select: {
+      id: true,
+      status: true,
+      periodStart: true,
+      periodEnd: true,
+    },
+  });
+
+  for (const period of periods) {
+    const periodRange = periodToWorkDateRange(period, timezone);
+    if (
+      isWorkDateInRange(startKey, periodRange.startKey, periodRange.endKey) ||
+      isWorkDateInRange(endKey, periodRange.startKey, periodRange.endKey) ||
+      isWorkDateInRange(periodRange.startKey, startKey, endKey)
+    ) {
+      return period;
+    }
+  }
+
+  return null;
+}
+
+export async function assertPayrollDateRangeEditable(
+  tenantId: string,
+  rangeStart: Date,
+  rangeEnd: Date,
+): Promise<void> {
+  const period = await findClosedPeriodOverlappingRange(
+    tenantId,
+    rangeStart,
+    rangeEnd,
+  );
+  if (period) {
+    throw payrollLockError(
+      `Payroll for this date range is locked by period status "${period.status}".`,
+    );
+  }
+}
+
 export async function lockAttendanceForPeriod(
   tenantId: string,
   periodId: string,

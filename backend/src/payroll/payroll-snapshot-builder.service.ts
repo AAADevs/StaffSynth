@@ -2,15 +2,18 @@
  * Payroll Snapshot Builder — builds immutable payroll snapshots from Prisma attendance.
  */
 
-import { AttendanceStatus, LeaveStatus } from "@prisma/client";
-import { eachDayOfInterval, parseISO } from "date-fns";
+import { LeaveStatus } from "@prisma/client";
 import { formatInTimeZone } from "date-fns-tz";
 import { prisma } from "../services/prisma.service";
 import {
   buildWorkingDayIndexSet,
-  isCompanyWorkingDateKey,
+  listWorkingDateKeysInRange,
   resolveWorkingDays,
 } from "../attendance/working-days.util";
+import {
+  accumulateAttendanceHours,
+  classifyPayrollWorkDay,
+} from "./payroll-snapshot.util";
 
 export interface PayrollSnapshot {
   employeeId: string;
@@ -19,7 +22,10 @@ export interface PayrollSnapshot {
   workHours: number;
   absentDays: number;
   overtimeHours: number;
+  /** Eligible company working days in period (post-hire). */
   totalDays: number;
+  /** All company working days in the pay period. */
+  fullPeriodWorkingDays: number;
   presentDays: number;
   leaveDays: number;
   holidayDays: number;
@@ -33,46 +39,15 @@ export interface PayrollSnapshotOptions {
   periodEnd: Date;
 }
 
-const REGULAR_SHIFT_HOURS = 8;
-
 function toDateKey(date: Date, timezone: string): string {
   return formatInTimeZone(date, timezone, "yyyy-MM-dd");
 }
 
-async function isEmployeeOnLeave(
-  employeeId: string,
-  tenantId: string,
-  date: Date,
-): Promise<boolean> {
-  const dayStart = new Date(date);
-  dayStart.setHours(0, 0, 0, 0);
-  const dayEnd = new Date(date);
-  dayEnd.setHours(23, 59, 59, 999);
-
-  const leave = await prisma.leaveApplication.findFirst({
-    where: {
-      employeeId,
-      tenantId,
-      status: LeaveStatus.APPROVED,
-      startDate: { lte: dayEnd },
-      endDate: { gte: dayStart },
-    },
-  });
-  return !!leave;
-}
-
-async function isCompanyHoliday(
-  tenantId: string,
-  dateKey: string,
-  holidays: { startDate: Date; endDate: Date | null }[],
-): Promise<boolean> {
-  return holidays.some((h) => {
-    const hStartStr = h.startDate.toISOString().split("T")[0];
-    const hEndStr = h.endDate
-      ? h.endDate.toISOString().split("T")[0]
-      : hStartStr;
-    return dateKey >= hStartStr && dateKey <= hEndStr;
-  });
+function resolveEmployeePolicy(employee: {
+  policy?: { requireOtApproval?: boolean } | null;
+  department?: { policy?: { requireOtApproval?: boolean } | null } | null;
+}) {
+  return employee.policy ?? employee.department?.policy ?? null;
 }
 
 class PayrollSnapshotBuilder {
@@ -99,23 +74,58 @@ class PayrollSnapshotBuilder {
     const startKey = toDateKey(periodStart, timezone);
     const endKey = toDateKey(periodEnd, timezone);
 
-    const [employee, attendanceRows, holidays] = await Promise.all([
-      prisma.employee.findFirst({
-        where: { id: employeeId, tenantId, deletedAt: null },
-      }),
-      prisma.attendance.findMany({
-        where: {
-          tenantId,
-          employeeId,
-          deletedAt: null,
-          workDate: { gte: startKey, lte: endKey },
-        },
-      }),
-      prisma.holiday.findMany({ where: { tenantId } }),
-    ]);
+    const [employee, attendanceRows, holidays, approvedLeaves] =
+      await Promise.all([
+        prisma.employee.findFirst({
+          where: { id: employeeId, tenantId, deletedAt: null },
+          include: {
+            policy: true,
+            department: { include: { policy: true } },
+          },
+        }),
+        prisma.attendance.findMany({
+          where: {
+            tenantId,
+            employeeId,
+            deletedAt: null,
+            workDate: { gte: startKey, lte: endKey },
+          },
+        }),
+        prisma.holiday.findMany({ where: { tenantId } }),
+        prisma.leaveApplication.findMany({
+          where: {
+            tenantId,
+            employeeId,
+            status: LeaveStatus.APPROVED,
+            startDate: { lte: periodEnd },
+            endDate: { gte: periodStart },
+          },
+          select: { startDate: true, endDate: true },
+        }),
+      ]);
 
-    const isExempt = employee?.isExemptEmployee === true;
-    const canEarnOvertime = employee?.overtimeEligible === true && !isExempt;
+    if (!employee) {
+      throw new Error(`Employee not found for payroll snapshot: ${employeeId}`);
+    }
+
+    const policy = resolveEmployeePolicy(employee);
+    const requireOtApproval = policy?.requireOtApproval === true;
+    const isExempt = employee.isExemptEmployee === true;
+    const canEarnOvertime =
+      employee.overtimeEligible === true && !isExempt;
+    const hireDateKey = employee.hireDate
+      ? toDateKey(employee.hireDate, timezone)
+      : null;
+
+    const attendanceByDate = new Map(
+      attendanceRows.map((row) => [row.workDate, row]),
+    );
+    const workingDateKeys = listWorkingDateKeysInRange(
+      startKey,
+      endKey,
+      timezone,
+      workingDayIndexSet,
+    );
 
     let totalWorkHours = 0;
     let totalOvertimeHours = 0;
@@ -123,77 +133,55 @@ class PayrollSnapshotBuilder {
     let presentDays = 0;
     let leaveDays = 0;
     let holidayDays = 0;
+    let totalDays = 0;
+    let fullPeriodWorkingDays = 0;
 
-    const attendanceDateKeys = new Set<string>();
+    for (const dateKey of workingDateKeys) {
+      fullPeriodWorkingDays++;
 
-    for (const row of attendanceRows) {
-      attendanceDateKeys.add(row.workDate);
+      const attendance = attendanceByDate.get(dateKey) ?? null;
+      const classification = classifyPayrollWorkDay({
+        dateKey,
+        hireDateKey,
+        holidays,
+        leaveRanges: approvedLeaves,
+        attendance,
+      });
 
-      switch (row.status) {
-        case AttendanceStatus.ABSENT:
-          absentDays++;
-          continue;
-        case AttendanceStatus.LEAVE:
-        case AttendanceStatus.PAID_LEAVE:
-          leaveDays++;
-          continue;
-        case AttendanceStatus.HOLIDAY:
+      if (classification === "before_hire") {
+        continue;
+      }
+
+      totalDays++;
+
+      switch (classification) {
+        case "holiday":
           holidayDays++;
-          continue;
-        case AttendanceStatus.PRESENT:
-        case AttendanceStatus.LATE:
-        case AttendanceStatus.HALF_DAY:
-          presentDays++;
           break;
+        case "leave":
+          leaveDays++;
+          break;
+        case "absent":
+          absentDays++;
+          break;
+        case "present": {
+          presentDays++;
+          if (attendance) {
+            const hours = accumulateAttendanceHours({
+              row: attendance,
+              requireOtApproval,
+              canEarnOvertime,
+              isExempt,
+            });
+            totalWorkHours += hours.workHours;
+            totalOvertimeHours += hours.overtimeHours;
+          }
+          break;
+        }
         default:
           break;
       }
-
-      const workedHours = Number(row.totalHours || 0);
-
-      if (isExempt || !canEarnOvertime) {
-        totalWorkHours += workedHours;
-      } else if (workedHours > REGULAR_SHIFT_HOURS) {
-        totalWorkHours += REGULAR_SHIFT_HOURS;
-        totalOvertimeHours += workedHours - REGULAR_SHIFT_HOURS;
-      } else {
-        totalWorkHours += workedHours;
-      }
     }
-
-    if (attendanceRows.length === 0) {
-      const start = parseISO(startKey);
-      const end = parseISO(endKey);
-      const days = eachDayOfInterval({ start, end });
-
-      for (const day of days) {
-        const dateKey = toDateKey(day, timezone);
-        if (attendanceDateKeys.has(dateKey)) continue;
-
-        if (
-          !isCompanyWorkingDateKey(dateKey, timezone, workingDayIndexSet)
-        ) {
-          continue;
-        }
-
-        if (await isCompanyHoliday(tenantId, dateKey, holidays)) {
-          holidayDays++;
-          continue;
-        }
-
-        if (await isEmployeeOnLeave(employeeId, tenantId, day)) {
-          leaveDays++;
-          continue;
-        }
-
-        absentDays++;
-      }
-    }
-
-    const totalDays =
-      Math.ceil(
-        (periodEnd.getTime() - periodStart.getTime()) / (1000 * 60 * 60 * 24),
-      ) + 1;
 
     return {
       employeeId,
@@ -203,6 +191,7 @@ class PayrollSnapshotBuilder {
       absentDays,
       overtimeHours: Math.round(totalOvertimeHours * 100) / 100,
       totalDays,
+      fullPeriodWorkingDays,
       presentDays,
       leaveDays,
       holidayDays,

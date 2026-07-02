@@ -75,10 +75,17 @@ class PayrollRuleEngine {
         overtimePay = snapshot.overtimeHours * effectiveOT;
       }
     } else if (calculationType === "MONTHLY") {
-      baseSalary = basicSalary;
-      medicalAllowance = medical;
-      transportationAllowance = transport;
-      const totalMonthlyGross = basicSalary + medical + transport;
+      const fullPeriodWorkingDays =
+        snapshot.fullPeriodWorkingDays ?? snapshot.totalDays;
+      const prorationFactor =
+        fullPeriodWorkingDays > 0 && snapshot.totalDays < fullPeriodWorkingDays
+          ? snapshot.totalDays / fullPeriodWorkingDays
+          : 1;
+
+      baseSalary = basicSalary * prorationFactor;
+      medicalAllowance = medical * prorationFactor;
+      transportationAllowance = transport * prorationFactor;
+      const totalMonthlyGross = baseSalary + medicalAllowance + transportationAllowance;
 
       if (snapshot.absentDays > 0 && snapshot.totalDays > 0) {
         const dailySalary = totalMonthlyGross / snapshot.totalDays;
@@ -119,7 +126,15 @@ class PayrollRuleEngine {
       grossPay: Math.round(grossPay),
       currency: employee.currency || "PKR",
       calculationType,
-      appliedRules: [`CALC_TYPE_${calculationType}`],
+      appliedRules: [
+        `CALC_TYPE_${calculationType}`,
+        ...(calculationType === "MONTHLY" &&
+        (snapshot.fullPeriodWorkingDays ?? snapshot.totalDays) > 0 &&
+        snapshot.totalDays <
+          (snapshot.fullPeriodWorkingDays ?? snapshot.totalDays)
+          ? ["PRORATED_PARTIAL_PERIOD"]
+          : []),
+      ],
     };
   }
 

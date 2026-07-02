@@ -6,6 +6,7 @@ import { generateSalarySlipPDF } from "../../src/payroll/salary-slip-pdf.service
 import {
   isPeriodClosed,
   lockAttendanceForPeriod,
+  assertPayrollDateRangeEditable,
 } from "../../src/payroll/payroll-period-lock.service";
 
 const db = prisma as any;
@@ -127,6 +128,8 @@ export class PayrollService {
         presentDays: snapshot.presentDays,
         absentDays: snapshot.absentDays,
         leaveDays: snapshot.leaveDays,
+        holidayDays: snapshot.holidayDays,
+        totalDays: snapshot.totalDays,
         totalHours: totalHours.toFixed(2),
         basicSalary: Number(emp.basicSalary || 0).toFixed(2),
         medical: Number(emp.medicalAllowance || 0).toFixed(2),
@@ -135,6 +138,7 @@ export class PayrollService {
         overtimeHours: snapshot.overtimeHours.toFixed(2),
         overtimePay: calc.overtimePay.toFixed(2),
         grossSalary: calc.grossPay.toFixed(2),
+        absentDeduction: calc.absentDeduction.toFixed(2),
         tax: tax.toFixed(2),
         loanDeduction: loanDeductions.loan.toFixed(2),
         advanceDeduction: loanDeductions.advance.toFixed(2),
@@ -447,6 +451,12 @@ export class PayrollService {
   }
 
   async savePayrollRecord(tenantId: string, data: any) {
+    const month = Number(data.month);
+    const year = Number(data.year);
+    const rangeStart = new Date(year, month - 1, 1);
+    const rangeEnd = new Date(year, month, 0, 23, 59, 59, 999);
+    await assertPayrollDateRangeEditable(tenantId, rangeStart, rangeEnd);
+
     const grossSalary = toNumber(data.grossSalary);
     const taxDeduction = toNumber(data.taxDeduction ?? data.tax);
     const loanDeduction = toNumber(data.loanDeduction);
@@ -494,6 +504,26 @@ export class PayrollService {
   }
 
   async approvePayroll(tenantId: string, payrollId: string, adminId: string) {
+    const existing = await prisma.payroll.findFirst({
+      where: { id: payrollId, tenantId },
+      include: { period: true } as any,
+    });
+    if (!existing) {
+      throw new Error("Payroll entry not found");
+    }
+
+    if ((existing as any).period) {
+      if (isPeriodClosed((existing as any).period.status)) {
+        throw new Error(
+          "Payroll entries in approved or locked periods cannot be approved individually",
+        );
+      }
+    } else {
+      const rangeStart = new Date(existing.year, existing.month - 1, 1);
+      const rangeEnd = new Date(existing.year, existing.month, 0, 23, 59, 59, 999);
+      await assertPayrollDateRangeEditable(tenantId, rangeStart, rangeEnd);
+    }
+
     const updateData: any = {
       status: "APPROVED",
       approvedBy: adminId,
