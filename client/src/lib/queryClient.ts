@@ -35,6 +35,30 @@ export async function apiRequest(
   return res;
 }
 
+export async function uploadPhotoFile(file: File): Promise<{ filePath: string; url: string }> {
+  const formData = new FormData();
+  formData.append("file", file);
+
+  const res = await fetch("/api/photos/upload", {
+    method: "POST",
+    body: formData,
+    credentials: "include",
+  });
+
+  if (!res.ok) {
+    const errorMessage = await parseApiErrorResponse(res);
+    throw new Error(errorMessage);
+  }
+
+  const result = await res.json();
+  const filePath = result.filePath || result.url;
+  if (!filePath || typeof filePath !== "string") {
+    throw new Error("Upload succeeded but no file path was returned");
+  }
+
+  return { filePath, url: filePath };
+}
+
 type UnauthorizedBehavior = "returnNull" | "throw";
 export const getQueryFn: <T>(options: {
   on401: UnauthorizedBehavior;

@@ -117,7 +117,10 @@ export const createEmployeeSchema = z.object({
   status: z.enum(["active", "inactive", "terminated"]).default("active"),
   hireDate: z.string().optional().nullable(), // Accepts ISO strings or null
   isExemptEmployee: z.boolean().default(false),
+  photoUrl: z.string().trim().max(1000).optional().or(z.literal("")),
 });
+
+export const updateEmployeeSchema = createEmployeeSchema.partial();
 
 export type CreateEmployeeInput = z.infer<typeof createEmployeeSchema>;
 

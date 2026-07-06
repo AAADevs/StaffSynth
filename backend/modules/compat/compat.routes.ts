@@ -64,8 +64,15 @@ router.put("/settings/company", requirePermission("settings", "edit"), (req, res
 router.put("/settings/company/logo", requirePermission("settings", "edit"), (req, res, next) => compat.updateCompanyLogo(req, res, next));
 
 // File uploads (legacy front paths)
-router.post("/photos/upload", requireAnyPermission([{ resource: "employees", action: "edit" }, { resource: "settings", action: "edit" }]), upload.single("file"), (req, res, next) =>
-  compat.uploadPhoto(req, res, next),
+router.post(
+  "/photos/upload",
+  requireAnyPermission([
+    { resource: "employees", action: "create" },
+    { resource: "employees", action: "edit" },
+    { resource: "settings", action: "edit" },
+  ]),
+  upload.single("file"),
+  (req, res, next) => compat.uploadPhoto(req, res, next),
 );
 router.post("/objects/upload", requirePermission("settings", "edit"), upload.single("file"), (req, res, next) =>
   compat.uploadObject(req, res, next),

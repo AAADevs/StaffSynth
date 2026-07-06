@@ -11,22 +11,19 @@ import {
 import { Slider } from "@/components/ui/slider";
 import {
   ALLOWED_IMAGE_TYPES,
-  cropImageToSquare,
-  fileToDataUrl,
+  cropImageToSquareBlob,
   getImageDimensionsFromFile,
-  resizeImageToSquare,
   type ImageDimensions,
 } from "@/lib/image";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
+import { uploadPhotoFile } from "@/lib/queryClient";
 
 const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024; // 5MB
 const MIN_DIMENSION = 256;
-const MAX_DIMENSION = 512;
 const CROP_VIEWPORT_SIZE = 320;
 const EXPORT_SIZE = 512;
-const TARGET_SIZE = 512; // Target size for auto-resize
 
 type CropSession = {
   imageSrc: string;
@@ -55,6 +52,24 @@ export function EmployeePhotoUploader({
   const [isDragging, setIsDragging] = useState(false);
   const dragStartRef = useRef({ x: 0, y: 0 });
   const offsetStartRef = useRef({ x: 0, y: 0 });
+
+  const clearCropSession = () => {
+    setCropSession((current) => {
+      if (current?.imageSrc.startsWith("blob:")) {
+        URL.revokeObjectURL(current.imageSrc);
+      }
+      return null;
+    });
+    setZoom(1);
+    setOffset({ x: 0, y: 0 });
+  };
+
+  const handleCropDialogOpenChange = (open: boolean) => {
+    setIsCropping(open);
+    if (!open) {
+      clearCropSession();
+    }
+  };
 
   const handleUploadClick = () => {
     fileInputRef.current?.click();
@@ -90,55 +105,16 @@ export function EmployeePhotoUploader({
         return;
       }
 
-      // Check if image is larger than target size (512x512)
-      const maxDimension = Math.max(validationResult.width, validationResult.height);
-      const minDimension = Math.min(validationResult.width, validationResult.height);
-      
-      // If image is larger than 512px on any side, auto-resize it
-      if (maxDimension > TARGET_SIZE || minDimension > TARGET_SIZE) {
-        const dataUrl = await fileToDataUrl(file);
-        const resizedDataUrl = await resizeImageToSquare({
-          imageSrc: dataUrl,
-          size: TARGET_SIZE,
-        });
-
-        // Convert resized data URL to Blob and upload
-        const response = await fetch(resizedDataUrl);
-        const blob = await response.blob();
-        const resizedFile = new File([blob], "photo.jpg", { type: "image/jpeg" });
-
-        // Upload to server
-        const formData = new FormData();
-        formData.append("file", resizedFile);
-
-        const uploadResponse = await fetch("/api/photos/upload", {
-          method: "POST",
-          body: formData,
-        });
-
-        if (!uploadResponse.ok) {
-          const errorData = await uploadResponse.json().catch(() => ({ error: "Upload failed" }));
-          throw new Error(errorData.error || "Failed to upload photo");
-        }
-
-        const result = await uploadResponse.json();
-        onChange(result.filePath || result.url);
-        setError(null);
-        return;
-      }
-
-      // If image is 512x512 or smaller, proceed with normal crop flow
-      const dataUrl = await fileToDataUrl(file);
+      const objectUrl = URL.createObjectURL(file);
       const baseScale =
         Math.min(1, CROP_VIEWPORT_SIZE / Math.max(validationResult.width, validationResult.height)) || 1;
 
       setCropSession({
-        imageSrc: dataUrl,
+        imageSrc: objectUrl,
         dimensions: validationResult,
         baseScale,
       });
       setZoom(1);
-      // Reset offset to (0,0) - useEffect will center it when cropSession is set
       setOffset({ x: 0, y: 0 });
       setIsCropping(true);
       setError(null);
@@ -153,6 +129,14 @@ export function EmployeePhotoUploader({
       });
     }
   };
+
+  useEffect(() => {
+    return () => {
+      if (cropSession?.imageSrc.startsWith("blob:")) {
+        URL.revokeObjectURL(cropSession.imageSrc);
+      }
+    };
+  }, [cropSession?.imageSrc]);
 
   const clampOffset = (candidate: { x: number; y: number }) => {
     if (!cropSession) return candidate;
@@ -294,7 +278,7 @@ export function EmployeePhotoUploader({
     if (!cropRegion) return;
 
     try {
-      const croppedImageDataUrl = await cropImageToSquare({
+      const blob = await cropImageToSquareBlob({
         imageSrc: cropSession.imageSrc,
         cropX: cropRegion.cropX,
         cropY: cropRegion.cropY,
@@ -302,30 +286,11 @@ export function EmployeePhotoUploader({
         cropHeight: cropRegion.cropHeight,
         exportSize: EXPORT_SIZE,
       });
-
-      // Convert data URL to Blob and upload to server
-      const response = await fetch(croppedImageDataUrl);
-      const blob = await response.blob();
-      const file = new File([blob], "photo.jpg", { type: "image/jpeg" });
-
-      // Upload to server
-      const formData = new FormData();
-      formData.append("file", file);
-
-      const uploadResponse = await fetch("/api/photos/upload", {
-        method: "POST",
-        body: formData,
-      });
-
-      if (!uploadResponse.ok) {
-        const errorData = await uploadResponse.json().catch(() => ({ error: "Upload failed" }));
-        throw new Error(errorData.error || "Failed to upload photo");
-      }
-
-      const result = await uploadResponse.json();
-      // Use the file path from server instead of base64
-      onChange(result.filePath || result.url);
+      const file = new File([blob], "photo.jpg", { type: blob.type || "image/jpeg" });
+      const result = await uploadPhotoFile(file);
+      onChange(result.filePath);
       setIsCropping(false);
+      clearCropSession();
     } catch (error) {
       console.error("Crop/upload error:", error);
       const message = error instanceof Error ? error.message : "Failed to crop and upload image. Please try again.";
@@ -380,7 +345,7 @@ export function EmployeePhotoUploader({
         onChange={handleFileChange}
       />
 
-      <Dialog open={isCropping} onOpenChange={setIsCropping}>
+      <Dialog open={isCropping} onOpenChange={handleCropDialogOpenChange}>
         <DialogContent className="sm:max-w-[460px] bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.6)] text-[#f9faff]">
           <DialogHeader>
             <DialogTitle className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Crop Photo</DialogTitle>
@@ -404,13 +369,12 @@ export function EmployeePhotoUploader({
                   src={cropSession.imageSrc}
                   alt="Photo being cropped"
                   draggable={false}
-                  className="pointer-events-none select-none absolute"
-                  width={cropSession.dimensions.width}
-                  height={cropSession.dimensions.height}
+                  className="pointer-events-none select-none absolute max-w-none"
                   style={{
-                    transform: `translate(${imageOrigin.x}px, ${imageOrigin.y}px) scale(${imageScale})`,
-                    transformOrigin: 'top left',
-                    willChange: 'transform',
+                    left: imageOrigin.x,
+                    top: imageOrigin.y,
+                    width: displaySize.width,
+                    height: displaySize.height,
                   }}
                 />
                 <div className="pointer-events-none absolute inset-0 rounded-2xl border-2 border-[rgba(178,76,255,0.7)] shadow-[inset_0_0_0_999px_rgba(0,0,0,0.35)]" />
@@ -433,7 +397,7 @@ export function EmployeePhotoUploader({
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="ghost" size="sm" onClick={() => setIsCropping(false)} className="text-[#c3c8d9] hover:text-[#f9faff]">
+            <Button type="button" variant="ghost" size="sm" onClick={() => handleCropDialogOpenChange(false)} className="text-[#c3c8d9] hover:text-[#f9faff]">
               Cancel
             </Button>
             <PurpleLiquidButton

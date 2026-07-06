@@ -134,6 +134,7 @@ function toApiPayload(data: FormValues) {
     hourlyRate: data.salaryType === "HOURLY" ? data.hourlyRate : undefined,
     overtimeHourlyRate: data.overtimeHourlyRate || undefined,
     monthlyTaxDeduction: data.monthlyTaxDeduction || undefined,
+    photoUrl: data.photoUrl?.trim() || undefined,
   };
 }
 

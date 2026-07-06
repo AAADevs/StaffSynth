@@ -101,6 +101,7 @@ export class EmployeeService {
         hourlyRate: data.hourlyRate ? data.hourlyRate : null,
         overtimeHourlyRate: data.overtimeHourlyRate ? data.overtimeHourlyRate : null,
         monthlyTaxDeduction: data.monthlyTaxDeduction ? data.monthlyTaxDeduction : null,
+        photoUrl: typeof data.photoUrl === "string" ? data.photoUrl.trim() || null : null,
       },
     });
   }
@@ -142,6 +143,9 @@ export class EmployeeService {
     }
 
     const { reportingManagerId: _reportingManagerId, ...employeeData } = data;
+    if (typeof employeeData.photoUrl === "string") {
+      employeeData.photoUrl = employeeData.photoUrl.trim() || null;
+    }
 
     const updatedEmployee = await prisma.employee.update({
       where: { id },
