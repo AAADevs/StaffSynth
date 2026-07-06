@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, type ComponentProps } from "react";
 import { useForm, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -32,6 +32,53 @@ import {
   PHONE_INPUT_MAX_LENGTH,
   PHONE_VALIDATION_MESSAGE,
 } from "@/lib/phone";
+import { cn } from "@/lib/utils";
+
+const FORM_ROW_HEIGHT = 102;
+const FORM_START_TOP = 193;
+
+function formRowTop(index: number) {
+  return FORM_START_TOP + index * FORM_ROW_HEIGHT;
+}
+
+const DIVIDER_AFTER_PERSONAL_TOP = formRowTop(6);
+const PAYROLL_HEADING_TOP = DIVIDER_AFTER_PERSONAL_TOP + 21;
+const PAYROLL_ROW_1_TOP = PAYROLL_HEADING_TOP + 52;
+const PAYROLL_ROW_2_TOP = PAYROLL_ROW_1_TOP + FORM_ROW_HEIGHT;
+const PAYROLL_ROW_3_TOP = PAYROLL_ROW_2_TOP + FORM_ROW_HEIGHT;
+
+const EMPLOYEE_FORM_LABEL_CLASS =
+  "mb-1 block shrink-0 text-xs leading-5 text-[#f9faff]";
+
+function EmployeeFormField({
+  className,
+  children,
+  ...props
+}: ComponentProps<typeof FormItem>) {
+  return (
+    <FormItem
+      className={cn(
+        "absolute flex h-[96px] flex-col space-y-0 overflow-hidden",
+        className,
+      )}
+      {...props}
+    >
+      {children}
+    </FormItem>
+  );
+}
+
+function EmployeeFieldError({ className }: { className?: string }) {
+  return (
+    <FormMessage
+      className={cn(
+        "mt-1 min-h-[18px] text-[11px] leading-4 text-[#ff3e7a] line-clamp-2",
+        className,
+      )}
+      style={{ fontFamily: "'Aeonik', sans-serif" }}
+    />
+  );
+}
 
 /** Aligned with staffsynth PG backend createEmployeeSchema */
 const formSchema = z
@@ -238,6 +285,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema) as Resolver<FormValues>,
+    mode: "onTouched",
+    reValidateMode: "onChange",
     defaultValues: employeeToFormValues(employee, companySettings?.defaultCurrency || "PKR"),
   });
 
@@ -256,7 +305,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
     }
   }, [position, form]);
 
-  const overtimeEligibleTop = 922 + 93 + (isHourly ? 93 + 93 : 0);
+  const overtimeEligibleTop =
+    PAYROLL_ROW_2_TOP + FORM_ROW_HEIGHT + (isHourly ? FORM_ROW_HEIGHT * 2 : 0);
   const taxTop = overtimeEligibleTop + 75;
   const exemptTop = taxTop + 130; // Tax field has description text (~30px extra), so needs 130px not 93px
   const dividerTop = exemptTop + 75; // Exempt checkbox+text area is ~75px tall (no input box)
@@ -441,8 +491,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
             control={form.control}
             name="employeeId"
             render={({ field }) => (
-            <FormItem className="absolute left-[32px] top-[193px] w-[318px]">
-              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <EmployeeFormField className="left-[32px] w-[318px]" style={{ top: formRowTop(0) }}>
+              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Employee ID <span className="text-[#ff3e7a]">*</span>
               </FormLabel>
                 <FormControl>
@@ -454,8 +504,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
                 </FormControl>
-              <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
-              </FormItem>
+              <EmployeeFieldError />
+              </EmployeeFormField>
             )}
           />
 
@@ -464,8 +514,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
             control={form.control}
             name="status"
             render={({ field }) => (
-            <FormItem className="absolute left-[370px] top-[193px] w-[318px]">
-              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <EmployeeFormField className="left-[370px] w-[318px]" style={{ top: formRowTop(0) }}>
+              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Status
               </FormLabel>
               <Select onValueChange={field.onChange} value={field.value}>
@@ -484,8 +534,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   <SelectItem value="on_leave" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>On Leave</SelectItem>
                   </SelectContent>
                 </Select>
-                <FormMessage />
-              </FormItem>
+                <EmployeeFieldError />
+              </EmployeeFormField>
             )}
           />
 
@@ -494,8 +544,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
             control={form.control}
             name="firstName"
             render={({ field }) => (
-            <FormItem className="absolute left-[32px] top-[286px] w-[318px]">
-              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <EmployeeFormField className="left-[32px] w-[318px]" style={{ top: formRowTop(1) }}>
+              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 First Name <span className="text-[#ff3e7a]">*</span>
               </FormLabel>
                 <FormControl>
@@ -507,8 +557,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
                 </FormControl>
-              <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
-              </FormItem>
+              <EmployeeFieldError />
+              </EmployeeFormField>
             )}
           />
 
@@ -517,8 +567,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
             control={form.control}
             name="lastName"
             render={({ field }) => (
-            <FormItem className="absolute left-[370px] top-[286px] w-[318px]">
-              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <EmployeeFormField className="left-[370px] w-[318px]" style={{ top: formRowTop(1) }}>
+              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Last Name <span className="text-[#ff3e7a]">*</span>
               </FormLabel>
                 <FormControl>
@@ -530,8 +580,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
                 </FormControl>
-              <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
-              </FormItem>
+              <EmployeeFieldError />
+              </EmployeeFormField>
             )}
           />
 
@@ -540,8 +590,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
             control={form.control}
             name="email"
             render={({ field }) => (
-            <FormItem className="absolute left-[32px] top-[379px] w-[318px]">
-              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <EmployeeFormField className="left-[32px] w-[318px]" style={{ top: formRowTop(2) }}>
+              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Email <span className="text-[#ff3e7a]">*</span>
               </FormLabel>
                 <FormControl>
@@ -554,8 +604,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
                 </FormControl>
-              <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
-              </FormItem>
+              <EmployeeFieldError />
+              </EmployeeFormField>
             )}
           />
 
@@ -564,8 +614,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
             control={form.control}
             name="phone"
             render={({ field }) => (
-            <FormItem className="absolute left-[370px] top-[379px] w-[318px]">
-              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <EmployeeFormField className="left-[370px] w-[318px]" style={{ top: formRowTop(2) }}>
+              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Phone (optional)
               </FormLabel>
                 <FormControl>
@@ -581,8 +631,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
                 </FormControl>
-              <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
-              </FormItem>
+              <EmployeeFieldError />
+              </EmployeeFormField>
             )}
           />
 
@@ -591,8 +641,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
             control={form.control}
             name="departmentId"
             render={({ field }) => (
-            <FormItem className="absolute left-[32px] top-[472px] w-[318px]">
-              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <EmployeeFormField className="left-[32px] w-[318px]" style={{ top: formRowTop(3) }}>
+              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Department <span className="text-[#ff3e7a]">*</span>
               </FormLabel>
                 <Select
@@ -618,8 +668,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                     ))}
                   </SelectContent>
                 </Select>
-                <FormMessage className="text-[#ff3e7a] text-[11px] mt-1" />
-              </FormItem>
+                <EmployeeFieldError />
+              </EmployeeFormField>
             )}
           />
 
@@ -628,8 +678,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
             control={form.control}
             name="shiftId"
             render={({ field }) => (
-            <FormItem className="absolute left-[370px] top-[472px] w-[318px]">
-              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <EmployeeFormField className="left-[370px] w-[318px]" style={{ top: formRowTop(3) }}>
+              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Shift <span className="text-[#ff3e7a]">*</span>
               </FormLabel>
                 <Select
@@ -653,8 +703,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                     ))}
                   </SelectContent>
                 </Select>
-                <FormMessage className="text-[#ff3e7a] text-[11px] mt-1" />
-              </FormItem>
+                <EmployeeFieldError />
+              </EmployeeFormField>
             )}
           />
 
@@ -663,8 +713,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
             control={form.control}
             name="position"
             render={({ field }) => (
-            <FormItem className="absolute left-[32px] top-[565px] w-[656px]">
-              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <EmployeeFormField className="left-[32px] w-[656px]" style={{ top: formRowTop(4) }}>
+              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Position (optional)
               </FormLabel>
                 <FormControl>
@@ -677,8 +727,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
                 </FormControl>
-              <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
-              </FormItem>
+              <EmployeeFieldError />
+              </EmployeeFormField>
             )}
           />
 
@@ -687,8 +737,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
             control={form.control}
             name="biometricId"
             render={({ field }) => (
-            <FormItem className="absolute left-[32px] top-[658px] w-[318px]">
-              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <EmployeeFormField className="left-[32px] w-[318px]" style={{ top: formRowTop(5) }}>
+              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Biometric ID (optional)
               </FormLabel>
                 <FormControl>
@@ -701,18 +751,18 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 />
                 </FormControl>
-              <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
-              </FormItem>
+              <EmployeeFieldError />
+              </EmployeeFormField>
             )}
           />
 
         {/* Divider - top: 756px */}
-        <div className="absolute flex h-px items-center justify-center left-1/2 top-[756px] -translate-x-1/2 w-[656px]">
+        <div className="absolute flex h-px items-center justify-center left-1/2 -translate-x-1/2 w-[656px]" style={{ top: DIVIDER_AFTER_PERSONAL_TOP }}>
           <div className="bg-[rgba(38,52,83,0.5)] h-px w-full" />
         </div>
 
         {/* Payroll Information Heading - top: 777px */}
-        <h3 className="absolute left-[32px] top-[777px] text-xl font-medium text-[#f9faff] leading-8" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+        <h3 className="absolute left-[32px] text-xl font-medium text-[#f9faff] leading-8" style={{ top: PAYROLL_HEADING_TOP, fontFamily: "'Aeonik', sans-serif" }}>
           Payroll Information
         </h3>
           
@@ -721,8 +771,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
               control={form.control}
               name="salaryType"
               render={({ field }) => (
-            <FormItem className="absolute left-[32px] top-[829px] w-[318px]">
-              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <EmployeeFormField className="left-[32px] w-[318px]" style={{ top: PAYROLL_ROW_1_TOP }}>
+              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Salary Type
               </FormLabel>
                   <Select onValueChange={(val) => field.onChange(val.toUpperCase())} value={field.value ?? "MONTHLY"}>
@@ -740,8 +790,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   <SelectItem value="MONTHLY" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Monthly</SelectItem>
                     </SelectContent>
                   </Select>
-                  <FormMessage />
-                </FormItem>
+                  <EmployeeFieldError />
+                </EmployeeFormField>
               )}
             />
 
@@ -750,8 +800,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
               control={form.control}
               name="currency"
               render={({ field }) => (
-            <FormItem className="absolute left-[370px] top-[829px] w-[318px]">
-              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <EmployeeFormField className="left-[370px] w-[318px]" style={{ top: PAYROLL_ROW_1_TOP }}>
+              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Currency
               </FormLabel>
                   <Select onValueChange={field.onChange} value={field.value ?? "PKR"}>
@@ -771,8 +821,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   <SelectItem value="EUR" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>EUR - Euro</SelectItem>
                     </SelectContent>
                   </Select>
-                  <FormMessage />
-                </FormItem>
+                  <EmployeeFieldError />
+                </EmployeeFormField>
               )}
             />
 
@@ -781,8 +831,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
               control={form.control}
               name="basicSalary"
               render={({ field }) => (
-            <FormItem className="absolute left-[32px] top-[922px] w-[205px]">
-              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block min-h-[40px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <EmployeeFormField className="left-[32px] w-[205px]" style={{ top: PAYROLL_ROW_2_TOP }}>
+              <FormLabel className={cn(EMPLOYEE_FORM_LABEL_CLASS, "min-h-[32px]")} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Basic Salary
               </FormLabel>
                   <FormControl>
@@ -800,8 +850,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                     />
                   </FormControl>
-              <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
-                </FormItem>
+              <EmployeeFieldError />
+                </EmployeeFormField>
               )}
             />
 
@@ -810,8 +860,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
               control={form.control}
               name="medicalAllowance"
               render={({ field }) => (
-            <FormItem className="absolute left-[251px] top-[922px] w-[205px]">
-              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block min-h-[40px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <EmployeeFormField className="left-[251px] w-[205px]" style={{ top: PAYROLL_ROW_2_TOP }}>
+              <FormLabel className={cn(EMPLOYEE_FORM_LABEL_CLASS, "min-h-[32px]")} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Medical Allowance
               </FormLabel>
                   <FormControl>
@@ -829,8 +879,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                     />
                   </FormControl>
-              <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
-                </FormItem>
+              <EmployeeFieldError />
+                </EmployeeFormField>
               )}
             />
 
@@ -839,8 +889,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
               control={form.control}
               name="transportationAllowance"
               render={({ field }) => (
-            <FormItem className="absolute left-[470px] top-[922px] w-[205px]">
-              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block min-h-[40px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <EmployeeFormField className="left-[470px] w-[205px]" style={{ top: PAYROLL_ROW_2_TOP }}>
+              <FormLabel className={cn(EMPLOYEE_FORM_LABEL_CLASS, "min-h-[32px]")} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Transportation Allowance
               </FormLabel>
                   <FormControl>
@@ -858,8 +908,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                     />
                   </FormControl>
-              <FormMessage className="[&>*]:font-['Aeonik',sans-serif]" />
-                </FormItem>
+              <EmployeeFieldError />
+                </EmployeeFormField>
               )}
             />
 
@@ -870,8 +920,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                 control={form.control}
                 name="hourlyRate"
                 render={({ field }) => (
-                <FormItem className="absolute left-[32px] top-[1015px] w-[318px]">
-                  <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                <EmployeeFormField className="left-[32px] w-[318px]" style={{ top: PAYROLL_ROW_3_TOP }}>
+                  <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                     Hourly Rate
                   </FormLabel>
                     <FormControl>
@@ -889,16 +939,16 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                       style={{ fontFamily: "'Aeonik', sans-serif" }}
                       />
                     </FormControl>
-                    <FormMessage />
-                  </FormItem>
+                    <EmployeeFieldError />
+                  </EmployeeFormField>
                 )}
               />
               <FormField
                 control={form.control}
                 name="overtimeHourlyRate"
                 render={({ field }) => (
-                <FormItem className="absolute left-[370px] top-[1015px] w-[318px]">
-                  <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                <EmployeeFormField className="left-[370px] w-[318px]" style={{ top: PAYROLL_ROW_3_TOP + FORM_ROW_HEIGHT }}>
+                  <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                     Overtime Hourly Rate (Optional)
                   </FormLabel>
                     <FormControl>
@@ -916,16 +966,16 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                       style={{ fontFamily: "'Aeonik', sans-serif" }}
                       />
                     </FormControl>
-                    <FormMessage />
-                  </FormItem>
+                    <EmployeeFieldError />
+                  </EmployeeFormField>
                 )}
               />
               <FormField
                 control={form.control}
                 name="overtimeRate"
                 render={({ field }) => (
-                <FormItem className="absolute left-[32px] top-[1108px] w-[318px]">
-                  <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                <EmployeeFormField className="left-[32px] w-[318px]" style={{ top: PAYROLL_ROW_3_TOP + FORM_ROW_HEIGHT * 2 }}>
+                  <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                     Overtime Multiplier
                   </FormLabel>
                     <FormControl>
@@ -943,8 +993,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                       style={{ fontFamily: "'Aeonik', sans-serif" }}
                       />
                     </FormControl>
-                    <FormMessage />
-                  </FormItem>
+                    <EmployeeFieldError />
+                  </EmployeeFormField>
                 )}
               />
           </>
@@ -964,15 +1014,15 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   className="mt-1"
                 />
               </FormControl>
-              <div className="space-y-1 leading-none">
+              <div className="space-y-1 leading-none flex-1">
                 <FormLabel className="text-xs text-[#f9faff] leading-5" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                   Assign Overtime
                 </FormLabel>
                 <p className="text-xs text-[#c3c8d9] leading-5" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                   Enable this only if the employee should receive overtime badges and overtime pay.
                 </p>
+                <EmployeeFieldError />
               </div>
-              <FormMessage />
             </FormItem>
             )}
           />
@@ -982,8 +1032,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
             control={form.control}
             name="monthlyTaxDeduction"
             render={({ field }) => (
-            <FormItem className="absolute left-[32px] w-[656px]" style={{ top: `${taxTop}px` }}>
-              <FormLabel className="text-xs text-[#f9faff] leading-5 mb-2 block" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <FormItem className="absolute left-[32px] w-[656px] flex flex-col space-y-0" style={{ top: `${taxTop}px` }}>
+              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Monthly Tax Deduction
               </FormLabel>
                 <FormControl>
@@ -1001,8 +1051,8 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                   />
                 </FormControl>
-                <FormMessage />
-              <p className="text-xs text-[#c3c8d9] leading-5 mt-2" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                <EmployeeFieldError />
+              <p className="text-xs text-[#c3c8d9] leading-5 mt-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Enter the monthly tax deduction amount, or leave empty to set as 0.
                 </p>
               </FormItem>
@@ -1023,15 +1073,15 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
                   className="mt-1"
                 />
               </FormControl>
-              <div className="space-y-1 leading-none">
+              <div className="space-y-1 leading-none flex-1">
                 <FormLabel className="text-xs text-[#f9faff] leading-5" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                   Exempt Employee
                 </FormLabel>
                 <p className="text-xs text-[#c3c8d9] leading-5" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                   Check if employee is exempt from overtime pay (e.g., managers). Automatically set for positions containing "manager".
                 </p>
+                <EmployeeFieldError />
               </div>
-              <FormMessage />
             </FormItem>
             )}
           />
