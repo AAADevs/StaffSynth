@@ -27,7 +27,7 @@ import {
   Stethoscope,
   Car
 } from "lucide-react";
-import type { EmployeeWithDepartment, AttendanceRecord } from "@shared/schema";
+import type { EmployeeWithDepartment, AttendanceRecord } from "@/types";
 import { format, startOfMonth, startOfYear, differenceInDays, differenceInHours, differenceInMinutes } from "date-fns";
 import { formatInCompanyTimezone } from "@/lib/timezone";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
@@ -112,6 +112,7 @@ export function EmployeeDetailsDialog({
       // Filter by year if needed
       if (activeTab === "year") {
         records = records.filter((r: AttendanceRecord) => {
+          if (!r.clockIn) return false;
           const recordDate = new Date(r.clockIn);
           return recordDate.getFullYear() === currentYear;
         });
@@ -120,6 +121,7 @@ export function EmployeeDetailsDialog({
       // Filter by joining date if needed
       if (activeTab === "joining" && joiningDate) {
         records = records.filter((r: AttendanceRecord) => {
+          if (!r.clockIn) return false;
           const recordDate = new Date(r.clockIn);
           return recordDate >= joiningDate;
         });
@@ -160,7 +162,7 @@ export function EmployeeDetailsDialog({
       endDate = new Date(currentYear, 11, 31);
     } else {
       // Joining date
-      startDate = joiningDate || new Date(employee.createdAt);
+      startDate = joiningDate || (employee.createdAt ? new Date(employee.createdAt) : new Date());
       endDate = now;
     }
 
@@ -169,6 +171,7 @@ export function EmployeeDetailsDialog({
     // Group records by date
     const recordsByDate = new Map<string, AttendanceRecord[]>();
     safeRecords.forEach((record) => {
+      if (!record.clockIn) return;
       const dateKey = formatInCompanyTimezone(new Date(record.clockIn), "yyyy-MM-dd", companyTimezone);
       if (!recordsByDate.has(dateKey)) {
         recordsByDate.set(dateKey, []);
@@ -182,7 +185,7 @@ export function EmployeeDetailsDialog({
     // Calculate total hours
     let totalHours = 0;
     safeRecords.forEach((record) => {
-      if (record.clockOut) {
+      if (record.clockOut && record.clockIn) {
         const clockIn = new Date(record.clockIn);
         const clockOut = new Date(record.clockOut);
         const hours = differenceInHours(clockOut, clockIn);
@@ -272,7 +275,7 @@ export function EmployeeDetailsDialog({
               <div className="flex items-center gap-2">
                 <CalendarDays className="h-4 w-4 text-[#b24cff]" />
                 <span className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  Joined: {format(new Date(employee.createdAt), "MMM dd, yyyy")}
+                  Joined: {employee.createdAt ? format(new Date(employee.createdAt), "MMM dd, yyyy") : "—"}
                 </span>
               </div>
             </CardContent>
@@ -501,6 +504,7 @@ export function EmployeeDetailsDialog({
                     {stats.records.length > 0 ? (
                       <div className="space-y-2">
                         {stats.records.slice(0, 10).map((record) => {
+                          if (!record.clockIn) return null;
                           const clockIn = new Date(record.clockIn);
                           const clockOut = record.clockOut ? new Date(record.clockOut) : null;
                           

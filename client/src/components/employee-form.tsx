@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
-import { type Employee, type Department, type Shift } from "@shared/schema";
+import type { Employee, Department, Shift } from "@/types";
 import { z } from "zod";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { EmployeePhotoUploader } from "@/components/employee-photo-uploader";
@@ -210,8 +210,8 @@ function employeeToFormValues(
     lastName: employee?.lastName || "",
     email: employee?.email || "",
     phone: employee?.phone || "",
-    departmentId: employee?.departmentId ? String(employee.departmentId) : undefined,
-    shiftId: employee?.shiftId ? String(employee.shiftId) : undefined,
+    departmentId: employee?.departmentId ? String(employee.departmentId) : "",
+    shiftId: employee?.shiftId ? String(employee.shiftId) : "",
     position: employee?.position || "",
     status: normalizeEmployeeStatus(employee?.status),
     biometricId: employee?.biometricId || "",

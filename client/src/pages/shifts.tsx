@@ -27,7 +27,8 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { insertShiftSchema, type Shift, type InsertShift } from "@shared/schema";
+import { insertShiftSchema, type InsertShift } from "@/lib/validations";
+import type { Shift, EntityId } from "@/types";
 import { useToast } from "@/hooks/use-toast";
 import { Checkbox } from "@/components/ui/checkbox";
 import { usePermissions } from "@/hooks/usePermissions";
@@ -111,7 +112,7 @@ export default function Shifts() {
   });
 
   const updateMutation = useMutation({
-    mutationFn: async ({ id, data }: { id: number; data: Partial<InsertShift> }) => {
+    mutationFn: async ({ id, data }: { id: EntityId; data: Partial<InsertShift> }) => {
       const formattedData: any = { ...data };
 
       // Normalize times if user provided HH:mm
@@ -159,7 +160,7 @@ export default function Shifts() {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: async (id: number) => {
+    mutationFn: async (id: EntityId) => {
       return await apiRequest("DELETE", `/api/shifts/${id}`);
     },
     onSuccess: () => {
@@ -188,7 +189,7 @@ export default function Shifts() {
     }
   };
 
-  const handleUpdate = async (id: number, data: any) => {
+  const handleUpdate = async (id: EntityId, data: any) => {
     try {
       await updateMutation.mutateAsync({ id, data });
       // close only after success

@@ -44,7 +44,7 @@ import {
   Legend,
 } from "recharts";
 import { apiRequest } from "@/lib/queryClient";
-import type { Employee } from "@shared/schema";
+import type { Employee } from "@/types";
 
 // Dashboard icon assets
 const imgIcon12 =

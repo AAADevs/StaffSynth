@@ -21,7 +21,7 @@ import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
-import type { Employee } from "@shared/schema";
+import type { Employee } from "@/types";
 import { invalidateAttendanceQueries } from "@/lib/attendance-sync";
 import {
   UserPlus,

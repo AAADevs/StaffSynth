@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
-import type { AttendanceWithEmployee } from "@shared/schema";
+import type { AttendanceWithEmployee } from "@/types";
 import type { QueryClient } from "@tanstack/react-query";
 
 export type AttendanceFilters = {
@@ -102,13 +102,15 @@ export function buildAttendanceListQueryKey(options: AttendanceListQueryOptions 
 function normalizeAttendanceRecord(record: Record<string, unknown>): AttendanceWithEmployee {
   const employee = record.employee as AttendanceWithEmployee["employee"] | undefined;
   const nestedEmployee = record.employee as { firstName?: string; lastName?: string } | undefined;
+  const clockInRaw = record.clockIn ?? record.checkIn;
+  const clockOutRaw = record.clockOut ?? record.checkOut;
 
   return {
-    ...(record as AttendanceWithEmployee),
-    clockIn: (record.clockIn as string | Date | null | undefined) ?? (record.checkIn as string | null) ?? null,
-    clockOut: (record.clockOut as string | Date | null | undefined) ?? (record.checkOut as string | null) ?? null,
-    workDate: (record.workDate as string | undefined) ?? undefined,
-    attendanceStatus: (record.attendanceStatus as string | undefined) ?? (record.status as string | undefined),
+    ...(record as unknown as AttendanceWithEmployee),
+    clockIn: clockInRaw == null ? null : String(clockInRaw),
+    clockOut: clockOutRaw == null ? null : String(clockOutRaw),
+    workDate: String(record.workDate ?? ""),
+    attendanceStatus: (record.attendanceStatus as string | undefined) ?? (record.status as string | undefined) ?? "",
     employee: employee ?? (nestedEmployee
       ? {
           firstName: nestedEmployee.firstName ?? "",

@@ -47,7 +47,7 @@ import { format } from "date-fns";
 import { toCompanyTimezone, fromCompanyTimezone } from "@/lib/timezone";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { buildAttendanceListQueryKey, useAttendanceCursorList } from "@/hooks/useAttendanceList";
-import type { AttendanceWithEmployee, Employee, EmployeeWithDepartment } from "@shared/schema";
+import type { AttendanceWithEmployee, Employee, EmployeeWithDepartment, EntityId } from "@/types";
 import { getShiftTimeDefaults } from "@/lib/shift-times";
 import { AttendanceHeatmap } from "@/components/attendance-heatmap";
 import { AttendanceOverrideModal } from "@/components/attendance-override-modal";
@@ -268,12 +268,12 @@ export default function Attendance() {
           }
           return false;
         })
-        .map((r) => Number(r.employeeId))
+        .map((r) => r.employeeId)
     );
   }, [activeAttendanceData, companyTimezone]);
 
   // Build list of employees sorted by most recent punch
-  const employeeRecentMap = new Map<number, AttendanceWithEmployee>();
+  const employeeRecentMap = new Map<EntityId, AttendanceWithEmployee>();
   recentPunches.forEach((record) => {
     const existing = employeeRecentMap.get(record.employeeId);
     const recordTime = new Date(record.clockOut || record.clockIn || (record as any).workDate || 0).getTime();
@@ -444,7 +444,7 @@ export default function Attendance() {
 
   // Edit attendance mutation
   const editMutation = useMutation({
-    mutationFn: async ({ id, data, isBiometric, isOverride, recordType }: { id: number; data: { clockIn?: string | null; clockOut?: string | null; attendanceStatus?: string; overrideReason?: string; workDate?: string }; isBiometric?: boolean; isOverride?: boolean; recordType?: string }) => {
+    mutationFn: async ({ id, data, isBiometric, isOverride, recordType }: { id: EntityId; data: { clockIn?: string | null; clockOut?: string | null; attendanceStatus?: string; overrideReason?: string; workDate?: string }; isBiometric?: boolean; isOverride?: boolean; recordType?: string }) => {
       // Use override endpoints for biometric records or override records
       if (isBiometric && !isOverride) {
         // Create override for biometric record
@@ -525,7 +525,7 @@ export default function Attendance() {
 
   // Delete attendance mutation (for override revocation)
   const deleteMutation = useMutation({
-    mutationFn: async ({ id, isOverride, recordType, employeeId, workDate, overrideReason }: { id: number; isOverride?: boolean; recordType?: string; employeeId?: number; workDate?: string; overrideReason?: string }) => {
+    mutationFn: async ({ id, isOverride, recordType, employeeId, workDate, overrideReason }: { id: EntityId; isOverride?: boolean; recordType?: string; employeeId?: EntityId; workDate?: string; overrideReason?: string }) => {
       // Use override endpoint if it's an override record
       if (isOverride) {
         const res = await apiRequest("DELETE", `/api/attendance/override/${id}`);
@@ -634,7 +634,7 @@ export default function Attendance() {
       // Day/session records are edited directly
       setEditingRecord(record);
       // Convert UTC dates to company timezone for display
-      const clockInUTC = new Date(record.clockIn);
+      const clockInUTC = record.clockIn ? new Date(record.clockIn) : new Date();
       const clockOutUTC = record.clockOut ? new Date(record.clockOut) : null;
       
       // Convert to company timezone and format as local datetime string

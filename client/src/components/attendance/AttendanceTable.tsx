@@ -5,7 +5,7 @@ import { resolveClockInDisplay, resolveClockOutDisplay } from "@/components/atte
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { usePermissions } from "@/hooks/usePermissions";
 import { Pencil, Trash2, Clock as ClockIcon, Fingerprint, PenLine, Flag } from "lucide-react";
-import type { AttendanceWithEmployee } from "@shared/schema";
+import type { AttendanceWithEmployee, AttendanceFlag } from "@/types";
 import { StatusBadge } from "@/components/attendance/StatusBadge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AttendanceTableMobileCards } from "@/components/attendance/AttendanceTableMobileCards";
@@ -68,10 +68,7 @@ function getDeviceTooltip(
   return deviceName ? String(deviceName) : "Biometric device";
 }
 
-function getAttendanceFlag(record: any): {
-  severity: "red" | "yellow";
-  label: string;
-} | null {
+function getAttendanceFlag(record: any): AttendanceFlag | null {
   if (record?.attendanceFlag) {
     return {
       severity: record.attendanceFlag.severity === "red" ? "red" : "yellow",
@@ -144,7 +141,7 @@ interface AttendanceTableProps {
   variant: "dashboard" | "attendance";
   // Callbacks (only for attendance variant)
   onEdit?: (record: AttendanceWithEmployee) => void;
-  onDelete?: (recordId: number) => void;
+  onDelete?: (recordId: string | number) => void;
   // Device map for device names (deviceId -> deviceName)
   deviceMap?: Map<string | number, string>;
 }
@@ -322,13 +319,13 @@ export function AttendanceTable({
       let clockInB: number | null = null;
       try {
         if (a.clockIn) {
-          const dateA = a.clockIn instanceof Date ? a.clockIn : new Date(a.clockIn);
+          const dateA = new Date(String(a.clockIn));
           if (!isNaN(dateA.getTime())) clockInA = dateA.getTime();
         }
       } catch {}
       try {
         if (b.clockIn) {
-          const dateB = b.clockIn instanceof Date ? b.clockIn : new Date(b.clockIn);
+          const dateB = new Date(String(b.clockIn));
           if (!isNaN(dateB.getTime())) clockInB = dateB.getTime();
         }
       } catch {}

@@ -6,7 +6,7 @@ import { format } from "date-fns";
 import { formatInCompanyTimezone, toCompanyTimezone } from "@/lib/timezone";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { useState, useMemo, useEffect, useRef } from "react";
-import type { Employee, AttendanceWithEmployee } from "@shared/schema";
+import type { Employee, AttendanceWithEmployee, EntityId } from "@/types";
 import { SubscriptionStatus } from "@/components/subscription-status";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiRequest } from "@/lib/queryClient";
@@ -67,9 +67,9 @@ interface StatsData {
 export default function HrManagementDashboard() {
   const companyTimezone = useCompanyTimezone();
   const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
-  const [expandedEmployeeId, setExpandedEmployeeId] = useState<number | null>(null);
+  const [expandedEmployeeId, setExpandedEmployeeId] = useState<EntityId | null>(null);
   // STEP 1: Force employee selection - default to first employee
-  const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | undefined>(undefined);
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<EntityId | undefined>(undefined);
   const [pageSize] = useState<number>(10);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const hasInitializedRef = useRef(false);
@@ -128,7 +128,7 @@ export default function HrManagementDashboard() {
     isLoading: employeeAttendanceLoading,
   } = useAttendanceCursorList({
     filters: {
-      employeeId: selectedEmployeeId,
+      employeeId: selectedEmployeeId != null ? String(selectedEmployeeId) : undefined,
       startDate: dateRange.startDate,
       endDate: dateRange.endDate,
     },
@@ -172,7 +172,7 @@ export default function HrManagementDashboard() {
           }
           return false;
         })
-        .map((r) => Number(r.employeeId))
+        .map((r) => r.employeeId)
     );
   }, [activeAttendanceData, companyTimezone]);
 
@@ -208,7 +208,7 @@ export default function HrManagementDashboard() {
     };
   };
 
-  const employeeRecentMap = new Map<number, AttendanceWithEmployee>();
+  const employeeRecentMap = new Map<EntityId, AttendanceWithEmployee>();
   recentPunches.forEach((record) => {
     const existing = employeeRecentMap.get(record.employeeId);
     const recordTime = new Date(record.clockOut || record.clockIn || (record as any).workDate || 0).getTime();

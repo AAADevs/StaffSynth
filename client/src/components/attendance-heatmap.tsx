@@ -8,9 +8,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { useIsBelowLg } from "@/hooks/use-mobile";
 import { formatInCompanyTimezone, toCompanyTimezone } from "@/lib/timezone";
+import type { EntityId } from "@/types";
 
 export interface HeatmapDataPoint {
-  employeeId: number;
+  employeeId: EntityId;
   date: string;
   score: number;
   late: boolean;
@@ -23,7 +24,7 @@ export interface HeatmapDataPoint {
 
 export interface AttendanceHeatmapProps {
   variant?: "dashboard" | "employee";
-  employeeId?: number;
+  employeeId?: EntityId;
   cellSize?: number;
   gap?: number;
   rows?: number;
@@ -83,7 +84,7 @@ export function AttendanceHeatmap({
   className = "",
 }: AttendanceHeatmapProps) {
   const [, setLocation] = useLocation();
-  const [hoveredCell, setHoveredCell] = useState<{ date: string; employeeId?: number } | null>(null);
+  const [hoveredCell, setHoveredCell] = useState<{ date: string; employeeId?: EntityId } | null>(null);
   const companyTimezone = useCompanyTimezone();
   const isNarrowViewport = useIsBelowLg();
   const responsiveCellSize = isNarrowViewport ? Math.min(cellSize, 32) : cellSize;

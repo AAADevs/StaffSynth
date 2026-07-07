@@ -27,7 +27,7 @@ import { EmployeeDetailsDialog } from "@/components/employee-details-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
-import type { EmployeeWithDepartment } from "@shared/schema";
+import type { EmployeeWithDepartment, EntityId } from "@/types";
 import { usePermissions } from "@/hooks/usePermissions";
 import {
   assignReportingManager,
@@ -100,7 +100,7 @@ export default function Employees() {
   }, [managingEmployee]);
 
   const deleteMutation = useMutation({
-    mutationFn: async (id: number) => {
+    mutationFn: async (id: EntityId) => {
       await apiRequest("DELETE", `/api/employees/${id}`);
     },
     onSuccess: () => {
@@ -173,7 +173,7 @@ export default function Employees() {
 
   // Add employee to device
   const addToDeviceMutation = useMutation({
-    mutationFn: async ({ employeeId, deviceId }: { employeeId: number; deviceId: number }) => {
+    mutationFn: async ({ employeeId, deviceId }: { employeeId: EntityId; deviceId: number }) => {
       const employee = employees?.find(e => e.id === employeeId);
       if (!employee) throw new Error("Employee not found");
 

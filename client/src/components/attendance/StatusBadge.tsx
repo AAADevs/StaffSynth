@@ -1,4 +1,4 @@
-import { AttendanceWithEmployee } from "@shared/schema";
+import type { AttendanceWithEmployee } from "@/types";
 
 interface StatusBadgeProps {
   record: AttendanceWithEmployee;

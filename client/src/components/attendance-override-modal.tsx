@@ -33,7 +33,7 @@ import "@/datepicker-custom.css";
 import { formatInCompanyTimezone, toCompanyTimezone, fromCompanyTimezone } from "@/lib/timezone";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { useAuth } from "@/hooks/useAuth";
-import type { AttendanceWithEmployee } from "@shared/schema";
+import type { AttendanceWithEmployee } from "@/types";
 
 function hasLateAttendanceFlag(record: AttendanceWithEmployee | null): boolean {
   if (!record) return false;

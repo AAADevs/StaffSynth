@@ -1,4 +1,4 @@
-import type { AttendanceWithEmployee } from "@shared/schema";
+import type { AttendanceWithEmployee } from "@/types";
 
 /**
  * Extract distinct attendance statuses from attendance records

@@ -63,25 +63,27 @@ const hrMenuItems = [
     required: ["dashboard:view"],
   },
   {
-    title: "Attendance",
-    url: "/attendance",
-    icon: imgIcon4,
-    lucideIcon: Calendar,
-    required: ["attendance:view"],
-  },
-  { title: "Profile", url: "/my-profile", icon: "", lucideIcon: UserCog, required: HR_APP_PERMISSIONS },
-  { title: "Team", url: "/my-team", icon: "", lucideIcon: Users, required: HR_APP_PERMISSIONS },
-  { title: "Employees", url: "/employees", icon: imgIcon2, lucideIcon: Users, required: ["employees:view"] },
-  { title: "Organization Chart", url: "/org-chart", icon: "", lucideIcon: Network, required: ["employees:manage"] },
-  {
     title: "Departments",
     url: "/departments",
     icon: imgIcon3,
     lucideIcon: Building2,
     required: ["departments:view"],
   },
-
   { title: "Shifts", url: "/shifts", icon: imgIcon10, lucideIcon: Timer, required: ["shifts:view"] },
+
+  { title: "Profile", url: "/my-profile", icon: "", lucideIcon: UserCog, required: HR_APP_PERMISSIONS },
+  { title: "Team", url: "/my-team", icon: "", lucideIcon: Users, required: HR_APP_PERMISSIONS },
+  { title: "Employees", url: "/employees", icon: imgIcon2, lucideIcon: Users, required: ["employees:view"] },
+  {
+    title: "Attendance",
+    url: "/attendance",
+    icon: imgIcon4,
+    lucideIcon: Calendar,
+    required: ["attendance:view"],
+  },
+  { title: "Organization Chart", url: "/org-chart", icon: "", lucideIcon: Network, required: ["employees:manage"] },
+
+
   { title: "Reports", url: "/reports", icon: imgIcon5, lucideIcon: FileText, required: ["reports:view"] },
   { title: "Payroll", url: "/payroll", icon: imgIcon6, lucideIcon: DollarSign, required: ["payroll:view"] },
   // {

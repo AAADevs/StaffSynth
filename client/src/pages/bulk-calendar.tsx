@@ -16,10 +16,9 @@ import { queryClient, apiRequest } from "@/lib/queryClient";
 import { invalidateAttendanceQueries } from "@/lib/attendance-sync";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { toCompanyTimezone } from "@/lib/timezone";
-import type { EmployeeWithDepartment, AttendanceRecord } from "@shared/schema";
+import type { EmployeeWithDepartment, AttendanceRecord, AttendanceWithEmployee } from "@/types";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { AttendanceOverrideModal } from "@/components/attendance-override-modal";
-import type { AttendanceWithEmployee } from "@shared/schema";
 import { getShiftTimeDefaults } from "@/lib/shift-times";
 import { usePermissions } from "@/hooks/usePermissions";
 
@@ -277,8 +276,8 @@ export default function BulkCalendar() {
         if (a.id && !b.id) return -1;
         if (!a.id && b.id) return 1;
         // Then, prefer most recent clockIn
-        const timeA = new Date(a.clockIn).getTime();
-        const timeB = new Date(b.clockIn).getTime();
+        const timeA = a.clockIn ? new Date(a.clockIn).getTime() : 0;
+        const timeB = b.clockIn ? new Date(b.clockIn).getTime() : 0;
         return timeB - timeA;
       });
       
@@ -287,7 +286,9 @@ export default function BulkCalendar() {
       const dateKeyParts = dateKey.split("-");
       const dateForCalendar = dateKeyParts.length === 3
         ? new Date(Number(dateKeyParts[0]), Number(dateKeyParts[1]) - 1, Number(dateKeyParts[2]))
-        : new Date(record.clockIn);
+        : record.clockIn
+          ? new Date(record.clockIn)
+          : new Date();
       
       // Map API status (title case or snake_case) to calendar keys
       const status: AttendanceStatus =

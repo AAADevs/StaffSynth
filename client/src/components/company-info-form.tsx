@@ -8,25 +8,14 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient } from "@/lib/queryClient";
-import { insertCompanySettingsSchema, type CompanySettings } from "@shared/schema";
+import { companyInfoFormSchema } from "@/lib/validations";
+import type { CompanySettings } from "@/types";
 import { ConfirmDialog } from "./confirm-dialog";
 import { ObjectUploader } from "./ObjectUploader";
 import { useState, useRef } from "react";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 
-const formSchema = insertCompanySettingsSchema.extend({
-  companyName: z.string().min(1, "Company name is required"),
-  address: z.string().optional().default(""),
-  city: z.string().optional().default(""),
-  state: z.string().optional().default(""),
-  zipCode: z.string().optional().default(""),
-  country: z.string().optional().default(""),
-  phone: z.string().optional().default(""),
-  email: z.string().optional().default(""),
-  website: z.string().optional().default(""),
-  taxId: z.string().optional().default(""),
-  logoUrl: z.string().optional().default(""),
-});
+const formSchema = companyInfoFormSchema;
 
 type FormData = z.infer<typeof formSchema>;
 

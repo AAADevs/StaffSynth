@@ -1,4 +1,4 @@
-import type { User } from "@shared/schema";
+import type { User } from "@/types";
 import { ALL_PERMISSIONS, formatPermission } from "./permissions";
 
 // Legacy role permissions mapping (for backward compatibility)

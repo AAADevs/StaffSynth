@@ -26,7 +26,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { insertDepartmentSchema, type Department, type InsertDepartment } from "@shared/schema";
+import { insertDepartmentSchema, type InsertDepartment } from "@/lib/validations";
+import type { Department, EntityId } from "@/types";
 import { useToast } from "@/hooks/use-toast";
 
 export default function Departments() {
@@ -63,7 +64,7 @@ export default function Departments() {
   });
 
   const updateMutation = useMutation({
-    mutationFn: async ({ id, data }: { id: number; data: Partial<InsertDepartment> }) => {
+    mutationFn: async ({ id, data }: { id: EntityId; data: Partial<InsertDepartment> }) => {
       const res = await apiRequest("PATCH", `/api/departments/${id}`, data);
       return await res.json();
     },
@@ -83,7 +84,7 @@ export default function Departments() {
   });
 
   const disableMutation = useMutation({
-    mutationFn: async (id: number) => {
+    mutationFn: async (id: EntityId) => {
       await apiRequest("DELETE", `/api/departments/${id}`);
     },
     onSuccess: () => {
@@ -102,7 +103,7 @@ export default function Departments() {
   });
 
   const enableMutation = useMutation({
-    mutationFn: async (id: number) => {
+    mutationFn: async (id: EntityId) => {
       const res = await apiRequest("PATCH", `/api/departments/${id}`, {
         isActive: true,
       });
@@ -399,7 +400,7 @@ export default function Departments() {
                     className="text-[#c3c8d9] mt-0"
                     style={{ fontFamily: "'Aeonik', sans-serif", fontSize: '12px', lineHeight: '16px' }}
                   >
-                    Created at {new Date(dept.createdAt).toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' })}
+                    Created at {dept.createdAt ? new Date(dept.createdAt).toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' }) : "—"}
                   </p>
                 </div>
                 

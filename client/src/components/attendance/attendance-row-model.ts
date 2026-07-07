@@ -1,5 +1,5 @@
 import { format } from "date-fns";
-import type { AttendanceWithEmployee } from "@shared/schema";
+import type { AttendanceWithEmployee } from "@/types";
 import { formatInCompanyTimezone } from "@/lib/timezone";
 import { formatNaiveDateTimeTime, formatServerDisplayTime } from "@/lib/shift-times";
 
@@ -125,7 +125,9 @@ export function getDeviceTooltip(record: any, deviceMap: Map<string | number, st
   return deviceName ? String(deviceName) : "Biometric device";
 }
 
-export function getAttendanceFlag(record: any): { severity: "red" | "yellow"; label: string } | null {
+import type { AttendanceFlag } from "@/types";
+
+export function getAttendanceFlag(record: any): AttendanceFlag | null {
   if (record?.attendanceFlag) {
     return {
       severity: record.attendanceFlag.severity === "red" ? "red" : "yellow",

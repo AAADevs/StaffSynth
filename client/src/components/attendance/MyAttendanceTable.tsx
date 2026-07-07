@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { Loader2 } from "lucide-react";
-import type { AttendanceWithEmployee } from "@shared/schema";
+import type { AttendanceWithEmployee } from "@/types";
 import { StatusBadge } from "@/components/attendance/StatusBadge";
 import { formatInCompanyTimezone } from "@/lib/timezone";
 import { formatNaiveDateTimeTime, formatServerDisplayTime } from "@/lib/shift-times";

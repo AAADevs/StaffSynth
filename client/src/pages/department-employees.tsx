@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import type { Department, EmployeeWithDepartment } from "@shared/schema";
+import type { Department, EmployeeWithDepartment } from "@/types";
 
 const PAGE_SIZE = 10;
 

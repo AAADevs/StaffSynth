@@ -1,6 +1,6 @@
 import { Link } from "wouter";
 import { Pencil, Trash2, Fingerprint, PenLine, Flag, Clock as ClockIcon } from "lucide-react";
-import type { AttendanceWithEmployee } from "@shared/schema";
+import type { AttendanceWithEmployee } from "@/types";
 import { StatusBadge } from "@/components/attendance/StatusBadge";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { usePermissions } from "@/hooks/usePermissions";
@@ -19,7 +19,7 @@ interface AttendanceTableMobileCardsProps {
   isFetching?: boolean;
   variant: "dashboard" | "attendance";
   onEdit?: (record: AttendanceWithEmployee) => void;
-  onDelete?: (recordId: number) => void;
+  onDelete?: (recordId: string | number) => void;
   deviceMap?: Map<string | number, string>;
 }
 
