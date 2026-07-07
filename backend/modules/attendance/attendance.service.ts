@@ -9,8 +9,11 @@ import {
 import { toZonedTime, fromZonedTime, formatInTimeZone, format as formatTz } from "date-fns-tz";
 import logger from "../../src/common/logger";
 import { processRawPunchForPrisma } from "../../src/attendance/punch-processor.service";
-import { buildShiftConfig } from "../../src/attendance/shift-punch-classifier";
-import { resolveLogicalWorkDateKey, getShiftWindowForPunch } from "../../src/attendance/shift-window.service";
+import {
+  getShiftWindowForPunch,
+  isWorkDateAbsentEligible,
+  previousDateStr,
+} from "../../src/attendance/shift-window.service";
 import {
   applyManualBulkWithAudit,
   applyManualDeleteWithAudit,
@@ -253,6 +256,78 @@ export class AttendanceService {
     return rows;
   }
 
+  private resolveEffectiveShift(
+    employeeShift: {
+      startTime?: string | null;
+      endTime?: string | null;
+      crossesMidnight?: boolean | null;
+      clockInLateMargin?: number | null;
+      clockOutEarlyMargin?: number | null;
+      gracePeriod?: number | null;
+      daysOfWeek?: string[] | null;
+    } | null | undefined,
+    shiftDefaults?: { startTime?: string; endTime?: string },
+  ) {
+    const startTime =
+      employeeShift?.startTime ??
+      shiftDefaults?.startTime ??
+      "09:00:00";
+    const endTime =
+      employeeShift?.endTime ??
+      shiftDefaults?.endTime ??
+      "19:00:00";
+
+    return {
+      startTime,
+      endTime,
+      crossesMidnight: employeeShift?.crossesMidnight ?? undefined,
+      clockInLateMargin: employeeShift?.clockInLateMargin ?? undefined,
+      clockOutEarlyMargin: employeeShift?.clockOutEarlyMargin ?? undefined,
+      gracePeriod: employeeShift?.gracePeriod ?? undefined,
+      daysOfWeek: employeeShift?.daysOfWeek ?? undefined,
+    };
+  }
+
+  private buildExistingAttendanceKeys(
+    existingRecords: any[],
+    timezone: string,
+    shiftDefaults?: { startTime?: string; endTime?: string },
+  ) {
+    const nowUtc = new Date();
+    const keys = new Set<string>();
+
+    for (const record of existingRecords) {
+      const key = `${record.employeeId}-${record.workDate}`;
+      const isSystemAbsent =
+        record.status === AttendanceStatus.ABSENT &&
+        !record.checkIn &&
+        record.source === "system" &&
+        !record.isManualEdit;
+
+      if (isSystemAbsent) {
+        const shift = this.resolveEffectiveShift(
+          record.employee?.shift,
+          shiftDefaults,
+        );
+        if (
+          !isWorkDateAbsentEligible(
+            record.workDate,
+            nowUtc,
+            shift,
+            timezone,
+            shiftDefaults,
+          )
+        ) {
+          continue;
+        }
+      }
+
+      keys.add(key);
+    }
+
+    return keys;
+  }
+
   private async buildDerivedAbsentRows({
     tenantId,
     startDate,
@@ -261,6 +336,7 @@ export class AttendanceService {
     workingDayIndexSet,
     existingRecords,
     employeeId,
+    shiftDefaults,
   }: {
     tenantId: string;
     startDate: string;
@@ -269,19 +345,23 @@ export class AttendanceService {
     workingDayIndexSet: Set<number>;
     existingRecords: any[];
     employeeId?: string;
+    shiftDefaults?: { startTime?: string; endTime?: string };
   }) {
-    const nowKey = format(toZonedTime(new Date(), timezone), "yyyy-MM-dd");
+    const nowUtc = new Date();
+    const nowKey = formatInTimeZone(nowUtc, timezone, "yyyy-MM-dd");
     const workingKeys = listWorkingDateKeysInRange(
       startDate,
       endDate,
       timezone,
       workingDayIndexSet,
-    ).filter((key) => key < nowKey);
+    ).filter((key) => key <= nowKey);
 
     if (workingKeys.length === 0) return [];
 
-    const existingKeys = new Set(
-      existingRecords.map((record) => `${record.employeeId}-${record.workDate}`),
+    const existingKeys = this.buildExistingAttendanceKeys(
+      existingRecords,
+      timezone,
+      shiftDefaults,
     );
 
     const [employees, holidays] = await Promise.all([
@@ -309,12 +389,17 @@ export class AttendanceService {
 
     for (const employee of employees) {
       const inactiveDateKey = resolveInactiveDateKey(employee, timezone);
+      const effectiveShift = this.resolveEffectiveShift(
+        employee.shift,
+        shiftDefaults,
+      );
       for (const workDate of workingKeys) {
         if (isWorkDateAfterInactive(workDate, inactiveDateKey)) continue;
         if (existingKeys.has(`${employee.id}-${workDate}`)) continue;
         if (employee.hireDate) {
-          const hireDateKey = format(
-            toZonedTime(employee.hireDate, timezone),
+          const hireDateKey = formatInTimeZone(
+            employee.hireDate,
+            timezone,
             "yyyy-MM-dd",
           );
           if (workDate < hireDateKey) continue;
@@ -324,12 +409,23 @@ export class AttendanceService {
             workDate,
             timezone,
             workingDayIndexSet,
-            employee.shift?.daysOfWeek,
+            effectiveShift.daysOfWeek,
           )
         ) {
           continue;
         }
         if (this.isDateInHolidayRange(workDate, holidays)) continue;
+        if (
+          !isWorkDateAbsentEligible(
+            workDate,
+            nowUtc,
+            effectiveShift,
+            timezone,
+            shiftDefaults,
+          )
+        ) {
+          continue;
+        }
 
         const offShiftPunches = rawPunchLookup.get(`${employee.id}-${workDate}`) ?? [];
         const firstPunch = offShiftPunches[0];
@@ -346,6 +442,7 @@ export class AttendanceService {
             firstName: employee.firstName,
             lastName: employee.lastName,
             employeeId: employee.employeeId,
+            shift: effectiveShift,
           },
           device: null,
           checkIn: firstPunch
@@ -400,6 +497,10 @@ export class AttendanceService {
     settings?: any,
   ) {
     const tz = settings?.timezone || "Asia/Karachi";
+    const shiftLookupDefaults = {
+      startTime: settings?.defaultShiftStartTime,
+      endTime: settings?.defaultShiftEndTime,
+    };
     const workingDayIndexSet = buildWorkingDayIndexSet(
       resolveWorkingDays(settings),
     );
@@ -479,7 +580,10 @@ export class AttendanceService {
             select: {
               daysOfWeek: true,
               startTime: true,
+              endTime: true,
+              crossesMidnight: true,
               clockInLateMargin: true,
+              clockOutEarlyMargin: true,
               gracePeriod: true,
             },
           },
@@ -506,6 +610,8 @@ export class AttendanceService {
       String(status).toUpperCase() === AttendanceStatus.HOLIDAY;
 
     if (rangeStart && rangeEnd) {
+      await this.removePrematureAbsentRecords(tenantId, tz, shiftLookupDefaults);
+
       const allRecords = await prisma.attendance.findMany({
         where: baseWhere,
         include,
@@ -539,6 +645,7 @@ export class AttendanceService {
             workingDayIndexSet,
             existingRecords: existingRecordsForDerivation,
             employeeId: normalizedEmployeeId,
+            shiftDefaults: shiftLookupDefaults,
           })
         : [];
       const derivedHolidays = shouldIncludeDerivedHolidays
@@ -554,8 +661,13 @@ export class AttendanceService {
         ...derivedAbsents,
         ...derivedHolidays,
       ]);
-      const visibleCombined = this.filterRowsByInactiveDates(
+      const withoutPrematureAbsents = this.filterPrematureAbsentRows(
         combined,
+        tz,
+        shiftLookupDefaults,
+      );
+      const visibleCombined = this.filterRowsByInactiveDates(
+        withoutPrematureAbsents,
         inactiveDateMap,
       );
       return {
@@ -1005,20 +1117,156 @@ export class AttendanceService {
     attendanceEvents.emit({ type: "attendance.updated", tenantId });
   }
 
+  private filterPrematureAbsentRows(
+    records: any[],
+    tz: string,
+    shiftDefaults?: { startTime?: string; endTime?: string },
+  ) {
+    const nowUtc = new Date();
+    const todayKey = formatInTimeZone(nowUtc, tz, "yyyy-MM-dd");
+
+    return records.filter((record) => {
+      if (record.status !== AttendanceStatus.ABSENT) return true;
+      if (record.checkIn) return true;
+      if (record.source !== "system") return true;
+      if (record.isManualEdit) return true;
+      if (record.workDate > todayKey) return false;
+
+      const shift = record.employee?.shift
+        ? this.resolveEffectiveShift(record.employee.shift, shiftDefaults)
+        : null;
+      if (!shift?.startTime || !shift?.endTime) return true;
+
+      return isWorkDateAbsentEligible(
+        record.workDate,
+        nowUtc,
+        shift,
+        tz,
+        shiftDefaults,
+      );
+    });
+  }
+
+  private async removePrematureAbsentRecords(
+    tenantId: string,
+    tz: string,
+    shiftDefaults?: { startTime?: string; endTime?: string },
+  ) {
+    const nowUtc = new Date();
+    const todayKey = formatInTimeZone(nowUtc, tz, "yyyy-MM-dd");
+    const shiftLookupDefaults = {
+      startTime: shiftDefaults?.startTime,
+      endTime: shiftDefaults?.endTime,
+    };
+
+    const deletedFuture = await prisma.attendance.deleteMany({
+      where: {
+        tenantId,
+        deletedAt: null,
+        status: AttendanceStatus.ABSENT,
+        source: "system",
+        checkIn: null,
+        isManualEdit: false,
+        workDate: { gt: todayKey },
+      },
+    });
+    if (deletedFuture.count > 0) {
+      logger.info(
+        `Removed ${deletedFuture.count} future absent record(s) for tenant ${tenantId}`,
+      );
+    }
+
+    const absents = await prisma.attendance.findMany({
+      where: {
+        tenantId,
+        deletedAt: null,
+        status: AttendanceStatus.ABSENT,
+        source: "system",
+        checkIn: null,
+        isManualEdit: false,
+        workDate: { gte: todayKey },
+      },
+      include: { employee: { include: { shift: true } } },
+    });
+
+    for (const row of absents) {
+      const shift = this.resolveEffectiveShift(
+        row.employee?.shift,
+        shiftLookupDefaults,
+      );
+
+      if (
+        isWorkDateAbsentEligible(
+          row.workDate,
+          nowUtc,
+          shift,
+          tz,
+          shiftLookupDefaults,
+        )
+      ) {
+        continue;
+      }
+
+      await prisma.attendance.delete({ where: { id: row.id } });
+      logger.info(
+        `Removed premature absent for employee ${row.employeeId} on ${row.workDate}`,
+      );
+    }
+  }
+
+  private collectWorkDatesForAbsentEvaluation(
+    targetDate: Date,
+    nowUtc: Date,
+    tz: string,
+    shift: { startTime: string; endTime: string; crossesMidnight?: boolean },
+    shiftDefaults: { startTime?: string; endTime?: string },
+  ): Set<string> {
+    const todayKey = formatInTimeZone(nowUtc, tz, "yyyy-MM-dd");
+    const targetKey = formatInTimeZone(targetDate, tz, "yyyy-MM-dd");
+    const calendarDates = new Set<string>();
+
+    const isLiveRun =
+      Math.abs(targetDate.getTime() - nowUtc.getTime()) < 5 * 60_000;
+
+    if (isLiveRun) {
+      calendarDates.add(todayKey);
+      calendarDates.add(previousDateStr(todayKey, tz));
+    } else if (targetKey <= todayKey) {
+      calendarDates.add(targetKey);
+      calendarDates.add(previousDateStr(targetKey, tz));
+    }
+
+    const workDates = new Set<string>();
+    for (const calendarDate of calendarDates) {
+      const shiftWindow = getShiftWindowForPunch(
+        fromZonedTime(`${calendarDate}T12:00:00`, tz),
+        shift,
+        tz,
+        shiftDefaults,
+      );
+      workDates.add(shiftWindow.workDateKey);
+    }
+
+    return workDates;
+  }
+
   async generateAbsents(
     tenantId: string,
     settings?: any,
     targetDate: Date = new Date(),
   ) {
     const tz = settings?.timezone || "Asia/Karachi";
-    const shiftDefaults = {
-      defaultShiftStartTime: settings?.defaultShiftStartTime,
-      defaultShiftEndTime: settings?.defaultShiftEndTime,
+    const shiftLookupDefaults = {
+      startTime: settings?.defaultShiftStartTime,
+      endTime: settings?.defaultShiftEndTime,
     };
     const workingDayIndexSet = buildWorkingDayIndexSet(
       resolveWorkingDays(settings),
     );
     const holidays = await prisma.holiday.findMany({ where: { tenantId } });
+    const nowUtc = new Date();
+
+    await this.removePrematureAbsentRecords(tenantId, tz, shiftLookupDefaults);
 
     const activeEmployees = await prisma.employee.findMany({
       where: {
@@ -1029,93 +1277,96 @@ export class AttendanceService {
       include: { shift: true },
     });
 
-    const now = toZonedTime(new Date(), tz);
-
     for (const employee of activeEmployees) {
-      if (!employee.shift) continue;
-
-      const workDateStr = resolveLogicalWorkDateKey(
-        targetDate,
-        tz,
-        buildShiftConfig(employee.shift, shiftDefaults),
-      );
-
-      if (
-        !isCompanyWorkingDateKey(workDateStr, tz, workingDayIndexSet) ||
-        !isEmployeeExpectedWorkDay(
-          workDateStr,
-          tz,
-          workingDayIndexSet,
-          employee.shift.daysOfWeek,
-        )
-      ) {
-        continue;
-      }
-
-      if (this.isDateInHolidayRange(workDateStr, holidays)) {
-        continue;
-      }
-
-      const existing = await prisma.attendance.findUnique({
-        where: {
-          employeeId_workDate: {
-            employeeId: employee.id,
-            workDate: workDateStr,
-          },
-        },
-      });
-
-      if (existing) continue;
-
-      const shiftWindow = getShiftWindowForPunch(
-        targetDate,
+      const effectiveShift = this.resolveEffectiveShift(
         employee.shift,
+        shiftLookupDefaults,
+      );
+
+      const workDates = this.collectWorkDatesForAbsentEvaluation(
+        targetDate,
+        nowUtc,
         tz,
-        {
-          startTime: settings?.defaultShiftStartTime,
-          endTime: settings?.defaultShiftEndTime,
-        },
+        effectiveShift,
+        shiftLookupDefaults,
       );
 
-      const pendingPunch = await prisma.rawPunch.findFirst({
-        where: {
-          tenantId,
-          employeeId: employee.id,
-          isValid: true,
-          timestamp: {
-            gte: shiftWindow.shiftStart,
-            lte: shiftWindow.shiftEnd,
+      for (const workDateStr of workDates) {
+        if (
+          !isCompanyWorkingDateKey(workDateStr, tz, workingDayIndexSet) ||
+          !isEmployeeExpectedWorkDay(
+            workDateStr,
+            tz,
+            workingDayIndexSet,
+            effectiveShift.daysOfWeek,
+          )
+        ) {
+          continue;
+        }
+
+        if (this.isDateInHolidayRange(workDateStr, holidays)) {
+          continue;
+        }
+
+        if (
+          !isWorkDateAbsentEligible(
+            workDateStr,
+            nowUtc,
+            effectiveShift,
+            tz,
+            shiftLookupDefaults,
+          )
+        ) {
+          continue;
+        }
+
+        const existing = await prisma.attendance.findUnique({
+          where: {
+            employeeId_workDate: {
+              employeeId: employee.id,
+              workDate: workDateStr,
+            },
           },
-        },
-      });
-      if (pendingPunch) continue;
+        });
 
-      const todayStr = format(now, "yyyy-MM-dd");
-      const shiftStart = parse(
-        `${todayStr} ${employee.shift.startTime}`,
-        "yyyy-MM-dd HH:mm:ss",
-        new Date(),
-      );
+        if (existing) continue;
 
-      if (workDateStr === todayStr && now < shiftStart) {
-        continue;
+        const shiftWindow = getShiftWindowForPunch(
+          fromZonedTime(`${workDateStr}T12:00:00`, tz),
+          effectiveShift,
+          tz,
+          shiftLookupDefaults,
+        );
+
+        const pendingPunch = await prisma.rawPunch.findFirst({
+          where: {
+            tenantId,
+            employeeId: employee.id,
+            isValid: true,
+            timestamp: {
+              gte: shiftWindow.shiftStart,
+              lte: shiftWindow.shiftEnd,
+            },
+          },
+        });
+        if (pendingPunch) continue;
+
+        await prisma.attendance.create({
+          data: {
+            employeeId: employee.id,
+            shiftId: employee.shiftId,
+            workDate: workDateStr,
+            tenantId,
+            status: AttendanceStatus.ABSENT,
+            totalHours: new Decimal(0),
+            source: "system",
+          },
+        });
+
+        logger.info(
+          `Marked Employee ${employee.id} as ABSENT for ${workDateStr}`,
+        );
       }
-
-      await prisma.attendance.create({
-        data: {
-          employeeId: employee.id,
-          shiftId: employee.shiftId!,
-          workDate: workDateStr,
-          tenantId,
-          status: AttendanceStatus.ABSENT,
-          totalHours: new Decimal(0),
-          source: "system",
-        },
-      });
-
-      logger.info(
-        `Marked Employee ${employee.id} as ABSENT for ${workDateStr}`,
-      );
     }
   }
 

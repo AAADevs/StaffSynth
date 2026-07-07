@@ -138,6 +138,71 @@ export function resolveLogicalWorkDateKey(
   return punchDateStr;
 }
 
+/** True when the shift window (+ clock-out grace) for workDateKey has fully ended. */
+export function shiftCrossesMidnight(
+  shift: {
+    startTime: string;
+    endTime: string;
+    crossesMidnight?: boolean;
+  } | null,
+  defaults?: { startTime?: string; endTime?: string },
+): boolean {
+  const startTime = shift?.startTime ?? defaults?.startTime ?? "09:00:00";
+  const endTime = shift?.endTime ?? defaults?.endTime ?? "18:00:00";
+  if (shift?.crossesMidnight === true) return true;
+  if (shift?.crossesMidnight === false) return false;
+  return doesShiftCrossMidnightSync(startTime, endTime);
+}
+
+export function isWorkDateAbsentEligible(
+  workDateKey: string,
+  nowUtc: Date,
+  shift: {
+    startTime: string;
+    endTime: string;
+    crossesMidnight?: boolean;
+    clockInLateMargin?: number;
+    clockOutEarlyMargin?: number;
+    gracePeriod?: number;
+  } | null,
+  timezone: string,
+  defaults?: { startTime?: string; endTime?: string },
+): boolean {
+  const todayKey = formatInTimeZone(nowUtc, timezone, "yyyy-MM-dd");
+  if (workDateKey > todayKey) {
+    return false;
+  }
+
+  const shiftWindow = getShiftWindowForPunch(
+    fromZonedTime(`${workDateKey}T12:00:00`, timezone),
+    shift,
+    timezone,
+    defaults,
+  );
+
+  const crossesMidnight = shiftCrossesMidnight(shift, defaults);
+
+  if (crossesMidnight) {
+    const absentEligibleAfter = new Date(
+      shiftWindow.shiftEnd.getTime() + shiftWindow.graceOutMinutes * 60_000,
+    );
+    return nowUtc >= absentEligibleAfter;
+  }
+
+  if (workDateKey < todayKey) {
+    return true;
+  }
+
+  const lateMargin =
+    shift?.clockInLateMargin ??
+    shift?.gracePeriod ??
+    DEFAULT_BUFFERS.lateClockInBuffer;
+  const absentEligibleAfter = new Date(
+    shiftWindow.shiftStart.getTime() + lateMargin * 60_000,
+  );
+  return nowUtc >= absentEligibleAfter;
+}
+
 export function getShiftWindowForPunch(
   punchUTC: Date,
   shift: {

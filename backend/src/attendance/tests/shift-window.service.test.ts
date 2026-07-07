@@ -4,6 +4,7 @@ import {
   resolveLogicalWorkDateKey,
   buildShiftWindowBounds,
   isPunchWithinShiftWindow,
+  isWorkDateAbsentEligible,
 } from "../shift-window.service";
 
 const TZ = "Asia/Karachi";
@@ -50,6 +51,73 @@ describe("resolveLogicalWorkDateKey — day shifts", () => {
   it("uses punch calendar date for standard shifts", () => {
     const punch = fromZonedTime("2026-06-01T10:00:00", TZ);
     expect(resolveLogicalWorkDateKey(punch, TZ, DAY_SHIFT)).toBe("2026-06-01");
+  });
+});
+
+describe("isWorkDateAbsentEligible — day shifts", () => {
+  const DAY_SHIFT_DB = {
+    startTime: "10:00:00",
+    endTime: "19:00:00",
+    crossesMidnight: false,
+    clockInLateMargin: 15,
+  };
+
+  it("marks absent after shift start + late margin on the same day", () => {
+    const now = fromZonedTime("2026-07-07T16:42:00", TZ);
+    expect(
+      isWorkDateAbsentEligible("2026-07-07", now, DAY_SHIFT_DB, TZ),
+    ).toBe(true);
+  });
+
+  it("does not mark absent before shift start + late margin", () => {
+    const now = fromZonedTime("2026-07-07T09:30:00", TZ);
+    expect(
+      isWorkDateAbsentEligible("2026-07-07", now, DAY_SHIFT_DB, TZ),
+    ).toBe(false);
+  });
+
+  it("marks past day-shift dates absent immediately", () => {
+    const now = fromZonedTime("2026-07-07T16:42:00", TZ);
+    expect(
+      isWorkDateAbsentEligible("2026-07-06", now, DAY_SHIFT_DB, TZ),
+    ).toBe(true);
+  });
+});
+
+describe("isWorkDateAbsentEligible — cross-day shifts", () => {
+  const NIGHT_SHIFT_DB = {
+    startTime: "21:00:00",
+    endTime: "05:00:00",
+    crossesMidnight: true,
+    clockOutEarlyMargin: 120,
+  };
+
+  it("does not mark absent before tonight's cross-day shift starts", () => {
+    const now = fromZonedTime("2026-07-07T16:19:00", TZ);
+    expect(
+      isWorkDateAbsentEligible("2026-07-07", now, NIGHT_SHIFT_DB, TZ),
+    ).toBe(false);
+  });
+
+  it("does not mark absent for tomorrow's work date while still today", () => {
+    const now = fromZonedTime("2026-07-07T16:19:00", TZ);
+    expect(
+      isWorkDateAbsentEligible("2026-07-08", now, NIGHT_SHIFT_DB, TZ),
+    ).toBe(false);
+  });
+
+  it("marks absent only after the cross-day shift window has ended", () => {
+    const now = fromZonedTime("2026-07-07T07:30:00", TZ);
+    expect(
+      isWorkDateAbsentEligible("2026-07-06", now, NIGHT_SHIFT_DB, TZ),
+    ).toBe(true);
+  });
+
+  it("does not mark absent while the cross-day shift is still running", () => {
+    const now = fromZonedTime("2026-07-07T02:00:00", TZ);
+    expect(
+      isWorkDateAbsentEligible("2026-07-06", now, NIGHT_SHIFT_DB, TZ),
+    ).toBe(false);
   });
 });
 
