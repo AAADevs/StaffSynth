@@ -3,7 +3,12 @@ import { prisma } from "../../src/services/prisma.service";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
-import { sendInviteEmail } from "../../src/services/email.service";
+import { invalidateRbacCache } from "../../src/rbac/rbac-cache";
+import { generateInvitation as generateInvitationEmail } from "../../src/services/invitation-email.service";
+import {
+  enqueueInvitationDelivery,
+  enqueueInvitationEmail,
+} from "../../src/services/invitation-email.queue";
 function httpError(message: string, statusCode = 400): Error & { statusCode: number } {
   const err = new Error(message) as Error & { statusCode: number };
   err.statusCode = statusCode;
@@ -28,23 +33,6 @@ function isPrismaUniqueError(error: unknown, field: string) {
     err.code === "P2002" &&
     (Array.isArray(target) ? target.includes(field) : target === field)
   );
-}
-
-function formatRoleName(value: unknown) {
-  return String(value ?? Role.USER)
-    .toLowerCase()
-    .split("_")
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
-}
-
-function getFrontendUrl() {
-  const frontendUrl = process.env.FRONTEND_URL || process.env.VITE_FRONTEND_URL;
-  if (!frontendUrl) {
-    throw httpError("FRONTEND_URL or VITE_FRONTEND_URL must be configured before sending invitations.", 500);
-  }
-  return frontendUrl.replace(/\/+$/, "");
 }
 
 const PENDING_INVITE_PASSWORD = "INVITED_USER_PENDING_SET_UP";
@@ -240,7 +228,7 @@ export class UserService {
           throw error;
         });
 
-      await this.sendInvitationEmail(tenantId, updatedUser.id);
+      enqueueInvitationEmail(tenantId, updatedUser.id);
 
       return {
         ...updatedUser,
@@ -277,7 +265,7 @@ export class UserService {
         throw error;
       });
 
-    await this.sendInvitationEmail(tenantId, newUser.id);
+    enqueueInvitationEmail(tenantId, newUser.id);
     return {
       ...newUser,
       alreadyExisted: false,
@@ -363,56 +351,17 @@ export class UserService {
   }
 
   async generateInvitation(tenantId: string, userId: string) {
-    const existing = await prisma.user.findFirst({
-      where: { id: userId, tenantId },
-      select: { id: true },
-    });
-
-    if (!existing) {
-      throw new Error("User not found or access denied");
-    }
-
-    const user = await prisma.user.update({
-      where: { id: userId },
-      data: {
-        invitationTokenVersion: { increment: 1 },
-      },
-      select: {
-        id: true,
-        email: true,
-        firstName: true,
-        role: true,
-        invitationTokenVersion: true,
-        customRole: {
-          select: {
-            name: true,
-            description: true,
-          },
-        },
-      },
-    });
-
-    const inviteToken = jwt.sign(
-      { userId: user.id, type: "INVITATION", v: user.invitationTokenVersion },
-      process.env.JWT_SECRET || "your_secret_key",
-      { expiresIn: "48h" },
-    );
-
-    const setupUrl = `${getFrontendUrl()}/accept-invitation?token=${inviteToken}`;
-    const roleName = user.customRole?.name || formatRoleName(user.role);
-
-    return {
-      email: user.email,
-      firstName: user.firstName,
-      setupUrl,
-      roleName,
-      roleDescription: user.customRole?.description,
-    };
+    return generateInvitationEmail(tenantId, userId);
   }
+
   async sendInvitationEmail(tenantId: string, userId: string) {
-    const invite = await this.generateInvitation(tenantId, userId);
-    await sendInviteEmail(invite, invite);
+    const invite = await generateInvitationEmail(tenantId, userId);
+    enqueueInvitationDelivery(invite);
     return invite;
+  }
+
+  queueInvitationEmail(tenantId: string, userId: string) {
+    enqueueInvitationEmail(tenantId, userId);
   }
 
   async setupPassword(token: string, password: string) {
@@ -523,7 +472,8 @@ export class UserService {
       });
 
     if (shouldSendRoleInvitation) {
-      await this.sendInvitationEmail(tenantId, updatedUser.id);
+      this.queueInvitationEmail(tenantId, updatedUser.id);
+      invalidateRbacCache(tenantId, userId);
       return { ...updatedUser, invitationSent: true };
     }
 

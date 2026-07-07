@@ -2,6 +2,7 @@ import http from 'http';
 import app from './app';
 import { socketService } from './src/services/socket.service';
 import { initAttendanceWorker } from './src/services/queue.service';
+import { initInvitationEmailQueue } from './src/services/invitation-email.queue';
 import { startAttendanceSchedulers } from './src/attendance/attendance-scheduler.service';
 import { restoreActiveEmployeeAttendance } from './modules/employee/employee-archive.service';
 import { prisma } from './src/services/prisma.service';
@@ -17,6 +18,7 @@ const server = http.createServer(app);
 socketService.init(server);
 
 initAttendanceWorker();
+initInvitationEmailQueue();
 
 server.listen(port, async () => {
   logger.info(`Server is running on port ${port}`);

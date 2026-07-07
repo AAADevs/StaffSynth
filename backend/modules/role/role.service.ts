@@ -1,4 +1,5 @@
 import { prisma } from "../../src/services/prisma.service";
+import { invalidateRbacCache } from "../../src/rbac/rbac-cache";
 import { RBAC_ACTIONS, RBAC_RESOURCES } from "../../src/rbac/permissions";
 import { UserService } from "../user/user.service";
 
@@ -43,12 +44,18 @@ export class RoleService {
   async getTenantRoles(tenantId: string) {
     return prisma.roleDefinition.findMany({
       where: { tenantId },
-      include: {
-        permissions: true,
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        tenantId: true,
+        createdAt: true,
+        updatedAt: true,
         _count: {
-          select: { users: true }
-        }
-      }
+          select: { users: true, permissions: true },
+        },
+      },
+      orderBy: { name: "asc" },
     });
   }
 
@@ -84,7 +91,8 @@ export class RoleService {
       },
     });
 
-    await this.userService.sendInvitationEmail(tenantId, updatedUser.id);
+    this.userService.queueInvitationEmail(tenantId, updatedUser.id);
+    invalidateRbacCache(tenantId, userId);
 
     return {
       ...updatedUser,
@@ -124,6 +132,14 @@ export class RoleService {
   async updateRolePermissions(tenantId: string, roleId: string, permissionIds: number[]) {
     await this.ensureTenantRole(tenantId, roleId);
     const ids = Array.isArray(permissionIds) ? permissionIds : [];
+
+    const usersWithRole = await prisma.user.findMany({
+      where: { tenantId, customRoleId: roleId, isActive: true },
+      select: { id: true },
+    });
+    for (const user of usersWithRole) {
+      invalidateRbacCache(tenantId, user.id);
+    }
 
     return prisma.roleDefinition.update({
       where: { id: roleId },
