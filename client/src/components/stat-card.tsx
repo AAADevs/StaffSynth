@@ -145,7 +145,7 @@ export function StatCard({
   };
 
   return (
-    <div className="relative h-[185px] w-full rounded-2xl overflow-hidden bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
+    <div className="relative min-h-[10rem] w-full overflow-hidden rounded-2xl bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] sm:min-h-[11.5rem]">
       {/* -45 degree static light sweep on border only */}
       <div
         className="absolute inset-0 rounded-2xl"

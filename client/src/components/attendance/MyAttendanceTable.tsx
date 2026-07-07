@@ -158,26 +158,27 @@ export function MyAttendanceTable({ records, isLoading = false }: MyAttendanceTa
 
   return (
     <div className="relative flex h-full min-h-0 w-full flex-col" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-      <div className="relative z-10 h-16 flex-shrink-0 overflow-x-auto bg-[#080d1f]">
-        <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)]" />
-        <div
-          className="relative grid h-full min-w-[720px] items-center gap-x-2 px-4"
-          style={{ gridTemplateColumns: GRID_COLUMNS }}
-        >
-          {["Date", "Clock In", "Clock Out", "Status", "Hours", "Overtime"].map((label) => (
+      <div className="attendance-table-scroll flex-1 min-h-0">
+        <div className="my-attendance-table-inner">
+          <div className="attendance-table-header-sticky relative z-10 h-16 bg-[#080d1f]">
+            <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)]" />
             <div
-              key={label}
-              className="text-[14px] font-medium leading-6 text-[#c3c8d9]"
-              style={{ fontFamily: "'Aeonik', sans-serif" }}
+              className="relative grid h-full items-center gap-x-2 px-3 sm:px-4"
+              style={{ gridTemplateColumns: GRID_COLUMNS }}
             >
-              {label}
+              {["Date", "Clock In", "Clock Out", "Status", "Hours", "Overtime"].map((label) => (
+                <div
+                  key={label}
+                  className="text-xs sm:text-sm font-medium leading-6 text-[#c3c8d9]"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
+                >
+                  {label}
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-      </div>
+          </div>
 
-      <div className="relative z-10 flex min-h-0 flex-1 flex-col">
-        <div className="min-h-0 flex-1 overflow-x-auto overflow-y-auto pb-4" style={{ scrollbarWidth: "thin" }}>
+          <div className="relative z-10 pb-4">
           {isLoading ? (
             <div className="flex flex-col items-center justify-center py-20 text-center">
               <Loader2 className="mb-3 h-7 w-7 animate-spin text-[#76b4ff]" />
@@ -194,7 +195,7 @@ export function MyAttendanceTable({ records, isLoading = false }: MyAttendanceTa
               return (
                 <div
                   key={`${day.workDate}-${index}`}
-                  className={`grid h-[44px] min-w-[720px] items-center gap-x-2 px-4 ${
+                  className={`grid h-[44px] items-center gap-x-2 px-3 sm:px-4 ${
                     isEven ? "bg-[rgba(38,52,83,0.7)]" : "bg-[rgba(20,27,43,0.7)]"
                   }`}
                   style={{ gridTemplateColumns: GRID_COLUMNS }}
@@ -241,6 +242,7 @@ export function MyAttendanceTable({ records, isLoading = false }: MyAttendanceTa
               <p className="text-sm text-[#c3c8d9]">No attendance records for this month</p>
             </div>
           )}
+          </div>
         </div>
       </div>
     </div>

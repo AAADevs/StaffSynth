@@ -291,12 +291,13 @@
  */
 @layer utilities {
   /* StaffSynth layout primitives (Figma) */
+  /* Mobile-first: tighter padding on small screens so attendance tables get usable width */
   .ss-main-content {
-    @apply w-full min-w-0 max-w-none h-full px-6 py-6 box-border;
+    @apply w-full min-w-0 max-w-none h-full px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-6 box-border;
   }
 
   .ss-main-content--compact {
-    @apply w-full min-w-0 max-w-none h-full px-3 py-3 box-border;
+    @apply w-full min-w-0 max-w-none h-full px-2 py-2 sm:px-3 sm:py-3 box-border;
   }
 
   .ss-page-shell {
@@ -665,6 +666,411 @@ input[type="time"]::-webkit-calendar-picker-indicator:hover {
     max-height: 600px;
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * Attendance module — responsive fixes
+ * Breakpoints: mobile ≤480px, tablet ≤768px, desktop ≥1024px
+ * -------------------------------------------------------------------------- */
+
+/* Was: fixed px-6 on all viewports — wasted ~48px on 320px phones beside the sidebar */
+@media (max-width: 767px) {
+  .attendance-page-root {
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+    padding-top: 0.75rem;
+    padding-bottom: 0.75rem;
+    /* Allow vertical scroll when two-column layout stacks */
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+}
+
+/* Two-column admin layout: stack on tablet/mobile instead of squeezing table + 360px panel */
+.attendance-page-columns {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-height: 0;
+  width: 100%;
+}
+
+@media (min-width: 1024px) {
+  .attendance-page-columns {
+    flex-direction: row;
+    gap: 1.5rem;
+    align-items: stretch;
+  }
+}
+
+/* Was: w-[360px] flex-shrink-0 — forced horizontal overflow next to the table */
+.attendance-employee-panel {
+  width: 100%;
+  flex-shrink: 0;
+  min-height: 0;
+  max-height: 28rem;
+}
+
+@media (min-width: 1024px) {
+  .attendance-employee-panel {
+    width: 22.5rem;
+    max-width: 22.5rem;
+    max-height: none;
+  }
+}
+
+/* Toolbar: wrap filters instead of overflowing past viewport */
+.attendance-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+@media (min-width: 768px) {
+  .attendance-toolbar {
+    width: auto;
+    gap: 0.5rem;
+  }
+}
+
+/* Single horizontal scroll for table header + body (was: two independent overflow-x regions) */
+.attendance-table-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+
+.attendance-table-inner {
+  /* min-width keeps columns readable; horizontal scroll preferred over squashing badges */
+  min-width: 64rem;
+}
+
+@media (max-width: 767px) {
+  .attendance-table-inner {
+    min-width: 56rem;
+  }
+}
+
+.attendance-table-header-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  flex-shrink: 0;
+}
+
+/* ESS / my-attendance table — narrower grid but still needs scroll on phones */
+.my-attendance-table-inner {
+  min-width: 45rem;
+}
+
+@media (max-width: 767px) {
+  .my-attendance-table-inner {
+    min-width: 40rem;
+  }
+}
+
+/* Heatmap: scale down cells on narrow containers instead of fixed 46px overflow */
+.attendance-heatmap-shell {
+  padding: 1rem;
+}
+
+@media (min-width: 768px) {
+  .attendance-heatmap-shell {
+    padding: 1.5rem;
+  }
+}
+
+@media (min-width: 1024px) {
+  .attendance-heatmap-shell {
+    padding: 1.8125rem;
+  }
+}
+
+.attendance-heatmap-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+/* Modal shells: was fixed 520–640px — clipped on 320px viewports */
+.attendance-dialog-shell {
+  width: 100%;
+  max-width: min(32.5rem, calc(100vw - 1.5rem));
+  max-height: 92vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.attendance-dialog-shell--wide {
+  max-width: min(40rem, calc(100vw - 1.5rem));
+}
+
+.attendance-dialog-shell--edit {
+  max-width: min(32.75rem, calc(100vw - 1.5rem));
+}
+
+/* Filter popover: was w-[400px] — wider than many phones */
+.attendance-filter-popover {
+  width: min(25rem, calc(100vw - 1.5rem));
+  max-width: calc(100vw - 1.5rem);
+}
+
+/* Mobile sidebar drawer — sidebar was always 256px in flex flow, leaving ~119px on iPhone */
+.ss-sidebar-mobile-host {
+  flex-shrink: 0;
+}
+
+@media (max-width: 1023px) {
+  .ss-sidebar-mobile-host {
+    width: 0 !important;
+    min-width: 0 !important;
+    overflow: visible;
+  }
+
+  /* Was z-30 on host while backdrop was z-40 — backdrop sat ON TOP of drawer, blocking taps and blurring nav */
+  .ss-sidebar-mobile-host--open {
+    z-index: 60;
+  }
+
+  .ss-sidebar-drawer {
+    position: fixed;
+    top: 0;
+    left: 0;
+    height: 100vh;
+    height: 100dvh;
+    z-index: 61;
+    transform: translateX(-100%);
+    transition: transform 0.3s ease;
+    /* Opaque panel so page content does not bleed through */
+    background: #080d1f;
+    box-shadow: 4px 0 24px rgba(0, 0, 0, 0.35);
+    pointer-events: auto;
+  }
+
+  .ss-sidebar-drawer--open {
+    transform: translateX(0);
+  }
+
+  .ss-sidebar-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    /* Dim only — backdrop-filter blurred the drawer because it was stacked above the nav */
+    background: rgba(5, 8, 20, 0.6);
+    pointer-events: auto;
+  }
+}
+
+.ss-sidebar-menu-toggle {
+  display: none;
+}
+
+@media (max-width: 1023px) {
+  .ss-sidebar-menu-toggle {
+    display: inline-flex;
+    /* Align with app header row instead of sitting below it */
+    top: 1.25rem;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * HR Dashboard — responsive layout
+ * Was: absolute positioning (left-8 right-[436px], w-[380px]) — broke on mobile
+ * -------------------------------------------------------------------------- */
+
+.dashboard-page-root {
+  width: 100%;
+  min-height: 100%;
+  padding: 0.75rem;
+  padding-bottom: 1.5rem;
+  box-sizing: border-box;
+}
+
+@media (min-width: 640px) {
+  .dashboard-page-root {
+    padding: 1rem;
+    padding-bottom: 1.5rem;
+  }
+}
+
+@media (min-width: 1024px) {
+  .dashboard-page-root {
+    padding: 1.5rem 2rem;
+  }
+}
+
+.dashboard-layout {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1rem;
+  width: 100%;
+}
+
+@media (min-width: 1280px) {
+  .dashboard-layout {
+    grid-template-columns: minmax(0, 1fr) 23.75rem;
+    grid-template-rows: auto minmax(22rem, 1fr);
+    gap: 1rem 1.5rem;
+    min-height: calc(100vh - 5.5rem);
+  }
+}
+
+.dashboard-stats-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+}
+
+@media (min-width: 480px) {
+  .dashboard-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1024px) {
+  .dashboard-stats-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1rem;
+  }
+}
+
+@media (min-width: 1280px) {
+  .dashboard-stats-grid {
+    grid-column: 1;
+    grid-row: 1;
+  }
+}
+
+.dashboard-side-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+
+@media (min-width: 1280px) {
+  .dashboard-side-panel {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    min-height: 0;
+  }
+}
+
+.dashboard-subscription-card {
+  position: relative;
+  min-height: 0;
+  flex-shrink: 0;
+  border-radius: 1rem;
+  overflow: hidden;
+}
+
+.dashboard-employee-panel {
+  position: relative;
+  min-height: 16rem;
+  max-height: 28rem;
+  border-radius: 1rem;
+  overflow: hidden;
+}
+
+@media (min-width: 1280px) {
+  .dashboard-employee-panel {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+  }
+}
+
+.dashboard-table-panel {
+  position: relative;
+  min-height: 20rem;
+  border-radius: 1rem;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+@media (min-width: 1280px) {
+  .dashboard-table-panel {
+    grid-column: 1;
+    grid-row: 2;
+    min-height: 0;
+  }
+}
+
+/* Subscription card — was fixed 340px widths clipping on narrow screens */
+.subscription-status-root {
+  width: 100%;
+  max-width: 21.25rem;
+  margin-left: auto;
+  margin-right: auto;
+  padding-left: 1rem;
+  padding-right: 1rem;
+  box-sizing: border-box;
+}
+
+@media (min-width: 480px) {
+  .subscription-status-root {
+    max-width: none;
+    padding-left: 1.25rem;
+    padding-right: 1.25rem;
+  }
+}
+
+.subscription-status-header {
+  width: 100%;
+  min-height: 2.75rem;
+}
+
+.subscription-status-features,
+.subscription-status-upgrade,
+.subscription-status-expired {
+  width: 100%;
+  max-width: 100%;
+}
+
+/* Employee list rows — prevent badge from crushing name on mobile */
+.dashboard-employee-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.dashboard-employee-row__info {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.dashboard-employee-row__text {
+  min-width: 0;
+}
+
+.dashboard-employee-row__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-employee-row__badge {
+  flex-shrink: 0;
+}
+
+/* App header: leave room for mobile menu button */
+@media (max-width: 1023px) {
+  .ss-app-header-title {
+    padding-left: 2.75rem;
   }
 }
 

@@ -67,9 +67,6 @@ export default function Attendance() {
   const queryClient = useQueryClient();
   const [location, setLocation] = useLocation();
   const companyTimezone = useCompanyTimezone();
-  const headerScrollRef = useRef<HTMLDivElement>(null);
-  const bodyScrollRef = useRef<HTMLDivElement>(null);
-  
   const [filterStatus, setFilterStatus] = useState<string>("all");
   const [filterPeriod, setFilterPeriod] = useState<string>("all");
   const [isFilterPopoverOpen, setIsFilterPopoverOpen] = useState(false);
@@ -338,34 +335,6 @@ export default function Attendance() {
 
   const displayedAttendance = attendance;
 
-  // Sync horizontal scroll between header and body
-  useEffect(() => {
-    const headerEl = headerScrollRef.current;
-    const bodyEl = bodyScrollRef.current;
-    
-    if (!headerEl || !bodyEl) return;
-    
-    const handleBodyScroll = () => {
-      if (headerEl) {
-        headerEl.scrollLeft = bodyEl.scrollLeft;
-      }
-    };
-    
-    const handleHeaderScroll = () => {
-      if (bodyEl) {
-        bodyEl.scrollLeft = headerEl.scrollLeft;
-      }
-    };
-    
-    bodyEl.addEventListener('scroll', handleBodyScroll);
-    headerEl.addEventListener('scroll', handleHeaderScroll);
-    
-    return () => {
-      bodyEl.removeEventListener('scroll', handleBodyScroll);
-      headerEl.removeEventListener('scroll', handleHeaderScroll);
-    };
-  }, []);
-  
   const getExportRangeDefaults = () => {
     if (dateRange.startDate && dateRange.endDate) {
       return {
@@ -817,36 +786,36 @@ export default function Attendance() {
   };
 
   return (
-    <div className="h-full w-full flex flex-col overflow-hidden px-6 py-4">
-      {/* Main Container with Two Columns */}
-      <div className="flex flex-1 min-h-0 gap-6 items-stretch w-full">
+    <div className="attendance-page-root h-full w-full flex flex-col overflow-hidden lg:overflow-hidden">
+      {/* Main Container — stacks on tablet/mobile, side-by-side on desktop */}
+      <div className="attendance-page-columns flex-1 min-h-0 w-full">
         {/* Left: Attendance Log Container */}
         <div
-          className="flex-1 relative rounded-[20px] border border-[rgba(38,52,83,0.6)] bg-[rgba(8,13,31,0.7)] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-hidden min-w-0 h-full"
+          className="flex-1 relative rounded-[20px] border border-[rgba(38,52,83,0.6)] bg-[rgba(8,13,31,0.7)] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] overflow-hidden min-w-0 min-h-[20rem] lg:min-h-0 h-full"
         >
         {/* Background blur effect */}
         <div className="absolute bg-[rgba(178,76,255,0.1)] blur-[100px] filter left-0 rounded-full w-[256px] h-[256px] top-[116px] pointer-events-none" />
         
         {/* Content Container */}
-        <div className="relative flex flex-col gap-[16px] px-[20px] pt-[18px] pb-[16px] h-full overflow-hidden w-full">
+        <div className="relative flex flex-col gap-4 px-3 sm:px-4 lg:px-5 pt-[18px] pb-4 h-full overflow-hidden w-full">
           {/* Header Section */}
-          <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 flex-wrap">
             <h2 
-              className="text-[16px] leading-[24px] text-[#f9faff]"
+              className="text-base leading-6 text-[#f9faff]"
               style={{ fontFamily: "'Aeonik', sans-serif" }}
             >
               Attendance Log
             </h2>
             
             {/* Filter Buttons */}
-            <div className="flex items-center gap-[8px]">
+            <div className="attendance-toolbar">
               {/* Employee Filter Dropdown */}
               <Select
                 value={filterEmployeeId ? String(filterEmployeeId) : "all"}
                 onValueChange={(value) => setFilterEmployeeId(value === "all" ? null : value)}
               >
                 <SelectTrigger
-                  className="w-[220px] h-[40px] bg-[rgba(14,22,42,0.8)] border-[rgba(38,52,83,0.6)] text-[#f9faff] rounded-[14px]"
+                  className="w-full min-w-[10rem] sm:w-[220px] h-10 bg-[rgba(14,22,42,0.8)] border-[rgba(38,52,83,0.6)] text-[#f9faff] rounded-[14px]"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 >
                   <SelectValue placeholder="All employees" />
@@ -865,13 +834,14 @@ export default function Attendance() {
                 <PurpleLiquidButton
                   icon={Calendar}
                   iconSize={16}
-                  width={220}
                   height={40}
                   borderRadius={14}
+                  className="w-full sm:w-auto sm:min-w-[11rem]"
                   data-testid="button-bulk-calendar"
                   onClick={() => setLocation("/bulk-calendar")}
                 >
-                  Attendance Calendar
+                  <span className="sm:hidden">Calendar</span>
+                  <span className="hidden sm:inline">Attendance Calendar</span>
                 </PurpleLiquidButton>
               )}
               
@@ -907,7 +877,7 @@ export default function Attendance() {
                   </button>
                 </PopoverTrigger>
                 <PopoverContent 
-                  className="w-[400px] bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)] p-0 overflow-hidden relative shadow-lg" 
+                  className="attendance-filter-popover bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.5)] p-0 overflow-hidden relative shadow-lg" 
                   align="start"
                   sideOffset={8}
                   style={{ backgroundImage: "linear-gradient(120.7deg, rgba(47, 140, 255, 0.05) 0%, rgba(0, 0, 0, 0) 50%, rgba(178, 76, 255, 0.05) 100%)" }}
@@ -1081,11 +1051,11 @@ export default function Attendance() {
           </div>
 
           <Dialog open={isExportDialogOpen} onOpenChange={setIsExportDialogOpen}>
-            <DialogContent className="max-w-[520px] p-0 bg-transparent border-0 shadow-none [&>button]:hidden overflow-visible">
-              <div className="relative bg-gradient-to-b from-[rgba(5,8,20,0)] to-[#050814] to-[59.679%] w-[520px] min-h-[360px] rounded-[14px] overflow-visible flex flex-col">
+            <DialogContent className="max-w-[min(32.5rem,calc(100vw-1.5rem))] p-0 bg-transparent border-0 shadow-none [&>button]:hidden overflow-visible">
+              <div className="attendance-dialog-shell relative bg-gradient-to-b from-[rgba(5,8,20,0)] to-[#050814] to-[59.679%] min-h-[20rem] rounded-[14px] overflow-visible flex flex-col">
                 <div className="absolute bg-[rgba(8,13,31,0.6)] h-full w-full rounded-[14px]" />
-                <div className="relative w-full min-h-[360px] flex flex-col">
-                  <div className="relative px-[32px] pt-[16px]">
+                <div className="relative w-full min-h-[20rem] flex flex-col">
+                  <div className="relative px-4 sm:px-8 pt-4">
                     <DialogHeader className="p-0">
                       <DialogTitle 
                         className="text-[22px] leading-[30px] text-[#f9faff]"
@@ -1105,8 +1075,8 @@ export default function Attendance() {
                     </DialogClose>
                   </div>
 
-                  <div className="px-[32px] pt-[24px] flex flex-col gap-4">
-                    <div className="grid grid-cols-2 gap-4">
+                  <div className="px-4 sm:px-8 pt-6 flex flex-col gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div className="flex flex-col gap-2">
                         <Label className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                           Start date
@@ -1132,7 +1102,7 @@ export default function Attendance() {
                     </div>
                   </div>
 
-                  <DialogFooter className="mt-auto px-[32px] pb-[24px]">
+                  <DialogFooter className="mt-auto px-4 sm:px-8 pb-6">
                     <div className="flex items-center justify-end gap-3 w-full">
                       <Button
                         variant="ghost"
@@ -1249,9 +1219,9 @@ export default function Attendance() {
         </div>
         </div>
 
-        {/* Right: Employee Overview Container */}
+        {/* Right: Employee Overview — full width when stacked, fixed width on desktop */}
         <div 
-          className="relative w-[360px] rounded-2xl bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] transition-all duration-300 flex-shrink-0 h-full min-h-0 overflow-hidden"
+          className="attendance-employee-panel relative rounded-2xl bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] transition-all duration-300 overflow-hidden"
         >
           {/* -45 degree static light sweep on border only */}
           <div
@@ -1274,7 +1244,7 @@ export default function Attendance() {
             <div className="absolute bg-[rgba(255,63,191,0.15)] blur-[80px] w-[192px] h-[192px] rounded-full right-12 top-0" />
             <div className="absolute bg-[rgba(255,63,191,0.15)] blur-[80px] w-[317px] h-[317px] rounded-full -left-14 bottom-0" />
           </div>
-          <div className="relative p-6 flex flex-col gap-4 z-10 h-full">
+          <div className="relative p-4 sm:p-6 flex flex-col gap-4 z-10 h-full min-h-0">
             {/* Header */}
             <div className="flex flex-col gap-0 flex-shrink-0">
               <div className="flex items-start gap-2.5">
@@ -1439,8 +1409,8 @@ export default function Attendance() {
 
       {/* Edit Attendance Dialog */}
       <Dialog open={!!editingRecord} onOpenChange={(open) => !open && setEditingRecord(null)}>
-        <DialogContent className="max-w-[524px] p-0 bg-transparent border-0 shadow-none [&>button]:hidden overflow-visible">
-          <div className="relative bg-gradient-to-b from-[rgba(5,8,20,0)] to-[#050814] to-[59.679%] w-[524px] min-h-[600px] rounded-[14px] overflow-visible flex flex-col">
+        <DialogContent className="max-w-[min(32.75rem,calc(100vw-1.5rem))] p-0 bg-transparent border-0 shadow-none [&>button]:hidden overflow-visible">
+          <div className="attendance-dialog-shell attendance-dialog-shell--edit relative bg-gradient-to-b from-[rgba(5,8,20,0)] to-[#050814] to-[59.679%] min-h-0 rounded-[14px] overflow-hidden flex flex-col">
             {/* Background layers */}
             <div className="absolute bg-[rgba(8,13,31,0.6)] h-full w-full rounded-[14px]" />
             
@@ -1448,9 +1418,9 @@ export default function Attendance() {
             <div className="absolute bg-[rgba(47,140,255,0.1)] blur-[100px] filter left-[488px] rounded-full w-[256px] h-[256px] top-[580px] pointer-events-none" />
             
             {/* Content */}
-            <div className="relative w-full min-h-[600px] flex flex-col">
+            <div className="relative w-full flex flex-col min-h-0 overflow-y-auto">
               {/* Header */}
-              <div className="relative px-[32px] pt-[16px]">
+              <div className="relative px-4 sm:px-8 pt-4">
                   <DialogHeader className="p-0">
                   <DialogTitle 
                     className="text-[24px] leading-[32px] text-[#f9faff]"
@@ -1484,13 +1454,13 @@ export default function Attendance() {
               </div>
               
               {/* Divider */}
-              <div className="absolute left-1/2 top-[92px] -translate-x-1/2 w-[460px]">
+              <div className="px-4 sm:px-8">
                 <div className="bg-[rgba(38,52,83,0.5)] h-px w-full" />
               </div>
               
               {/* Form */}
               {editingRecord && editFormData ? (
-                <div className="relative flex-1 flex flex-col px-[32px] pt-[21px] pb-[40px]">
+                <div className="relative flex-1 flex flex-col px-4 sm:px-8 pt-5 pb-8">
                   {/* Section Header */}
                   <div className="mb-4">
                     <h3 
@@ -1516,7 +1486,7 @@ export default function Attendance() {
                     >
                       Clock In
                     </Label>
-                    <div className="grid grid-cols-2 gap-[10px]">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       {/* Date Input */}
                       <div className="relative">
                         <DatePicker
@@ -1589,7 +1559,7 @@ export default function Attendance() {
                     >
                       Clock Out (leave empty if still active)
                     </Label>
-                    <div className="grid grid-cols-2 gap-[10px]">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       {/* Date Input */}
                       <div className="relative">
                         <DatePicker
@@ -1751,14 +1721,14 @@ export default function Attendance() {
                   </div>
                   
                   {/* Action Buttons */}
-                  <div className="flex gap-[10px] items-center justify-center">
+                  <div className="flex flex-col-reverse sm:flex-row gap-2.5 items-stretch sm:items-center justify-center">
                     <button
                       type="button"
                       onClick={() => {
                         setEditingRecord(null);
                         setEditFormData(null);
                       }}
-                      className="relative h-[46px] w-[163px] bg-transparent border-0 rounded-[14px] text-xs hover:opacity-80 transition-opacity overflow-hidden shadow-[inset_0_0_10px_rgba(255,62,122,0.1)] disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="relative h-[46px] w-full sm:w-[10rem] bg-transparent border-0 rounded-[14px] text-xs hover:opacity-80 transition-opacity overflow-hidden shadow-[inset_0_0_10px_rgba(255,62,122,0.1)] disabled:opacity-50 disabled:cursor-not-allowed"
                       style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
                     >
                       {/* Red liquid-button border effect */}
@@ -1785,7 +1755,7 @@ export default function Attendance() {
                       type="button"
                       onClick={handleEditSubmit}
                       disabled={editMutation.isPending}
-                      className="relative h-[46px] w-[163px] bg-[rgba(14,22,42,0.8)] border-0 rounded-[14px] text-xs text-[#f9faff] hover:opacity-80 transition-opacity overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="relative h-[46px] w-full sm:w-[10rem] bg-[rgba(14,22,42,0.8)] border-0 rounded-[14px] text-xs text-[#f9faff] hover:opacity-80 transition-opacity overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] disabled:opacity-50 disabled:cursor-not-allowed"
                       style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
                     >
                       {/* Liquid-button border effect */}

@@ -6,6 +6,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
+import { useIsBelowLg } from "@/hooks/use-mobile";
 import { formatInCompanyTimezone, toCompanyTimezone } from "@/lib/timezone";
 
 export interface HeatmapDataPoint {
@@ -84,6 +85,9 @@ export function AttendanceHeatmap({
   const [, setLocation] = useLocation();
   const [hoveredCell, setHoveredCell] = useState<{ date: string; employeeId?: number } | null>(null);
   const companyTimezone = useCompanyTimezone();
+  const isNarrowViewport = useIsBelowLg();
+  const responsiveCellSize = isNarrowViewport ? Math.min(cellSize, 32) : cellSize;
+  const responsiveGap = isNarrowViewport ? Math.min(gap, 6) : gap;
 
   const dateRange = useMemo(() => {
     const today = toCompanyTimezone(new Date(), companyTimezone);
@@ -240,15 +244,15 @@ export function AttendanceHeatmap({
       };
     });
 
-    const totalWidth = timelineColumns * cellSize + (timelineColumns - 1) * gap;
+    const totalWidth = timelineColumns * responsiveCellSize + (timelineColumns - 1) * responsiveGap;
     
     return (
       <div
         className="grid"
         style={{
-          gridTemplateColumns: `repeat(${timelineColumns}, ${cellSize}px)`,
-          gridTemplateRows: `repeat(${timelineRows}, ${cellSize}px)`,
-          gap: `${gap}px`,
+          gridTemplateColumns: `repeat(${timelineColumns}, ${responsiveCellSize}px)`,
+          gridTemplateRows: `repeat(${timelineRows}, ${responsiveCellSize}px)`,
+          gap: `${responsiveGap}px`,
           width: `${totalWidth}px`,
         }}
       >
@@ -271,8 +275,8 @@ export function AttendanceHeatmap({
                         : `${getScoreColor(dataPoint!.score, workedHours)} ${getScoreShadow(dataPoint!.score)}`
                     }`}
                     style={{
-                      width: `${cellSize}px`,
-                      height: `${cellSize}px`,
+                      width: `${responsiveCellSize}px`,
+                      height: `${responsiveCellSize}px`,
                     }}
                     onClick={() => !isEmpty && dataPoint && handleCellClick(dataPoint)}
                     onMouseEnter={() => !isEmpty && dataPoint && setHoveredCell({ date: dataPoint.date, employeeId: dataPoint.employeeId })}
@@ -341,9 +345,9 @@ export function AttendanceHeatmap({
       <div
         className="grid w-full h-full"
         style={{
-          gridTemplateColumns: `repeat(${gridColumns}, ${cellSize}px)`,
-          gridTemplateRows: `repeat(${gridRows}, ${cellSize}px)`,
-          gap: `${gap}px`,
+          gridTemplateColumns: `repeat(${gridColumns}, ${responsiveCellSize}px)`,
+          gridTemplateRows: `repeat(${gridRows}, ${responsiveCellSize}px)`,
+          gap: `${responsiveGap}px`,
         }}
       >
         {Array.from({ length: gridRows }).map((_, rowIndex) =>
@@ -423,7 +427,7 @@ export function AttendanceHeatmap({
 
   return (
     <div
-      className={`bg-[rgba(255,255,255,0.06)] border border-[rgba(255,255,255,0.1)] p-[29px] flex flex-col gap-5 ${className}`}
+      className={`attendance-heatmap-shell bg-[rgba(255,255,255,0.06)] border border-[rgba(255,255,255,0.1)] flex flex-col gap-4 sm:gap-5 ${className}`}
       style={{
         height: height ? `${height}px` : "auto",
         width: width ? `${width}px` : "100%",
@@ -432,15 +436,15 @@ export function AttendanceHeatmap({
       }}
     >
       <div
-        className="flex-1 relative flex items-center justify-center px-[4px]"
+        className="attendance-heatmap-scroll flex-1 relative items-center justify-center"
         style={{
-          minHeight: variant === "employee" ? "auto" : `${layoutRows * (cellSize + gap) - gap}px`,
+          minHeight: variant === "employee" ? "auto" : `${layoutRows * (responsiveCellSize + responsiveGap) - responsiveGap}px`,
         }}
       >
         {isLoading ? (
-          <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${layoutColumns}, ${cellSize}px)` }}>
+          <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${layoutColumns}, ${responsiveCellSize}px)` }}>
             {Array.from({ length: layoutRows * layoutColumns }).map((_, i) => (
-              <Skeleton key={i} className="rounded-lg" style={{ width: `${cellSize}px`, height: `${cellSize}px` }} />
+              <Skeleton key={i} className="rounded-lg" style={{ width: `${responsiveCellSize}px`, height: `${responsiveCellSize}px` }} />
             ))}
           </div>
         ) : (

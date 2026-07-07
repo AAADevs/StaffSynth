@@ -5,6 +5,8 @@ import {
   Bell,
   ChevronLeft,
   ChevronRight,
+  Menu,
+  X,
   Users,
   Building2,
   Calendar,
@@ -28,6 +30,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { usePermissions } from "@/hooks/usePermissions";
 import { HR_APP_PERMISSIONS } from "@/lib/rbac-routes";
 import type { PermissionInput } from "@/lib/rbac";
+import { useIsBelowLg } from "@/hooks/use-mobile";
+import { cn } from "@/lib/utils";
 
 // Figma asset URLs (exact from Figma design)
 const imgIcon =
@@ -170,6 +174,8 @@ export function NewSidebar() {
   });
   const [collapseIconError, setCollapseIconError] = useState(false);
   const [iconErrors, setIconErrors] = useState<Record<string, boolean>>({});
+  const isMobileViewport = useIsBelowLg();
+  const [mobileOpen, setMobileOpen] = useState(false);
 
   const hasHrAccess = !permissionsLoading && hasAnyPermission(HR_APP_PERMISSIONS);
   const hasLinkedEmployee = Boolean(user?.employeeId);
@@ -187,11 +193,35 @@ export function NewSidebar() {
     localStorage.setItem("sidebarMode", activeMode);
   }, [activeMode]);
 
+  useEffect(() => {
+    if (isMobileViewport) {
+      setMobileOpen(false);
+    }
+  }, [location, isMobileViewport]);
+
+  useEffect(() => {
+    if (isMobileViewport && mobileOpen) {
+      const previousOverflow = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+      return () => {
+        document.body.style.overflow = previousOverflow;
+      };
+    }
+  }, [isMobileViewport, mobileOpen]);
+
   const toggleCollapse = () => {
     setIsCollapsed(!isCollapsed);
   };
 
-  const sidebarWidth = isCollapsed ? 80 : 256;
+  const displayCollapsed = isMobileViewport ? false : isCollapsed;
+  const sidebarWidth = displayCollapsed ? 80 : 256;
+
+  const closeMobileDrawer = () => setMobileOpen(false);
+
+  const isNavItemActive = (url: string) => {
+    if (url === "/") return location === "/";
+    return location === url || location.startsWith(`${url}/`);
+  };
   const activeModeConfig =
     sidebarModes.find((mode) => mode.id === activeMode) || sidebarModes[0];
   const isEmployeeSelfServiceHrItem = (url: string) =>
@@ -210,10 +240,45 @@ export function NewSidebar() {
     : employeeMenuItems.filter((item) => item.url !== "/my-profile" || hasLinkedEmployee);
 
   return (
-    <div
-      className="relative h-screen flex-shrink-0 transition-all duration-300 overflow-hidden z-30"
-      style={{ width: `${sidebarWidth}px` }}
-    >
+    <>
+      {isMobileViewport && !mobileOpen && (
+        <button
+          type="button"
+          className="ss-sidebar-menu-toggle fixed left-3 z-40 h-10 w-10 items-center justify-center rounded-[10px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.92)] text-[#f9faff] shadow-lg"
+          onClick={() => setMobileOpen(true)}
+          aria-label="Open navigation menu"
+        >
+          <Menu className="h-5 w-5" />
+        </button>
+      )}
+
+      {isMobileViewport && mobileOpen && (
+        <div
+          className="ss-sidebar-backdrop"
+          onClick={closeMobileDrawer}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") closeMobileDrawer();
+          }}
+          role="presentation"
+        />
+      )}
+
+      <div
+        className={cn(
+          "ss-sidebar-mobile-host relative h-screen flex-shrink-0 transition-all duration-300 overflow-hidden",
+          isMobileViewport && mobileOpen && "ss-sidebar-mobile-host--open",
+          !isMobileViewport && "z-30",
+        )}
+        style={{ width: isMobileViewport ? 0 : `${sidebarWidth}px` }}
+      >
+        <div
+          className={cn(
+            "relative h-screen flex-shrink-0 transition-all duration-300 overflow-hidden",
+            isMobileViewport && "ss-sidebar-drawer",
+            isMobileViewport && mobileOpen && "ss-sidebar-drawer--open",
+          )}
+          style={{ width: `${sidebarWidth}px` }}
+        >
       <div
         className="absolute bg-[rgba(8,13,31,0.8)] h-full left-0 top-0 transition-all duration-300"
         style={{ width: `${sidebarWidth}px` }}
@@ -235,15 +300,15 @@ export function NewSidebar() {
         <div
           className="absolute border-b border-[rgba(38,52,83,0.3)] border-l-0 border-r-0 border-solid border-t-0 left-0 pb-px pt-8 top-0 transition-all duration-300"
           style={{
-            paddingLeft: isCollapsed ? "20px" : "16px",
-            paddingRight: isCollapsed ? "20px" : "16px",
+            paddingLeft: displayCollapsed ? "20px" : "16px",
+            paddingRight: displayCollapsed ? "20px" : "16px",
           }}
         >
           <div
             className="relative h-[69px] transition-all duration-300"
-            style={{ width: isCollapsed ? "40px" : "224px" }}
+            style={{ width: displayCollapsed ? "40px" : "224px" }}
           >
-            {!isCollapsed && (
+            {!displayCollapsed && (
               <div className="absolute left-3 w-24 h-24 top-[-30px]">
                 <img
                   src={APP_LOGO}
@@ -256,10 +321,20 @@ export function NewSidebar() {
                 />
               </div>
             )}
+            {isMobileViewport && mobileOpen ? (
+              <button
+                type="button"
+                onClick={closeMobileDrawer}
+                className="absolute right-0 top-0 flex h-10 w-10 items-center justify-center rounded-[10px] border border-[rgba(38,52,83,0.5)] bg-[rgba(14,22,42,0.9)] text-[#c3c8d9] hover:text-[#f9faff]"
+                aria-label="Close navigation menu"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            ) : !isMobileViewport ? (
             <button
               onClick={toggleCollapse}
-              className={`absolute bg-transparent rounded-[10px] transition-all duration-300 hover:opacity-80 cursor-pointer overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] flex items-center justify-center ${isCollapsed ? "h-10 w-10" : "w-8 h-8"} top-0`}
-              style={{ left: isCollapsed ? "0px" : "192px" }}
+              className={`absolute bg-transparent rounded-[10px] transition-all duration-300 hover:opacity-80 cursor-pointer overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] flex items-center justify-center ${displayCollapsed ? "h-10 w-10" : "w-8 h-8"} top-0`}
+              style={{ left: displayCollapsed ? "0px" : "192px" }}
             >
               {/* -45 degree static light sweep on border only */}
               <div
@@ -286,13 +361,14 @@ export function NewSidebar() {
                       onError={() => setCollapseIconError(true)}
                     />
                   </div>
-                ) : isCollapsed ? (
+                ) : displayCollapsed ? (
                   <ChevronRight className="w-4 h-4 text-[#76b4ff]" />
                 ) : (
                   <ChevronLeft className="w-4 h-4 text-[#76b4ff]" />
                 )}
               </div>
             </button>
+            ) : null}
           </div>
         </div>
 
@@ -301,12 +377,12 @@ export function NewSidebar() {
           className="absolute left-0 pb-20 top-[94px] bottom-0 flex flex-col gap-3 transition-all duration-300 overflow-y-auto"
           style={{
             width: `${sidebarWidth}px`,
-            paddingLeft: isCollapsed ? "20px" : "16px",
-            paddingRight: isCollapsed ? "20px" : "16px",
+            paddingLeft: displayCollapsed ? "20px" : "16px",
+            paddingRight: displayCollapsed ? "20px" : "16px",
             paddingTop: "16px",
           }}
         >
-          {!isCollapsed && hasHrAccess && (
+          {!displayCollapsed && hasHrAccess && (
             <div className="h-4 relative w-full">
               <p className="absolute font-['Aeonik',sans-serif] leading-4 left-3 not-italic text-[#8a90a3] text-xs top-0 tracking-[0.6px] uppercase">
                 MODE
@@ -330,12 +406,12 @@ export function NewSidebar() {
                           setLocation(canViewHrDashboard ? "/" : "/my-attendance");
                         }
                       }}
-                      className={`relative rounded-[10px] transition-all duration-300 ${isCollapsed ? "h-10 w-10 mx-auto" : "h-10 w-full"}`}
+                      className={`relative rounded-[10px] transition-all duration-300 ${displayCollapsed ? "h-10 w-10 mx-auto" : "h-10 w-full"}`}
                     >
                       {isActiveMode ? (
                         <div
-                          className={`absolute rounded-[10px] top-0 bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] relative transition-all duration-300 ${isCollapsed ? "h-10 w-10" : "h-10 left-0"}`}
-                          style={{ width: isCollapsed ? "40px" : "224px" }}
+                          className={`absolute rounded-[10px] top-0 bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] relative transition-all duration-300 ${displayCollapsed ? "h-10 w-10" : "h-10 left-0"}`}
+                          style={{ width: displayCollapsed ? "40px" : "224px" }}
                         >
                           <div
                             className="absolute inset-0 rounded-[10px]"
@@ -354,12 +430,12 @@ export function NewSidebar() {
                         </div>
                       ) : (
                         <div
-                          className={`absolute bg-transparent rounded-[10px] top-0 transition-all duration-300 ${isCollapsed ? "h-10 w-10" : "h-10 left-0"}`}
-                          style={{ width: isCollapsed ? "40px" : "224px" }}
+                          className={`absolute bg-transparent rounded-[10px] top-0 transition-all duration-300 ${displayCollapsed ? "h-10 w-10" : "h-10 left-0"}`}
+                          style={{ width: displayCollapsed ? "40px" : "224px" }}
                         />
                       )}
                       <div
-                        className={`absolute flex items-center justify-center shrink-0 ${isCollapsed ? "inset-0" : "left-3 top-3 w-4 h-4"}`}
+                        className={`absolute flex items-center justify-center shrink-0 ${displayCollapsed ? "inset-0" : "left-3 top-3 w-4 h-4"}`}
                       >
                         <ModeIcon
                           className="w-4 h-4"
@@ -372,7 +448,7 @@ export function NewSidebar() {
                           }}
                         />
                       </div>
-                      {!isCollapsed && (
+                      {!displayCollapsed && (
                         <div className="absolute h-5 left-10 top-2.5 w-[160px]">
                           <p
                             className={`absolute font-['Aeonik',sans-serif] leading-5 left-0 not-italic ${isActiveMode ? "text-[#f9faff]" : "text-[#c3c8d9]"} text-sm top-[-1px] truncate whitespace-nowrap overflow-hidden`}
@@ -387,7 +463,7 @@ export function NewSidebar() {
             </div>
           )}
 
-          {!isCollapsed && (
+          {!displayCollapsed && (
             <div className="h-4 relative w-full">
               <p className="absolute font-['Aeonik',sans-serif] leading-4 left-3 not-italic text-[#8a90a3] text-xs top-0 tracking-[0.6px] uppercase">
                 NAVIGATION
@@ -396,7 +472,7 @@ export function NewSidebar() {
           )}
           <div className="flex flex-col gap-1 w-full">
             {modeItems.map((item) => {
-              const isActive = location === item.url;
+              const isActive = isNavItemActive(item.url);
               // Calculate text width based on item title (approximate from Figma)
               const textWidths: { [key: string]: string } = {
                 Dashboard: "w-[72px]",
@@ -443,14 +519,20 @@ export function NewSidebar() {
                 Directory: "left-[33px]",
               };
               return (
-                <Link key={item.title} href={item.url}>
+                <Link
+                  key={item.title}
+                  href={item.url}
+                  onClick={() => {
+                    if (isMobileViewport) closeMobileDrawer();
+                  }}
+                >
                   <div
-                    className={`relative rounded-[10px] transition-all duration-300 ${isCollapsed ? "h-10 w-10 mx-auto" : "h-10 w-full"}`}
+                    className={`relative rounded-[10px] transition-all duration-300 ${displayCollapsed ? "h-10 w-10 mx-auto" : "h-10 w-full"}`}
                   >
                     {isActive ? (
                       <div
-                        className={`absolute rounded-[10px] top-0 bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] relative transition-all duration-300 ${isCollapsed ? "h-10 w-10" : "h-10 left-0"}`}
-                        style={{ width: isCollapsed ? "40px" : "224px" }}
+                        className={`absolute rounded-[10px] top-0 bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] relative transition-all duration-300 ${displayCollapsed ? "h-10 w-10" : "h-10 left-0"}`}
+                        style={{ width: displayCollapsed ? "40px" : "224px" }}
                       >
                         <div
                           className="absolute inset-0 rounded-[10px]"
@@ -469,12 +551,12 @@ export function NewSidebar() {
                       </div>
                     ) : (
                       <div
-                        className={`absolute bg-transparent rounded-[10px] top-0 transition-all duration-300 ${isCollapsed ? "h-10 w-10" : "h-10 left-0"}`}
-                        style={{ width: isCollapsed ? "40px" : "224px" }}
+                        className={`absolute bg-transparent rounded-[10px] top-0 transition-all duration-300 ${displayCollapsed ? "h-10 w-10" : "h-10 left-0"}`}
+                        style={{ width: displayCollapsed ? "40px" : "224px" }}
                       />
                     )}
                     <div
-                      className={`absolute flex items-center justify-center shrink-0 ${isCollapsed ? "inset-0" : "left-3 top-3 w-4 h-4"}`}
+                      className={`absolute flex items-center justify-center shrink-0 ${displayCollapsed ? "inset-0" : "left-3 top-3 w-4 h-4"}`}
                     >
                       {!item.icon || iconErrors[item.title] ? (
                         <item.lucideIcon
@@ -554,7 +636,7 @@ export function NewSidebar() {
                         })()
                       )}
                     </div>
-                    {!isCollapsed && (
+                    {!displayCollapsed && (
                       <div
                         className={`absolute h-5 left-10 top-2.5 ${textWidths[item.title] || "w-auto"}`}
                       >
@@ -577,34 +659,39 @@ export function NewSidebar() {
           className={`absolute left-0 py-4 bottom-0 transition-all duration-300 flex flex-col gap-3`}
           style={{
             width: `${sidebarWidth}px`,
-            paddingLeft: isCollapsed ? "0px" : "16px",
-            paddingRight: isCollapsed ? "0px" : "16px",
+            paddingLeft: displayCollapsed ? "0px" : "16px",
+            paddingRight: displayCollapsed ? "0px" : "16px",
           }}
         >
           {canOpenSettings && (
-            <Link href="/settings">
+            <Link
+              href="/settings"
+              onClick={() => {
+                if (isMobileViewport) closeMobileDrawer();
+              }}
+            >
               <div
-                className={`relative rounded-[10px] transition-all duration-300 ${isCollapsed ? "h-10 w-10 mx-auto" : "h-10 w-full"}`}
+                className={`relative rounded-[10px] transition-all duration-300 ${displayCollapsed ? "h-10 w-10 mx-auto" : "h-10 w-full"}`}
               >
                 <div
-                  className={`absolute bg-transparent rounded-[10px] top-0 transition-all duration-300 ${isCollapsed ? "h-10 w-10" : "h-10 left-0"}`}
-                  style={{ width: isCollapsed ? "40px" : "224px" }}
+                  className={`absolute bg-transparent rounded-[10px] top-0 transition-all duration-300 ${displayCollapsed ? "h-10 w-10" : "h-10 left-0"}`}
+                  style={{ width: displayCollapsed ? "40px" : "224px" }}
                 />
                 <div
-                  className={`absolute flex items-center justify-center ${isCollapsed ? "inset-0" : "left-3 top-3 w-4 h-4"}`}
+                  className={`absolute flex items-center justify-center ${displayCollapsed ? "inset-0" : "left-3 top-3 w-4 h-4"}`}
                 >
                   <Settings
                     className="w-4 h-4"
                     style={{
-                      color: location === "/settings" ? "#76b4ff" : "#c3c8d9",
-                      opacity: location === "/settings" ? 1 : 0.75,
+                      color: isNavItemActive("/settings") ? "#76b4ff" : "#c3c8d9",
+                      opacity: isNavItemActive("/settings") ? 1 : 0.75,
                     }}
                   />
                 </div>
-                {!isCollapsed && (
+                {!displayCollapsed && (
                   <div className="absolute h-5 left-10 top-2.5 w-[50.625px]">
                     <p
-                      className={`absolute font-['Aeonik',sans-serif] leading-5 left-[25.5px] not-italic ${location === "/settings" ? "text-[#f9faff]" : "text-[#c3c8d9]"} text-sm text-center top-[-1px] translate-x-[-50%]`}
+                      className={`absolute font-['Aeonik',sans-serif] leading-5 left-[25.5px] not-italic ${isNavItemActive("/settings") ? "text-[#f9faff]" : "text-[#c3c8d9]"} text-sm text-center top-[-1px] translate-x-[-50%]`}
                     >
                       Settings
                     </p>
@@ -624,14 +711,14 @@ export function NewSidebar() {
                 window.location.href = "/";
               }
             }}
-            className={`relative rounded-[10px] h-10 transition-all duration-300 hover:opacity-80 ${isCollapsed ? "w-10 mx-auto" : "w-full"}`}
+            className={`relative rounded-[10px] h-10 transition-all duration-300 hover:opacity-80 ${displayCollapsed ? "w-10 mx-auto" : "w-full"}`}
             data-testid="button-logout"
           >
             <div
-              className={`absolute bg-transparent rounded-[10px] top-0 h-10 ${isCollapsed ? "left-0 w-10" : "left-0 w-full"}`}
+              className={`absolute bg-transparent rounded-[10px] top-0 h-10 ${displayCollapsed ? "left-0 w-10" : "left-0 w-full"}`}
             />
             <div
-              className={`absolute flex items-center justify-center ${isCollapsed ? "inset-0" : "left-3 top-3 w-4 h-4"}`}
+              className={`absolute flex items-center justify-center ${displayCollapsed ? "inset-0" : "left-3 top-3 w-4 h-4"}`}
             >
               <LogOut
                 className="w-4 h-4"
@@ -641,7 +728,7 @@ export function NewSidebar() {
                 }}
               />
             </div>
-            {!isCollapsed && (
+            {!displayCollapsed && (
               <div className="absolute h-5 left-10 top-2.5 w-[48px]">
                 <p className="absolute font-['Aeonik',sans-serif] leading-5 left-[24px] not-italic text-[#c3c8d9] text-sm text-center top-[-1px] translate-x-[-50%]">
                   Logout
@@ -649,7 +736,7 @@ export function NewSidebar() {
               </div>
             )}
           </button>
-          {isCollapsed ? (
+          {displayCollapsed ? (
             <div className="relative w-12 h-12 mx-auto">
               <img
                 src={APP_LOGO}
@@ -670,5 +757,7 @@ export function NewSidebar() {
         </div>
       </div>
     </div>
+    </div>
+    </>
   );
 }

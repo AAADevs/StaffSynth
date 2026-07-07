@@ -18,6 +18,7 @@ import { AccessDenied } from "@/components/access-denied";
 import { usePermissions } from "@/hooks/usePermissions";
 import { HR_APP_PERMISSIONS, ROUTE_PERMISSIONS, type AppRouteKey } from "@/lib/rbac-routes";
 import { isEmployeePortalRoute } from "@/lib/employee-portal-routes";
+import { useIsBelowLg } from "@/hooks/use-mobile";
 import { EssPortalBackground } from "@/components/ess/ess-page-shell";
 import type { PermissionInput } from "@/lib/rbac";
 import type { ComponentType } from "react";
@@ -258,6 +259,7 @@ function AuthenticatedLayout() {
     location === "/attendance" && !hasPermission("attendance", "view");
   const isEmployeeAttendanceFullPage =
     location === "/my-attendance" || isSelfServiceAttendancePage;
+  const isBelowLg = useIsBelowLg();
   const [bellAnchor, setBellAnchor] = useState<HTMLDivElement | null>(null);
   const setBellAnchorRef = useCallback((node: HTMLDivElement | null) => {
     setBellAnchor(node);
@@ -385,6 +387,11 @@ function AuthenticatedLayout() {
     return info;
   })();
 
+  const headerTitle =
+    isHrDashboardPage && isBelowLg
+      ? "Dashboard"
+      : currentPageInfo.title;
+
   return (
     <div className="flex h-screen w-full overflow-hidden bg-[#050814]">
       {/* New Figma Sidebar - Always visible for all pages */}
@@ -396,32 +403,32 @@ function AuthenticatedLayout() {
           mountTarget={bellAnchor}
           fallbackClassName="notification-bell-wrapper fixed top-6 right-8 z-50 pointer-events-auto"
         />
-        <header data-header className={`relative h-[88px] border-b flex-shrink-0 z-30 backdrop-blur-sm ${
+        <header data-header className={`relative h-[4.5rem] sm:h-[88px] border-b flex-shrink-0 z-30 backdrop-blur-sm ${
           isEmployeePortalPage
             ? "border-[rgba(38,52,83,0.35)] bg-[rgba(5,8,20,0.92)]"
             : "border-[rgba(38,52,83,0.3)] bg-[rgba(8,13,31,0.9)]"
         }`}>
               <div className="absolute inset-0 bg-gradient-to-r from-[rgba(47,140,255,0.05)] to-[rgba(178,76,255,0.05)]" />
               <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-[#2f8cff] to-transparent opacity-60" />
-              <div className="relative flex items-center justify-between h-full px-8">
-                <div className="flex items-center gap-4">
-                  {currentPageInfo.title && (
-                    <div className="flex flex-col gap-1">
-                      <h1 className="text-2xl font-medium text-[#f9faff] tracking-tight" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                        {currentPageInfo.title}
+              <div className="relative flex items-center justify-between h-full px-4 sm:px-8">
+                <div className="flex items-center gap-3 sm:gap-4 min-w-0 ss-app-header-title">
+                  {headerTitle && (
+                    <div className="flex flex-col gap-0.5 sm:gap-1 min-w-0 flex-1">
+                      <h1 className="text-base sm:text-2xl font-medium text-[#f9faff] tracking-tight truncate" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        {headerTitle}
                       </h1>
                       {currentPageInfo.description && (
-                        <p className="text-sm text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        <p className="hidden sm:block text-sm text-[#c3c8d9] truncate" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                           {currentPageInfo.description}
                         </p>
                       )}
                     </div>
                   )}
                 </div>
-                <div className="header-actions flex items-center gap-3 flex-shrink-0 relative">
+                <div className="header-actions flex items-center gap-2 sm:gap-3 flex-shrink-0 relative">
                   {/* Live Data Badge */}
                   <div 
-                    className={`relative flex items-center gap-2 px-3 py-1.5 rounded-full bg-transparent ${
+                    className={`relative flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 rounded-full bg-transparent ${
                       isDeviceOnline 
                         ? 'shadow-[inset_0_0_10px_rgba(196,255,208,0.1)]' 
                         : 'shadow-[inset_0_0_10px_rgba(239,68,68,0.1)]'
@@ -450,7 +457,7 @@ function AuthenticatedLayout() {
                       }`}
                     />
                     <span 
-                      className={`relative z-10 text-xs ${
+                      className={`relative z-10 text-xs hidden sm:inline ${
                         isDeviceOnline ? 'text-[#c4ffd0]' : 'text-[#fca5a5]'
                       }`}
                       style={{ fontFamily: "'Aeonik'" }}
@@ -521,7 +528,7 @@ function AuthenticatedLayout() {
               </div>
         </header>
         {isFullScreenPage ? (
-          <main className="flex-1 overflow-hidden relative min-h-0">
+          <main className="flex-1 overflow-auto lg:overflow-hidden relative min-h-0">
             <Router />
           </main>
         ) : isEmployeePortalPage ? (

@@ -68,8 +68,8 @@ export default function MyAttendance() {
       <div className="relative flex h-full min-h-0 w-full flex-col overflow-hidden rounded-[20px] border border-[rgba(38,52,83,0.6)] bg-[rgba(8,13,31,0.7)] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)]">
         <div className="pointer-events-none absolute left-0 top-[116px] h-[256px] w-[256px] rounded-full bg-[rgba(178,76,255,0.1)] blur-[100px]" />
 
-        <div className="relative flex h-full min-h-0 w-full flex-col gap-4 overflow-y-auto px-5 pb-4 pt-[18px]">
-          <div className="flex flex-shrink-0 flex-wrap items-center justify-between gap-3">
+        <div className="relative flex h-full min-h-0 w-full flex-col gap-3 sm:gap-4 overflow-y-auto px-3 sm:px-5 pb-4 pt-4 sm:pt-[18px]">
+          <div className="flex flex-shrink-0 flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-[16px] leading-6 text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Attendance Log
@@ -79,10 +79,10 @@ export default function MyAttendance() {
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
               <Select value={String(month)} onValueChange={(value) => setMonth(Number(value))}>
                 <SelectTrigger
-                  className="h-10 w-[148px] rounded-[14px] border-[rgba(38,52,83,0.6)] bg-[rgba(14,22,42,0.8)] text-[#f9faff]"
+                  className="h-10 w-full min-w-[8.5rem] sm:w-[9.25rem] rounded-[14px] border-[rgba(38,52,83,0.6)] bg-[rgba(14,22,42,0.8)] text-[#f9faff]"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 >
                   <SelectValue />
@@ -98,7 +98,7 @@ export default function MyAttendance() {
 
               <Select value={String(year)} onValueChange={(value) => setYear(Number(value))}>
                 <SelectTrigger
-                  className="h-10 w-[100px] rounded-[14px] border-[rgba(38,52,83,0.6)] bg-[rgba(14,22,42,0.8)] text-[#f9faff]"
+                  className="h-10 w-full min-w-[5.5rem] sm:w-[6.25rem] rounded-[14px] border-[rgba(38,52,83,0.6)] bg-[rgba(14,22,42,0.8)] text-[#f9faff]"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 >
                   <SelectValue />
@@ -139,7 +139,7 @@ export default function MyAttendance() {
             isLoading={isLoading}
           />
 
-          <div className="min-h-[280px] flex-shrink-0 overflow-hidden rounded-[14px] border border-[rgba(38,52,83,0.45)]">
+          <div className="min-h-[16rem] sm:min-h-[280px] flex-shrink-0 overflow-hidden rounded-[14px] border border-[rgba(38,52,83,0.45)]">
             <MyAttendanceTable records={attendance} isLoading={isLoading} />
           </div>
 

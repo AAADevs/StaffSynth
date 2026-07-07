@@ -299,8 +299,8 @@ export function AttendanceOverrideModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[640px] p-0 bg-transparent border-0 shadow-none [&>button]:hidden overflow-visible">
-        <div className="relative w-[640px] max-h-[92vh] overflow-hidden rounded-[22px] border border-[rgba(91,112,151,0.28)] bg-[#060a18] shadow-[0_24px_80px_rgba(0,0,0,0.55)]">
+      <DialogContent className="max-w-[min(40rem,calc(100vw-1.5rem))] p-0 bg-transparent border-0 shadow-none [&>button]:hidden overflow-visible">
+        <div className="attendance-dialog-shell attendance-dialog-shell--wide relative max-h-[92vh] overflow-hidden rounded-[22px] border border-[rgba(91,112,151,0.28)] bg-[#060a18] shadow-[0_24px_80px_rgba(0,0,0,0.55)]">
           {/* Background layers */}
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(47,140,255,0.16),transparent_34%),linear-gradient(180deg,rgba(13,20,42,0.96)_0%,rgba(5,8,20,0.98)_100%)]" />
           
@@ -311,7 +311,7 @@ export function AttendanceOverrideModal({
           {/* Content */}
           <div className="relative flex max-h-[92vh] flex-col">
             {/* Header */}
-            <div className="relative px-7 pt-6 pb-5">
+            <div className="relative px-4 sm:px-7 pt-6 pb-5">
               <DialogHeader className="p-0">
                 <div className="mb-3 inline-flex w-fit items-center gap-2 rounded-full border border-[rgba(47,140,255,0.22)] bg-[rgba(47,140,255,0.08)] px-3 py-1 text-[11px] uppercase tracking-[0.14em] text-[#8fc4ff]">
                   <Calendar className="h-3.5 w-3.5" />
@@ -342,7 +342,7 @@ export function AttendanceOverrideModal({
             <div className="h-px w-full bg-[rgba(91,112,151,0.18)]" />
             
             {/* Form */}
-            <div className="relative flex-1 overflow-y-auto px-7 py-6">
+            <div className="relative flex-1 overflow-y-auto px-4 sm:px-7 py-6">
               {/* Original Record Snapshot (Read-only) */}
               <div className="mb-5">
                 <h3 
@@ -351,7 +351,7 @@ export function AttendanceOverrideModal({
                 >
                   Original Record (Read-only)
                 </h3>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="rounded-[16px] border border-[rgba(91,112,151,0.22)] bg-[rgba(8,13,31,0.58)] p-4">
                     <div className="mb-2 flex items-center gap-2 text-[#8a90a3]">
                       <Calendar className="h-4 w-4" />
@@ -426,7 +426,7 @@ export function AttendanceOverrideModal({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {/* Clock In Field */}
                   <div>
                     <Label
@@ -593,7 +593,7 @@ export function AttendanceOverrideModal({
             </div>
 
             {/* Action Buttons */}
-            <div className="flex items-center justify-end gap-3 border-t border-[rgba(91,112,151,0.18)] bg-[rgba(5,8,20,0.72)] px-7 py-5">
+            <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-3 border-t border-[rgba(91,112,151,0.18)] bg-[rgba(5,8,20,0.72)] px-4 sm:px-7 py-5">
               <button
                 type="button"
                 onClick={() => {
@@ -601,7 +601,7 @@ export function AttendanceOverrideModal({
                   setOverrideReason("");
                   setErrors({});
                 }}
-                className="h-[44px] rounded-[14px] border border-[rgba(255,62,122,0.28)] bg-[rgba(255,62,122,0.08)] px-8 text-[13px] text-[#ff6f9e] transition-colors hover:bg-[rgba(255,62,122,0.14)] disabled:cursor-not-allowed disabled:opacity-50"
+                className="h-11 rounded-[14px] border border-[rgba(255,62,122,0.28)] bg-[rgba(255,62,122,0.08)] px-6 sm:px-8 text-[13px] text-[#ff6f9e] transition-colors hover:bg-[rgba(255,62,122,0.14)] disabled:cursor-not-allowed disabled:opacity-50"
                 style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
               >
                 Cancel
@@ -610,7 +610,7 @@ export function AttendanceOverrideModal({
                 type="button"
                 onClick={handleSubmit}
                 disabled={isSubmitting || !clockIn}
-                className="h-[44px] rounded-[14px] border border-[rgba(143,196,255,0.32)] bg-[linear-gradient(180deg,rgba(47,140,255,0.32)_0%,rgba(47,140,255,0.16)_100%)] px-8 text-[13px] text-[#f9faff] shadow-[0_10px_30px_rgba(47,140,255,0.12)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                className="h-11 rounded-[14px] border border-[rgba(143,196,255,0.32)] bg-[linear-gradient(180deg,rgba(47,140,255,0.32)_0%,rgba(47,140,255,0.16)_100%)] px-6 sm:px-8 text-[13px] text-[#f9faff] shadow-[0_10px_30px_rgba(47,140,255,0.12)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
                 style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}
               >
                 {isSubmitting ? "Creating Override..." : "Create Override"}

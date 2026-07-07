@@ -325,58 +325,56 @@ export default function HrManagementDashboard() {
       <div className="flex-1 flex flex-col overflow-hidden relative z-10">
         {/* Main Content */}
         <div className="flex-1 overflow-auto relative z-10 min-h-0">
-          <div className="relative w-full h-full">
-            {/* Stats Cards Row */}
-            <div className="absolute left-8 right-[436px] top-8 grid grid-cols-4 gap-4">
-              {statsCards.map((stat, index) => (
-                <div key={index} className="w-full">
-                  <StatCard
-                    title={stat.title as "total employees" | "present today" | "Absent today" | "active sessions"}
-                    value={stat.value}
-                    icon={stat.icon}
-                    vectorWaveIcon={stat.title === "active sessions" ? imgVectorWave : undefined}
-                    isLoading={statsLoading}
-                    trend={stat.trend}
-                    customTrendText={stat.customTrendText}
-                    gradientFrom={stat.gradientFrom}
-                    gradientTo={stat.gradientTo}
-                    bgBlur1={stat.bgBlur1}
-                    bgBlur2={stat.bgBlur2}
-                  />
-                </div>
-              ))}
-            </div>
-
-            {/* Right: Subscription Status and Employee Overview */}
-            <div className="absolute right-8 top-8 bottom-8 w-[380px] flex flex-col gap-4 min-h-0">
-              {/* Subscription Status */}
-              <div className="relative min-h-[336px] shrink-0 rounded-2xl overflow-visible bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
-                {/* -45 degree static light sweep on border only */}
-                <div
-                  className="absolute inset-0 rounded-2xl"
-                  style={{
-                    padding: '1px',
-                    background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                    WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                    WebkitMaskComposite: 'xor',
-                    mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                    maskComposite: 'exclude',
-                    pointerEvents: 'none',
-                    zIndex: 1
-                  }}
-                />
-                <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0" />
-                <div className="absolute inset-0">
-                  <div className="absolute bg-[rgba(178,76,255,0.2)] blur-[100px] w-[256px] h-[256px] rounded-full left-20 top-36" />
-                  <div className="absolute bg-[rgba(47,140,255,0.2)] blur-[100px] w-[256px] h-[256px] rounded-full left-0 -top-6" />
-                </div>
-                <div className="relative z-10">
-                  <SubscriptionStatus />
-                </div>
+          <div className="dashboard-page-root">
+            <div className="dashboard-layout">
+              {/* Stats Cards */}
+              <div className="dashboard-stats-grid">
+                {statsCards.map((stat, index) => (
+                  <div key={index} className="w-full min-w-0">
+                    <StatCard
+                      title={stat.title as "total employees" | "present today" | "Absent today" | "active sessions"}
+                      value={stat.value}
+                      icon={stat.icon}
+                      vectorWaveIcon={stat.title === "active sessions" ? imgVectorWave : undefined}
+                      isLoading={statsLoading}
+                      trend={stat.trend}
+                      customTrendText={stat.customTrendText}
+                      gradientFrom={stat.gradientFrom}
+                      gradientTo={stat.gradientTo}
+                      bgBlur1={stat.bgBlur1}
+                      bgBlur2={stat.bgBlur2}
+                    />
+                  </div>
+                ))}
               </div>
 
-              {/* Employee Overview */}
-              <div className="relative flex-1 min-h-0 rounded-2xl bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] transition-all duration-300 overflow-hidden">
+              {/* Subscription + Employee Overview */}
+              <div className="dashboard-side-panel">
+                <div className="dashboard-subscription-card bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
+                  <div
+                    className="pointer-events-none absolute inset-0 rounded-2xl"
+                    style={{
+                      padding: "1px",
+                      background:
+                        "linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)",
+                      WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
+                      WebkitMaskComposite: "xor",
+                      mask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
+                      maskComposite: "exclude",
+                      zIndex: 1,
+                    }}
+                  />
+                  <div className="absolute inset-0 z-0 rounded-2xl bg-[rgba(8,13,31,0.6)]" />
+                  <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl">
+                    <div className="absolute left-20 top-36 h-[256px] w-[256px] rounded-full bg-[rgba(178,76,255,0.2)] blur-[100px]" />
+                    <div className="absolute -top-6 left-0 h-[256px] w-[256px] rounded-full bg-[rgba(47,140,255,0.2)] blur-[100px]" />
+                  </div>
+                  <div className="relative z-10">
+                    <SubscriptionStatus />
+                  </div>
+                </div>
+
+                <div className="dashboard-employee-panel bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
                 {/* -45 degree static light sweep on border only */}
                 <div
                   className="absolute inset-0 rounded-2xl"
@@ -398,7 +396,7 @@ export default function HrManagementDashboard() {
                   <div className="absolute bg-[rgba(255,63,191,0.15)] blur-[80px] w-[192px] h-[192px] rounded-full right-12 top-0" />
                   <div className="absolute bg-[rgba(255,63,191,0.15)] blur-[80px] w-[317px] h-[317px] rounded-full -left-14 bottom-0" />
                 </div>
-                <div className="relative h-full min-h-0 p-6 flex flex-col gap-4 z-10">
+                <div className="relative z-10 flex h-full min-h-0 flex-col gap-4 p-4 sm:p-6">
                   {/* Header */}
                   <div className="flex flex-col gap-0 flex-shrink-0">
                     <div className="flex items-start gap-2.5">
@@ -465,10 +463,10 @@ export default function HrManagementDashboard() {
                         return (
                           <div key={employee.id} className="space-y-3">
                             <div
-                              className="bg-[rgba(8,13,31,0.4)] border border-[rgba(38,52,83,0.3)] rounded-lg p-2.5 flex items-center justify-between shadow-lg"
+                              className="dashboard-employee-row rounded-lg border border-[rgba(38,52,83,0.3)] bg-[rgba(8,13,31,0.4)] p-2.5 shadow-lg"
                             >
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-10 h-10 rounded-full bg-white overflow-hidden">
+                              <div className="dashboard-employee-row__info">
+                                <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-white">
                                   {employee.photoUrl ? (
                                     <img
                                       src={employee.photoUrl.startsWith("data:") || employee.photoUrl.startsWith("http") 
@@ -491,10 +489,10 @@ export default function HrManagementDashboard() {
                                     </div>
                                   )}
                                 </div>
-                                <div>
-                                  <p 
-                                    className="text-base text-[#f9faff] cursor-pointer hover:opacity-80 transition-opacity relative z-10" 
-                                    style={{ fontFamily: "'Aeonik'", pointerEvents: 'auto' }}
+                                <div className="dashboard-employee-row__text">
+                                  <p
+                                    className="dashboard-employee-row__name text-base text-[#f9faff] cursor-pointer hover:opacity-80 transition-opacity relative z-10"
+                                    style={{ fontFamily: "'Aeonik'", pointerEvents: "auto" }}
                                     onClick={(e) => {
                                       e.preventDefault();
                                       e.stopPropagation();
@@ -504,12 +502,12 @@ export default function HrManagementDashboard() {
                                   >
                                     {employee.firstName} {employee.lastName}
                                   </p>
-                                  <p className="text-sm text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>
+                                  <p className="truncate text-sm text-[#8a90a3]" style={{ fontFamily: "'Aeonik'" }}>
                                     {isActive ? todayLabel : inactiveLabel}
                                   </p>
                                 </div>
                               </div>
-                              <div className="relative inline-block">
+                              <div className="dashboard-employee-row__badge relative inline-block">
                                 <div className="absolute inset-0 bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] rounded-full" />
                                 <div
                                   className="absolute inset-0 rounded-full"
@@ -524,7 +522,7 @@ export default function HrManagementDashboard() {
                                   }}
                                 />
                                 <div
-                                  className={`relative px-4 py-1.5 rounded-full z-10 ${
+                                  className={`relative z-10 rounded-full px-3 py-1.5 sm:px-4 ${
                                     isActive ? "bg-[rgba(92,255,113,0.2)]" : "bg-[rgba(255,191,36,0.2)]"
                                   }`}
                                 >
@@ -621,12 +619,10 @@ export default function HrManagementDashboard() {
                   )}
                 </div>
               </div>
-            </div>
+              </div>
 
-            {/* Main Content Grid */}
-            <div className="absolute left-8 right-[436px] top-[236px] flex gap-6">
-              {/* Left: Recent Clock-Ins Table */}
-              <div className="relative w-full rounded-[16px] overflow-hidden bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] flex flex-col" style={{ fontFamily: "'Aeonik'" }}>
+              {/* Recent Clock-Ins Table */}
+              <div className="dashboard-table-panel bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]" style={{ fontFamily: "'Aeonik'" }}>
                 <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] z-0" />
                 <div className="absolute inset-0">
                   <div className="absolute bg-[rgba(178,76,255,0.4)] blur-[100px] w-[137px] h-[137px] rounded-lg -left-[19px] top-[55.5px]" />
@@ -658,14 +654,14 @@ export default function HrManagementDashboard() {
                 </div>
                 
                 {/* Pagination Controls */}
-                <div className="relative z-10 px-4 pb-4 pt-2 flex items-center justify-between border-t border-[rgba(255,255,255,0.1)]">
+                <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-t border-[rgba(255,255,255,0.1)] px-3 pb-4 pt-2 sm:px-4">
                   <div className="flex items-center gap-2">
                     <p className="text-[11px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       {dashboardTotal ? `Showing ${((currentPage - 1) * pageSize) + 1}-${Math.min(currentPage * pageSize, dashboardTotal)} of ${dashboardTotal}` : 'No records'}
                     </p>
                   </div>
-                  
-                  <div className="flex items-center gap-2">
+
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
                       disabled={!hasPrevPage || dashboardFetching}
@@ -693,7 +689,7 @@ export default function HrManagementDashboard() {
                     </button>
                     
                     <Link href="/attendance">
-                      <button className="flex items-center gap-1 px-2 py-1 ml-2 rounded bg-[rgba(47,140,255,0.2)] hover:bg-[rgba(47,140,255,0.3)] transition-colors cursor-pointer">
+                      <button className="flex items-center gap-1 rounded bg-[rgba(47,140,255,0.2)] px-2 py-1 transition-colors hover:bg-[rgba(47,140,255,0.3)] cursor-pointer sm:ml-2">
                         <span className="text-[11px] text-[#76B4FF]" style={{ fontFamily: "'Aeonik', sans-serif" }}>View All</span>
                         <ExternalLink className="h-3 w-3 text-[#76B4FF]" />
                       </button>
