@@ -42,6 +42,7 @@ export interface Employee {
   tenantId?: Uuid;
   createdAt?: IsoDateString | Date;
   updatedAt?: IsoDateString | Date;
+  inactiveAt?: IsoDateString | Date | null;
 }
 
 export interface EmployeeWithDepartment extends Employee {

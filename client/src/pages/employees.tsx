@@ -34,6 +34,10 @@ import {
   employeeDisplayName,
   type ReportingEmployee,
 } from "@/lib/reporting-hierarchy";
+import {
+  getEmployeeStatusBadgeStyles,
+  getEmployeeStatusLabel,
+} from "@/lib/employee-status-styles";
 
 type EmployeeRow = EmployeeWithDepartment & {
   reportingManagerId?: string | null;
@@ -466,6 +470,9 @@ export default function Employees() {
 
                         {/* Status Column */}
                         <div className="flex-[1] min-w-0 flex items-center">
+                          {(() => {
+                            const statusStyles = getEmployeeStatusBadgeStyles(employee.status);
+                            return (
                           <div className="relative h-[30px] overflow-hidden rounded-full bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]">
                             {/* 45-degree static light sweep on border only */}
                             <div 
@@ -480,13 +487,15 @@ export default function Employees() {
                                 pointerEvents: 'none'
                               }}
                             />
-                            <div className="absolute inset-0 bg-[rgba(92,255,113,0.3)] blur-lg opacity-[0.857] rounded-full" />
-                            <div className="relative bg-[rgba(92,255,113,0.2)] flex items-center justify-center px-[15px] h-full rounded-full whitespace-nowrap z-10">
-                              <p className="text-[12px] leading-[16px] text-[#c4ffd0]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                                {employee.status === "active" ? "Active" : employee.status === "on_leave" ? "On Leave" : "Inactive"}
+                            <div className={`absolute inset-0 ${statusStyles.blur} blur-lg opacity-[0.857] rounded-full`} />
+                            <div className={`relative ${statusStyles.bg} flex items-center justify-center px-[15px] h-full rounded-full whitespace-nowrap z-10`}>
+                              <p className={`text-[12px] leading-[16px] ${statusStyles.text}`} style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                                {getEmployeeStatusLabel(employee.status)}
                               </p>
                             </div>
                           </div>
+                            );
+                          })()}
                         </div>
 
                         {/* Actions Column */}

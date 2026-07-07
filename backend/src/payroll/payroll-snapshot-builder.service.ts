@@ -14,6 +14,7 @@ import {
   accumulateAttendanceHours,
   classifyPayrollWorkDay,
 } from "./payroll-snapshot.util";
+import { resolveInactiveDateKey } from "../../modules/employee/employee-inactive.util";
 
 export interface PayrollSnapshot {
   employeeId: string;
@@ -116,6 +117,7 @@ class PayrollSnapshotBuilder {
     const hireDateKey = employee.hireDate
       ? toDateKey(employee.hireDate, timezone)
       : null;
+    const inactiveDateKey = resolveInactiveDateKey(employee, timezone);
 
     const attendanceByDate = new Map(
       attendanceRows.map((row) => [row.workDate, row]),
@@ -143,12 +145,13 @@ class PayrollSnapshotBuilder {
       const classification = classifyPayrollWorkDay({
         dateKey,
         hireDateKey,
+        inactiveDateKey,
         holidays,
         leaveRanges: approvedLeaves,
         attendance,
       });
 
-      if (classification === "before_hire") {
+      if (classification === "before_hire" || classification === "after_inactive") {
         continue;
       }
 

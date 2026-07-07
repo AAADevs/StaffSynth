@@ -33,6 +33,14 @@ import { formatInCompanyTimezone } from "@/lib/timezone";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { Link } from "wouter";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import {
+  filterRecordsBeforeInactiveDate,
+  resolveInactiveDateKey,
+} from "@/lib/employee-inactive";
+import {
+  getEmployeeStatusBadgeStyles,
+  getEmployeeStatusLabel,
+} from "@/lib/employee-status-styles";
 
 interface EmployeeDetailsDialogProps {
   employee: EmployeeWithDepartment | null;
@@ -63,6 +71,11 @@ export function EmployeeDetailsDialog({
   const currentMonth = now.getMonth();
   const currentYear = now.getFullYear();
   const joiningDate = employee?.createdAt ? new Date(employee.createdAt) : null;
+  const inactiveDateKey = useMemo(
+    () => resolveInactiveDateKey(employee, companyTimezone),
+    [employee, companyTimezone],
+  );
+  const inactiveDate = inactiveDateKey ? new Date(`${inactiveDateKey}T23:59:59`) : null;
 
   // STEP 4: Normalize attendance records array
   const normalizeRecords = (data: unknown): AttendanceRecord[] => {
@@ -127,7 +140,7 @@ export function EmployeeDetailsDialog({
         });
       }
       
-      return records;
+      return filterRecordsBeforeInactiveDate(records, inactiveDateKey);
     },
     enabled: !!employee?.id && open,
   });
@@ -157,13 +170,19 @@ export function EmployeeDetailsDialog({
     if (activeTab === "month") {
       startDate = startOfMonth(new Date(currentYear, currentMonth));
       endDate = new Date(currentYear, currentMonth + 1, 0);
+      if (inactiveDate && endDate > inactiveDate) {
+        endDate = inactiveDate;
+      }
     } else if (activeTab === "year") {
       startDate = startOfYear(new Date(currentYear, 0));
       endDate = new Date(currentYear, 11, 31);
+      if (inactiveDate && endDate > inactiveDate) {
+        endDate = inactiveDate;
+      }
     } else {
       // Joining date
       startDate = joiningDate || (employee.createdAt ? new Date(employee.createdAt) : new Date());
-      endDate = now;
+      endDate = inactiveDate ?? now;
     }
 
     const totalDays = differenceInDays(endDate, startDate) + 1;
@@ -206,7 +225,7 @@ export function EmployeeDetailsDialog({
       attendanceRate: Math.round(attendanceRate * 100) / 100,
       records: safeRecords,
     };
-  }, [safeRecords, employee, activeTab, currentMonth, currentYear, joiningDate, now, companyTimezone]);
+  }, [safeRecords, employee, activeTab, currentMonth, currentYear, joiningDate, inactiveDate, now, companyTimezone]);
 
   // Calculate total salary
   const totalSalary = useMemo(() => {
@@ -304,19 +323,18 @@ export function EmployeeDetailsDialog({
                 </span>
               </div>
               <div>
+                {(() => {
+                  const statusStyles = getEmployeeStatusBadgeStyles(employee.status);
+                  return (
                 <Badge
-                  variant={
-                    employee.status === "active"
-                      ? "default"
-                      : employee.status === "on_leave"
-                      ? "secondary"
-                      : "outline"
-                  }
-                  className="bg-[rgba(178,76,255,0.2)] text-[#d08cff] border-[rgba(178,76,255,0.3)]"
+                  variant="outline"
+                  className={`${statusStyles.bg} ${statusStyles.text} border-[rgba(255,255,255,0.12)]`}
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 >
-                  {employee.status}
+                  {getEmployeeStatusLabel(employee.status)}
                 </Badge>
+                  );
+                })()}
               </div>
             </CardContent>
           </Card>

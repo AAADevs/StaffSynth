@@ -8,6 +8,11 @@ import {
   lockAttendanceForPeriod,
   assertPayrollDateRangeEditable,
 } from "../../src/payroll/payroll-period-lock.service";
+import { formatInTimeZone } from "date-fns-tz";
+import {
+  resolveInactiveDateKey,
+  shouldIncludeInactiveEmployeeInPayrollPeriod,
+} from "../employee/employee-inactive.util";
 
 const db = prisma as any;
 
@@ -91,6 +96,33 @@ function mapPayrollEntry(record: any) {
 }
 
 export class PayrollService {
+  private async getPayrollEligibleEmployees(
+    tenantId: string,
+    periodStart: Date,
+  ) {
+    const settings = await prisma.tenantSetting.findUnique({
+      where: { tenantId },
+    });
+    const timezone = settings?.timezone || "UTC";
+    const periodStartKey = formatInTimeZone(periodStart, timezone, "yyyy-MM-dd");
+
+    const employees = await prisma.employee.findMany({
+      where: { tenantId, deletedAt: null },
+    });
+
+    return employees.filter((employee) => {
+      if (employee.status === "active") {
+        return true;
+      }
+
+      const inactiveDateKey = resolveInactiveDateKey(employee, timezone);
+      return shouldIncludeInactiveEmployeeInPayrollPeriod(
+        inactiveDateKey,
+        periodStartKey,
+      );
+    });
+  }
+
   async calculateDraftPayroll(
     tenantId: string,
     startDate: string,
@@ -99,9 +131,7 @@ export class PayrollService {
     const periodStart = new Date(startDate);
     const periodEnd = new Date(endDate);
 
-    const employees = await prisma.employee.findMany({
-      where: { tenantId, status: "active", deletedAt: null },
-    });
+    const employees = await this.getPayrollEligibleEmployees(tenantId, periodStart);
 
     const drafts = [];
     for (const emp of employees) {
@@ -211,9 +241,10 @@ export class PayrollService {
       throw new Error("Approved or locked payroll periods cannot be recalculated");
     }
 
-    const employees = await prisma.employee.findMany({
-      where: { tenantId, status: "active", deletedAt: null },
-    });
+    const employees = await this.getPayrollEligibleEmployees(
+      tenantId,
+      period.periodStart,
+    );
 
     const entries = [];
     for (const employee of employees) {

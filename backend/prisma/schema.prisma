@@ -162,6 +162,7 @@ model Employee {
   position     String?   @default("")
   status       String    @default("active")
   hireDate     DateTime?
+  inactiveAt   DateTime?
   biometricId  String? // Maps to "17" in your JSON
   deviceUserId String? // Still useful for ZKTeco mapping
 

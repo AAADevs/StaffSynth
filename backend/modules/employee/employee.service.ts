@@ -28,6 +28,25 @@ function badRequestError(message: string): Error {
   return err;
 }
 
+function applyInactiveAtOnStatusChange(
+  employeeData: Record<string, unknown>,
+  previousStatus: string,
+): void {
+  if (!("status" in employeeData) || employeeData.status == null) {
+    return;
+  }
+
+  const nextStatus = String(employeeData.status);
+  if (nextStatus !== "active" && previousStatus === "active") {
+    employeeData.inactiveAt = new Date();
+    return;
+  }
+
+  if (nextStatus === "active" && previousStatus !== "active") {
+    employeeData.inactiveAt = null;
+  }
+}
+
 async function assertActiveDepartment(departmentId: string, tenantId: string) {
   const departments = await prisma.$queryRaw<Array<{ isActive: boolean }>>`
     SELECT "isActive"
@@ -74,6 +93,8 @@ export class EmployeeService {
     if (existing) {
       throw new Error("Employee ID already exists for this tenant.");
     }
+
+    const status = data.status || "active";
     return prisma.employee.create({
       data: {
         employeeId: data.employeeId,
@@ -82,7 +103,8 @@ export class EmployeeService {
         email: data.email || null,
         phone: data.phone || null,
         position: data.position || "",
-        status: data.status || "active",
+        status,
+        inactiveAt: status !== "active" ? new Date() : null,
         biometricId: data.biometricId,
 
         tenantId: tenantId,
@@ -147,6 +169,8 @@ export class EmployeeService {
       employeeData.photoUrl = employeeData.photoUrl.trim() || null;
     }
 
+    applyInactiveAtOnStatusChange(employeeData, employee.status);
+
     const updatedEmployee = await prisma.employee.update({
       where: { id },
       data: employeeData,
@@ -195,6 +219,7 @@ export class EmployeeService {
         data: {
           deletedAt: new Date(),
           status: "inactive",
+          inactiveAt: new Date(),
           employeeId: `${employee.employeeId}${deletedSuffix}`,
           biometricId: null,
           deviceUserId: null,

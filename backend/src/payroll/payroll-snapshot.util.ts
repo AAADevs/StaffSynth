@@ -39,6 +39,7 @@ export function isDateOnApprovedLeave(
 
 export type DayClassification =
   | "before_hire"
+  | "after_inactive"
   | "holiday"
   | "leave"
   | "absent"
@@ -47,14 +48,19 @@ export type DayClassification =
 export function classifyPayrollWorkDay(input: {
   dateKey: string;
   hireDateKey?: string | null;
+  inactiveDateKey?: string | null;
   holidays: HolidayDateRange[];
   leaveRanges: Array<{ startDate: Date; endDate: Date }>;
   attendance?: AttendanceRowLike | null;
 }): DayClassification {
-  const { dateKey, hireDateKey, holidays, leaveRanges, attendance } = input;
+  const { dateKey, hireDateKey, inactiveDateKey, holidays, leaveRanges, attendance } = input;
 
   if (hireDateKey && dateKey < hireDateKey) {
     return "before_hire";
+  }
+
+  if (inactiveDateKey && dateKey > inactiveDateKey) {
+    return "after_inactive";
   }
 
   if (attendance?.status === AttendanceStatus.HOLIDAY) {

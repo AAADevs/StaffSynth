@@ -35,8 +35,26 @@ import {
   listWorkingDateKeysInRange,
   resolveWorkingDays,
 } from "../../src/attendance/working-days.util";
+import {
+  getEmployeeInactiveDateMap,
+  isWorkDateAfterInactive,
+  resolveInactiveDateKey,
+} from "../employee/employee-inactive.util";
 
 export class AttendanceService {
+  private filterRowsByInactiveDates<T extends { employeeId: string; workDate: string }>(
+    records: T[],
+    inactiveDateMap: Map<string, string>,
+  ): T[] {
+    if (inactiveDateMap.size === 0) {
+      return records;
+    }
+
+    return records.filter((record) => {
+      const inactiveDateKey = inactiveDateMap.get(record.employeeId) ?? null;
+      return !isWorkDateAfterInactive(record.workDate, inactiveDateKey);
+    });
+  }
   private sortAttendanceRows(records: any[]) {
     return records.sort((a, b) => {
       const dateCompare = String(b.workDate).localeCompare(String(a.workDate));
@@ -270,9 +288,10 @@ export class AttendanceService {
       prisma.employee.findMany({
         where: {
           tenantId,
-          status: "active",
           deletedAt: null,
-          ...(employeeId ? { id: employeeId } : {}),
+          ...(employeeId
+            ? { id: employeeId }
+            : { status: "active" }),
         },
         include: { shift: true },
       }),
@@ -289,7 +308,9 @@ export class AttendanceService {
     const derivedRows: any[] = [];
 
     for (const employee of employees) {
+      const inactiveDateKey = resolveInactiveDateKey(employee, timezone);
       for (const workDate of workingKeys) {
+        if (isWorkDateAfterInactive(workDate, inactiveDateKey)) continue;
         if (existingKeys.has(`${employee.id}-${workDate}`)) continue;
         if (employee.hireDate) {
           const hireDateKey = format(
@@ -427,6 +448,12 @@ export class AttendanceService {
       }
     }
 
+    const inactiveDateMap = await getEmployeeInactiveDateMap(
+      tenantId,
+      tz,
+      normalizedEmployeeId,
+    );
+
     const baseWhere: any = tenantVisibleAttendance(tenantId, {
       ...dateFilter,
       ...(normalizedEmployeeId ? { employeeId: normalizedEmployeeId } : {}),
@@ -527,9 +554,13 @@ export class AttendanceService {
         ...derivedAbsents,
         ...derivedHolidays,
       ]);
+      const visibleCombined = this.filterRowsByInactiveDates(
+        combined,
+        inactiveDateMap,
+      );
       return {
-        records: combined.slice(offset, offset + limit),
-        total: combined.length,
+        records: visibleCombined.slice(offset, offset + limit),
+        total: visibleCombined.length,
       };
     }
 
@@ -542,9 +573,13 @@ export class AttendanceService {
       const filtered = allRecords.filter((r) =>
         isCompanyWorkingDateKey(r.workDate, tz, workingDayIndexSet),
       );
+      const visibleFiltered = this.filterRowsByInactiveDates(
+        filtered,
+        inactiveDateMap,
+      );
       return {
-        records: filtered.slice(offset, offset + limit),
-        total: filtered.length,
+        records: visibleFiltered.slice(offset, offset + limit),
+        total: visibleFiltered.length,
       };
     }
 
@@ -642,13 +677,20 @@ export class AttendanceService {
       orderBy: { workDate: "asc" },
     });
 
+    const inactiveDateMap = await getEmployeeInactiveDateMap(
+      tenantId,
+      tz,
+      employeeId,
+    );
+    const visibleRows = this.filterRowsByInactiveDates(rows, inactiveDateMap);
+
     if (!dateFilter.workDate) {
-      return rows.filter((r) =>
+      return visibleRows.filter((r) =>
         isCompanyWorkingDateKey(r.workDate, tz, workingDayIndexSet),
       );
     }
 
-    return rows;
+    return visibleRows;
   }
 
   async processRawPunch(punch: any, settings?: any) {
@@ -1668,7 +1710,19 @@ async repairAttendanceTimezone(tenantId: string, hourOffset: number) {
       },
     });
 
-    return records.map((record) => {
+    const inactiveDateMap = await getEmployeeInactiveDateMap(
+      tenantId,
+      tz,
+      filters.employeeId,
+    );
+
+    return records
+      .filter((record) => {
+        const inactiveDateKey = inactiveDateMap.get(record.employeeId) ?? null;
+        const workDate = record.checkIn?.split(" ")[0] ?? "";
+        return !isWorkDateAfterInactive(workDate, inactiveDateKey);
+      })
+      .map((record) => {
       const hours = Number(record.totalHours || 0);
 
       // Determine status for UI colors

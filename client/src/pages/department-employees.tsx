@@ -461,7 +461,7 @@ export default function DepartmentEmployees() {
                             ? "bg-[rgba(92,255,113,0.2)] text-[#c4ffd0]"
                             : employee.status === "on_leave"
                               ? "bg-[rgba(255,193,7,0.2)] text-[#ffd966]"
-                              : "bg-[rgba(255,62,122,0.2)] text-[#ff8fab]"
+                              : "bg-[rgba(255,193,7,0.2)] text-[#ffd966]"
                         }`}
                       >
                         {employee.status === "active"
