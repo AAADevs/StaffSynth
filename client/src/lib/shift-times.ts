@@ -41,3 +41,15 @@ export function formatNaiveDateTimeTime(value: string): string | null {
   const h12 = hours % 12 || 12;
   return `${String(h12).padStart(2, "0")}:${minutes} ${ampm}`;
 }
+
+/** Format backend clockInDisplay / clockOutDisplay (HH:mm) for UI. */
+export function formatServerDisplayTime(hhmm?: string | null): string | null {
+  if (!hhmm) return null;
+  const match = hhmm.trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return null;
+  const hours = parseInt(match[1], 10);
+  const minutes = match[2];
+  const ampm = hours >= 12 ? "PM" : "AM";
+  const h12 = hours % 12 || 12;
+  return `${String(h12).padStart(2, "0")}:${minutes} ${ampm}`;
+}

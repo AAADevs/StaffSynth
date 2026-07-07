@@ -70,18 +70,20 @@ function toDisplayTime(
   }
 }
 
-function toIsoUtc(
+const NAIVE_LOCAL_DATETIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/;
+
+/** Pass naive company-local DB times through; only convert true UTC/ISO values. */
+function toApiClockValue(
   value: string | null | undefined,
   timezone: string,
 ): string | null {
   if (!value) return null;
+  if (NAIVE_LOCAL_DATETIME.test(value)) return value;
   if (value.includes("T") && value.endsWith("Z")) return value;
   try {
-    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(value)) {
-      const utc = fromZonedTime(value.replace(" ", "T"), timezone);
-      return isNaN(utc.getTime()) ? null : utc.toISOString();
-    }
-    const d = new Date(value);
+    const d = value.includes("T")
+      ? new Date(value)
+      : fromZonedTime(value.replace(" ", "T"), timezone);
     return isNaN(d.getTime()) ? null : d.toISOString();
   } catch {
     return null;
@@ -179,8 +181,8 @@ export function mapAttendanceRecordToListItem(
     employeeId: record.employeeId,
     employeeName,
     workDate: record.workDate,
-    clockIn: toIsoUtc(rawCheckIn, timezone),
-    clockOut: toIsoUtc(rawCheckOut, timezone),
+    clockIn: toApiClockValue(rawCheckIn, timezone),
+    clockOut: toApiClockValue(rawCheckOut, timezone),
     clockInDisplay: toDisplayTime(rawCheckIn, timezone),
     clockOutDisplay: toDisplayTime(rawCheckOut, timezone),
     workHours: hasOpenSession ? 0 : workHours,
