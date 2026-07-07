@@ -1,42 +1,14 @@
 import { useMemo } from "react";
 import { Link } from "wouter";
 import { format } from "date-fns";
-import { formatInCompanyTimezone } from "@/lib/timezone";
-import { formatNaiveDateTimeTime } from "@/lib/shift-times";
+import { resolveClockInDisplay, resolveClockOutDisplay } from "@/components/attendance/attendance-row-model";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { usePermissions } from "@/hooks/usePermissions";
 import { Pencil, Trash2, Clock as ClockIcon, Fingerprint, PenLine, Flag } from "lucide-react";
 import type { AttendanceWithEmployee } from "@shared/schema";
 import { StatusBadge } from "@/components/attendance/StatusBadge";
 import { Skeleton } from "@/components/ui/skeleton";
-
-// STEP 1: Safe time formatter to prevent runtime crashes
-function safeFormatTime(
-  value?: string | Date | null,
-  timezone?: string,
-  fallback: string = '—'
-): string {
-  if (!value) return fallback;
-
-  try {
-    if (typeof value === "string") {
-      const naiveTime = formatNaiveDateTimeTime(value);
-      if (naiveTime) return naiveTime;
-    }
-
-    const date = value instanceof Date ? value : new Date(value);
-    if (isNaN(date.getTime())) return fallback;
-
-    if (timezone) {
-      return formatInCompanyTimezone(date, "hh:mm a", timezone);
-    } else {
-      return format(date, "hh:mm a");
-    }
-  } catch {
-    return fallback;
-  }
-}
-
+import { AttendanceTableMobileCards } from "@/components/attendance/AttendanceTableMobileCards";
 
 function resolveWorkDate(record: AttendanceWithEmployee): string | null {
   const rec = record as unknown as {
@@ -417,7 +389,21 @@ export function AttendanceTable({
 
   return (
     <div className="relative w-full h-full flex flex-col min-h-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-      <div className="attendance-table-scroll flex-1 min-h-0">
+      {/* Mobile/tablet: card layout — avoids horizontal scroll on narrow screens */}
+      <div className="attendance-table-mobile-view flex-1 min-h-0 overflow-y-auto">
+        <AttendanceTableMobileCards
+          records={sortedRecords}
+          isLoading={isLoading}
+          isFetching={isFetching}
+          variant={variant}
+          onEdit={onEdit}
+          onDelete={onDelete}
+          deviceMap={deviceMap}
+        />
+      </div>
+
+      {/* Desktop: full data grid */}
+      <div className="attendance-table-desktop attendance-table-scroll flex-1 min-h-0">
         <div className="attendance-table-inner">
           {/* Table Header — sticky within unified scroll so header/body share one horizontal track */}
           <div className="attendance-table-header-sticky relative bg-[#080d1f] h-16">
@@ -670,7 +656,7 @@ export function AttendanceTable({
                       className="text-[12px] leading-[24px] text-[#f9faff]"
                       style={{ fontFamily: "'Aeonik', sans-serif" }}
                     >
-                      {isAbsentOrLeave && !clockInValue ? "—" : safeFormatTime(clockInValue, companyTimezone)}
+                      {isAbsentOrLeave && !clockInValue ? "—" : resolveClockInDisplay(record, companyTimezone)}
                     </p>
                   </div>
 
@@ -745,7 +731,7 @@ export function AttendanceTable({
                     >
                       {isActive || (isAbsentOrLeave && !clockOutValue)
                         ? "—"
-                        : safeFormatTime(clockOutValue, companyTimezone)}
+                        : resolveClockOutDisplay(record, companyTimezone)}
                     </p>
                   </div>
 

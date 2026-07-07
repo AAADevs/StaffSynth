@@ -3,7 +3,7 @@ import { Loader2 } from "lucide-react";
 import type { AttendanceWithEmployee } from "@shared/schema";
 import { StatusBadge } from "@/components/attendance/StatusBadge";
 import { formatInCompanyTimezone } from "@/lib/timezone";
-import { formatNaiveDateTimeTime } from "@/lib/shift-times";
+import { formatNaiveDateTimeTime, formatServerDisplayTime } from "@/lib/shift-times";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 
 export interface MyAttendanceRow {
@@ -43,7 +43,10 @@ function safeFormatTime(
   value: string | undefined,
   timezone: string,
   fallback = "—",
+  serverDisplay?: string | null,
 ): string {
+  const fromServer = formatServerDisplayTime(serverDisplay);
+  if (fromServer) return fromServer;
   if (!value) return fallback;
   const naiveTime = formatNaiveDateTimeTime(value);
   if (naiveTime) return naiveTime;
@@ -145,6 +148,93 @@ interface MyAttendanceTableProps {
   isLoading?: boolean;
 }
 
+function MyAttendanceMobileField({ label, value, accent }: { label: string; value: string; accent?: boolean }) {
+  return (
+    <div className="attendance-mobile-card__field">
+      <span className="attendance-mobile-card__label">{label}</span>
+      <span className={`attendance-mobile-card__value ${accent ? "attendance-mobile-card__value--accent" : ""}`}>
+        {value}
+      </span>
+    </div>
+  );
+}
+
+function MyAttendanceMobileCards({
+  records,
+  isLoading,
+  companyTimezone,
+}: {
+  records: MyAttendanceRow[];
+  isLoading: boolean;
+  companyTimezone: string;
+}) {
+  if (isLoading) {
+    return (
+      <div className="attendance-table-mobile-cards">
+        <div className="flex flex-col items-center justify-center py-20 text-center">
+          <Loader2 className="mb-3 h-7 w-7 animate-spin text-[#76b4ff]" />
+          <p className="text-sm text-[#c3c8d9]">Loading attendance...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (records.length === 0) {
+    return (
+      <div className="attendance-table-mobile-empty">
+        <p className="text-sm text-[#c3c8d9]">No attendance records for this month</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="attendance-table-mobile-cards">
+      {records.map((day, index) => {
+        const clockIn = day.clockIn ?? day.firstIn;
+        const clockOut = day.clockOut ?? day.lastOut;
+        const isAbsentOrLeave = day.status === "absent" || day.status === "paid_leave";
+
+        return (
+          <article key={`${day.workDate}-${index}`} className="attendance-mobile-card">
+            <div className="attendance-mobile-card__content">
+              <div className="attendance-mobile-card__header">
+                <p className="text-sm font-medium text-[#f9faff]">
+                  {formatWorkDateDisplay(day.workDate)}
+                </p>
+                <MyAttendanceStatus day={day} />
+              </div>
+              <div className="attendance-mobile-card__grid">
+                <MyAttendanceMobileField
+                  label="Clock in"
+                  value={
+                    isAbsentOrLeave && !clockIn ? "—" : safeFormatTime(clockIn, companyTimezone)
+                  }
+                />
+                <MyAttendanceMobileField
+                  label="Clock out"
+                  value={
+                    !clockOut || (clockIn && clockOut === clockIn)
+                      ? "—"
+                      : isAbsentOrLeave && !clockOut
+                        ? "—"
+                        : safeFormatTime(clockOut, companyTimezone)
+                  }
+                />
+                <MyAttendanceMobileField label="Hours" value={formatHoursDecimal(day.workHours)} />
+                <MyAttendanceMobileField
+                  label="Overtime"
+                  value={formatHoursDecimal(day.overtimeHours)}
+                  accent
+                />
+              </div>
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
 export function MyAttendanceTable({ records, isLoading = false }: MyAttendanceTableProps) {
   const companyTimezone = useCompanyTimezone();
 
@@ -158,7 +248,15 @@ export function MyAttendanceTable({ records, isLoading = false }: MyAttendanceTa
 
   return (
     <div className="relative flex h-full min-h-0 w-full flex-col" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-      <div className="attendance-table-scroll flex-1 min-h-0">
+      <div className="attendance-table-mobile-view flex-1 min-h-0 overflow-y-auto">
+        <MyAttendanceMobileCards
+          records={sortedRecords}
+          isLoading={isLoading}
+          companyTimezone={companyTimezone}
+        />
+      </div>
+
+      <div className="attendance-table-desktop attendance-table-scroll flex-1 min-h-0">
         <div className="my-attendance-table-inner">
           <div className="attendance-table-header-sticky relative z-10 h-16 bg-[#080d1f]">
             <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)]" />
