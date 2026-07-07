@@ -664,23 +664,21 @@ export class AttendanceController {
           .json({ error: "startDate and endDate are required" });
       }
 
-      // 2. Parse dates and check for validity to avoid "Invalid Date" errors in the service
-      const parsedStart = new Date(startDate as string);
-      const parsedEnd = new Date(endDate as string);
-
-      if (isNaN(parsedStart.getTime()) || isNaN(parsedEnd.getTime())) {
+      // Pass yyyy-MM-dd strings directly — avoid UTC shift from Date parsing
+      const startStr = String(startDate).slice(0, 10);
+      const endStr = String(endDate).slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(startStr) || !/^\d{4}-\d{2}-\d{2}$/.test(endStr)) {
         return res.status(400).json({ error: "Invalid date format provided" });
       }
 
-      // 3. Call the service with clean types
       const settings = await tenantSettingService.getByTenantId(req.tenantId!);
 
       const data = await attendanceService.getHeatmapData(
         req.tenantId!,
         {
           employeeId: employeeId ? (employeeId as string) : undefined,
-          startDate: parsedStart,
-          endDate: parsedEnd,
+          startDate: startStr,
+          endDate: endStr,
         },
         settings ?? undefined,
       );

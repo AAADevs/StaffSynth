@@ -1309,11 +1309,13 @@ export class CompatController {
         ? new Date(String(req.query.endDate))
         : undefined;
 
+      const settings = await settingService.getByTenantId(req.tenantId!);
       const records = await getMyAttendance(req.tenantId!, user.employeeId, {
         month,
         year,
         startDate,
         endDate,
+        timezone: settings?.timezone,
       });
       res.json(records);
     } catch (error) {

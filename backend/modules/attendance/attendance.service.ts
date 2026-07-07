@@ -1,13 +1,15 @@
 import { prisma } from "../../src/services/prisma.service";
 import { AttendanceStatus, Prisma } from "@prisma/client";
 import { Decimal } from "@prisma/client/runtime/library";
-import {
-  format,
-  parse,
-  eachDayOfInterval,
-} from "date-fns";
-import { toZonedTime, fromZonedTime, formatInTimeZone, format as formatTz } from "date-fns-tz";
+import { fromZonedTime, formatInTimeZone } from "date-fns-tz";
 import logger from "../../src/common/logger";
+import {
+  companyTodayKey,
+  companyMonthRange,
+  addCompanyDays,
+  iterateCompanyDateKeys,
+  holidayDateKey,
+} from "../../src/common/company-time";
 import { processRawPunchForPrisma } from "../../src/attendance/punch-processor.service";
 import {
   getShiftWindowForPunch,
@@ -73,19 +75,17 @@ export class AttendanceService {
     timezone: string,
     workingDayIndexSet: Set<number>,
   ) {
-    const today = toZonedTime(new Date(), timezone);
+    const todayKey = companyTodayKey(timezone);
 
     for (let offsetDays = 1; offsetDays <= 14; offsetDays++) {
-      const candidate = new Date(today);
-      candidate.setDate(today.getDate() + offsetDays);
-      const candidateKey = format(candidate, "yyyy-MM-dd");
+      const candidateKey = addCompanyDays(todayKey, offsetDays, timezone);
 
       if (isCompanyWorkingDateKey(candidateKey, timezone, workingDayIndexSet)) {
         return candidateKey;
       }
     }
 
-    return format(today, "yyyy-MM-dd");
+    return todayKey;
   }
 
   private async buildRawPunchLookupForRange({
@@ -220,11 +220,18 @@ export class AttendanceService {
     const rows: any[] = [];
 
     for (const holiday of holidays) {
-      const holidayStart = toZonedTime(holiday.startDate, timezone);
-      const holidayEnd = toZonedTime(holiday.endDate ?? holiday.startDate, timezone);
+      const holidayStartKey = holidayDateKey(holiday.startDate, timezone);
+      const holidayEndKey = holidayDateKey(
+        holiday.endDate ?? holiday.startDate,
+        timezone,
+      );
+      const holidayDateKeys = iterateCompanyDateKeys(
+        holidayStartKey,
+        holidayEndKey,
+        timezone,
+      );
 
-      for (const date of eachDayOfInterval({ start: holidayStart, end: holidayEnd })) {
-        const workDate = format(date, "yyyy-MM-dd");
+      for (const workDate of holidayDateKeys) {
         if (workDate < startDate || workDate > endDate) continue;
 
         rows.push({
@@ -414,7 +421,7 @@ export class AttendanceService {
         ) {
           continue;
         }
-        if (this.isDateInHolidayRange(workDate, holidays)) continue;
+        if (this.isDateInHolidayRange(workDate, holidays, timezone)) continue;
         if (
           !isWorkDateAbsentEligible(
             workDate,
@@ -512,10 +519,9 @@ export class AttendanceService {
       {};
 
     if (month !== undefined && year !== undefined) {
-      const firstDay = new Date(year, month - 1, 1);
-      const lastDay = new Date(year, month, 0);
-      rangeStart = firstDay.toISOString().split("T")[0];
-      rangeEnd = lastDay.toISOString().split("T")[0];
+      const { start, end } = companyMonthRange(year, month, tz);
+      rangeStart = start;
+      rangeEnd = end;
     } else if (startDate && endDate) {
       rangeStart = startDate;
       rangeEnd = endDate;
@@ -593,10 +599,8 @@ export class AttendanceService {
     };
 
     if (!rangeStart || !rangeEnd) {
-      const now = toZonedTime(new Date(), tz);
-      const recentStart = new Date(now);
-      recentStart.setDate(now.getDate() - 30);
-      rangeStart = format(recentStart, "yyyy-MM-dd");
+      const todayKey = companyTodayKey(tz);
+      rangeStart = addCompanyDays(todayKey, -30, tz);
       rangeEnd = this.getNextWorkingDateKey(tz, workingDayIndexSet);
     }
 
@@ -767,13 +771,10 @@ export class AttendanceService {
     let dateFilter: { workDate?: { in: string[] } } = {};
 
     if (month !== undefined && year !== undefined) {
-      const formattedMonth = String(month).padStart(2, "0");
-      const lastDayNum = new Date(year, month, 0).getDate();
-      const rangeStart = `${year}-${formattedMonth}-01`;
-      const rangeEnd = `${year}-${formattedMonth}-${String(lastDayNum).padStart(2, "0")}`;
+      const { start, end } = companyMonthRange(Number(year), Number(month), tz);
       const workingKeys = listWorkingDateKeysInRange(
-        rangeStart,
-        rangeEnd,
+        start,
+        end,
         tz,
         workingDayIndexSet,
       );
@@ -958,49 +959,24 @@ export class AttendanceService {
   }
 
   private calculateAttendanceStatus(
-    punchTimeLocal: Date,
+    checkInNaive: string,
     shift: any,
   ): AttendanceStatus {
-    // 1. Basic Safety Check
     if (!shift || !shift.startTime) return AttendanceStatus.PRESENT;
 
     try {
-      // 2. Extract HH:mm:ss from the punch for comparison
-      const punchTimeStr = format(punchTimeLocal, "HH:mm:ss");
-
-      // 3. Define the reference date (Today) to parse the shift string correctly
-      const todayStr = format(new Date(), "yyyy-MM-dd");
-
-      // Parse using "HH:mm:ss" as per your Prisma Model
-      const shiftStart = parse(
-        `${todayStr} ${shift.startTime}`,
-        "yyyy-MM-dd HH:mm:ss",
-        new Date(),
-      );
-
-      // 4. Validate parsed date
-      if (isNaN(shiftStart.getTime())) {
-        logger.error(
-          `Invalid shift startTime format: ${shift.startTime}. Expected HH:mm:ss`,
-        );
+      const punchMinutes = this.minutesFromHHmm(checkInNaive);
+      const shiftStartMinutes = this.minutesFromHHmm(shift.startTime);
+      if (punchMinutes == null || shiftStartMinutes == null) {
         return AttendanceStatus.PRESENT;
       }
 
-      // 5. Use clockInLateMargin (or fallback to gracePeriod) for late logic
       const marginInMinutes = shift.clockInLateMargin ?? shift.gracePeriod ?? 0;
-      const lateThreshold = new Date(
-        shiftStart.getTime() + marginInMinutes * 60000,
-      );
-
-      const lateThresholdStr = format(lateThreshold, "HH:mm:ss");
-
-      // 6. Final Comparison
-      return punchTimeStr > lateThresholdStr
+      return punchMinutes > shiftStartMinutes + marginInMinutes
         ? AttendanceStatus.LATE
         : AttendanceStatus.PRESENT;
     } catch (error) {
       logger.error("Error in calculateAttendanceStatus logic:", error);
-      // Fallback to PRESENT so the sync continues for other employees
       return AttendanceStatus.PRESENT;
     }
   }
@@ -1008,11 +984,12 @@ export class AttendanceService {
   private findHolidayForDate(
     workDateStr: string,
     holidays: { startDate: Date; endDate: Date | null; name?: string }[],
+    timezone: string,
   ) {
     return holidays.find((h) => {
-      const hStartStr = h.startDate.toISOString().split("T")[0];
+      const hStartStr = holidayDateKey(h.startDate, timezone);
       const hEndStr = h.endDate
-        ? h.endDate.toISOString().split("T")[0]
+        ? holidayDateKey(h.endDate, timezone)
         : hStartStr;
       return workDateStr >= hStartStr && workDateStr <= hEndStr;
     });
@@ -1021,8 +998,9 @@ export class AttendanceService {
   private isDateInHolidayRange(
     workDateStr: string,
     holidays: { startDate: Date; endDate: Date | null }[],
+    timezone: string,
   ): boolean {
-    return !!this.findHolidayForDate(workDateStr, holidays);
+    return !!this.findHolidayForDate(workDateStr, holidays, timezone);
   }
 
   /** Re-evaluate attendance after a holiday is removed from the calendar. */
@@ -1037,10 +1015,10 @@ export class AttendanceService {
       startTime: settings?.defaultShiftStartTime,
       endTime: settings?.defaultShiftEndTime,
     };
-    const now = toZonedTime(new Date(), tz);
-    const todayStr = format(now, "yyyy-MM-dd");
-    const startStr = format(toZonedTime(startDate, tz), "yyyy-MM-dd");
-    const endStr = format(toZonedTime(endDate, tz), "yyyy-MM-dd");
+    const todayStr = companyTodayKey(tz);
+    const startStr = formatInTimeZone(startDate, tz, "yyyy-MM-dd");
+    const endStr = formatInTimeZone(endDate, tz, "yyyy-MM-dd");
+    const nowUtc = new Date();
 
     const rowsToRevert = await prisma.attendance.findMany({
       where: {
@@ -1055,9 +1033,8 @@ export class AttendanceService {
 
     for (const row of rowsToRevert) {
       if (row.checkIn) {
-        const punchLocal = parse(row.checkIn, "yyyy-MM-dd HH:mm:ss", new Date());
         const newStatus = row.employee?.shift
-          ? this.calculateAttendanceStatus(punchLocal, row.employee.shift)
+          ? this.calculateAttendanceStatus(row.checkIn, row.employee.shift)
           : AttendanceStatus.PRESENT;
         await prisma.attendance.update({
           where: { id: row.id },
@@ -1089,12 +1066,11 @@ export class AttendanceService {
       }
 
       if (row.workDate === todayStr && shift) {
-        const shiftStart = parse(
+        const shiftStartUtc = fromZonedTime(
           `${todayStr} ${shift.startTime}`,
-          "yyyy-MM-dd HH:mm:ss",
-          new Date(),
+          tz,
         );
-        if (now < shiftStart) {
+        if (nowUtc < shiftStartUtc) {
           await prisma.attendance.delete({ where: { id: row.id } });
           continue;
         }
@@ -1106,12 +1082,13 @@ export class AttendanceService {
       });
     }
 
-    const dateRange = eachDayOfInterval({
-      start: toZonedTime(startDate, tz),
-      end: toZonedTime(endDate, tz),
-    });
-    for (const date of dateRange) {
-      await this.generateAbsents(tenantId, settings, date);
+    const dateKeys = iterateCompanyDateKeys(startStr, endStr, tz);
+    for (const dateKey of dateKeys) {
+      await this.generateAbsents(
+        tenantId,
+        settings,
+        fromZonedTime(`${dateKey}T12:00:00`, tz),
+      );
     }
 
     attendanceEvents.emit({ type: "attendance.updated", tenantId });
@@ -1304,7 +1281,7 @@ export class AttendanceService {
           continue;
         }
 
-        if (this.isDateInHolidayRange(workDateStr, holidays)) {
+        if (this.isDateInHolidayRange(workDateStr, holidays, tz)) {
           continue;
         }
 
@@ -1377,27 +1354,24 @@ export class AttendanceService {
     tenantId: string,
     settings: any,
   ) {
-    const dateRange = eachDayOfInterval({ start: startDate, end: endDate });
     const tz = settings?.timezone || "Asia/Karachi";
-    const now = toZonedTime(new Date(), tz);
-    const todayStr = format(now, "yyyy-MM-dd");
+    const todayStr = companyTodayKey(tz);
+    const startKey = formatInTimeZone(startDate, tz, "yyyy-MM-dd");
+    const endKey = formatInTimeZone(endDate, tz, "yyyy-MM-dd");
+    const dateKeys = iterateCompanyDateKeys(startKey, endKey, tz);
 
-    // 1. Fetch holidays once for the tenant
     const holidays = await prisma.holiday.findMany({ where: { tenantId } });
 
     const workingDayIndexSet = buildWorkingDayIndexSet(
       resolveWorkingDays(settings),
     );
 
-    for (const date of dateRange) {
-      const localTime = toZonedTime(date, tz);
-      const workDateStr = format(localTime, "yyyy-MM-dd");
-
+    for (const workDateStr of dateKeys) {
       if (!isCompanyWorkingDateKey(workDateStr, tz, workingDayIndexSet)) {
         continue;
       }
 
-      const holidayMatch = this.findHolidayForDate(workDateStr, holidays);
+      const holidayMatch = this.findHolidayForDate(workDateStr, holidays, tz);
 
       // console.log(holidays, holidayMatch, workDateStr);
 
@@ -1494,12 +1468,11 @@ export class AttendanceService {
             existing.status === AttendanceStatus.PRESENT)
         ) {
           if (workDateStr === todayStr) {
-            const shiftStart = parse(
+            const shiftStartUtc = fromZonedTime(
               `${todayStr} ${employee.shift.startTime}`,
-              "yyyy-MM-dd HH:mm:ss",
-              new Date(),
+              tz,
             );
-            if (now < shiftStart) {
+            if (new Date() < shiftStartUtc) {
               await prisma.attendance.delete({ where: { id: existing.id } });
               continue;
             }
@@ -1690,8 +1663,7 @@ export class AttendanceService {
       (finalStatus === AttendanceStatus.PRESENT ||
         finalStatus === AttendanceStatus.LATE)
     ) {
-      const punchLocal = parse(checkInStr, "yyyy-MM-dd HH:mm:ss", new Date());
-      finalStatus = this.calculateAttendanceStatus(punchLocal, shift);
+      finalStatus = this.calculateAttendanceStatus(checkInStr, shift);
     }
 
     const totalWorkedMinutes = this.computeTotalMinutes(checkInStr, checkOutStr);
@@ -1927,8 +1899,8 @@ async repairAttendanceTimezone(tenantId: string, hourOffset: number) {
     tenantId: string,
     filters: {
       employeeId?: string;
-      startDate: Date;
-      endDate: Date;
+      startDate: Date | string;
+      endDate: Date | string;
     },
     settings?: any,
   ) {
@@ -1936,8 +1908,14 @@ async repairAttendanceTimezone(tenantId: string, hourOffset: number) {
     const workingDayIndexSet = buildWorkingDayIndexSet(
       resolveWorkingDays(settings),
     );
-    const startString = filters.startDate.toISOString().split("T")[0];
-    const endString = filters.endDate.toISOString().split("T")[0];
+    const startString =
+      typeof filters.startDate === "string"
+        ? filters.startDate.slice(0, 10)
+        : formatInTimeZone(filters.startDate, tz, "yyyy-MM-dd");
+    const endString =
+      typeof filters.endDate === "string"
+        ? filters.endDate.slice(0, 10)
+        : formatInTimeZone(filters.endDate, tz, "yyyy-MM-dd");
     const workingKeys = listWorkingDateKeysInRange(
       startString,
       endString,
@@ -1954,10 +1932,11 @@ async repairAttendanceTimezone(tenantId: string, hourOffset: number) {
       }),
       select: {
         employeeId: true,
+        workDate: true,
         checkIn: true,
         checkOut: true,
         totalHours: true,
-        status: true, // Used to determine "late"
+        status: true,
       },
     });
 
@@ -1970,31 +1949,27 @@ async repairAttendanceTimezone(tenantId: string, hourOffset: number) {
     return records
       .filter((record) => {
         const inactiveDateKey = inactiveDateMap.get(record.employeeId) ?? null;
-        const workDate = record.checkIn?.split(" ")[0] ?? "";
-        return !isWorkDateAfterInactive(workDate, inactiveDateKey);
+        return !isWorkDateAfterInactive(record.workDate, inactiveDateKey);
       })
       .map((record) => {
       const hours = Number(record.totalHours || 0);
 
-      // Determine status for UI colors
       const isLate = record.status === "LATE";
       const isOvertime = hours > 9;
 
-      // Calculate score for the getScoreColor function
       let score = 100;
       if (isLate) score -= 20;
       if (hours < 4) score -= 30;
 
       return {
         employeeId: record.employeeId,
-        // CRITICAL: Extract only YYYY-MM-DD to match frontend dataMap.set(point.date, point)
-        date: record.checkIn?.split(" ")[0],
+        date: record.workDate,
         checkIn: record.checkIn,
         checkOut: record.checkOut,
         workedHours: hours,
         score: score,
         late: isLate,
-        earlyLeave: false, // Defaulting as field was missing in your DB
+        earlyLeave: false,
         overtime: isOvertime,
       };
     });

@@ -44,7 +44,7 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { format } from "date-fns";
-import { toCompanyTimezone, fromCompanyTimezone } from "@/lib/timezone";
+import { formatInCompanyTimezone, toCompanyTimezone, fromCompanyTimezone } from "@/lib/timezone";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { buildAttendanceListQueryKey, useAttendanceCursorList } from "@/hooks/useAttendanceList";
 import type { AttendanceWithEmployee, Employee, EmployeeWithDepartment, EntityId } from "@/types";
@@ -1016,8 +1016,8 @@ export default function Attendance() {
                           setFilterStatus(tempFilterStatus);
                           if (tempFilterPeriod === 'custom' && customDateStart && customDateEnd) {
                             setDateRange({
-                              startDate: customDateStart.toISOString().split('T')[0],
-                              endDate: customDateEnd.toISOString().split('T')[0],
+                              startDate: formatInCompanyTimezone(customDateStart, "yyyy-MM-dd", companyTimezone),
+                              endDate: formatInCompanyTimezone(customDateEnd, "yyyy-MM-dd", companyTimezone),
                             });
                           } else {
                             setDateRange(getDateRangeForPeriod(tempFilterPeriod));

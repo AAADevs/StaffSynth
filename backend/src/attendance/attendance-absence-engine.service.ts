@@ -9,6 +9,10 @@ import { prisma } from "../services/prisma.service";
 import { getDateKey } from "../common/date-key";
 import logger from "../common/logger";
 import { isAttendancePayrollLocked } from "../payroll/payroll-period-lock.service";
+import {
+  holidayDateKey,
+  parseCompanyLocalDateTime,
+} from "../common/company-time";
 
 export interface AbsenceEvaluationResult {
   employeeId: string;
@@ -47,9 +51,10 @@ async function isEmployeeOnLeave(
   employeeId: string,
   tenantId: string,
   workDateKey: string,
+  timezone: string,
 ): Promise<boolean> {
-  const dayStart = fromZonedTime(`${workDateKey}T00:00:00`, "UTC");
-  const dayEnd = fromZonedTime(`${workDateKey}T23:59:59`, "UTC");
+  const dayStart = fromZonedTime(`${workDateKey}T00:00:00`, timezone);
+  const dayEnd = fromZonedTime(`${workDateKey}T23:59:59.999`, timezone);
 
   const leave = await prisma.leaveApplication.findFirst({
     where: {
@@ -66,21 +71,26 @@ async function isEmployeeOnLeave(
 async function isCompanyHoliday(
   tenantId: string,
   workDateKey: string,
+  timezone: string,
 ): Promise<boolean> {
   const holidays = await prisma.holiday.findMany({ where: { tenantId } });
   return holidays.some((h) => {
-    const hStartStr = h.startDate.toISOString().split("T")[0];
+    const hStartStr = holidayDateKey(h.startDate, timezone);
     const hEndStr = h.endDate
-      ? h.endDate.toISOString().split("T")[0]
+      ? holidayDateKey(h.endDate, timezone)
       : hStartStr;
     return workDateKey >= hStartStr && workDateKey <= hEndStr;
   });
 }
 
-function parseCheckOut(checkOut: string | null): Date | null {
+function parseCheckOut(checkOut: string | null, timezone: string): Date | null {
   if (!checkOut) return null;
-  const d = new Date(checkOut.replace(" ", "T"));
-  return isNaN(d.getTime()) ? null : d;
+  try {
+    const d = parseCompanyLocalDateTime(checkOut, timezone);
+    return isNaN(d.getTime()) ? null : d;
+  } catch {
+    return null;
+  }
 }
 
 export async function evaluateAbsence(
@@ -104,7 +114,7 @@ export async function evaluateAbsence(
       select: { checkOut: true, workDate: true },
     });
 
-    const lastClockOut = parseCheckOut(lastRow?.checkOut ?? null);
+    const lastClockOut = parseCheckOut(lastRow?.checkOut ?? null, timezone);
     if (!lastClockOut) {
       return {
         employeeId,
@@ -178,7 +188,7 @@ export async function evaluateAbsence(
       }
     }
 
-    if (await isEmployeeOnLeave(employeeId, tenantId, absentDateKey)) {
+    if (await isEmployeeOnLeave(employeeId, tenantId, absentDateKey, timezone)) {
       return {
         employeeId,
         action: "SKIPPED_LEAVE",
@@ -187,7 +197,7 @@ export async function evaluateAbsence(
       };
     }
 
-    if (await isCompanyHoliday(tenantId, absentDateKey)) {
+    if (await isCompanyHoliday(tenantId, absentDateKey, timezone)) {
       return {
         employeeId,
         action: "SKIPPED_HOLIDAY",
@@ -251,7 +261,7 @@ export async function evaluateAbsenceForTenant(
     const settings = await prisma.tenantSetting.findUnique({
       where: { tenantId },
     });
-    const timezone = settings?.timezone || "UTC";
+    const timezone = settings?.timezone || "Asia/Karachi";
 
     const employees = await prisma.employee.findMany({
       where: { tenantId, status: "active", deletedAt: null },

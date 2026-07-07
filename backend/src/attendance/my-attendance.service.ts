@@ -4,6 +4,11 @@
 
 import { prisma } from "../services/prisma.service";
 import { tenantVisibleAttendance } from "./attendance.filters";
+import {
+  companyMonthRange,
+  companyTodayKey,
+  DEFAULT_COMPANY_TIMEZONE,
+} from "../common/company-time";
 
 export async function getMyAttendance(
   tenantId: string,
@@ -13,31 +18,27 @@ export async function getMyAttendance(
     endDate?: Date;
     month?: number;
     year?: number;
+    timezone?: string;
   },
 ) {
+  const tz = options.timezone ?? DEFAULT_COMPANY_TIMEZONE;
   let dateFilter: { gte?: string; lte?: string } = {};
 
   if (options.month !== undefined && options.year !== undefined) {
-    const m = String(options.month).padStart(2, "0");
-    const lastDay = new Date(options.year, options.month, 0).getDate();
-    dateFilter = {
-      gte: `${options.year}-${m}-01`,
-      lte: `${options.year}-${m}-${String(lastDay).padStart(2, "0")}`,
-    };
+    const { start, end } = companyMonthRange(options.year, options.month, tz);
+    dateFilter = { gte: start, lte: end };
   } else if (options.startDate && options.endDate) {
     dateFilter = {
       gte: options.startDate.toISOString().slice(0, 10),
       lte: options.endDate.toISOString().slice(0, 10),
     };
   } else {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, "0");
-    const lastDay = new Date(y, now.getMonth() + 1, 0).getDate();
-    dateFilter = {
-      gte: `${y}-${m}-01`,
-      lte: `${y}-${m}-${String(lastDay).padStart(2, "0")}`,
-    };
+    const todayKey = companyTodayKey(tz);
+    const [yearStr, monthStr] = todayKey.split("-");
+    const year = Number(yearStr);
+    const month = Number(monthStr);
+    const { start, end } = companyMonthRange(year, month, tz);
+    dateFilter = { gte: start, lte: end };
   }
 
   const records = await prisma.attendance.findMany({

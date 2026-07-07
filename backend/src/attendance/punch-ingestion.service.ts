@@ -5,8 +5,6 @@
 
 import { createHash } from "crypto";
 import { prisma } from "../services/prisma.service";
-import { fromZonedTime } from "date-fns-tz";
-import { parse } from "date-fns";
 import { withEmployeeLock } from "./employee-lock.service";
 import { processRawPunchForPrisma } from "./punch-processor.service";
 import { attendanceEvents } from "./attendance-events.service";
@@ -14,6 +12,7 @@ import { resolveEmployeeByDeviceUserId } from "./employee-device-resolve";
 import { onPunchProcessed } from "./sync-notify-policy.service";
 import type { ActivityLogSource } from "./activity-log.service";
 import logger from "../common/logger";
+import { parseDeviceLocalTimeString } from "../common/company-time";
 
 function punchHash(
   tenantId: string,
@@ -212,22 +211,5 @@ export function parseDeviceLocalTime(
   localTime: string,
   timezone: string,
 ): Date | null {
-  const trimmed = localTime.trim();
-  const formats = [
-    "yyyy-MM-dd HH:mm:ss",
-    "yyyy-MM-dd HH:mm",
-    "yyyy/MM/dd HH:mm:ss",
-  ];
-  for (const fmt of formats) {
-    try {
-      const local = parse(trimmed, fmt, new Date());
-      if (!isNaN(local.getTime())) {
-        return fromZonedTime(local, timezone);
-      }
-    } catch {
-      // try next format
-    }
-  }
-  const d = new Date(trimmed);
-  return isNaN(d.getTime()) ? null : d;
+  return parseDeviceLocalTimeString(localTime, timezone);
 }

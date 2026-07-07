@@ -10,6 +10,8 @@ import { EssPageShell } from "@/components/ess/ess-page-shell";
 import { AttendancePeriodSelector } from "@/components/attendance/AttendancePeriodSelector";
 import { MyAttendanceAnalytics } from "@/components/attendance/MyAttendanceAnalytics";
 import { MyAttendanceTable, type MyAttendanceRow } from "@/components/attendance/MyAttendanceTable";
+import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
+import { toCompanyTimezone } from "@/lib/timezone";
 
 const MONTHS = [
   "January",
@@ -27,10 +29,11 @@ const MONTHS = [
 ];
 
 export default function MyAttendance() {
-  const now = new Date();
-  const [month, setMonth] = useState(now.getMonth() + 1);
-  const [year, setYear] = useState(now.getFullYear());
-  const yearOptions = Array.from({ length: 7 }, (_, index) => now.getFullYear() - 3 + index);
+  const companyTimezone = useCompanyTimezone();
+  const today = toCompanyTimezone(new Date(), companyTimezone);
+  const [month, setMonth] = useState(today.getMonth() + 1);
+  const [year, setYear] = useState(today.getFullYear());
+  const yearOptions = Array.from({ length: 7 }, (_, index) => today.getFullYear() - 3 + index);
 
   const { data: attendance = [], isLoading } = useQuery<MyAttendanceRow[]>({
     queryKey: ["/api/my/attendance", { month, year }],

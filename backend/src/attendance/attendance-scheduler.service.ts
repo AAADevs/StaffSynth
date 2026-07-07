@@ -5,6 +5,7 @@ import { punchRejectionService } from "./punch-rejection.service";
 import { ingestPunch } from "./punch-ingestion.service";
 import { attendanceAdminService } from "./attendance-admin.service";
 import { subHours } from "date-fns";
+import { formatInTimeZone } from "date-fns-tz";
 import logger from "../common/logger";
 import type { AttendanceService } from "../../modules/attendance/attendance.service";
 
@@ -46,14 +47,11 @@ export function startAttendanceSchedulers() {
     );
   }, 30 * 60_000);
 
-  // Nightly reconciliation — 2 AM
+  // Nightly reconciliation — 2 AM company-local per tenant
   setInterval(() => {
-    const now = new Date();
-    if (now.getHours() === 2 && now.getMinutes() === 0) {
-      runReconciliationForAllTenants().catch((e) =>
-        logger.error("Nightly reconciliation failed", e),
-      );
-    }
+    runReconciliationAtCompanyHour(2, 0).catch((e) =>
+      logger.error("Nightly reconciliation failed", e),
+    );
   }, 60_000);
 
   // Daily finalization — every minute, trigger at 23:59 local per tenant
@@ -84,14 +82,11 @@ export function startAttendanceSchedulers() {
     );
   }, 30 * 60_000);
 
-  // Self-heal reprocess — 3 AM
+  // Self-heal reprocess — 3 AM company-local per tenant
   setInterval(() => {
-    const now = new Date();
-    if (now.getHours() === 3 && now.getMinutes() === 0) {
-      runSelfHealReprocess().catch((e) =>
-        logger.error("Self-heal reprocess failed", e),
-      );
-    }
+    runSelfHealAtCompanyHour(3, 0).catch((e) =>
+      logger.error("Self-heal reprocess failed", e),
+    );
   }, 60_000);
 
   logger.info("Attendance schedulers started");
@@ -141,6 +136,43 @@ async function runAutoAbsentForAllTenants() {
       where: { tenantId: t.id },
     });
     await getAttendanceService().generateAbsents(t.id, settings ?? undefined);
+  }
+}
+
+async function getCompanyLocalHourMinute(timezone: string): Promise<{
+  hour: number;
+  minute: number;
+}> {
+  const now = new Date();
+  const hour = parseInt(
+    formatInTimeZone(now, timezone, "H"),
+    10,
+  );
+  const minute = parseInt(
+    formatInTimeZone(now, timezone, "m"),
+    10,
+  );
+  return { hour, minute };
+}
+
+async function runReconciliationAtCompanyHour(hour: number, minute: number) {
+  const tenants = await prisma.tenantSetting.findMany();
+  for (const s of tenants) {
+    const tz = s.timezone || "Asia/Karachi";
+    const local = await getCompanyLocalHourMinute(tz);
+    if (local.hour === hour && local.minute === minute) {
+      await runNightlyReconciliation(s.tenantId, 7);
+    }
+  }
+}
+
+async function runSelfHealAtCompanyHour(hour: number, minute: number) {
+  for (const s of await prisma.tenantSetting.findMany()) {
+    const tz = s.timezone || "Asia/Karachi";
+    const local = await getCompanyLocalHourMinute(tz);
+    if (local.hour === hour && local.minute === minute) {
+      await attendanceAdminService.reprocessLastNDays(s.tenantId, 3);
+    }
   }
 }
 

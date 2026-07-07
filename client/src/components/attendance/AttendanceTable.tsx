@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Link } from "wouter";
 import { format } from "date-fns";
-import { resolveClockInDisplay, resolveClockOutDisplay } from "@/components/attendance/attendance-row-model";
+import { resolveClockInDisplay, resolveClockOutDisplay, resolveWorkDate } from "@/components/attendance/attendance-row-model";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { usePermissions } from "@/hooks/usePermissions";
 import { Pencil, Trash2, Clock as ClockIcon, Fingerprint, PenLine, Flag } from "lucide-react";
@@ -9,36 +9,6 @@ import type { AttendanceWithEmployee, AttendanceFlag } from "@/types";
 import { StatusBadge } from "@/components/attendance/StatusBadge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AttendanceTableMobileCards } from "@/components/attendance/AttendanceTableMobileCards";
-
-function resolveWorkDate(record: AttendanceWithEmployee): string | null {
-  const rec = record as unknown as {
-    workDate?: string | null;
-    clockIn?: string | Date | null;
-    checkIn?: string | null;
-  };
-  if (rec.workDate) return String(rec.workDate).slice(0, 10);
-
-  const clockInRaw = rec.clockIn ?? rec.checkIn;
-  if (!clockInRaw) return null;
-
-  if (typeof clockInRaw === "string") {
-    const datePart = clockInRaw.slice(0, 10);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(datePart)) return datePart;
-    const spaceMatch = clockInRaw.match(/^(\d{4}-\d{2}-\d{2})\s/);
-    if (spaceMatch) return spaceMatch[1];
-  }
-
-  try {
-    const parsed = clockInRaw instanceof Date ? clockInRaw : new Date(clockInRaw);
-    if (!isNaN(parsed.getTime())) {
-      return format(parsed, "yyyy-MM-dd");
-    }
-  } catch {
-    // ignore
-  }
-
-  return null;
-}
 
 function isManualAttendanceRecord(record: any): boolean {
   const source = String(record?.source ?? "").toLowerCase();
@@ -525,7 +495,7 @@ export function AttendanceTable({
               const isHalfDay = normalizedStatus === "half_day" || (hoursWorked >= 4.5 && hoursWorked < 6);
               const isUrgency = normalizedStatus === "urgency";
               const isClockedOut = record.clockOut !== null && record.clockOut !== undefined;
-              const workDateForDisplay = resolveWorkDate(record);
+              const workDateForDisplay = resolveWorkDate(record, companyTimezone);
               const attendanceFlag = getAttendanceFlag(record);
 
               // Action button visibility (only for attendance variant)

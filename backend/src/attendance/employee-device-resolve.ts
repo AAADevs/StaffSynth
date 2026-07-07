@@ -1,4 +1,8 @@
 import { prisma } from "../services/prisma.service";
+import {
+  DEFAULT_COMPANY_TIMEZONE,
+  parseDeviceLocalTimeString,
+} from "../common/company-time";
 
 /** Extract the device-side user id from a ZKTeco / node-zklib log row. */
 export function extractDeviceUserId(log: Record<string, unknown>): string {
@@ -7,15 +11,19 @@ export function extractDeviceUserId(log: Record<string, unknown>): string {
   return String(raw).trim();
 }
 
-/** Parse punch timestamp from device log (handles GMT suffix quirks). */
-export function parseDeviceRecordTime(log: Record<string, unknown>): Date {
+/** Parse punch timestamp from device log in company timezone (handles GMT suffix quirks). */
+export function parseDeviceRecordTime(
+  log: Record<string, unknown>,
+  timezone: string = DEFAULT_COMPANY_TIMEZONE,
+): Date {
   const rawTime =
     log.recordTime?.toString() ||
     log.timestamp?.toString() ||
     log.time?.toString() ||
     "";
-  const cleanTime = rawTime.split(" GMT")[0];
-  return new Date(cleanTime);
+  const cleanTime = rawTime.split(" GMT")[0].trim();
+  const parsed = parseDeviceLocalTimeString(cleanTime, timezone);
+  return parsed ?? new Date(NaN);
 }
 
 /** Match employee by deviceUserId or biometricId (active employees only). */

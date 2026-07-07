@@ -8,7 +8,26 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useCompanyTimezone } from "@/hooks/useCompanyTimezone";
 import { useIsBelowLg } from "@/hooks/use-mobile";
 import { formatInCompanyTimezone, toCompanyTimezone } from "@/lib/timezone";
+import { formatNaiveDateTimeTime } from "@/lib/shift-times";
 import type { EntityId } from "@/types";
+
+function formatHeatmapDate(dateKey: string): string {
+  const match = dateKey.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return dateKey;
+  const [, year, month, day] = match;
+  const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${monthNames[Number(month) - 1]} ${day}, ${year}`;
+}
+
+function formatHeatmapTime(value: string, timezone: string): string {
+  const naive = formatNaiveDateTimeTime(value);
+  if (naive) return naive;
+  try {
+    return formatInCompanyTimezone(value, "h:mm aa", timezone);
+  } catch {
+    return value;
+  }
+}
 
 export interface HeatmapDataPoint {
   employeeId: EntityId;
@@ -181,8 +200,7 @@ export function AttendanceHeatmap({
   });
 
   const handleCellClick = (dataPoint: HeatmapDataPoint) => {
-    const date = new Date(dataPoint.date);
-    const dateStr = format(date, "yyyy-MM-dd");
+    const dateStr = dataPoint.date.slice(0, 10);
     if (employeeId) {
       setLocation(`/attendance?employeeId=${employeeId}&date=${dateStr}`);
     } else {
@@ -291,13 +309,13 @@ export function AttendanceHeatmap({
                   >
                     <div className="space-y-1.5 text-xs" style={{ fontFamily: "'Aeonik'" }}>
                       <div className="font-semibold text-sm">
-                        {format(new Date(dataPoint.date), "MMM dd, yyyy")}
+                        {formatHeatmapDate(dataPoint.date)}
                       </div>
                       {dataPoint.clockIn && (
-                        <div>Clock In: {format(new Date(dataPoint.clockIn), "h:mm aa")}</div>
+                        <div>Clock In: {formatHeatmapTime(dataPoint.clockIn, companyTimezone)}</div>
                       )}
                       {dataPoint.clockOut && (
-                        <div>Clock Out: {format(new Date(dataPoint.clockOut), "h:mm aa")}</div>
+                        <div>Clock Out: {formatHeatmapTime(dataPoint.clockOut, companyTimezone)}</div>
                       )}
                       <div>Hours: {dataPoint.workedHours.toFixed(1)}h</div>
                       <div className="flex gap-2 flex-wrap">
@@ -391,13 +409,13 @@ export function AttendanceHeatmap({
                     >
                       <div className="space-y-1.5 text-xs" style={{ fontFamily: "'Aeonik'" }}>
                         <div className="font-semibold text-sm">
-                          {format(new Date(dataPoint.date), "MMM dd, yyyy")}
+                          {formatHeatmapDate(dataPoint.date)}
                         </div>
                         {dataPoint.clockIn && (
-                          <div>Clock In: {format(new Date(dataPoint.clockIn), "h:mm aa")}</div>
+                          <div>Clock In: {formatHeatmapTime(dataPoint.clockIn, companyTimezone)}</div>
                         )}
                         {dataPoint.clockOut && (
-                          <div>Clock Out: {format(new Date(dataPoint.clockOut), "h:mm aa")}</div>
+                          <div>Clock Out: {formatHeatmapTime(dataPoint.clockOut, companyTimezone)}</div>
                         )}
                         <div>Hours: {dataPoint.workedHours.toFixed(1)}h</div>
                         <div className="flex gap-2 flex-wrap">

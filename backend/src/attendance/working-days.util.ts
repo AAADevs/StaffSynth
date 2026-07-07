@@ -1,4 +1,4 @@
-import { eachDayOfInterval, parseISO } from "date-fns";
+import { eachDayOfInterval } from "date-fns";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 
 export type WorkingDaysFlags = {
@@ -80,8 +80,8 @@ export function listWorkingDateKeysInRange(
   timezone: string,
   workingDayIndexSet: Set<number>,
 ): string[] {
-  const start = parseISO(startDate);
-  const end = parseISO(endDate);
+  const start = fromZonedTime(`${startDate}T12:00:00`, timezone);
+  const end = fromZonedTime(`${endDate}T12:00:00`, timezone);
   if (start > end) return [];
 
   return eachDayOfInterval({ start, end })

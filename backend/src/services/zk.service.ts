@@ -120,7 +120,11 @@ export class ZKService {
         const deviceUserId = extractDeviceUserId(log as Record<string, unknown>);
         if (!deviceUserId) continue;
 
-        const timestamp = parseDeviceRecordTime(log as Record<string, unknown>);
+        const timezone = settings?.timezone ?? "Asia/Karachi";
+        const timestamp = parseDeviceRecordTime(
+          log as Record<string, unknown>,
+          timezone,
+        );
         if (isNaN(timestamp.getTime())) continue;
 
         const employeeId = employeeMap.get(deviceUserId) ?? "";

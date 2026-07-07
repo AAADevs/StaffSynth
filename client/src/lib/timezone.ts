@@ -66,3 +66,13 @@ export function getCurrentCompanyTime(timezone: string = 'UTC'): Date {
   return toZonedTime(new Date(), timezone);
 }
 
+/** yyyy-MM-dd in company timezone */
+export function companyDateKey(date: Date | string, timezone: string): string {
+  return formatInCompanyTimezone(date, 'yyyy-MM-dd', timezone);
+}
+
+/** Today's yyyy-MM-dd in company timezone */
+export function companyTodayKey(timezone: string): string {
+  return companyDateKey(new Date(), timezone);
+}
+

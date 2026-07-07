@@ -6,6 +6,7 @@ import { prisma } from "../services/prisma.service";
 import { AttendanceStatus } from "@prisma/client";
 import { Decimal } from "@prisma/client/runtime/library";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
+import { parseCompanyLocalDateTime, companyTodayKey } from "../common/company-time";
 import { subDays } from "date-fns";
 import { runNightlyReconciliation } from "./attendance-reconciliation.service";
 import logger from "../common/logger";
@@ -581,7 +582,7 @@ export class AttendanceAdminService {
 
     for (const row of open) {
       try {
-        const checkIn = fromZonedTime(row.checkIn!, timezone);
+        const checkIn = parseCompanyLocalDateTime(row.checkIn!, timezone);
         const maxWindowEnd = new Date(checkIn.getTime() + maxHours * 3_600_000);
         const hours = (Date.now() - checkIn.getTime()) / 3_600_000;
         if (hours > maxHours) {
@@ -660,6 +661,7 @@ export class AttendanceAdminService {
       where: { tenantId },
     });
     const thresholdHours = settings?.inactivityThresholdHours ?? 24;
+    const timezone = settings?.timezone ?? "Asia/Karachi";
     const employees = await prisma.employee.findMany({
       where: { tenantId, status: "active", deletedAt: null },
       select: { id: true, shiftId: true },
@@ -679,15 +681,11 @@ export class AttendanceAdminService {
         orderBy: { updatedAt: "desc" },
       });
       if (!last?.checkOut) continue;
-      const lastOut = new Date(last.checkOut.replace(" ", "T"));
+      const lastOut = parseCompanyLocalDateTime(last.checkOut, timezone);
       const inactiveHours = (Date.now() - lastOut.getTime()) / 3_600_000;
       if (inactiveHours < thresholdHours) continue;
 
-      const workDate = formatInTimeZone(
-        new Date(),
-        settings?.timezone ?? "Asia/Karachi",
-        "yyyy-MM-dd",
-      );
+      const workDate = companyTodayKey(timezone);
       const existing = await prisma.attendance.findUnique({
         where: {
           employeeId_workDate: { employeeId: emp.id, workDate },

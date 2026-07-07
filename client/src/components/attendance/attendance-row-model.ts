@@ -44,7 +44,10 @@ export function resolveClockOutDisplay(record: any, timezone?: string, fallback 
   );
 }
 
-export function resolveWorkDate(record: AttendanceWithEmployee): string | null {
+export function resolveWorkDate(
+  record: AttendanceWithEmployee,
+  timezone?: string,
+): string | null {
   const rec = record as unknown as {
     workDate?: string | null;
     clockIn?: string | Date | null;
@@ -64,7 +67,11 @@ export function resolveWorkDate(record: AttendanceWithEmployee): string | null {
 
   try {
     const parsed = clockInRaw instanceof Date ? clockInRaw : new Date(clockInRaw);
-    if (!isNaN(parsed.getTime())) return format(parsed, "yyyy-MM-dd");
+    if (!isNaN(parsed.getTime())) {
+      return timezone
+        ? formatInCompanyTimezone(parsed, "yyyy-MM-dd", timezone)
+        : format(parsed, "yyyy-MM-dd");
+    }
   } catch {
     // ignore
   }
