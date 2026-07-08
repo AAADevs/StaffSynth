@@ -1874,27 +1874,6 @@ export class AttendanceService {
     return listAttendanceManualAudits(tenantId, filters);
   }
 
-
-  // modules/attendance/attendance.service.ts
-
-async repairAttendanceTimezone(tenantId: string, hourOffset: number) {
-  const offsetString = `${hourOffset} hours`;
-
-  return await prisma.$executeRaw`
-    UPDATE "Attendance"
-    SET 
-      "checkIn" = TO_CHAR("checkIn"::timestamp + ${offsetString}::interval, 'YYYY-MM-DD"T"HH24:MI:SS'),
-      "checkOut" = CASE 
-        WHEN "checkOut" IS NOT NULL 
-        THEN TO_CHAR("checkOut"::timestamp + ${offsetString}::interval, 'YYYY-MM-DD"T"HH24:MI:SS')
-        ELSE NULL 
-      END
-    WHERE "tenantId" = ${tenantId}
-  `;
-}
-
-
-  // modules/attendance/attendance.service.ts
   async getHeatmapData(
     tenantId: string,
     filters: {

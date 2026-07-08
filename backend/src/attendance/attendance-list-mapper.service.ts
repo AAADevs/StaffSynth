@@ -2,7 +2,10 @@
  * Rich attendance list response — parity with staffsynth-front attendance-list-service
  */
 
-import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
+import {
+  toAttendanceApiClockValue,
+  toAttendanceClockDisplay,
+} from "./attendance-clock-value";
 
 export interface AttendanceListItem {
   id: string;
@@ -49,45 +52,6 @@ function mapStatusLabel(status: string): string {
     HOLIDAY: "Holiday",
   };
   return map[s] ?? status;
-}
-
-function toDisplayTime(
-  value: string | null | undefined,
-  timezone: string,
-): string | null {
-  if (!value) return null;
-  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(value)) {
-    return value.slice(11, 16);
-  }
-  try {
-    const d = value.includes("T")
-      ? new Date(value)
-      : fromZonedTime(value.replace(" ", "T"), timezone);
-    if (isNaN(d.getTime())) return null;
-    return formatInTimeZone(d, timezone, "HH:mm");
-  } catch {
-    return value.length >= 16 ? value.slice(11, 16) : null;
-  }
-}
-
-const NAIVE_LOCAL_DATETIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/;
-
-/** Pass naive company-local DB times through; only convert true UTC/ISO values. */
-function toApiClockValue(
-  value: string | null | undefined,
-  timezone: string,
-): string | null {
-  if (!value) return null;
-  if (NAIVE_LOCAL_DATETIME.test(value)) return value;
-  if (value.includes("T") && value.endsWith("Z")) return value;
-  try {
-    const d = value.includes("T")
-      ? new Date(value)
-      : fromZonedTime(value.replace(" ", "T"), timezone);
-    return isNaN(d.getTime()) ? null : d.toISOString();
-  } catch {
-    return null;
-  }
 }
 
 function timeToMinutes(value: string | null | undefined): number | null {
@@ -181,10 +145,10 @@ export function mapAttendanceRecordToListItem(
     employeeId: record.employeeId,
     employeeName,
     workDate: record.workDate,
-    clockIn: toApiClockValue(rawCheckIn, timezone),
-    clockOut: toApiClockValue(rawCheckOut, timezone),
-    clockInDisplay: toDisplayTime(rawCheckIn, timezone),
-    clockOutDisplay: toDisplayTime(rawCheckOut, timezone),
+    clockIn: toAttendanceApiClockValue(rawCheckIn, timezone),
+    clockOut: toAttendanceApiClockValue(rawCheckOut, timezone),
+    clockInDisplay: toAttendanceClockDisplay(rawCheckIn, timezone),
+    clockOutDisplay: toAttendanceClockDisplay(rawCheckOut, timezone),
     workHours: hasOpenSession ? 0 : workHours,
     status: hasOpenSession ? "Active" : statusLabel,
     attendanceStatus: hasOpenSession
