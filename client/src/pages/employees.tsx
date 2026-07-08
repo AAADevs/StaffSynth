@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { Plus, Search, Edit, Trash2, Mail, Phone, RefreshCw, X, UserRoundCheck } from "lucide-react";
+import { Plus, Search, Edit, Trash2, Mail, Phone, RefreshCw, X, UserRoundCheck, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +14,13 @@ import {
   DialogTrigger,
   DialogClose,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Select,
   SelectContent,
@@ -499,72 +506,59 @@ export default function Employees() {
                         </div>
 
                         {/* Actions Column */}
-                        <div className="flex-[0.8] min-w-0 flex items-center justify-end gap-2">
-                          {canEditEmployee && (
-                            <button
-                              onClick={() => setEditingEmployee(employee)}
-                              data-testid={`button-edit-${employee.id}`}
-                              className="relative w-[30px] h-[30px] rounded-full bg-transparent overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] transition hover:opacity-90"
-                            >
-                              {/* 45-degree static light sweep on border only */}
-                              <div 
-                                className="absolute inset-0 rounded-full"
-                                style={{
-                                  padding: '1px',
-                                  background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                  WebkitMaskComposite: 'xor',
-                                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                  maskComposite: 'exclude',
-                                  pointerEvents: 'none'
-                                }}
-                              />
-                              <Edit className="relative z-10 h-4 w-4 text-[#c3c8d9] m-auto" />
-                            </button>
-                          )}
-                          {canEditEmployee && (
-                            <button
-                              onClick={() => setManagingEmployee(employee)}
-                              data-testid={`button-assign-manager-${employee.id}`}
-                              className="relative w-[30px] h-[30px] rounded-full bg-transparent overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] transition hover:opacity-90"
-                              title="Assign reporting manager"
-                            >
-                              <div 
-                                className="absolute inset-0 rounded-full"
-                                style={{
-                                  padding: '1px',
-                                  background: 'linear-gradient(-45deg, rgba(47,140,255,0.55) 0%, rgba(47,140,255,0.15) 35%, rgba(178,76,255,0.15) 65%, rgba(178,76,255,0.55) 100%)',
-                                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                  WebkitMaskComposite: 'xor',
-                                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                  maskComposite: 'exclude',
-                                  pointerEvents: 'none'
-                                }}
-                              />
-                              <UserRoundCheck className="relative z-10 h-4 w-4 text-[#8fc4ff] m-auto" />
-                            </button>
-                          )}
-                          {canDeleteEmployee && (
-                            <button
-                              onClick={() => setDeletingEmployee(employee)}
-                              data-testid={`button-delete-${employee.id}`}
-                              className="relative w-[30px] h-[30px] rounded-full bg-transparent overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] transition hover:opacity-90"
-                            >
-                              {/* 45-degree static light sweep on border only */}
-                              <div 
-                                className="absolute inset-0 rounded-full"
-                                style={{
-                                  padding: '1px',
-                                  background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-                                  WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                  WebkitMaskComposite: 'xor',
-                                  mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                                  maskComposite: 'exclude',
-                                  pointerEvents: 'none'
-                                }}
-                              />
-                              <Trash2 className="relative z-10 h-4 w-4 text-[#ff3e7a] m-auto" />
-                            </button>
+                        <div className="flex-[0.8] min-w-0 flex items-center justify-end">
+                          {(canEditEmployee || canDeleteEmployee) && (
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  data-testid={`button-actions-${employee.id}`}
+                                  className="h-8 w-8 p-0 text-[#c3c8d9] hover:text-[#f9faff] hover:bg-[rgba(195,200,217,0.1)]"
+                                >
+                                  <MoreHorizontal className="h-4 w-4" />
+                                  <span className="sr-only">Open actions menu</span>
+                                </Button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent
+                                align="end"
+                                className="min-w-[200px] bg-[rgba(8,13,31,0.98)] border-[rgba(38,52,83,0.5)] text-[#f9faff]"
+                              >
+                                {canEditEmployee && (
+                                  <DropdownMenuItem
+                                    className="cursor-pointer focus:bg-[rgba(47,140,255,0.15)] focus:text-[#f9faff]"
+                                    data-testid={`button-edit-${employee.id}`}
+                                    onClick={() => setEditingEmployee(employee)}
+                                  >
+                                    <Edit className="h-4 w-4 text-[#2f8cff]" />
+                                    Edit employee
+                                  </DropdownMenuItem>
+                                )}
+                                {canEditEmployee && (
+                                  <DropdownMenuItem
+                                    className="cursor-pointer focus:bg-[rgba(47,140,255,0.15)] focus:text-[#f9faff]"
+                                    data-testid={`button-assign-manager-${employee.id}`}
+                                    onClick={() => setManagingEmployee(employee)}
+                                  >
+                                    <UserRoundCheck className="h-4 w-4 text-[#8fc4ff]" />
+                                    Assign manager
+                                  </DropdownMenuItem>
+                                )}
+                                {canEditEmployee && canDeleteEmployee && (
+                                  <DropdownMenuSeparator className="bg-[rgba(38,52,83,0.5)]" />
+                                )}
+                                {canDeleteEmployee && (
+                                  <DropdownMenuItem
+                                    className="cursor-pointer focus:bg-[rgba(239,68,68,0.15)] focus:text-[#f9faff]"
+                                    data-testid={`button-delete-${employee.id}`}
+                                    onClick={() => setDeletingEmployee(employee)}
+                                  >
+                                    <Trash2 className="h-4 w-4 text-[#ff3e7a]" />
+                                    Delete employee
+                                  </DropdownMenuItem>
+                                )}
+                              </DropdownMenuContent>
+                            </DropdownMenu>
                           )}
                         </div>
                       </div>

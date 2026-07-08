@@ -247,7 +247,6 @@ export function AttendanceHeatmap({
     const safeData = Array.isArray(data) ? data : [];
 
     const timelineColumns = layoutColumns;
-    const timelineRows = layoutRows;
 
     // Create a map of date strings to data points
     const dataMap = new Map<string, HeatmapDataPoint>();
@@ -263,16 +262,12 @@ export function AttendanceHeatmap({
       };
     });
 
-    const totalWidth = timelineColumns * responsiveCellSize + (timelineColumns - 1) * responsiveGap;
-    
     return (
       <div
-        className="grid"
+        className="grid w-full max-w-full"
         style={{
-          gridTemplateColumns: `repeat(${timelineColumns}, ${responsiveCellSize}px)`,
-          gridTemplateRows: `repeat(${timelineRows}, ${responsiveCellSize}px)`,
+          gridTemplateColumns: `repeat(${timelineColumns}, minmax(0, 1fr))`,
           gap: `${responsiveGap}px`,
-          width: `${totalWidth}px`,
         }}
       >
         {daysArray.map((day, index) => {
@@ -286,17 +281,13 @@ export function AttendanceHeatmap({
               <Tooltip>
                 <TooltipTrigger asChild>
                   <div
-                    className={`rounded-lg transition-all duration-200 ${
+                    className={`aspect-square w-full rounded-lg transition-all duration-200 ${
                       isEmpty ? "opacity-50" : "cursor-pointer"
                     } ${
                       isEmpty
                         ? "bg-[rgba(142,197,255,0.2)]"
                         : `${getScoreColor(dataPoint!.score, workedHours)} ${getScoreShadow(dataPoint!.score)}`
                     }`}
-                    style={{
-                      width: `${responsiveCellSize}px`,
-                      height: `${responsiveCellSize}px`,
-                    }}
                     onClick={() => !isEmpty && dataPoint && handleCellClick(dataPoint)}
                     onMouseEnter={() => !isEmpty && dataPoint && setHoveredCell({ date: dataPoint.date, employeeId: dataPoint.employeeId })}
                     onMouseLeave={() => setHoveredCell(null)}
@@ -362,10 +353,10 @@ export function AttendanceHeatmap({
 
     return (
       <div
-        className="grid w-full h-full"
+        className="grid w-full max-w-full h-full"
         style={{
-          gridTemplateColumns: `repeat(${gridColumns}, ${responsiveCellSize}px)`,
-          gridTemplateRows: `repeat(${gridRows}, ${responsiveCellSize}px)`,
+          gridTemplateColumns: `repeat(${gridColumns}, minmax(0, 1fr))`,
+          gridTemplateRows: `repeat(${gridRows}, minmax(0, 1fr))`,
           gap: `${responsiveGap}px`,
         }}
       >
@@ -388,15 +379,11 @@ export function AttendanceHeatmap({
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <div
-                      className={`rounded-lg transition-all duration-200 cursor-pointer ${
+                      className={`aspect-square w-full rounded-lg transition-all duration-200 cursor-pointer ${
                         isEmpty
                           ? "bg-[rgba(142,197,255,0.2)] opacity-50"
                           : `${getScoreColor(dataPoint.score, dataPoint.workedHours)} ${getScoreShadow(dataPoint.score)}`
                       }`}
-                      style={{
-                        width: `${cellSize}px`,
-                        height: `${cellSize}px`,
-                      }}
                       onClick={() => !isEmpty && handleCellClick(dataPoint)}
                       onMouseEnter={() => !isEmpty && setHoveredCell({ date: dataPoint.date, employeeId: dataPoint.employeeId })}
                       onMouseLeave={() => setHoveredCell(null)}
@@ -446,7 +433,7 @@ export function AttendanceHeatmap({
 
   return (
     <div
-      className={`attendance-heatmap-shell bg-[rgba(255,255,255,0.06)] border border-[rgba(255,255,255,0.1)] flex flex-col gap-4 sm:gap-5 ${className}`}
+      className={`attendance-heatmap-shell bg-[rgba(255,255,255,0.06)] border border-[rgba(255,255,255,0.1)] flex flex-col gap-4 sm:gap-5 ${variant === "employee" ? "attendance-heatmap-shell--employee" : ""} ${className}`}
       style={{
         height: height ? `${height}px` : "auto",
         width: width ? `${width}px` : "100%",
@@ -461,9 +448,12 @@ export function AttendanceHeatmap({
         }}
       >
         {isLoading ? (
-          <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${layoutColumns}, ${responsiveCellSize}px)` }}>
+          <div
+            className="grid w-full max-w-full gap-2"
+            style={{ gridTemplateColumns: `repeat(${layoutColumns}, minmax(0, 1fr))` }}
+          >
             {Array.from({ length: layoutRows * layoutColumns }).map((_, i) => (
-              <Skeleton key={i} className="rounded-lg" style={{ width: `${responsiveCellSize}px`, height: `${responsiveCellSize}px` }} />
+              <Skeleton key={i} className="aspect-square w-full rounded-lg" />
             ))}
           </div>
         ) : (

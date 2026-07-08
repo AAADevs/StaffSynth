@@ -121,12 +121,14 @@ function SkeletonTableRow({
   isAttendanceVariant,
   rowIndex,
   compact = false,
+  flexible = false,
   className = "",
 }: {
   gridTemplateColumns: string;
   isAttendanceVariant: boolean;
   rowIndex: number;
   compact?: boolean;
+  flexible?: boolean;
   className?: string;
 }) {
   const textHeight = compact ? "h-3" : "h-4";
@@ -134,10 +136,11 @@ function SkeletonTableRow({
   const actionSize = compact ? "h-7 w-7" : "h-8 w-8";
   const rowBg =
     rowIndex % 2 === 0 ? "bg-[rgba(38,52,83,0.7)]" : "bg-[rgba(20,27,43,0.7)]";
+  const rowHeightClass = flexible ? "flex-1 min-h-[2.25rem]" : "h-[44px]";
 
   return (
     <div
-      className={`h-[44px] grid gap-x-2 px-3 sm:px-4 items-center w-full ${rowBg} ${className}`}
+      className={`${rowHeightClass} grid gap-x-2 px-3 sm:px-4 items-center w-full ${rowBg} ${className}`}
       style={{ gridTemplateColumns }}
     >
       <div className="flex items-center justify-center">
@@ -353,11 +356,16 @@ export function AttendanceTable({
   }, [variant]);
 
   const isAttendanceVariant = variant === "attendance";
+  const isDashboardVariant = variant === "dashboard";
+  const rowHeightClass = isDashboardVariant ? "flex-1 min-h-[2.25rem]" : "h-[44px]";
+  const tableBodyClass = isDashboardVariant
+    ? "relative z-10 flex flex-1 min-h-0 flex-col"
+    : "relative z-10 pb-4";
 
   return (
     <div className="relative w-full h-full flex flex-col min-h-0" style={{ fontFamily: "'Aeonik', sans-serif" }}>
       {/* Mobile/tablet: card layout — avoids horizontal scroll on narrow screens */}
-      <div className="attendance-table-mobile-view flex-1 min-h-0 overflow-y-auto">
+      <div className={`attendance-table-mobile-view flex-1 min-h-0 ${isDashboardVariant ? "overflow-hidden" : "overflow-y-auto"}`}>
         <AttendanceTableMobileCards
           records={sortedRecords}
           isLoading={isLoading}
@@ -370,8 +378,16 @@ export function AttendanceTable({
       </div>
 
       {/* Desktop: full data grid */}
-      <div className="attendance-table-desktop attendance-table-scroll flex-1 min-h-0">
-        <div className="attendance-table-inner">
+      <div
+        className={`attendance-table-desktop attendance-table-scroll flex-1 min-h-0 ${
+          isDashboardVariant ? "attendance-table-scroll--dashboard" : ""
+        }`}
+      >
+        <div
+          className={`attendance-table-inner ${
+            isDashboardVariant ? "attendance-table-inner--dashboard" : ""
+          }`}
+        >
           {/* Table Header — sticky within unified scroll so header/body share one horizontal track */}
           <div className="attendance-table-header-sticky relative bg-[#080d1f] h-16">
             <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)]" />
@@ -443,20 +459,22 @@ export function AttendanceTable({
       </div>
 
           {/* Table Body */}
-          <div className="relative z-10 pb-4">
+          <div className={tableBodyClass}>
           {isLoading && sortedRecords.length === 0 ? (
-            <div className="space-y-0">
+            <div className={isDashboardVariant ? "flex flex-1 min-h-0 flex-col space-y-0" : "space-y-0"}>
               {[...Array(10)].map((_, i) => (
                 <SkeletonTableRow
                   key={i}
                   gridTemplateColumns={gridTemplateColumns}
                   isAttendanceVariant={isAttendanceVariant}
                   rowIndex={i}
+                  flexible={isDashboardVariant}
                 />
               ))}
             </div>
           ) : sortedRecords.length > 0 ? (
-            sortedRecords.map((record, index) => {
+            <div className={isDashboardVariant ? "flex flex-1 min-h-0 flex-col" : undefined}>
+            {sortedRecords.map((record, index) => {
               const isEven = index % 2 === 0;
               const rawStatus = (record as any).status ?? (record as any).attendanceStatus ?? "Present";
               const normalizedStatus = String(rawStatus).toLowerCase().replace(/\s+/g, "_") || "present";
@@ -516,7 +534,7 @@ export function AttendanceTable({
                 return (
                   <div
                     key={rowKey}
-                    className="h-[44px] grid gap-x-2 px-3 sm:px-4 items-center bg-[rgba(20,27,43,0.7)] border-y border-[rgba(139,92,246,0.12)]"
+                    className={`${rowHeightClass} grid gap-x-2 px-3 sm:px-4 items-center bg-[rgba(20,27,43,0.7)] border-y border-[rgba(139,92,246,0.12)]`}
                     style={{ gridTemplateColumns }}
                     data-testid={`row-holiday-${record.id}`}
                     data-record-id={record.id}
@@ -566,7 +584,7 @@ export function AttendanceTable({
               return (
                 <div
                   key={rowKey}
-                  className={`h-[44px] grid gap-x-2 px-3 sm:px-4 items-center ${
+                  className={`${rowHeightClass} grid gap-x-2 px-3 sm:px-4 items-center ${
                     isEven ? "bg-[rgba(38,52,83,0.7)]" : "bg-[rgba(20,27,43,0.7)]"
                   }`}
                   style={{ gridTemplateColumns }}
@@ -814,7 +832,8 @@ export function AttendanceTable({
                   )}
                 </div>
               );
-            })
+            })}
+            </div>
           ) : (
             <div className="text-center py-12">
               <div className="w-16 h-16 rounded-full bg-[rgba(38,52,83,0.5)] mx-auto mb-4 flex items-center justify-center">

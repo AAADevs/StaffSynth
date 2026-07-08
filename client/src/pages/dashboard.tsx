@@ -324,8 +324,8 @@ export default function HrManagementDashboard() {
       {/* Dashboard Content */}
       <div className="flex-1 flex flex-col overflow-hidden relative z-10">
         {/* Main Content */}
-        <div className="flex-1 overflow-auto relative z-10 min-h-0">
-          <div className="dashboard-page-root">
+        <div className="flex-1 overflow-hidden relative z-10 min-h-0 h-full">
+          <div className="dashboard-page-root h-full">
             <div className="dashboard-layout">
               {/* Stats Cards */}
               <div className="dashboard-stats-grid">
