@@ -12,8 +12,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { asApiArray } from "@/lib/api-normalize";
 import { EmployeeAttendanceBarChart } from "@/components/attendance/EmployeeAttendanceBarChart";
+import { ManagerTeamTodayPanel } from "@/components/ess/manager-team-today-panel";
 import { StatCard, type StatCardTitle } from "@/components/stat-card";
 import { EssPageShell } from "@/components/ess/ess-page-shell";
+import { usePermissions } from "@/hooks/usePermissions";
 
 const imgIcon12 = "https://www.figma.com/api/mcp/asset/2dfe5404-014f-437d-971c-fe28f5321a80";
 const imgIcon13 = "https://www.figma.com/api/mcp/asset/5d114014-39be-4fd0-afdc-b8c6178a0621";
@@ -62,6 +64,7 @@ function getNextHoliday(holidays: Holiday[]) {
 
 export default function EmployeeDashboard() {
   const [, setLocation] = useLocation();
+  const { canViewHrDashboard } = usePermissions();
   const currentYear = new Date().getFullYear();
 
   const { data: profile } = useQuery<any>({
@@ -215,6 +218,8 @@ export default function EmployeeDashboard() {
             </button>
           ))}
         </div>
+
+        {!canViewHrDashboard && <ManagerTeamTodayPanel />}
 
         <EmployeeAttendanceBarChart
           records={attendance}

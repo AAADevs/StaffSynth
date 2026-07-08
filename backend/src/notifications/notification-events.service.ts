@@ -1,17 +1,27 @@
 import { Response } from "express";
 
-type Client = { tenantId: string; userId?: string | null; res: Response };
+type Client = {
+  tenantId: string;
+  userId?: string | null;
+  isSuperAdmin: boolean;
+  res: Response;
+};
 
 class NotificationEventsService {
   private clients: Client[] = [];
 
-  subscribe(tenantId: string, userId: string | undefined, res: Response) {
+  subscribe(
+    tenantId: string,
+    userId: string | undefined,
+    isSuperAdmin: boolean,
+    res: Response,
+  ) {
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache");
     res.setHeader("Connection", "keep-alive");
     res.flushHeaders?.();
 
-    const client: Client = { tenantId, userId, res };
+    const client: Client = { tenantId, userId, isSuperAdmin, res };
     this.clients.push(client);
 
     res.write(`data: ${JSON.stringify({ type: "connected", tenantId })}\n\n`);
@@ -40,7 +50,11 @@ class NotificationEventsService {
     for (const client of this.clients) {
       if (client.tenantId !== payload.tenantId) continue;
       const targetUser = payload.userId ?? null;
-      if (targetUser && client.userId && targetUser !== client.userId) continue;
+      if (targetUser) {
+        if (client.userId && targetUser !== client.userId) continue;
+      } else if (!client.isSuperAdmin) {
+        continue;
+      }
       try {
         client.res.write(`data: ${data}\n\n`);
       } catch {

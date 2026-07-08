@@ -14,6 +14,7 @@ import { deviceManagerService } from "../device/device-manager.service";
 import { attendanceAdminService } from "../../src/attendance/attendance-admin.service";
 import { punchRejectionService } from "../../src/attendance/punch-rejection.service";
 import { getMyAttendance } from "../../src/attendance/my-attendance.service";
+import { getTeamAttendanceToday } from "../../src/attendance/team-attendance-today.service";
 import { getResolvedPermissionKeys } from "../../src/middlewares/rbac.middleware";
 import { HolidayService } from "../holiday/holiday.service";
 import { restoreActiveEmployeeAttendance } from "../employee/employee-archive.service";
@@ -1616,6 +1617,21 @@ export class CompatController {
     }
   }
 
+  /** GET /api/my/team/today-status — today's attendance for manager direct reports */
+  async getMyTeamTodayStatus(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const managerEmployeeId = await this.getLinkedEmployeeId(req);
+      if (!managerEmployeeId) {
+        return res.status(400).json({ error: "Current user is not linked to an employee profile" });
+      }
+
+      const result = await getTeamAttendanceToday(req.tenantId!, managerEmployeeId);
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   /** GET /api/my/team/leave-requests — manager queue for direct-report leave requests */
   async getMyTeamLeaveRequests(req: AuthRequest, res: Response, next: NextFunction) {
     try {
@@ -1958,11 +1974,13 @@ export class CompatController {
     try {
       const page = parseInt(String(req.query.page ?? "1"), 10) || 1;
       const limit = parseInt(String(req.query.limit ?? "50"), 10) || 50;
+      const includeSystemBroadcasts = isSuperAdminRole(req.user?.role);
       const result = await listNotifications(
         req.tenantId!,
         req.user?.id,
         page,
         limit,
+        includeSystemBroadcasts,
       );
       res.json(result);
     } catch (error) {
@@ -1972,7 +1990,12 @@ export class CompatController {
 
   async getNotificationUnreadCount(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const result = await unreadNotificationCount(req.tenantId!, req.user?.id);
+      const includeSystemBroadcasts = isSuperAdminRole(req.user?.role);
+      const result = await unreadNotificationCount(
+        req.tenantId!,
+        req.user?.id,
+        includeSystemBroadcasts,
+      );
       res.json(result);
     } catch (error) {
       next(error);
@@ -1982,7 +2005,13 @@ export class CompatController {
   async markNotificationsRead(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
-      const result = await markNotificationsRead(req.tenantId!, req.user?.id, ids);
+      const includeSystemBroadcasts = isSuperAdminRole(req.user?.role);
+      const result = await markNotificationsRead(
+        req.tenantId!,
+        req.user?.id,
+        ids,
+        includeSystemBroadcasts,
+      );
       res.json(result);
     } catch (error) {
       next(error);
@@ -1991,7 +2020,12 @@ export class CompatController {
 
   async markAllNotificationsRead(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const result = await markAllNotificationsRead(req.tenantId!, req.user?.id);
+      const includeSystemBroadcasts = isSuperAdminRole(req.user?.role);
+      const result = await markAllNotificationsRead(
+        req.tenantId!,
+        req.user?.id,
+        includeSystemBroadcasts,
+      );
       res.json(result);
     } catch (error) {
       next(error);
@@ -2001,7 +2035,13 @@ export class CompatController {
   async clearNotifications(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String).filter(Boolean) : [];
-      const result = await clearNotifications(req.tenantId!, req.user?.id, ids);
+      const includeSystemBroadcasts = isSuperAdminRole(req.user?.role);
+      const result = await clearNotifications(
+        req.tenantId!,
+        req.user?.id,
+        ids,
+        includeSystemBroadcasts,
+      );
       res.json(result);
     } catch (error) {
       next(error);
@@ -2010,7 +2050,12 @@ export class CompatController {
 
   async clearAllNotifications(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const result = await clearAllNotifications(req.tenantId!, req.user?.id);
+      const includeSystemBroadcasts = isSuperAdminRole(req.user?.role);
+      const result = await clearAllNotifications(
+        req.tenantId!,
+        req.user?.id,
+        includeSystemBroadcasts,
+      );
       res.json(result);
     } catch (error) {
       next(error);
@@ -2019,7 +2064,12 @@ export class CompatController {
 
   async streamNotifications(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      notificationEvents.subscribe(req.tenantId!, req.user?.id, res);
+      notificationEvents.subscribe(
+        req.tenantId!,
+        req.user?.id,
+        isSuperAdminRole(req.user?.role),
+        res,
+      );
     } catch (error) {
       next(error);
     }

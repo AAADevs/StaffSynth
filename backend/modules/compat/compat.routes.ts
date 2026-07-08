@@ -245,6 +245,9 @@ router.post("/my/leave-requests", (req, res, next) =>
 router.delete("/my/leave-requests/:id", (req, res, next) =>
   compat.cancelMyLeaveRequest(req, res, next),
 );
+router.get("/my/team/today-status", (req, res, next) =>
+  compat.getMyTeamTodayStatus(req, res, next),
+);
 router.get("/my/team/leave-requests", (req, res, next) =>
   compat.getMyTeamLeaveRequests(req, res, next),
 );

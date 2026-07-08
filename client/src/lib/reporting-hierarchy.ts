@@ -51,6 +51,31 @@ export async function getOrgTree() {
   return (await res.json()) as ReportingTreeNode[];
 }
 
+export type TeamMemberTodayStatus = "present" | "absent" | "on_leave" | "holiday";
+
+export interface TeamMemberTodayAttendance {
+  id: string;
+  employeeId: string;
+  firstName: string;
+  lastName: string;
+  email?: string | null;
+  phone?: string | null;
+  position?: string | null;
+  photoUrl?: string | null;
+  department?: { id: string; name: string } | null;
+  workDate: string;
+  attendanceStatus: TeamMemberTodayStatus;
+  rawStatus: string | null;
+  clockIn: string | null;
+  clockOut: string | null;
+  isClockedIn: boolean;
+}
+
+export async function getMyTeamTodayStatus() {
+  const res = await apiRequest("GET", "/api/my/team/today-status");
+  return (await res.json()) as { date: string; members: TeamMemberTodayAttendance[] };
+}
+
 export function employeeDisplayName(employee?: Pick<ReportingEmployee, "firstName" | "lastName"> | null) {
   if (!employee) return "Unassigned";
   return `${employee.firstName ?? ""} ${employee.lastName ?? ""}`.trim() || "Unnamed employee";

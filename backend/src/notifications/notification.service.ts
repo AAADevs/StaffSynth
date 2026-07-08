@@ -19,6 +19,32 @@ function mapNotification(notification: any) {
   };
 }
 
+/** Broadcast notifications (userId null) are system-level — super admin only. */
+export function buildNotificationWhere(
+  tenantId: string,
+  userId: string | undefined,
+  includeSystemBroadcasts: boolean,
+) {
+  if (!userId) {
+    return {
+      tenantId,
+      ...(includeSystemBroadcasts ? { userId: null } : { id: "__none__" }),
+    };
+  }
+
+  if (includeSystemBroadcasts) {
+    return {
+      tenantId,
+      OR: [{ userId }, { userId: null }],
+    };
+  }
+
+  return {
+    tenantId,
+    userId,
+  };
+}
+
 export async function createNotification(input: CreateNotificationInput) {
   const tenantId = input.tenantId.trim();
   const type = input.type.trim();
@@ -65,14 +91,10 @@ export async function listNotifications(
   userId: string | undefined,
   page = 1,
   limit = 50,
+  includeSystemBroadcasts = false,
 ) {
   const skip = (Math.max(1, page) - 1) * limit;
-  const where = {
-    tenantId,
-    OR: userId
-      ? [{ userId }, { userId: null }]
-      : [{ userId: null }],
-  };
+  const where = buildNotificationWhere(tenantId, userId, includeSystemBroadcasts);
 
   const [items, total] = await Promise.all([
     prisma.notification.findMany({
@@ -99,14 +121,12 @@ export async function listNotifications(
 export async function unreadNotificationCount(
   tenantId: string,
   userId: string | undefined,
+  includeSystemBroadcasts = false,
 ) {
   const count = await prisma.notification.count({
     where: {
-      tenantId,
+      ...buildNotificationWhere(tenantId, userId, includeSystemBroadcasts),
       readAt: null,
-      OR: userId
-        ? [{ userId }, { userId: null }]
-        : [{ userId: null }],
     },
   });
   return { count };
@@ -116,15 +136,13 @@ export async function markNotificationsRead(
   tenantId: string,
   userId: string | undefined,
   ids: string[],
+  includeSystemBroadcasts = false,
 ) {
   const result = await prisma.notification.updateMany({
     where: {
-      tenantId,
+      ...buildNotificationWhere(tenantId, userId, includeSystemBroadcasts),
       id: { in: ids },
       readAt: null,
-      OR: userId
-        ? [{ userId }, { userId: null }]
-        : [{ userId: null }],
     },
     data: { readAt: new Date() },
   });
@@ -134,14 +152,12 @@ export async function markNotificationsRead(
 export async function markAllNotificationsRead(
   tenantId: string,
   userId: string | undefined,
+  includeSystemBroadcasts = false,
 ) {
   const result = await prisma.notification.updateMany({
     where: {
-      tenantId,
+      ...buildNotificationWhere(tenantId, userId, includeSystemBroadcasts),
       readAt: null,
-      OR: userId
-        ? [{ userId }, { userId: null }]
-        : [{ userId: null }],
     },
     data: { readAt: new Date() },
   });
@@ -152,16 +168,14 @@ export async function clearNotifications(
   tenantId: string,
   userId: string | undefined,
   ids: string[],
+  includeSystemBroadcasts = false,
 ) {
   if (ids.length === 0) return { deleted: 0 };
 
   const result = await prisma.notification.deleteMany({
     where: {
-      tenantId,
+      ...buildNotificationWhere(tenantId, userId, includeSystemBroadcasts),
       id: { in: ids },
-      OR: userId
-        ? [{ userId }, { userId: null }]
-        : [{ userId: null }],
     },
   });
 
@@ -171,14 +185,10 @@ export async function clearNotifications(
 export async function clearAllNotifications(
   tenantId: string,
   userId: string | undefined,
+  includeSystemBroadcasts = false,
 ) {
   const result = await prisma.notification.deleteMany({
-    where: {
-      tenantId,
-      OR: userId
-        ? [{ userId }, { userId: null }]
-        : [{ userId: null }],
-    },
+    where: buildNotificationWhere(tenantId, userId, includeSystemBroadcasts),
   });
 
   return { deleted: result.count };
