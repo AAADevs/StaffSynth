@@ -87,6 +87,11 @@ model Tenant {
   settings TenantSetting?
 }
 
+enum AuthOtpPurpose {
+  SIGN_IN
+  PASSWORD_RESET
+}
+
 model User {
   id        String  @id @default(uuid())
   email     String  @unique
@@ -97,6 +102,8 @@ model User {
   role      Role?   @default(USER)
   isActive  Boolean @default(true)
   invitationTokenVersion Int @default(0)
+  /// Bumped on password reset/change to invalidate all existing JWTs
+  authTokenVersion Int @default(0)
 
   customRoleId String?
   customRole   RoleDefinition? @relation(fields: [customRoleId], references: [id])
@@ -105,9 +112,26 @@ model User {
   employeeId   String?         @unique // Optional link
   employee     Employee?       @relation(fields: [employeeId], references: [id])
   reviewedLeaveApplications LeaveApplication[] @relation("LeaveReviewedBy")
+  authOtps     AuthOtp[]
   createdAt    DateTime        @default(now())
   updatedAt    DateTime        @updatedAt
   deletedAt    DateTime?
+}
+
+model AuthOtp {
+  id         String         @id @default(uuid())
+  userId     String
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  email      String
+  purpose    AuthOtpPurpose
+  codeHash   String
+  expiresAt  DateTime
+  consumedAt DateTime?
+  attempts   Int            @default(0)
+  createdAt  DateTime       @default(now())
+
+  @@index([email, purpose])
+  @@index([userId, purpose])
 }
 
 model RoleDefinition {

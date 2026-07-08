@@ -19,6 +19,7 @@ export function SecuritySettings({ isBasicUser = false }: { isBasicUser?: boolea
       const response = await fetch("/api/auth/change-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify(data),
       });
       if (!response.ok) {
@@ -27,10 +28,12 @@ export function SecuritySettings({ isBasicUser = false }: { isBasicUser?: boolea
       }
       return response.json();
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
       toast({
         title: "Success",
-        description: "Your password has been changed successfully",
+        description:
+          data?.message ||
+          "Your password has been changed. Other devices were signed out.",
       });
       setCurrentPassword("");
       setNewPassword("");

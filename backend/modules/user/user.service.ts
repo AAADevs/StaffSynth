@@ -1,4 +1,4 @@
-import { Role } from "@prisma/client";
+import { AuthOtpPurpose, Role } from "@prisma/client";
 import { prisma } from "../../src/services/prisma.service";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -9,6 +9,12 @@ import {
   enqueueInvitationDelivery,
   enqueueInvitationEmail,
 } from "../../src/services/invitation-email.queue";
+import { authOtpService } from "../../src/services/auth-otp.service";
+import {
+  PasswordResetTokenPayload,
+  signAuthToken,
+  signPasswordResetToken,
+} from "../../src/common/auth-token";
 function httpError(message: string, statusCode = 400): Error & { statusCode: number } {
   const err = new Error(message) as Error & { statusCode: number };
   err.statusCode = statusCode;
@@ -142,6 +148,9 @@ export class UserService {
           firstName: firstName,
           lastName: lastName,
           name: fullName,
+          // Invalidate any prior sessions tied to the invite/pending account
+          authTokenVersion: { increment: 1 },
+          invitationTokenVersion: { increment: 1 },
         },
       });
 
@@ -273,25 +282,239 @@ export class UserService {
     };
   }
 
-  async login(data: any) {
-    const user = await prisma.user.findUnique({ where: { email: data.email } });
-    if (!user || user.isActive === false) throw new Error("Invalid credentials");
+  private sanitizeUser(user: {
+    id: string;
+    email: string;
+    tenantId: string;
+    role: Role | null;
+    firstName: string | null;
+    lastName: string | null;
+    name: string | null;
+    authTokenVersion?: number;
+    [key: string]: unknown;
+  }) {
+    const { password: _password, authTokenVersion: _v, ...safe } = user as typeof user & {
+      password?: string;
+    };
+    return safe;
+  }
+
+  private normalizeEmail(email: string) {
+    return String(email ?? "").trim().toLowerCase();
+  }
+
+  /** Step 1 of sign-in: validate password, email OTP, do not issue session yet. */
+  async login(data: { email: string; password: string }) {
+    const email = this.normalizeEmail(data.email);
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user || user.isActive === false || user.deletedAt) {
+      throw httpError("Invalid credentials", 401);
+    }
+
+    if (await isPendingInvitationPassword(user.password)) {
+      throw httpError("Please accept your invitation and set a password first.", 403);
+    }
 
     const isValid = await bcrypt.compare(data.password, user.password);
-    if (!isValid) throw new Error("Invalid credentials");
+    if (!isValid) throw httpError("Invalid credentials", 401);
 
-    const token = jwt.sign(
-      {
-        id: user.id,
-        tenantId: user.tenantId,
+    await authOtpService.issueOtp({
+      userId: user.id,
+      email: user.email,
+      purpose: AuthOtpPurpose.SIGN_IN,
+      firstName: user.firstName,
+      emailKind: "sign_in",
+    });
+
+    return {
+      otpRequired: true as const,
+      email: user.email,
+      message: "Verification code sent to your email.",
+    };
+  }
+
+  /** Step 2 of sign-in: verify OTP and issue session cookie token. */
+  async verifySignInOtp(data: { email: string; code: string }) {
+    const email = this.normalizeEmail(data.email);
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user || user.isActive === false || user.deletedAt) {
+      throw httpError("Invalid credentials", 401);
+    }
+
+    await authOtpService.verifyOtp({
+      userId: user.id,
+      purpose: AuthOtpPurpose.SIGN_IN,
+      code: data.code,
+    });
+
+    const token = signAuthToken(user);
+    return { user: this.sanitizeUser(user), token };
+  }
+
+  async requestPasswordReset(emailInput: string) {
+    const email = this.normalizeEmail(emailInput);
+    const message = authOtpService.genericResetMessage();
+
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user || user.isActive === false || user.deletedAt) {
+      return { message };
+    }
+
+    if (await isPendingInvitationPassword(user.password)) {
+      return { message };
+    }
+
+    try {
+      await authOtpService.issueOtp({
+        userId: user.id,
         email: user.email,
-        role: user.role,
-      },
-      process.env.JWT_SECRET || "secret",
-      { expiresIn: "30d" },
-    );
+        purpose: AuthOtpPurpose.PASSWORD_RESET,
+        firstName: user.firstName,
+        emailKind: "password_reset",
+      });
+    } catch (error: any) {
+      if (error?.statusCode === 429) throw error;
+      // Still return generic message for email delivery failures after logging
+      console.error("Password reset OTP email failed:", error);
+    }
 
-    return { user, token };
+    return { message };
+  }
+
+  async verifyPasswordResetOtp(data: { email: string; code: string }) {
+    const email = this.normalizeEmail(data.email);
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user || user.isActive === false || user.deletedAt) {
+      throw httpError("Invalid or expired verification code.", 400);
+    }
+
+    await authOtpService.verifyOtp({
+      userId: user.id,
+      purpose: AuthOtpPurpose.PASSWORD_RESET,
+      code: data.code,
+    });
+
+    const resetToken = signPasswordResetToken(user.id, user.authTokenVersion);
+    return {
+      resetToken,
+      message: "Code verified. You can set a new password.",
+    };
+  }
+
+  async resetPassword(data: { resetToken: string; password: string }) {
+    let decoded: PasswordResetTokenPayload;
+    try {
+      decoded = jwt.verify(
+        data.resetToken,
+        process.env.JWT_SECRET || "secret",
+      ) as PasswordResetTokenPayload;
+    } catch {
+      throw httpError("Reset session expired. Please request a new code.", 400);
+    }
+
+    if (decoded.type !== "PASSWORD_RESET") {
+      throw httpError("Invalid reset token.", 400);
+    }
+
+    const user = await prisma.user.findFirst({
+      where: { id: decoded.userId, isActive: true, deletedAt: null },
+    });
+    if (!user) {
+      throw httpError("Invalid reset token.", 400);
+    }
+
+    if ((decoded.v ?? 0) !== user.authTokenVersion) {
+      throw httpError("Reset session expired. Please request a new code.", 400);
+    }
+
+    const hashedPassword = await bcrypt.hash(data.password, 10);
+
+    // Bump authTokenVersion to invalidate ALL existing sessions (including current device cookies)
+    const updated = await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        password: hashedPassword,
+        authTokenVersion: { increment: 1 },
+      },
+    });
+
+    const token = signAuthToken(updated);
+    return {
+      user: this.sanitizeUser(updated),
+      token,
+      message: "Password updated. You are signed in.",
+    };
+  }
+
+  async resendAuthOtp(data: { email: string; purpose: "SIGN_IN" | "PASSWORD_RESET" }) {
+    const email = this.normalizeEmail(data.email);
+    const purpose =
+      data.purpose === "PASSWORD_RESET"
+        ? AuthOtpPurpose.PASSWORD_RESET
+        : AuthOtpPurpose.SIGN_IN;
+
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user || user.isActive === false || user.deletedAt) {
+      if (purpose === AuthOtpPurpose.PASSWORD_RESET) {
+        return { message: authOtpService.genericResetMessage() };
+      }
+      throw httpError("Unable to resend verification code.", 400);
+    }
+
+    await authOtpService.issueOtp({
+      userId: user.id,
+      email: user.email,
+      purpose,
+      firstName: user.firstName,
+      emailKind:
+        purpose === AuthOtpPurpose.PASSWORD_RESET ? "password_reset" : "sign_in",
+    });
+
+    return {
+      message:
+        purpose === AuthOtpPurpose.PASSWORD_RESET
+          ? authOtpService.genericResetMessage()
+          : "Verification code sent to your email.",
+    };
+  }
+
+  /** Logged-in password change — invalidates every other device session. */
+  async changePassword(
+    userId: string,
+    data: { currentPassword: string; newPassword: string },
+  ) {
+    const user = await prisma.user.findFirst({
+      where: { id: userId, isActive: true, deletedAt: null },
+    });
+    if (!user) {
+      throw httpError("User not found", 404);
+    }
+
+    const matches = await bcrypt.compare(data.currentPassword, user.password);
+    if (!matches) {
+      throw httpError("Current password is incorrect", 400);
+    }
+
+    const sameAsOld = await bcrypt.compare(data.newPassword, user.password);
+    if (sameAsOld) {
+      throw httpError("New password must be different from the current password", 400);
+    }
+
+    const hashedPassword = await bcrypt.hash(data.newPassword, 10);
+    const updated = await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        password: hashedPassword,
+        authTokenVersion: { increment: 1 },
+      },
+    });
+
+    const token = signAuthToken(updated);
+    return {
+      user: this.sanitizeUser(updated),
+      token,
+      message: "Password changed successfully. Other devices were signed out.",
+    };
   }
 
   // user.service.ts

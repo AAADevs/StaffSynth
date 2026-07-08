@@ -49,6 +49,13 @@ async function signIn(email: string, cookieHeader: string | null) {
   return response;
 }
 
+async function verifySignInOtp(email: string, code: string) {
+  return requestJson("/api/auth/verify-signin-otp", {
+    method: "POST",
+    body: JSON.stringify({ email, code }),
+  });
+}
+
 async function signUp(email: string) {
   const response = await requestJson("/api/auth/signup", {
     method: "POST",
@@ -119,7 +126,15 @@ async function main() {
     console.log(`[QA] Signing in with provided credentials: ${email}`);
     const signInResponse = await signIn(email, null);
     ensureOk(signInResponse, "Sign-in");
-    cookieHeader = normalizeCookieHeader(getSetCookies(signInResponse));
+    const otpCode = process.env.QA_OTP;
+    if (!otpCode) {
+      throw new Error(
+        "Sign-in now requires email OTP. Set QA_OTP to the 6-digit code from the inbox (or omit QA_EMAIL to use signup).",
+      );
+    }
+    const verifyResponse = await verifySignInOtp(email, otpCode);
+    ensureOk(verifyResponse, "Verify sign-in OTP");
+    cookieHeader = normalizeCookieHeader(getSetCookies(verifyResponse));
   } else {
     email = `qa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@example.com`;
     console.log(`[QA] Signing up with generated user: ${email}`);

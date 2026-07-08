@@ -28,6 +28,35 @@ export const loginSchema = z.object({
   password: z.string(),
 });
 
+export const verifySignInOtpSchema = z.object({
+  email: z.string().email(),
+  code: z.string().regex(/^\d{6}$/, "Verification code must be 6 digits"),
+});
+
+export const forgotPasswordSchema = z.object({
+  email: z.string().email(),
+});
+
+export const verifyResetOtpSchema = z.object({
+  email: z.string().email(),
+  code: z.string().regex(/^\d{6}$/, "Verification code must be 6 digits"),
+});
+
+export const resetPasswordSchema = z.object({
+  resetToken: z.string().min(1, "Reset token is required"),
+  password: strongPasswordSchema,
+});
+
+export const resendAuthOtpSchema = z.object({
+  email: z.string().email(),
+  purpose: z.enum(["SIGN_IN", "PASSWORD_RESET"]),
+});
+
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, "Current password is required"),
+  newPassword: strongPasswordSchema,
+});
+
 export const createDepartmentSchema = z.object({
   name: z.string().min(2),
   isActive: z.boolean().optional(),

@@ -13,7 +13,7 @@ import { tenantIsolationMiddleware } from './src/middlewares/tenant.middleware';
 import { requirePermission } from './src/middlewares/rbac.middleware';
 import { errorHandler } from './src/middlewares/error.middleware';
 import { validateRequest } from './src/middlewares/validation.middleware';
-import { registerSchema, loginSchema, createEmployeeSchema, updateEmployeeSchema, createShiftSchema, createDepartmentSchema, updateDepartmentSchema, deleteDepartmentSchema, createDeviceSchema, deleteShiftSchema, deleteEmployeeSchema, assignReportingManagerSchema, updateTenantSettingSchema, idParamSchema } from './src/common/validation';
+import { registerSchema, loginSchema, verifySignInOtpSchema, forgotPasswordSchema, verifyResetOtpSchema, resetPasswordSchema, resendAuthOtpSchema, createEmployeeSchema, updateEmployeeSchema, createShiftSchema, createDepartmentSchema, updateDepartmentSchema, deleteDepartmentSchema, createDeviceSchema, deleteShiftSchema, deleteEmployeeSchema, assignReportingManagerSchema, updateTenantSettingSchema, idParamSchema } from './src/common/validation';
 import leaveRoutes     from './modules/leave/leave.route'; 
 import tenantRoutes    from './modules/tenant/tenant.route';
 import reportRoutes    from './modules/reports/reports.route';
@@ -61,6 +61,11 @@ const attendanceController = new AttendanceController();
 // --- Public API Routes ---
 apiRouter.post('/auth/register', validateRequest(registerSchema), (req, res, next) => userController.register(req, res, next));
 apiRouter.post('/auth/login', validateRequest(loginSchema), (req, res, next) => userController.login(req, res, next));
+apiRouter.post('/auth/verify-signin-otp', validateRequest(verifySignInOtpSchema), (req, res, next) => userController.verifySignInOtp(req, res, next));
+apiRouter.post('/auth/forgot-password', validateRequest(forgotPasswordSchema), (req, res, next) => userController.forgotPassword(req, res, next));
+apiRouter.post('/auth/verify-reset-otp', validateRequest(verifyResetOtpSchema), (req, res, next) => userController.verifyResetOtp(req, res, next));
+apiRouter.post('/auth/reset-password', validateRequest(resetPasswordSchema), (req, res, next) => userController.resetPassword(req, res, next));
+apiRouter.post('/auth/resend-otp', validateRequest(resendAuthOtpSchema), (req, res, next) => userController.resendAuthOtp(req, res, next));
 apiRouter.post('/logout', (req, res, next) => userController.logout(req, res, next));
 apiRouter.get('/invitations/:token', (req, res, next) => userController.verifyInvitation(req, res, next));
 

@@ -7,6 +7,12 @@ import { validateRequest } from "../../src/middlewares/validation.middleware";
 import {
   registerSchema,
   loginSchema,
+  verifySignInOtpSchema,
+  forgotPasswordSchema,
+  verifyResetOtpSchema,
+  resetPasswordSchema,
+  resendAuthOtpSchema,
+  changePasswordSchema,
   myAnnouncementsQuerySchema,
   myDirectoryQuerySchema,
   myHolidayQuerySchema,
@@ -37,7 +43,39 @@ router.post("/auth/signin", validateRequest(loginSchema), (req, res, next) =>
 router.post("/auth/signup", validateRequest(registerSchema), (req, res, next) =>
   userController.register(req, res, next),
 );
+router.post(
+  "/auth/verify-signin-otp",
+  validateRequest(verifySignInOtpSchema),
+  (req, res, next) => userController.verifySignInOtp(req, res, next),
+);
+router.post(
+  "/auth/forgot-password",
+  validateRequest(forgotPasswordSchema),
+  (req, res, next) => userController.forgotPassword(req, res, next),
+);
+router.post(
+  "/auth/verify-reset-otp",
+  validateRequest(verifyResetOtpSchema),
+  (req, res, next) => userController.verifyResetOtp(req, res, next),
+);
+router.post(
+  "/auth/reset-password",
+  validateRequest(resetPasswordSchema),
+  (req, res, next) => userController.resetPassword(req, res, next),
+);
+router.post(
+  "/auth/resend-otp",
+  validateRequest(resendAuthOtpSchema),
+  (req, res, next) => userController.resendAuthOtp(req, res, next),
+);
 router.get("/logout", (req, res, next) => userController.logout(req, res, next));
+router.post(
+  "/auth/change-password",
+  authMiddleware,
+  tenantIsolationMiddleware,
+  validateRequest(changePasswordSchema),
+  (req, res, next) => userController.changePassword(req as any, res, next),
+);
 
 // Public subscription plan catalog
 router.get("/subscription-plans", (req, res, next) =>
