@@ -1,5 +1,38 @@
 import type { AttendanceWithEmployee } from "@/types";
 
+function toStatusToken(value: unknown): string {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "_");
+}
+
+/** Apply employee/status filters to an attendance list (UI safety net). */
+export function filterAttendanceRecords(
+  records: AttendanceWithEmployee[],
+  filters: { employeeId?: string | null; status?: string },
+): AttendanceWithEmployee[] {
+  return records.filter((record) => {
+    if (
+      filters.employeeId &&
+      String(record.employeeId) !== String(filters.employeeId)
+    ) {
+      return false;
+    }
+
+    if (filters.status && filters.status !== "all") {
+      const status = toStatusToken(
+        (record as any).status ?? (record as any).attendanceStatus,
+      );
+      if (status !== filters.status) {
+        return false;
+      }
+    }
+
+    return true;
+  });
+}
+
 /**
  * Extract distinct attendance statuses from attendance records
  * Returns a sorted list with "all" as the first option
@@ -15,13 +48,6 @@ export function getDistinctAttendanceStatuses(
   // State machine states are internal and should not be exposed in filters
   const statusSet = new Set<string>();
   
-  const toStatusToken = (value: unknown): string => {
-    return String(value || "")
-      .trim()
-      .toLowerCase()
-      .replace(/\s+/g, "_");
-  };
-
   records.forEach((record) => {
     const status = toStatusToken((record as any).status ?? (record as any).attendanceStatus);
     // Only include attendanceStatus, ignore stateMachineState

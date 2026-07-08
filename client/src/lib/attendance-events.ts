@@ -19,12 +19,12 @@ let currentReconnectDelay = RECONNECT_DELAY;
 
 const DEBOUNCE_MS = 500;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-const pendingEmployeeIds = new Set<number>();
+const pendingEmployeeIds = new Set<string>();
 let needsFullInvalidation = false;
 
-function scheduleInvalidation(queryClient: QueryClient, employeeId?: number) {
-  if (employeeId != null) {
-    pendingEmployeeIds.add(employeeId);
+function scheduleInvalidation(queryClient: QueryClient, employeeId?: string | number) {
+  if (employeeId != null && String(employeeId).trim() !== "") {
+    pendingEmployeeIds.add(String(employeeId));
   } else {
     needsFullInvalidation = true;
   }
@@ -61,13 +61,19 @@ function scheduleInvalidation(queryClient: QueryClient, employeeId?: number) {
           // Only refresh per-employee lists for the employees who actually punched.
           if (route === "/api/attendance") {
             const qEmpId = query.queryKey[1];
-            return qEmpId === null || (typeof qEmpId === "number" && ids.has(qEmpId));
+            return (
+              qEmpId == null ||
+              (typeof qEmpId === "string" && ids.has(qEmpId)) ||
+              (typeof qEmpId === "number" && ids.has(String(qEmpId)))
+            );
           }
 
           // Heatmap: only refresh for the specific employee
           if (route === "/api/attendance/heatmap") {
             return query.queryKey.some(
-              (k) => typeof k === "number" && ids.has(k)
+              (k) =>
+                (typeof k === "string" && ids.has(k)) ||
+                (typeof k === "number" && ids.has(String(k))),
             );
           }
 
@@ -109,7 +115,7 @@ export function startAttendanceEventSource(queryClient: QueryClient): void {
           // Schedule a debounced invalidation, scoped to the punching employee when known
           scheduleInvalidation(
             queryClient,
-            data.employeeId != null ? Number(data.employeeId) : undefined
+            data.employeeId != null ? String(data.employeeId) : undefined
           );
         }
 
