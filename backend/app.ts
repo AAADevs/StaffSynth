@@ -130,6 +130,15 @@ apiRouter.use('/attendance', attendanceRoutes);
 // --- Mount Global API Prefix ---
 app.use('/api', apiRouter);
 
+// --- Serve React Frontend ---
+const frontendPath = path.resolve(process.cwd(), "../dist/public");
+
+app.use(express.static(frontendPath));
+
+app.get(/.*/, (req, res) => {
+  res.sendFile(path.join(frontendPath, "index.html"));
+});
+
 // --- Global Error Handler ---
 app.use(errorHandler);
 
