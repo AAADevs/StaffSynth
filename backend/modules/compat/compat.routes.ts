@@ -7,7 +7,7 @@ import { validateRequest } from "../../src/middlewares/validation.middleware";
 import {
   registerSchema,
   loginSchema,
-  verifySignInOtpSchema,
+  verifySignupOtpSchema,
   forgotPasswordSchema,
   verifyResetOtpSchema,
   resetPasswordSchema,
@@ -44,9 +44,9 @@ router.post("/auth/signup", validateRequest(registerSchema), (req, res, next) =>
   userController.register(req, res, next),
 );
 router.post(
-  "/auth/verify-signin-otp",
-  validateRequest(verifySignInOtpSchema),
-  (req, res, next) => userController.verifySignInOtp(req, res, next),
+  "/auth/verify-signup-otp",
+  validateRequest(verifySignupOtpSchema),
+  (req, res, next) => userController.verifySignupOtp(req, res, next),
 );
 router.post(
   "/auth/forgot-password",

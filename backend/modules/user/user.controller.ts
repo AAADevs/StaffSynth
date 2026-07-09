@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from "express";
+import jwt from "jsonwebtoken";
 import { UserService } from "./user.service";
 import { AuthRequest } from "../../src/middlewares/auth.middleware";
 import { isRequesterSuperAdmin } from "../../src/middlewares/rbac.middleware";
@@ -6,8 +7,8 @@ import { Role } from "@prisma/client";
 import {
   clearAuthCookie,
   setAuthCookie,
-  signAuthToken,
 } from "../../src/common/auth-token";
+import { isSuperAdminRole } from "../../src/common/super-admin-session";
 
 const userService = new UserService();
 
@@ -15,14 +16,23 @@ export class UserController {
   async register(req: Request, res: Response, next: NextFunction) {
     try {
       const result = await userService.register(req.body);
-      const { user } = result;
 
-      const token = signAuthToken(user);
-      setAuthCookie(res, token);
+      if ("otpRequired" in result && result.otpRequired) {
+        return res.status(201).json({
+          message: result.message,
+          email: result.email,
+          otpRequired: true,
+          company: result.company,
+        });
+      }
+
+      const { user } = result;
+      const session = await userService.issueSessionForUser(user);
+      setAuthCookie(res, session.token);
 
       res.status(201).json({
         message: "Account created successfully",
-        user,
+        user: session.user,
       });
     } catch (error) {
       next(error);
@@ -52,8 +62,12 @@ export class UserController {
 
   async login(req: Request, res: Response, next: NextFunction) {
     try {
-      // Password check only — OTP required before session cookie is set
       const result = await userService.login(req.body);
+
+      if ("emailVerificationRequired" in result && result.emailVerificationRequired) {
+        clearAuthCookie(res);
+        return res.json(result);
+      }
 
       if (process.env.NODE_ENV === "production") {
         const email = String(req.body.email ?? "").trim().toLowerCase();
@@ -82,17 +96,20 @@ export class UserController {
         }
       }
 
-      clearAuthCookie(res);
-      res.json(result);
+      setAuthCookie(res, result.token);
+      res.json({ user: result.user, message: "Signed in successfully" });
     } catch (err: any) {
       const status = err.statusCode || 401;
-      return res.status(status).json({ message: err.message });
+      return res.status(status).json({
+        message: err.message,
+        ...(status === 409 ? { alreadySignedInElsewhere: true } : {}),
+      });
     }
   }
 
-  async verifySignInOtp(req: Request, res: Response, next: NextFunction) {
+  async verifySignupOtp(req: Request, res: Response, next: NextFunction) {
     try {
-      const { user, token } = await userService.verifySignInOtp(req.body);
+      const { user, token } = await userService.verifySignupOtp(req.body);
 
       if (process.env.NODE_ENV === "production" && user.tenantId) {
         try {
@@ -114,10 +131,13 @@ export class UserController {
       }
 
       setAuthCookie(res, token);
-      res.json({ user, message: "Signed in successfully" });
+      res.json({ user, message: "Email verified. Welcome to StaffSynth!" });
     } catch (err: any) {
       const status = err.statusCode || 400;
-      return res.status(status).json({ message: err.message });
+      return res.status(status).json({
+        message: err.message,
+        ...(status === 409 ? { alreadySignedInElsewhere: true } : {}),
+      });
     }
   }
 
@@ -180,6 +200,22 @@ export class UserController {
 
   async logout(req: Request, res: Response, next: NextFunction) {
     try {
+      const token = req.cookies?.auth_token;
+      if (token) {
+        try {
+          const decoded = jwt.verify(
+            token,
+            process.env.JWT_SECRET || "secret",
+          ) as { id?: string; role?: string };
+
+          if (decoded.id && isSuperAdminRole(decoded.role)) {
+            await userService.clearSuperAdminSession(decoded.id);
+          }
+        } catch {
+          // Cookie may be expired or invalid; still clear it below.
+        }
+      }
+
       clearAuthCookie(res);
       return res.status(200).json({ message: "Logged out successfully" });
     } catch (err: any) {

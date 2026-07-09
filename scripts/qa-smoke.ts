@@ -49,8 +49,8 @@ async function signIn(email: string, cookieHeader: string | null) {
   return response;
 }
 
-async function verifySignInOtp(email: string, code: string) {
-  return requestJson("/api/auth/verify-signin-otp", {
+async function verifySignupOtp(email: string, code: string) {
+  return requestJson("/api/auth/verify-signup-otp", {
     method: "POST",
     body: JSON.stringify({ email, code }),
   });
@@ -126,21 +126,21 @@ async function main() {
     console.log(`[QA] Signing in with provided credentials: ${email}`);
     const signInResponse = await signIn(email, null);
     ensureOk(signInResponse, "Sign-in");
-    const otpCode = process.env.QA_OTP;
-    if (!otpCode) {
-      throw new Error(
-        "Sign-in now requires email OTP. Set QA_OTP to the 6-digit code from the inbox (or omit QA_EMAIL to use signup).",
-      );
-    }
-    const verifyResponse = await verifySignInOtp(email, otpCode);
-    ensureOk(verifyResponse, "Verify sign-in OTP");
-    cookieHeader = normalizeCookieHeader(getSetCookies(verifyResponse));
+    cookieHeader = normalizeCookieHeader(getSetCookies(signInResponse));
   } else {
     email = `qa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@example.com`;
     console.log(`[QA] Signing up with generated user: ${email}`);
     const signUpResponse = await signUp(email);
     ensureOk(signUpResponse, "Sign-up");
-    cookieHeader = normalizeCookieHeader(getSetCookies(signUpResponse));
+    const otpCode = process.env.QA_OTP;
+    if (!otpCode) {
+      throw new Error(
+        "Sign-up requires email OTP verification. Set QA_OTP to the 6-digit code from the inbox (or set QA_EMAIL to sign in with an existing account).",
+      );
+    }
+    const verifyResponse = await verifySignupOtp(email, otpCode);
+    ensureOk(verifyResponse, "Verify signup OTP");
+    cookieHeader = normalizeCookieHeader(getSetCookies(verifyResponse));
   }
 
   if (!cookieHeader) {

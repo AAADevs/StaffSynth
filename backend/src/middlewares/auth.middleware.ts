@@ -1,8 +1,12 @@
 // src/middlewares/auth.middleware.ts
-import { Request, Response, NextFunction } from 'express';
-import jwt from 'jsonwebtoken';
+import { Request, Response, NextFunction } from "express";
+import jwt from "jsonwebtoken";
 import "multer";
-import { prisma } from '../services/prisma.service';
+import { prisma } from "../services/prisma.service";
+import {
+  hasActiveSuperAdminSession,
+  isSuperAdminRole,
+} from "../common/super-admin-session";
 
 export interface AuthRequest extends Request {
   user?: {
@@ -35,20 +39,54 @@ export const authMiddleware = async (req: AuthRequest, res: Response, next: Next
       email: string;
       role: string;
       v?: number;
+      sid?: string;
     };
 
     const user = await prisma.user.findFirst({
       where: { id: decoded.id, isActive: true, deletedAt: null },
-      select: { id: true, authTokenVersion: true, tenantId: true },
+      select: {
+        id: true,
+        authTokenVersion: true,
+        tenantId: true,
+        role: true,
+        activeSessionId: true,
+        sessionExpiresAt: true,
+      },
     });
 
     if (!user) {
-      return res.status(401).json({ message: 'Invalid or expired token' });
+      return res.status(401).json({ message: "Invalid or expired token" });
     }
 
     const tokenVersion = decoded.v ?? 0;
     if (tokenVersion !== user.authTokenVersion) {
-      return res.status(401).json({ message: 'Session expired. Please sign in again.' });
+      return res.status(401).json({ message: "Session expired. Please sign in again." });
+    }
+
+    if (isSuperAdminRole(user.role)) {
+      if (
+        !user.activeSessionId ||
+        !decoded.sid ||
+        decoded.sid !== user.activeSessionId
+      ) {
+        return res.status(401).json({
+          message:
+            "Your session is no longer active. Sign out on your other device or sign in again.",
+          sessionInvalidated: true,
+        });
+      }
+
+      if (
+        user.sessionExpiresAt &&
+        user.sessionExpiresAt <= new Date() &&
+        !hasActiveSuperAdminSession(user)
+      ) {
+        await prisma.user.update({
+          where: { id: user.id },
+          data: { activeSessionId: null, sessionExpiresAt: null },
+        });
+        return res.status(401).json({ message: "Session expired. Please sign in again." });
+      }
     }
     
     // 2. Attach the decoded token (which has your tenantId) to req.user

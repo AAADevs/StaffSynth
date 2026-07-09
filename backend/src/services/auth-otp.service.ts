@@ -34,7 +34,7 @@ export class AuthOtpService {
     email: string;
     purpose: AuthOtpPurpose;
     firstName?: string | null;
-    emailKind: "sign_in" | "password_reset";
+    emailKind: "sign_in" | "sign_up" | "password_reset";
   }) {
     const email = normalizeEmail(params.email);
 

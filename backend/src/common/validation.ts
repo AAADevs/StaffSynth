@@ -33,6 +33,8 @@ export const verifySignInOtpSchema = z.object({
   code: z.string().regex(/^\d{6}$/, "Verification code must be 6 digits"),
 });
 
+export const verifySignupOtpSchema = verifySignInOtpSchema;
+
 export const forgotPasswordSchema = z.object({
   email: z.string().email(),
 });
@@ -49,7 +51,7 @@ export const resetPasswordSchema = z.object({
 
 export const resendAuthOtpSchema = z.object({
   email: z.string().email(),
-  purpose: z.enum(["SIGN_IN", "PASSWORD_RESET"]),
+  purpose: z.enum(["SIGN_IN", "SIGN_UP", "PASSWORD_RESET"]),
 });
 
 export const changePasswordSchema = z.object({

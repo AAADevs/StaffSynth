@@ -7,17 +7,24 @@ export type AuthTokenUser = {
   email: string;
   role: string | null;
   authTokenVersion?: number;
+  activeSessionId?: string | null;
 };
 
 export function signAuthToken(user: AuthTokenUser) {
+  const payload: Record<string, unknown> = {
+    id: user.id,
+    tenantId: user.tenantId,
+    email: user.email,
+    role: user.role,
+    v: user.authTokenVersion ?? 0,
+  };
+
+  if (user.role === "SUPER_ADMIN" && user.activeSessionId) {
+    payload.sid = user.activeSessionId;
+  }
+
   return jwt.sign(
-    {
-      id: user.id,
-      tenantId: user.tenantId,
-      email: user.email,
-      role: user.role,
-      v: user.authTokenVersion ?? 0,
-    },
+    payload,
     process.env.JWT_SECRET || "secret",
     { expiresIn: "30d" },
   );

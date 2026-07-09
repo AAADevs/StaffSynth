@@ -9,7 +9,7 @@ function escapeHtml(value: unknown) {
     .replace(/'/g, "&#39;");
 }
 
-type OtpEmailKind = "sign_in" | "password_reset";
+type OtpEmailKind = "sign_in" | "sign_up" | "password_reset";
 
 function createTransporter() {
   return nodemailer.createTransport({
@@ -33,13 +33,18 @@ export async function sendOtpEmail(params: {
   const currentYear = new Date().getFullYear();
 
   const isReset = kind === "password_reset";
+  const isSignUp = kind === "sign_up";
   const subject = isReset
     ? "Your StaffSynth password reset code"
-    : "Your StaffSynth sign-in code";
-  const title = isReset ? "Password reset" : "Sign-in verification";
+    : isSignUp
+      ? "Verify your StaffSynth account"
+      : "Your StaffSynth sign-in code";
+  const title = isReset ? "Password reset" : isSignUp ? "Account verification" : "Sign-in verification";
   const intro = isReset
     ? "Use the code below to reset your StaffSynth password. All other sessions will be signed out after a successful reset."
-    : "Use the code below to finish signing in to your StaffSynth workspace.";
+    : isSignUp
+      ? "Use the code below to verify your email and finish creating your StaffSynth account."
+      : "Use the code below to finish signing in to your StaffSynth workspace.";
 
   const transporter = createTransporter();
 

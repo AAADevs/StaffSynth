@@ -11,7 +11,7 @@ import { PasswordInput } from "@/components/ui/password-input";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import { APP_LOGO } from "@/lib/constants";
 
-type AuthMode = "signin" | "signup" | "forgot" | "signin-otp" | "reset-otp" | "reset-password";
+type AuthMode = "signin" | "signup" | "forgot" | "signup-otp" | "reset-otp" | "reset-password";
 
 interface AuthDialogProps {
   open: boolean;
@@ -23,6 +23,7 @@ interface AuthDialogProps {
 async function readApiError(response: Response, fallback: string) {
   let errorMessage = fallback;
   let subscriptionExpired = false;
+  let alreadySignedInElsewhere = false;
 
   try {
     const contentType = response.headers.get("content-type");
@@ -30,6 +31,7 @@ async function readApiError(response: Response, fallback: string) {
       const error = await response.json();
       errorMessage = error.message || error.error || errorMessage;
       subscriptionExpired = Boolean(error.subscriptionExpired);
+      alreadySignedInElsewhere = Boolean(error.alreadySignedInElsewhere);
     } else {
       const text = await response.text();
       if (text.includes("<!DOCTYPE") || text.includes("<html")) {
@@ -44,7 +46,7 @@ async function readApiError(response: Response, fallback: string) {
     errorMessage = `Server error (${response.status}). Please try again.`;
   }
 
-  return { errorMessage, subscriptionExpired };
+  return { errorMessage, subscriptionExpired, alreadySignedInElsewhere };
 }
 
 export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitationToken }: AuthDialogProps) {
@@ -119,7 +121,7 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
     if (!email) return;
     setIsResending(true);
     try {
-      const purpose = mode === "reset-otp" || mode === "reset-password" ? "PASSWORD_RESET" : "SIGN_IN";
+      const purpose = mode === "reset-otp" || mode === "reset-password" ? "PASSWORD_RESET" : "SIGN_UP";
       const response = await fetch("/api/auth/resend-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -210,6 +212,19 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
         }
 
         const responseData = await response.json();
+
+        if (responseData.otpRequired) {
+          setOtpCode("");
+          setMode("signup-otp");
+          toast({
+            title: invitationToken ? "Almost there!" : "Check your email",
+            description:
+              responseData.message ||
+              "We sent a 6-digit verification code to your email. Verify to finish creating your account.",
+          });
+          return;
+        }
+
         toast({
           title: invitationToken ? "Welcome to the team!" : "Company created!",
           description: invitationToken
@@ -239,7 +254,7 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
         });
 
         if (!response.ok) {
-          const { errorMessage, subscriptionExpired } = await readApiError(
+          const { errorMessage, subscriptionExpired, alreadySignedInElsewhere } = await readApiError(
             response,
             "Invalid email or password",
           );
@@ -255,17 +270,38 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
             return;
           }
 
+          if (alreadySignedInElsewhere) {
+            toast({
+              title: "Already signed in elsewhere",
+              description: errorMessage,
+              variant: "destructive",
+              duration: 10000,
+            });
+            setIsLoading(false);
+            return;
+          }
+
           throw new Error(errorMessage);
         }
 
         const data = await response.json();
-        setOtpCode("");
-        setMode("signin-otp");
+
+        if (data.emailVerificationRequired) {
+          setOtpCode("");
+          setMode("signup-otp");
+          toast({
+            title: "Verify your email",
+            description: data.message || "Please verify your email to continue. A new code was sent.",
+          });
+          return;
+        }
+
         toast({
-          title: "Check your email",
-          description: data.message || "We sent a 6-digit verification code to your email.",
+          title: "Welcome back!",
+          description: "Signing you in...",
         });
-      } else if (mode === "signin-otp") {
+        goToApp();
+      } else if (mode === "signup-otp") {
         if (!/^\d{6}$/.test(otpCode.trim())) {
           toast({
             title: "Invalid code",
@@ -276,7 +312,7 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
           return;
         }
 
-        const response = await fetch("/api/auth/verify-signin-otp", {
+        const response = await fetch("/api/auth/verify-signup-otp", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "include",
@@ -284,7 +320,7 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
         });
 
         if (!response.ok) {
-          const { errorMessage, subscriptionExpired } = await readApiError(
+          const { errorMessage, subscriptionExpired, alreadySignedInElsewhere } = await readApiError(
             response,
             "Invalid verification code",
           );
@@ -298,12 +334,22 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
             setIsLoading(false);
             return;
           }
+          if (alreadySignedInElsewhere) {
+            toast({
+              title: "Already signed in elsewhere",
+              description: errorMessage,
+              variant: "destructive",
+              duration: 10000,
+            });
+            setIsLoading(false);
+            return;
+          }
           throw new Error(errorMessage);
         }
 
         toast({
-          title: "Welcome back!",
-          description: "Signing you in...",
+          title: "Email verified!",
+          description: "Welcome to StaffSynth. Signing you in...",
         });
         goToApp();
       } else if (mode === "forgot") {
@@ -452,8 +498,8 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
       ? "Welcome Back"
       : mode === "signup"
         ? "Get Started"
-        : mode === "signin-otp"
-          ? "Verify Sign In"
+        : mode === "signup-otp"
+          ? "Verify Your Email"
           : mode === "reset-otp"
             ? "Enter Reset Code"
             : mode === "reset-password"
@@ -467,8 +513,8 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
         ? invitationToken
           ? "You've been invited! Create your account to join the team."
           : "Create your company workspace and start your 3-day free trial. You'll be the admin."
-        : mode === "signin-otp"
-          ? `Enter the 6-digit code sent to ${email}`
+        : mode === "signup-otp"
+          ? `Enter the 6-digit code sent to ${email} to verify your account`
           : mode === "reset-otp"
             ? `Enter the 6-digit code sent to ${email}`
             : mode === "reset-password"
@@ -477,15 +523,15 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
 
   const submitLabel =
     mode === "signin"
-      ? "Continue"
+      ? "Sign In"
       : mode === "signup"
         ? invitationToken
           ? "Join Team"
           : "Create Account"
         : mode === "forgot"
           ? "Send Code"
-          : mode === "signin-otp"
-            ? "Verify & Sign In"
+          : mode === "signup-otp"
+            ? "Verify & Continue"
             : mode === "reset-otp"
               ? "Verify Code"
               : "Update Password";
@@ -666,7 +712,7 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
             </div>
           )}
 
-          {(mode === "signin-otp" || mode === "reset-otp") && (
+          {(mode === "signup-otp" || mode === "reset-otp") && (
             <div className="space-y-2">
               <Label htmlFor="otpCode" className="text-sm font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                 Verification Code <span className="text-[#ff3e7a]">*</span>
@@ -822,17 +868,17 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
                   Sign in
                 </button>
               </p>
-            ) : mode === "signin-otp" ? (
+            ) : mode === "signup-otp" ? (
               <p className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Wrong account?{" "}
+                Wrong email?{" "}
                 <button
                   type="button"
-                  onClick={() => switchMode("signin")}
+                  onClick={() => switchMode("signup")}
                   className="text-[#b24cff] hover:text-[#d08cff] hover:underline font-medium"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
-                  data-testid="link-back-credentials"
+                  data-testid="link-back-signup"
                 >
-                  Back to sign in
+                  Back to sign up
                 </button>
               </p>
             ) : (

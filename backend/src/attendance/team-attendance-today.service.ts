@@ -24,14 +24,14 @@ export interface TeamMemberTodayAttendance {
   workDate: string;
   attendanceStatus: TeamMemberTodayStatus;
   rawStatus: AttendanceStatus | null;
-  clockIn: Date | null;
-  clockOut: Date | null;
+  clockIn: string | null;
+  clockOut: string | null;
   isClockedIn: boolean;
 }
 
 function resolveTodayStatus(
   status: AttendanceStatus | undefined,
-  checkIn: Date | null | undefined,
+  checkIn: string | null | undefined,
 ): TeamMemberTodayStatus {
   if (!status) return "absent";
 

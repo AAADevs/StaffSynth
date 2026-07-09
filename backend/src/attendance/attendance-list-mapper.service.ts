@@ -33,6 +33,7 @@ export interface AttendanceListItem {
   biometricStatus?: string | null;
   deviceLogHash?: string | null;
   hasOverride?: boolean;
+  overrideReason?: string | null;
   attendanceFlag?: {
     severity: "red" | "yellow";
     code: string;
@@ -158,6 +159,7 @@ export function mapAttendanceRecordToListItem(
     isManual: source === "manual" || record.isManualEdit === true,
     isOverride,
     hasOverride: isOverride,
+    overrideReason: record.overrideReason ?? null,
     isOvertime: overtimeMinutes > 0,
     overtimeEligible: canShowOvertime,
     overtimeMinutes,

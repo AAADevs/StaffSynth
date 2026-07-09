@@ -89,6 +89,7 @@ model Tenant {
 
 enum AuthOtpPurpose {
   SIGN_IN
+  SIGN_UP
   PASSWORD_RESET
 }
 
@@ -101,9 +102,13 @@ model User {
   lastName  String?
   role      Role?   @default(USER)
   isActive  Boolean @default(true)
+  emailVerified Boolean @default(true)
   invitationTokenVersion Int @default(0)
   /// Bumped on password reset/change to invalidate all existing JWTs
   authTokenVersion Int @default(0)
+  /// Super Admin single-device session id (embedded in JWT as sid)
+  activeSessionId  String?
+  sessionExpiresAt DateTime?
 
   customRoleId String?
   customRole   RoleDefinition? @relation(fields: [customRoleId], references: [id])

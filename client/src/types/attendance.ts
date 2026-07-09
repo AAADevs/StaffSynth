@@ -39,6 +39,7 @@ export interface AttendanceListItem {
   biometricStatus?: string | null;
   deviceLogHash?: string | null;
   hasOverride?: boolean;
+  overrideReason?: string | null;
   attendanceFlag?: AttendanceFlag | null;
   overriddenWorkHours?: string | number | null;
   flags?: Record<string, boolean>;

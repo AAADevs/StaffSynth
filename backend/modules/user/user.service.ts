@@ -15,6 +15,13 @@ import {
   signAuthToken,
   signPasswordResetToken,
 } from "../../src/common/auth-token";
+import {
+  generateSessionId,
+  getSessionExpiresAt,
+  hasActiveSuperAdminSession,
+  isSuperAdminRole,
+  SUPER_ADMIN_ALREADY_SIGNED_IN_MESSAGE,
+} from "../../src/common/super-admin-session";
 function httpError(message: string, statusCode = 400): Error & { statusCode: number } {
   const err = new Error(message) as Error & { statusCode: number };
   err.statusCode = statusCode;
@@ -148,13 +155,14 @@ export class UserService {
           firstName: firstName,
           lastName: lastName,
           name: fullName,
+          emailVerified: true,
           // Invalidate any prior sessions tied to the invite/pending account
           authTokenVersion: { increment: 1 },
           invitationTokenVersion: { increment: 1 },
         },
       });
 
-      return { user };
+      return { user, otpRequired: false as const };
     }
     // CASE 2: New Company Signup
     return await prisma.$transaction(async (tx) => {
@@ -178,6 +186,7 @@ export class UserService {
           name: fullName,
           role: Role.SUPER_ADMIN,
           tenantId: tenant.id,
+          emailVerified: false,
         },
       });
 
@@ -191,7 +200,21 @@ export class UserService {
       } catch {
         // Signup should succeed even if subscription seed fails
       }
-      return result;
+
+      await authOtpService.issueOtp({
+        userId: result.user.id,
+        email: result.user.email,
+        purpose: AuthOtpPurpose.SIGN_UP,
+        firstName: result.user.firstName,
+        emailKind: "sign_up",
+      });
+
+      return {
+        otpRequired: true as const,
+        email: result.user.email,
+        message: "Verification code sent to your email.",
+        company: { name: companyName },
+      };
     });
   }
 
@@ -303,7 +326,57 @@ export class UserService {
     return String(email ?? "").trim().toLowerCase();
   }
 
-  /** Step 1 of sign-in: validate password, email OTP, do not issue session yet. */
+  private async assertSuperAdminCanSignIn(user: {
+    role: Role | null;
+    activeSessionId: string | null;
+    sessionExpiresAt: Date | null;
+  }) {
+    if (!hasActiveSuperAdminSession(user)) return;
+    throw httpError(SUPER_ADMIN_ALREADY_SIGNED_IN_MESSAGE, 409);
+  }
+
+  async establishSuperAdminSession(userId: string) {
+    return prisma.user.update({
+      where: { id: userId },
+      data: {
+        activeSessionId: generateSessionId(),
+        sessionExpiresAt: getSessionExpiresAt(),
+      },
+    });
+  }
+
+  async clearSuperAdminSession(userId: string) {
+    return prisma.user.update({
+      where: { id: userId },
+      data: {
+        activeSessionId: null,
+        sessionExpiresAt: null,
+      },
+    });
+  }
+
+  async issueSessionForUser(user: {
+    id: string;
+    tenantId: string;
+    email: string;
+    role: Role | null;
+    authTokenVersion: number;
+    firstName: string | null;
+    lastName: string | null;
+    name: string | null;
+    activeSessionId?: string | null;
+    sessionExpiresAt?: Date | null;
+    [key: string]: unknown;
+  }) {
+    const sessionUser = isSuperAdminRole(user.role)
+      ? await this.establishSuperAdminSession(user.id)
+      : user;
+
+    const token = signAuthToken(sessionUser);
+    return { user: this.sanitizeUser(sessionUser), token };
+  }
+
+  /** Sign-in: validate password and issue session (no OTP). */
   async login(data: { email: string; password: string }) {
     const email = this.normalizeEmail(data.email);
     const user = await prisma.user.findUnique({ where: { email } });
@@ -318,23 +391,32 @@ export class UserService {
     const isValid = await bcrypt.compare(data.password, user.password);
     if (!isValid) throw httpError("Invalid credentials", 401);
 
-    await authOtpService.issueOtp({
-      userId: user.id,
-      email: user.email,
-      purpose: AuthOtpPurpose.SIGN_IN,
-      firstName: user.firstName,
-      emailKind: "sign_in",
+    if (!user.emailVerified) {
+      await authOtpService.issueOtp({
+        userId: user.id,
+        email: user.email,
+        purpose: AuthOtpPurpose.SIGN_UP,
+        firstName: user.firstName,
+        emailKind: "sign_up",
+      });
+      return {
+        emailVerificationRequired: true as const,
+        email: user.email,
+        message: "Please verify your email. A new verification code has been sent.",
+      };
+    }
+
+    await this.assertSuperAdminCanSignIn({
+      role: user.role,
+      activeSessionId: user.activeSessionId,
+      sessionExpiresAt: user.sessionExpiresAt,
     });
 
-    return {
-      otpRequired: true as const,
-      email: user.email,
-      message: "Verification code sent to your email.",
-    };
+    return this.issueSessionForUser(user);
   }
 
-  /** Step 2 of sign-in: verify OTP and issue session cookie token. */
-  async verifySignInOtp(data: { email: string; code: string }) {
+  /** Verify signup OTP and issue session. */
+  async verifySignupOtp(data: { email: string; code: string }) {
     const email = this.normalizeEmail(data.email);
     const user = await prisma.user.findUnique({ where: { email } });
     if (!user || user.isActive === false || user.deletedAt) {
@@ -343,12 +425,22 @@ export class UserService {
 
     await authOtpService.verifyOtp({
       userId: user.id,
-      purpose: AuthOtpPurpose.SIGN_IN,
+      purpose: AuthOtpPurpose.SIGN_UP,
       code: data.code,
     });
 
-    const token = signAuthToken(user);
-    return { user: this.sanitizeUser(user), token };
+    const verifiedUser = await prisma.user.update({
+      where: { id: user.id },
+      data: { emailVerified: true },
+    });
+
+    await this.assertSuperAdminCanSignIn({
+      role: verifiedUser.role,
+      activeSessionId: verifiedUser.activeSessionId,
+      sessionExpiresAt: verifiedUser.sessionExpiresAt,
+    });
+
+    return this.issueSessionForUser(verifiedUser);
   }
 
   async requestPasswordReset(emailInput: string) {
@@ -438,20 +530,21 @@ export class UserService {
       },
     });
 
-    const token = signAuthToken(updated);
+    const session = await this.issueSessionForUser(updated);
     return {
-      user: this.sanitizeUser(updated),
-      token,
+      ...session,
       message: "Password updated. You are signed in.",
     };
   }
 
-  async resendAuthOtp(data: { email: string; purpose: "SIGN_IN" | "PASSWORD_RESET" }) {
+  async resendAuthOtp(data: { email: string; purpose: "SIGN_IN" | "SIGN_UP" | "PASSWORD_RESET" }) {
     const email = this.normalizeEmail(data.email);
     const purpose =
       data.purpose === "PASSWORD_RESET"
         ? AuthOtpPurpose.PASSWORD_RESET
-        : AuthOtpPurpose.SIGN_IN;
+        : data.purpose === "SIGN_UP"
+          ? AuthOtpPurpose.SIGN_UP
+          : AuthOtpPurpose.SIGN_IN;
 
     const user = await prisma.user.findUnique({ where: { email } });
     if (!user || user.isActive === false || user.deletedAt) {
@@ -467,7 +560,11 @@ export class UserService {
       purpose,
       firstName: user.firstName,
       emailKind:
-        purpose === AuthOtpPurpose.PASSWORD_RESET ? "password_reset" : "sign_in",
+        purpose === AuthOtpPurpose.PASSWORD_RESET
+          ? "password_reset"
+          : purpose === AuthOtpPurpose.SIGN_UP
+            ? "sign_up"
+            : "sign_in",
     });
 
     return {
@@ -509,10 +606,9 @@ export class UserService {
       },
     });
 
-    const token = signAuthToken(updated);
+    const session = await this.issueSessionForUser(updated);
     return {
-      user: this.sanitizeUser(updated),
-      token,
+      ...session,
       message: "Password changed successfully. Other devices were signed out.",
     };
   }
