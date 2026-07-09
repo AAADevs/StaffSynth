@@ -4,6 +4,10 @@
 
 import ZKLib from "node-zklib";
 import logger from "../common/logger";
+import {
+  DEFAULT_COMPANY_TIMEZONE,
+  parseDeviceLocalTimeString,
+} from "../common/company-time";
 
 export interface ZkDeviceConfig {
   ip: string;
@@ -64,18 +68,21 @@ export class ZktecoOpsService {
     }
   }
 
-  async fetchAttendanceRecords(config: ZkDeviceConfig) {
+  async fetchAttendanceRecords(
+    config: ZkDeviceConfig,
+    timezone: string = DEFAULT_COMPANY_TIMEZONE,
+  ) {
     return this.withConnection(config, async (zk) => {
       const { data: logs } = await zk.getAttendances();
       if (!logs?.length) return [];
       return logs.map((log: any) => {
         const rawTime = log.recordTime?.toString() || "";
-        const cleanTime = rawTime.split(" GMT")[0];
+        const parsed = parseDeviceLocalTimeString(rawTime, timezone);
         return {
           biometricUserId: String(
             log.deviceUserId ?? log.userId ?? log.uid ?? "",
           ),
-          timestamp: new Date(cleanTime),
+          timestamp: parsed ?? new Date(NaN),
           verifyMode: log.verifyMode ?? 1,
           name: log.name ?? log.userName ?? "",
         };

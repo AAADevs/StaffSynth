@@ -9,6 +9,7 @@ import {
   setAuthCookie,
 } from "../../src/common/auth-token";
 import { isSuperAdminRole } from "../../src/common/super-admin-session";
+import { markUserLoggedOut } from "../../src/common/user-activity";
 
 const userService = new UserService();
 
@@ -210,6 +211,9 @@ export class UserController {
 
           if (decoded.id && isSuperAdminRole(decoded.role)) {
             await userService.clearSuperAdminSession(decoded.id);
+          }
+          if (decoded.id) {
+            await markUserLoggedOut(decoded.id);
           }
         } catch {
           // Cookie may be expired or invalid; still clear it below.

@@ -7,6 +7,7 @@ import {
   hasActiveSuperAdminSession,
   isSuperAdminRole,
 } from "../common/super-admin-session";
+import { touchUserActivity } from "../common/user-activity";
 
 export interface AuthRequest extends Request {
   user?: {
@@ -58,6 +59,11 @@ export const authMiddleware = async (req: AuthRequest, res: Response, next: Next
       return res.status(401).json({ message: "Invalid or expired token" });
     }
 
+    // Never trust JWT tenant alone — must match the user's actual tenant in DB
+    if (decoded.tenantId !== user.tenantId) {
+      return res.status(401).json({ message: "Invalid tenant context" });
+    }
+
     const tokenVersion = decoded.v ?? 0;
     if (tokenVersion !== user.authTokenVersion) {
       return res.status(401).json({ message: "Session expired. Please sign in again." });
@@ -89,17 +95,18 @@ export const authMiddleware = async (req: AuthRequest, res: Response, next: Next
       }
     }
     
-    // 2. Attach the decoded token (which has your tenantId) to req.user
+    // Use DB tenant as source of truth for all downstream tenant-scoped queries
     req.user = {
       id: decoded.id,
-      tenantId: decoded.tenantId,
+      tenantId: user.tenantId,
       email: decoded.email,
       role: decoded.role,
     };
 
-    req.tenantId = decoded.tenantId;
+    req.tenantId = user.tenantId;
 
-    
+    touchUserActivity(user.id);
+
     next();
   } catch (error) {
     return res.status(401).json({ message: 'Invalid or expired token' });

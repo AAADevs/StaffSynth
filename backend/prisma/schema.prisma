@@ -109,6 +109,8 @@ model User {
   /// Super Admin single-device session id (embedded in JWT as sid)
   activeSessionId  String?
   sessionExpiresAt DateTime?
+  /// Updated on sign-in and periodic API activity; used for online-user counts
+  lastActiveAt     DateTime?
 
   customRoleId String?
   customRole   RoleDefinition? @relation(fields: [customRoleId], references: [id])

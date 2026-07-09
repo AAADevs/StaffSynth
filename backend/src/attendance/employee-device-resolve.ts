@@ -21,8 +21,7 @@ export function parseDeviceRecordTime(
     log.timestamp?.toString() ||
     log.time?.toString() ||
     "";
-  const cleanTime = rawTime.split(" GMT")[0].trim();
-  const parsed = parseDeviceLocalTimeString(cleanTime, timezone);
+  const parsed = parseDeviceLocalTimeString(rawTime, timezone);
   return parsed ?? new Date(NaN);
 }
 

@@ -1,4 +1,3 @@
-import { parse } from "date-fns";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { prisma } from "../services/prisma.service";
 
@@ -85,29 +84,73 @@ export function iterateCompanyDateKeys(
   return keys;
 }
 
-/** Parse device-local punch strings using company timezone (not server TZ). */
+const UTC_ISO_SUFFIX = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+/** Strip JS-style " GMT+0500" suffix from device strings before parsing. */
+export function normalizeDeviceTimeInput(raw: string): string {
+  return raw.trim().split(" GMT")[0].trim();
+}
+
+function padTimeToHms(timePart: string): string {
+  const withoutMs = timePart.replace(/\.\d+$/, "");
+  if (/^\d{1,2}:\d{2}:\d{2}$/.test(withoutMs)) {
+    const [h, m, s] = withoutMs.split(":");
+    return `${h.padStart(2, "0")}:${m}:${s}`;
+  }
+  if (/^\d{1,2}:\d{2}$/.test(withoutMs)) {
+    const [h, m] = withoutMs.split(":");
+    return `${h.padStart(2, "0")}:${m}:00`;
+  }
+  return withoutMs;
+}
+
+function parseNaiveWallClock(
+  datePart: string,
+  timePart: string,
+  timezone: string,
+): Date | null {
+  try {
+    return fromZonedTime(`${datePart}T${padTimeToHms(timePart)}`, timezone);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Parse device-local punch strings using company timezone (never server TZ).
+ * Naive wall-clock values (no Z/offset) are interpreted in `timezone`.
+ */
 export function parseDeviceLocalTimeString(
   localTime: string,
   timezone: string,
 ): Date | null {
-  const trimmed = localTime.trim();
-  const formats = [
-    "yyyy-MM-dd HH:mm:ss",
-    "yyyy-MM-dd HH:mm",
-    "yyyy/MM/dd HH:mm:ss",
-  ];
-  for (const fmt of formats) {
-    try {
-      const local = parse(trimmed, fmt, new Date());
-      if (!isNaN(local.getTime())) {
-        return fromZonedTime(local, timezone);
-      }
-    } catch {
-      // try next format
-    }
+  const trimmed = normalizeDeviceTimeInput(localTime);
+  if (!trimmed) return null;
+
+  if (UTC_ISO_SUFFIX.test(trimmed)) {
+    const instant = new Date(trimmed);
+    return isNaN(instant.getTime()) ? null : instant;
   }
-  const d = new Date(trimmed);
-  return isNaN(d.getTime()) ? null : d;
+
+  const naiveMatch = trimmed.match(
+    /^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}:\d{2}(?::\d{2})?(?:\.\d{1,3})?)/,
+  );
+  if (naiveMatch) {
+    return parseNaiveWallClock(naiveMatch[1], naiveMatch[2], timezone);
+  }
+
+  const slashMatch = trimmed.match(
+    /^(\d{4})\/(\d{2})\/(\d{2})\s+(\d{1,2}:\d{2}(?::\d{2})?)/,
+  );
+  if (slashMatch) {
+    return parseNaiveWallClock(
+      `${slashMatch[1]}-${slashMatch[2]}-${slashMatch[3]}`,
+      slashMatch[4],
+      timezone,
+    );
+  }
+
+  return null;
 }
 
 export function holidayDateKey(date: Date, timezone: string): string {

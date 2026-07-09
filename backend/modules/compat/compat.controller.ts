@@ -22,6 +22,7 @@ import { PayrollService } from "../payroll/payroll.service";
 import { LoanService } from "../loan/loan.service";
 import { LeaveService } from "../leave/leave.service";
 import { deleteTenantAndAllData } from "../tenant/tenant-delete.service";
+import { getOnlineUsersSnapshot } from "../../src/services/online-users.service";
 import {
   listNotifications,
   unreadNotificationCount,
@@ -1903,6 +1904,21 @@ export class CompatController {
         return res.status(404).json({ error: error.message });
       }
       res.status(500).json({ error: error.message || "Failed to delete leave type" });
+    }
+  }
+
+  /** GET /api/system/online-users — tenant-scoped; never accepts tenantId from client */
+  async getOnlineUsers(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.user?.tenantId;
+      if (!tenantId || req.tenantId !== tenantId) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
+
+      const snapshot = await getOnlineUsersSnapshot(tenantId);
+      res.json(snapshot);
+    } catch (error) {
+      next(error);
     }
   }
 

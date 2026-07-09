@@ -22,6 +22,7 @@ import {
   isSuperAdminRole,
   SUPER_ADMIN_ALREADY_SIGNED_IN_MESSAGE,
 } from "../../src/common/super-admin-session";
+import { markUserLoggedIn } from "../../src/common/user-activity";
 function httpError(message: string, statusCode = 400): Error & { statusCode: number } {
   const err = new Error(message) as Error & { statusCode: number };
   err.statusCode = statusCode;
@@ -372,8 +373,9 @@ export class UserService {
       ? await this.establishSuperAdminSession(user.id)
       : user;
 
-    const token = signAuthToken(sessionUser);
-    return { user: this.sanitizeUser(sessionUser), token };
+    const activeUser = await markUserLoggedIn(sessionUser.id);
+    const token = signAuthToken(activeUser);
+    return { user: this.sanitizeUser(activeUser), token };
   }
 
   /** Sign-in: validate password and issue session (no OTP). */

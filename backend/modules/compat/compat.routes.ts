@@ -329,6 +329,9 @@ router.get("/leave-settings-audit", requirePermission("leaves", "view"), (req, r
 router.get("/system/super-admins/current", requireSystemRole(Role.SUPER_ADMIN), (req, res, next) =>
   compat.getCurrentSuperAdmin(req, res, next),
 );
+router.get("/system/online-users", requireSystemRole(Role.SUPER_ADMIN), (req, res, next) =>
+  compat.getOnlineUsers(req, res, next),
+);
 router.delete("/system/super-admins/current", requireSystemRole(Role.SUPER_ADMIN), (req, res, next) =>
   compat.deleteCurrentSuperAdmin(req, res, next),
 );
