@@ -23,7 +23,6 @@ interface AuthDialogProps {
 async function readApiError(response: Response, fallback: string) {
   let errorMessage = fallback;
   let subscriptionExpired = false;
-  let alreadySignedInElsewhere = false;
 
   try {
     const contentType = response.headers.get("content-type");
@@ -31,7 +30,6 @@ async function readApiError(response: Response, fallback: string) {
       const error = await response.json();
       errorMessage = error.message || error.error || errorMessage;
       subscriptionExpired = Boolean(error.subscriptionExpired);
-      alreadySignedInElsewhere = Boolean(error.alreadySignedInElsewhere);
     } else {
       const text = await response.text();
       if (text.includes("<!DOCTYPE") || text.includes("<html")) {
@@ -46,7 +44,7 @@ async function readApiError(response: Response, fallback: string) {
     errorMessage = `Server error (${response.status}). Please try again.`;
   }
 
-  return { errorMessage, subscriptionExpired, alreadySignedInElsewhere };
+  return { errorMessage, subscriptionExpired };
 }
 
 export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitationToken }: AuthDialogProps) {
@@ -254,7 +252,7 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
         });
 
         if (!response.ok) {
-          const { errorMessage, subscriptionExpired, alreadySignedInElsewhere } = await readApiError(
+          const { errorMessage, subscriptionExpired } = await readApiError(
             response,
             "Invalid email or password",
           );
@@ -265,17 +263,6 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
               description: errorMessage || "Your trial has expired. Please subscribe to continue.",
               variant: "destructive",
               duration: 8000,
-            });
-            setIsLoading(false);
-            return;
-          }
-
-          if (alreadySignedInElsewhere) {
-            toast({
-              title: "Already signed in elsewhere",
-              description: errorMessage,
-              variant: "destructive",
-              duration: 10000,
             });
             setIsLoading(false);
             return;
@@ -320,7 +307,7 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
         });
 
         if (!response.ok) {
-          const { errorMessage, subscriptionExpired, alreadySignedInElsewhere } = await readApiError(
+          const { errorMessage, subscriptionExpired } = await readApiError(
             response,
             "Invalid verification code",
           );
@@ -330,16 +317,6 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
               description: errorMessage,
               variant: "destructive",
               duration: 8000,
-            });
-            setIsLoading(false);
-            return;
-          }
-          if (alreadySignedInElsewhere) {
-            toast({
-              title: "Already signed in elsewhere",
-              description: errorMessage,
-              variant: "destructive",
-              duration: 10000,
             });
             setIsLoading(false);
             return;

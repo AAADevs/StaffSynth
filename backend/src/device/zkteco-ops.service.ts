@@ -6,7 +6,7 @@ import ZKLib from "node-zklib";
 import logger from "../common/logger";
 import {
   DEFAULT_COMPANY_TIMEZONE,
-  parseDeviceLocalTimeString,
+  coerceDevicePunchInstant,
 } from "../common/company-time";
 
 export interface ZkDeviceConfig {
@@ -76,13 +76,13 @@ export class ZktecoOpsService {
       const { data: logs } = await zk.getAttendances();
       if (!logs?.length) return [];
       return logs.map((log: any) => {
-        const rawTime = log.recordTime?.toString() || "";
-        const parsed = parseDeviceLocalTimeString(rawTime, timezone);
+        const timestamp =
+          coerceDevicePunchInstant(log.recordTime, timezone) ?? new Date(NaN);
         return {
           biometricUserId: String(
             log.deviceUserId ?? log.userId ?? log.uid ?? "",
           ),
-          timestamp: parsed ?? new Date(NaN),
+          timestamp,
           verifyMode: log.verifyMode ?? 1,
           name: log.name ?? log.userName ?? "",
         };

@@ -76,8 +76,7 @@ export const authMiddleware = async (req: AuthRequest, res: Response, next: Next
         decoded.sid !== user.activeSessionId
       ) {
         return res.status(401).json({
-          message:
-            "Your session is no longer active. Sign out on your other device or sign in again.",
+          message: "You signed in on another device. Please sign in again.",
           sessionInvalidated: true,
         });
       }

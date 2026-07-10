@@ -163,6 +163,34 @@ export function parseDeviceLocalTimeString(
 }
 
 /**
+ * Normalize ZKTeco / node-zklib punch times (Date, epoch, or string) to a UTC instant.
+ * node-zklib returns `recordTime` as a Date — do not stringify those before parsing.
+ */
+export function coerceDevicePunchInstant(
+  value: unknown,
+  timezone: string = DEFAULT_COMPANY_TIMEZONE,
+): Date | null {
+  if (value instanceof Date) {
+    return isNaN(value.getTime()) ? null : value;
+  }
+
+  if (typeof value === "number" && Number.isFinite(value)) {
+    const ms = value < 1e12 ? value * 1000 : value;
+    const instant = new Date(ms);
+    return isNaN(instant.getTime()) ? null : instant;
+  }
+
+  const rawTime = String(value ?? "").trim();
+  if (!rawTime) return null;
+
+  const parsed = parseDeviceLocalTimeString(rawTime, timezone);
+  if (parsed) return parsed;
+
+  const fallback = new Date(normalizeDeviceTimeInput(rawTime));
+  return isNaN(fallback.getTime()) ? null : fallback;
+}
+
+/**
  * UTC-server bug: device wall clock was stored as a UTC instant (e.g. 10:54Z instead of 05:54Z).
  * Reinterpret the UTC date/time digits as company-local wall clock.
  */

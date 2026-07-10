@@ -18,9 +18,7 @@ import {
 import {
   generateSessionId,
   getSessionExpiresAt,
-  hasActiveSuperAdminSession,
   isSuperAdminRole,
-  SUPER_ADMIN_ALREADY_SIGNED_IN_MESSAGE,
 } from "../../src/common/super-admin-session";
 import { markUserLoggedIn } from "../../src/common/user-activity";
 function httpError(message: string, statusCode = 400): Error & { statusCode: number } {
@@ -348,15 +346,6 @@ export class UserService {
     return String(email ?? "").trim().toLowerCase();
   }
 
-  private async assertSuperAdminCanSignIn(user: {
-    role: Role | null;
-    activeSessionId: string | null;
-    sessionExpiresAt: Date | null;
-  }) {
-    if (!hasActiveSuperAdminSession(user)) return;
-    throw httpError(SUPER_ADMIN_ALREADY_SIGNED_IN_MESSAGE, 409);
-  }
-
   async establishSuperAdminSession(userId: string) {
     return prisma.user.update({
       where: { id: userId },
@@ -429,12 +418,6 @@ export class UserService {
       };
     }
 
-    await this.assertSuperAdminCanSignIn({
-      role: user.role,
-      activeSessionId: user.activeSessionId,
-      sessionExpiresAt: user.sessionExpiresAt,
-    });
-
     return this.issueSessionForUser(user);
   }
 
@@ -455,12 +438,6 @@ export class UserService {
     const verifiedUser = await prisma.user.update({
       where: { id: user.id },
       data: { emailVerified: true },
-    });
-
-    await this.assertSuperAdminCanSignIn({
-      role: verifiedUser.role,
-      activeSessionId: verifiedUser.activeSessionId,
-      sessionExpiresAt: verifiedUser.sessionExpiresAt,
     });
 
     return this.issueSessionForUser(verifiedUser);

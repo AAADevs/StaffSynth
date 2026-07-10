@@ -101,10 +101,7 @@ export class UserController {
       res.json({ user: result.user, message: "Signed in successfully" });
     } catch (err: any) {
       const status = err.statusCode || 401;
-      return res.status(status).json({
-        message: err.message,
-        ...(status === 409 ? { alreadySignedInElsewhere: true } : {}),
-      });
+      return res.status(status).json({ message: err.message });
     }
   }
 
@@ -135,10 +132,7 @@ export class UserController {
       res.json({ user, message: "Email verified. Welcome to StaffSynth!" });
     } catch (err: any) {
       const status = err.statusCode || 400;
-      return res.status(status).json({
-        message: err.message,
-        ...(status === 409 ? { alreadySignedInElsewhere: true } : {}),
-      });
+      return res.status(status).json({ message: err.message });
     }
   }
 
