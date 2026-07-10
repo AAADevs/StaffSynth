@@ -400,6 +400,9 @@ router.post("/admin/attendance/dedup", requirePermission("attendance", "manage")
 router.post("/admin/attendance/fix-timezone-offset", requirePermission("attendance", "manage"), (req, res, next) =>
   compat.fixTimezoneOffset(req, res, next),
 );
+router.post("/admin/attendance/repair-device-timestamps", requirePermission("attendance", "manage"), (req, res, next) =>
+  compat.repairDeviceWallClockTimestamps(req, res, next),
+);
 router.get("/admin/device-mapping/unmapped", requirePermission("biometric_devices", "view"), (req, res, next) =>
   compat.getUnmappedDeviceUsers(req, res, next),
 );

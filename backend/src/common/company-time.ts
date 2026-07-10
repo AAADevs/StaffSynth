@@ -150,7 +150,40 @@ export function parseDeviceLocalTimeString(
     );
   }
 
+  if (/^\d{10,13}$/.test(trimmed)) {
+    const ms =
+      trimmed.length === 13
+        ? parseInt(trimmed, 10)
+        : parseInt(trimmed, 10) * 1000;
+    const instant = new Date(ms);
+    return isNaN(instant.getTime()) ? null : instant;
+  }
+
   return null;
+}
+
+/**
+ * UTC-server bug: device wall clock was stored as a UTC instant (e.g. 10:54Z instead of 05:54Z).
+ * Reinterpret the UTC date/time digits as company-local wall clock.
+ */
+export function correctWallClockMisstoredUtcInstant(
+  instant: Date,
+  timezone: string,
+): Date {
+  const utcWall = formatInTimeZone(instant, "UTC", "yyyy-MM-dd HH:mm:ss");
+  return fromZonedTime(utcWall.replace(" ", "T"), timezone);
+}
+
+/** Heuristic for punches ingested before the wall-clock parser fix on UTC servers. */
+export function isLikelyWallClockStoredAsUtc(
+  instant: Date,
+  timezone: string,
+): boolean {
+  const utcHour = parseInt(formatInTimeZone(instant, "UTC", "H"), 10);
+  const tzHour = parseInt(formatInTimeZone(instant, timezone, "H"), 10);
+  let hourDiff = tzHour - utcHour;
+  if (hourDiff < 0) hourDiff += 24;
+  return hourDiff >= 4 && hourDiff <= 6 && utcHour >= 8 && utcHour <= 12;
 }
 
 export function holidayDateKey(date: Date, timezone: string): string {

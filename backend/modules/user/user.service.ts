@@ -133,13 +133,14 @@ export class UserService {
 
   async register(data: any) {
     const {
-      email,
+      email: rawEmail,
       password,
       firstName,
       lastName,
       companyName,
       invitationToken,
     } = data;
+    const email = this.normalizeEmail(rawEmail);
     const hashedPassword = await bcrypt.hash(password, 10);
 
     // Construct the display name for the 'name' field
@@ -165,6 +166,18 @@ export class UserService {
 
       return { user, otpRequired: false as const };
     }
+
+    const existingUser = await prisma.user.findUnique({
+      where: { email },
+      select: { id: true },
+    });
+    if (existingUser) {
+      throw httpError(
+        "An account with this email already exists. Please sign in instead.",
+        409,
+      );
+    }
+
     // CASE 2: New Company Signup
     return await prisma.$transaction(async (tx) => {
       const tenant = await tx.tenant.create({
@@ -189,6 +202,14 @@ export class UserService {
           tenantId: tenant.id,
           emailVerified: false,
         },
+      }).catch((error) => {
+        if (isPrismaUniqueError(error, "email")) {
+          throw httpError(
+            "An account with this email already exists. Please sign in instead.",
+            409,
+          );
+        }
+        throw error;
       });
 
       return { user, tenant };

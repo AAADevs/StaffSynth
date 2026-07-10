@@ -797,6 +797,26 @@ export class CompatController {
     }
   }
 
+  /** POST /api/admin/attendance/repair-device-timestamps — fix UTC-server wall-clock ingest bug */
+  async repairDeviceWallClockTimestamps(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const daysBack = parseInt(String(req.body?.daysBack ?? 30), 10) || 30;
+      const apply =
+        req.body?.dryRun === false ||
+        req.body?.dryRun === "false" ||
+        req.body?.confirm === true ||
+        req.body?.confirm === "true";
+      res.json(
+        await attendanceAdminService.repairDeviceWallClockTimestamps(req.tenantId!, {
+          daysBack,
+          dryRun: !apply,
+        }),
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async getUnmappedDeviceUsers(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       res.json(await attendanceAdminService.getUnmappedDeviceUsers(req.tenantId!));
