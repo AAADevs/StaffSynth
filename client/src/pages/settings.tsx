@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo } from "react";
 import { useLocation } from "wouter";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Building, Shield, Bell, Settings as SettingsIcon, Fingerprint } from "lucide-react";
+import { Building, Shield, Bell, Settings as SettingsIcon, Fingerprint, CreditCard } from "lucide-react";
+import { SubscriptionBilling } from "@/components/subscription-billing";
 import { CompanyInfoForm } from "@/components/company-info-form";
 import { SecuritySettings } from "@/components/security-settings";
 import { SystemSettings } from "@/components/system-settings";
@@ -21,6 +22,7 @@ export default function Settings() {
     () => [
       ...(canViewSettings ? ["company"] : []),
       "security",
+      "billing",
       ...(canViewSettings ? ["notifications", "system"] : []),
       ...(canViewDevices ? ["devices"] : []),
     ],
@@ -58,7 +60,7 @@ export default function Settings() {
         </div>
 
         <Tabs value={activeTab} onValueChange={setActiveTab} className="relative">
-          <TabsList className={`grid w-full gap-1 h-auto p-1 mb-6 ${isBasicUser ? "grid-cols-1" : "grid-cols-5"}`} data-testid="tabs-settings">
+          <TabsList className="grid w-full gap-1 h-auto p-1 mb-6" data-testid="tabs-settings" style={{ gridTemplateColumns: `repeat(${availableTabs.length}, minmax(0, 1fr))` }}>
             {canViewSettings && (
               <>
                 <TabsTrigger 
@@ -82,6 +84,16 @@ export default function Settings() {
               <Shield className="w-4 h-4 flex-shrink-0" />
               <span className="hidden sm:inline">Security</span>
               <span className="sm:hidden">Sec.</span>
+            </TabsTrigger>
+            <TabsTrigger
+              value="billing"
+              className="gap-1 sm:gap-2 px-2 sm:px-3 py-2 text-xs sm:text-sm"
+              style={{ fontFamily: "'Aeonik', sans-serif" }}
+              data-testid="tab-billing"
+            >
+              <CreditCard className="w-4 h-4 flex-shrink-0" />
+              <span className="hidden sm:inline">Billing</span>
+              <span className="sm:hidden">Bill.</span>
             </TabsTrigger>
             {(canViewSettings || canViewDevices) && (
               <>
@@ -133,6 +145,10 @@ export default function Settings() {
 
         <TabsContent value="security" className="space-y-4 mt-6">
           <SecuritySettings isBasicUser={isBasicUser} />
+        </TabsContent>
+
+        <TabsContent value="billing" className="space-y-4 mt-6">
+          <SubscriptionBilling />
         </TabsContent>
 
         {(canViewSettings || canViewDevices) && (
