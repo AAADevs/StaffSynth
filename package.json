@@ -10,6 +10,7 @@
     "dev:backend": "npm --prefix backend run dev",
     "build": "cross-env NODE_ENV=production vite build",
     "build:backend": "npm --prefix backend run build",
+    "prisma:studio": "npx prisma studio",
     "preview": "vite preview --port 3000 --strictPort",
     "start": "vite preview --port 3000 --strictPort",
     "start:backend": "npm --prefix backend run start",

@@ -12,6 +12,7 @@ import {
   type HolidayDateRange,
 } from "./leave-days.util";
 import { assertWorkDatesMutable } from "../../src/payroll/payroll-period-lock.service";
+import { leaveAccrualService } from "./leave-accrual.service";
 
 function inferLeaveType(name: string): LeaveType {
   const normalized = name.toLowerCase();
@@ -136,16 +137,16 @@ export class LeaveService {
       throw notFoundError("Leave policy not found");
     }
 
-    const entitlement = Number(policy.maxDaysPerYear || 0);
+    const initial = leaveAccrualService.getInitialBalanceForPolicy(policy);
     return tx.leaveBalance.create({
       data: {
         tenantId,
         employeeId,
         leavePolicyId,
         year,
-        totalAllocated: entitlement,
-        used: 0,
-        available: entitlement,
+        totalAllocated: initial.totalAllocated,
+        used: initial.used,
+        available: initial.available,
       },
     });
   }
@@ -654,62 +655,20 @@ export class LeaveService {
       return [];
     }
 
-    const [existingBalances, policies] = await Promise.all([
-      prisma.leaveBalance.findMany({
-        where: { tenantId, employeeId, year },
-        include: { policy: { select: { name: true } } },
-      }),
-      prisma.leavePolicy.findMany({
-        where: { tenantId, isActive: true },
-      }),
-    ]);
-
     const employeeName = `${employee.firstName} ${employee.lastName}`;
-
-    if (existingBalances.length > 0) {
-      return existingBalances.map((b) => ({
-        entitlement: Number(b.totalAllocated || 0),
-        policyId: b.leavePolicyId,
-        policyName: b.policy?.name || "Unknown Policy",
-        remaining: Number(b.available || 0),
-        used: Number(b.used || 0),
-        year: b.year,
-        employeeId: b.employeeId,
-        employeeName,
-      }));
-    }
-
-    const newBalances = await Promise.all(
-      policies.map(async (policy) => {
-        const entitlement = Number(policy.maxDaysPerYear || 0);
-
-        const created = await prisma.leaveBalance.create({
-          data: {
-            tenantId,
-            employeeId,
-            leavePolicyId: policy.id,
-            year,
-            totalAllocated: entitlement,
-            used: 0,
-            available: entitlement,
-          },
-          include: { policy: { select: { name: true } } },
-        });
-
-        return {
-          entitlement: Number(created.totalAllocated),
-          policyId: created.leavePolicyId,
-          policyName: created.policy?.name,
-          remaining: Number(created.available),
-          used: Number(created.used),
-          year: created.year,
-          employeeId,
-          employeeName,
-        };
-      }),
+    return leaveAccrualService.syncEmployeeYearBalances(
+      tenantId,
+      employeeId,
+      year,
+      employeeName,
     );
+  }
 
-    return newBalances;
+  async syncTenantAccruals(tenantId: string, year?: number) {
+    return leaveAccrualService.syncTenantAccruals(
+      tenantId,
+      year ?? new Date().getFullYear(),
+    );
   }
 
   async getAllEmployeeBalances(

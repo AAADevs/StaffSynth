@@ -1,12 +1,18 @@
 import { Router } from 'express';
 import { LeaveController } from './leave.controller';
 import { requirePermission } from '../../src/middlewares/rbac.middleware';
+import { startLeaveAccrualScheduler } from './leave-accrual.scheduler';
 
 const router = Router();
 const leaveController = new LeaveController();
 
+startLeaveAccrualScheduler();
+
 // Preview countable leave days for a date range
 router.get('/preview-days', (req, res, next) => leaveController.previewDays(req, res, next));
+
+// Accrual sync
+router.post('/accrual/sync', requirePermission("leaves", "edit"), (req, res, next) => leaveController.syncAccruals(req, res, next));
 
 // Balance check
 router.get('/balance', requirePermission("leaves", "view"), (req, res, next) => leaveController.getBalance(req, res, next));
