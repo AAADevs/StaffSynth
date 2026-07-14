@@ -110,9 +110,22 @@ export const assignReportingManagerSchema = z.object({
 
 
 export const createEmployeeSchema = z.object({
-  employeeId: z.string().min(1, "Employee ID is required"), // e.g., "CC021"
-  firstName: z.string().min(1, "First name is required"),
-  lastName: z.string().min(1, "Last name is required"),
+  employeeId: z
+    .string()
+    .trim()
+    .min(1, "Employee ID is required")
+    .max(10, "Employee ID must be 10 characters or less")
+    .regex(/^[a-zA-Z0-9]+$/, "Employee ID can only contain letters and numbers"),
+  firstName: z
+    .string()
+    .trim()
+    .min(1, "First name is required")
+    .regex(/^[\p{L}\s'-]+$/u, "First name can only contain letters"),
+  lastName: z
+    .string()
+    .trim()
+    .min(1, "Last name is required")
+    .regex(/^[\p{L}\s'-]+$/u, "Last name can only contain letters"),
   email: z.string().email().optional().or(z.literal("")),
   phone: z
     .string()
@@ -133,22 +146,73 @@ export const createEmployeeSchema = z.object({
   // IDs for relations
   departmentId: z.string().uuid("Invalid department selection"),
   shiftId: z.string().uuid("Invalid shift selection"),
-  biometricId: z.string().optional(), // Maps to "17" in your JSON
+  biometricId: z.string().optional(),
+  reportingManagerId: z.string().uuid().optional().nullable().or(z.literal("")),
+
+  // Personal / identity
+  dateOfBirth: z.string().optional().nullable().or(z.literal("")),
+  maritalStatus: z.string().optional().or(z.literal("")),
+  nationality: z.string().optional().or(z.literal("")),
+  nationalId: z.string().optional().or(z.literal("")),
+  country: z.string().optional().or(z.literal("")),
+  province: z.string().optional().or(z.literal("")),
+  city: z.string().optional().or(z.literal("")),
+  emergencyContactName: z.string().optional().or(z.literal("")),
+  emergencyContactRelationship: z.string().optional().or(z.literal("")),
+  emergencyContactPhone: z.string().optional().or(z.literal("")),
+
+  // Employment
+  employmentType: z.string().optional().or(z.literal("")),
+  probationPeriod: z.string().optional().or(z.literal("")),
+  companyName: z.string().optional().or(z.literal("")),
+  branch: z.string().optional().or(z.literal("")),
+  team: z.string().optional().or(z.literal("")),
+  designation: z.string().optional().or(z.literal("")),
+  workLocation: z.string().optional().or(z.literal("")),
+  workMode: z.string().optional().or(z.literal("")),
   
   // Finance & Salary (Coerced to handle form string inputs)
   salaryType: z.enum(["MONTHLY", "HOURLY"]).default("MONTHLY"),
   basicSalary: z.coerce.number().min(0).default(0),
   medicalAllowance: z.coerce.number().min(0).default(0),
   transportationAllowance: z.coerce.number().min(0).default(0),
+  houseAllowance: z.coerce.number().min(0).default(0),
+  otherAllowances: z.coerce.number().min(0).default(0),
   overtimeRate: z.coerce.number().min(0).default(1.5),
   overtimeEligible: z.boolean().default(false),
   currency: z.string().default("PKR"),
+  payrollGroup: z.string().optional().or(z.literal("")),
+  payFrequency: z.string().optional().or(z.literal("")),
+  hourlyRate: z.coerce.number().min(0).optional().nullable(),
+  overtimeHourlyRate: z.coerce.number().min(0).optional().nullable(),
+  monthlyTaxDeduction: z.coerce.number().min(0).optional().nullable(),
+
+  // Bank & Tax
+  bankName: z.string().optional().or(z.literal("")),
+  accountTitle: z.string().optional().or(z.literal("")),
+  accountNumber: z.string().optional().or(z.literal("")),
+  iban: z.string().optional().or(z.literal("")),
+  bankBranchName: z.string().optional().or(z.literal("")),
+  taxNumber: z.string().optional().or(z.literal("")),
+  taxCategory: z.string().optional().or(z.literal("")),
   
   // Status and Dates
   status: z.enum(["active", "inactive", "terminated"]).default("active"),
   hireDate: z.string().optional().nullable(), // Accepts ISO strings or null
   isExemptEmployee: z.boolean().default(false),
   photoUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  nicFrontDocumentUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  nicBackDocumentUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  qualificationDocumentUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  employerCertificateUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  passportDocumentUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  additionalCertificatesUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  resumeDocumentUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  appointmentLetterUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  experienceCertificateUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  signedContractUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  ndaDocumentUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  otherDocumentsUrl: z.string().trim().max(1000).optional().or(z.literal("")),
 });
 
 export const updateEmployeeSchema = createEmployeeSchema.partial();

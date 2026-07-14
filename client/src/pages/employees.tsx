@@ -310,21 +310,20 @@ export default function Employees() {
                         <X className="w-6 h-6" />
                       </DialogClose>
                       <div className="relative flex-1 w-full overflow-y-auto min-h-0">
-                        <div className="relative w-[720px] min-h-[1224px] pb-4">
-                          <div className="absolute flex flex-col gap-1 left-[32px] top-[24px] w-[656px]">
+                        <div className="relative w-[720px] pb-4">
+                          <div className="relative flex flex-col gap-1 px-8 pt-6 pb-2">
                             <h2 className="text-2xl font-medium text-[#f9faff] leading-8" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                              {editingEmployee ? "Edit Employee" : "Add New Employees"}
+                              Employee Onboarding
                             </h2>
                             <p className="text-sm text-[#c3c8d9] leading-6" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                              Create a new employee record in the system
+                              Complete each step to register a new employee
                             </p>
                           </div>
-                          <EmployeeForm 
-                            employee={editingEmployee || undefined} 
+                          <EmployeeForm
+                            onCancel={() => setIsCreateOpen(false)}
                             onSuccess={() => {
                               setIsCreateOpen(false);
-                              setEditingEmployee(null);
-                            }} 
+                            }}
                           />
                         </div>
                       </div>
@@ -745,17 +744,18 @@ export default function Employees() {
                 <X className="w-6 h-6" />
               </DialogClose>
               <div className="relative flex-1 w-full overflow-y-auto min-h-0">
-                <div className="relative w-[720px] min-h-[1224px] pb-4">
-                  <div className="absolute flex flex-col gap-1 left-[32px] top-[24px] w-[656px]">
+                <div className="relative w-[720px] pb-4">
+                  <div className="relative flex flex-col gap-1 px-8 pt-6 pb-2">
                     <h2 className="text-2xl font-medium text-[#f9faff] leading-8" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       Edit Employee
                     </h2>
                     <p className="text-sm text-[#c3c8d9] leading-6" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                      Update employee information
+                      Review each step and update employee details
                     </p>
                   </div>
                   <EmployeeForm
                     employee={editingEmployee}
+                    onCancel={() => setEditingEmployee(null)}
                     onSuccess={() => setEditingEmployee(null)}
                   />
                 </div>

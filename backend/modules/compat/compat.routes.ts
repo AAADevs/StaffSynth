@@ -27,7 +27,7 @@ import { SubscriptionPlanController } from "../subscription-plans/subscription-p
 import { Role } from "@prisma/client";
 import { SubscriptionController } from "../subscriptions/subscription.controller";
 import { OnboardingController } from "../onboarding/onboarding.controller";
-import { upload } from "../../src/middlewares/upload.middleware";
+import { upload, documentUpload } from "../../src/middlewares/upload.middleware";
 
 const router = Router();
 const userController = new UserController();
@@ -111,6 +111,15 @@ router.post(
   ]),
   upload.single("file"),
   (req, res, next) => compat.uploadPhoto(req, res, next),
+);
+router.post(
+  "/documents/upload",
+  requireAnyPermission([
+    { resource: "employees", action: "create" },
+    { resource: "employees", action: "edit" },
+  ]),
+  documentUpload.single("document"),
+  (req, res, next) => compat.uploadDocument(req, res, next),
 );
 router.post("/objects/upload", requirePermission("settings", "edit"), upload.single("file"), (req, res, next) =>
   compat.uploadObject(req, res, next),

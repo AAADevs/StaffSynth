@@ -197,15 +197,50 @@ model Employee {
   biometricId  String? // Maps to "17" in your JSON
   deviceUserId String? // Still useful for ZKTeco mapping
 
+  // Personal / identity
+  dateOfBirth                  DateTime?
+  maritalStatus                String?
+  nationality                  String?
+  nationalId                   String? // CNIC / National ID number
+  country                      String?
+  province                     String?
+  city                         String?
+  emergencyContactName         String?
+  emergencyContactRelationship String?
+  emergencyContactPhone        String?
+
+  // Employment extras
+  employmentType  String? // Permanent | Contract | Intern | Part-time
+  probationPeriod String?
+  companyName     String?
+  branch          String?
+  team            String?
+  designation     String?
+  workLocation    String?
+  workMode        String? // Office | Remote | Hybrid
+
   // Salary & Finance
   salaryType              String  @default("MONTHLY") // MONTHLY
   basicSalary             Decimal @default(0) // 6000
   medicalAllowance        Decimal @default(0) // 600
   transportationAllowance Decimal @default(0) // 2000
+  houseAllowance          Decimal @default(0)
+  otherAllowances         Decimal @default(0)
   overtimeRate            Decimal @default(1.5) // 1.5
   overtimeEligible        Boolean @default(false)
   currency                String  @default("PKR") // PKR
   isExemptEmployee        Boolean @default(false)
+  payrollGroup            String?
+  payFrequency            String?
+
+  // Bank & Tax
+  bankName       String?
+  accountTitle   String?
+  accountNumber  String?
+  iban           String?
+  bankBranchName String?
+  taxNumber      String?
+  taxCategory    String?
 
   // Rates (can be nullable based on your JSON)
   hourlyRate          Decimal?

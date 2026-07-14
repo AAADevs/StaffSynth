@@ -344,6 +344,21 @@ export class CompatController {
     }
   }
 
+  /** POST /api/documents/upload */
+  async uploadDocument(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const file = (req as AuthRequest & { file?: Express.Multer.File }).file;
+      if (!file) {
+        return res.status(400).json({ error: "No file uploaded" });
+      }
+      const tenantId = req.tenantId!;
+      const filePath = `/uploads/tenants/${tenantId}/documents/${file.filename}`;
+      res.status(200).json({ filePath, url: filePath });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   /** POST /api/objects/upload */
   async uploadObject(req: AuthRequest, res: Response, next: NextFunction) {
     try {
