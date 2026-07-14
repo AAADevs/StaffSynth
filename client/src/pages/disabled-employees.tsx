@@ -55,22 +55,8 @@ export default function DisabledEmployees() {
   }, [employees, searchTerm]);
 
   return (
-    <div className="flex h-full flex-col gap-6 p-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1
-            className="text-2xl font-medium text-[#f9faff] leading-8"
-            style={{ fontFamily: "'Aeonik', sans-serif" }}
-          >
-            Disabled Employees
-          </h1>
-          <p
-            className="mt-1 text-sm text-[#c3c8d9]"
-            style={{ fontFamily: "'Aeonik', sans-serif" }}
-          >
-            Offboarded employees. Soft-deleted records are not shown here.
-          </p>
-        </div>
+    <div className="flex h-full flex-col gap-4 p-6" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+      <div className="flex w-full justify-end">
         <div className="relative w-full max-w-sm">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#676d7f]" />
           <Input

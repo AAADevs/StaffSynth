@@ -22,8 +22,20 @@ function getInitials(name: string) {
   return `${parts[0]?.[0] ?? ""}${parts[1]?.[0] ?? ""}`.toUpperCase() || "EE";
 }
 
+const rowStyle = {
+  display: "grid",
+  gridTemplateColumns: "140px repeat(11, minmax(64px, 1fr))",
+  columnGap: "12px",
+  alignItems: "center",
+  paddingLeft: "16px",
+  paddingRight: "16px",
+  minWidth: "1020px",
+} as const;
+
 const deductionInputClass =
-  "w-[88px] h-[36px] px-2 text-center text-[13px] text-[#f9faff] placeholder:text-[rgba(195,200,217,0.35)] bg-[rgba(14,22,42,0.8)] border border-[rgba(38,52,83,0.5)] rounded-[8px] outline-none focus:border-[#b24cff] focus:ring-1 focus:ring-[#b24cff] shadow-[0px_8px_16px_-4px_rgba(0,0,0,0.3)]";
+  "w-full max-w-[80px] mx-auto h-[34px] px-1.5 text-center text-[13px] text-[#f9faff] bg-[rgba(14,22,42,0.8)] border border-[rgba(38,52,83,0.5)] rounded-[8px] outline-none focus:border-[#b24cff] focus:ring-1 focus:ring-[#b24cff]";
+
+const headerCellClass = "text-[11px] uppercase tracking-wide text-[#c3c8d9] font-medium";
 
 export default function PayrollTable({
   data = [],
@@ -40,30 +52,28 @@ export default function PayrollTable({
 }) {
   return (
     <div className="relative rounded-[14px] overflow-hidden">
-      <div className="relative bg-[#080d1f] min-h-[56px] overflow-hidden rounded-t-[14px]">
-        <div className="absolute inset-0 bg-[rgba(14,22,42,0.6)]" />
-        <div className="absolute bg-[rgba(178,76,255,0.25)] blur-[80px] w-[120px] h-[120px] -left-6 top-0 pointer-events-none" />
-        <div className="absolute bg-[rgba(47,140,255,0.2)] blur-[80px] w-[160px] h-[80px] right-0 -top-4 pointer-events-none" />
-
-        <div className="relative overflow-x-auto">
-          <div className="flex items-center h-[56px] px-5 gap-3 min-w-[1200px] text-[12px] uppercase tracking-wide text-[#c3c8d9] font-medium">
-            <span className="w-[180px] flex-shrink-0">Employee</span>
-            <span className="w-[80px] flex-shrink-0 text-center">Hours</span>
-            <span className="w-[100px] flex-shrink-0">Basic</span>
-            <span className="w-[90px] flex-shrink-0">Medical</span>
-            <span className="w-[90px] flex-shrink-0">Transport</span>
-            <span className="w-[90px] flex-shrink-0">Hours Pay</span>
-            <span className="w-[100px] flex-shrink-0">Gross</span>
-            <span className="w-[80px] flex-shrink-0">Tax</span>
-            <span className="w-[100px] flex-shrink-0 text-center">Loan</span>
-            <span className="w-[100px] flex-shrink-0 text-center">Advance</span>
-            <span className="w-[110px] flex-shrink-0">Net Salary</span>
-            <span className="w-[120px] flex-shrink-0 text-right">Action</span>
+      <div className="relative overflow-x-auto max-h-[616px] overflow-y-auto">
+        <div className="sticky top-0 z-10 bg-[#080d1f]">
+          <div className="absolute inset-0 bg-[rgba(14,22,42,0.85)]" />
+          <div
+            className="relative h-14"
+            style={rowStyle}
+          >
+            <span className={`${headerCellClass} text-left`}>Employee</span>
+            <span className={`${headerCellClass} text-right`}>Hours</span>
+            <span className={`${headerCellClass} text-right`}>Basic</span>
+            <span className={`${headerCellClass} text-right`}>Medical</span>
+            <span className={`${headerCellClass} text-right`}>Transport</span>
+            <span className={`${headerCellClass} text-right`}>Hours Pay</span>
+            <span className={`${headerCellClass} text-right`}>Gross</span>
+            <span className={`${headerCellClass} text-right`}>Tax</span>
+            <span className={`${headerCellClass} text-center`}>Loan</span>
+            <span className={`${headerCellClass} text-center`}>Advance</span>
+            <span className={`${headerCellClass} text-right`}>Net Salary</span>
+            <span className={`${headerCellClass} text-center`}>Action</span>
           </div>
         </div>
-      </div>
 
-      <div className="relative overflow-x-auto max-h-[560px] overflow-y-auto">
         {data.length === 0 ? (
           <div className="text-center py-16 bg-[rgba(38,52,83,0.4)]">
             <Users className="h-12 w-12 text-[#c3c8d9] mx-auto mb-3 opacity-60" />
@@ -78,74 +88,73 @@ export default function PayrollTable({
             return (
               <div
                 key={row.employeeId}
-                className={`flex items-center px-5 gap-3 min-w-[1200px] min-h-[64px] border-b border-[rgba(38,52,83,0.2)] ${
+                className={`min-h-16 border-b border-[rgba(38,52,83,0.2)] ${
                   isAlternate ? "bg-[rgba(20,27,43,0.7)]" : "bg-[rgba(38,52,83,0.5)]"
                 } hover:bg-[rgba(255,255,255,0.02)] transition-colors`}
+                style={rowStyle}
               >
-                <div className="w-[180px] flex-shrink-0 flex items-center gap-3 min-w-0">
-                  <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#2f8cff] to-[#b24cff] flex items-center justify-center text-white text-xs font-semibold flex-shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#2f8cff] to-[#b24cff] flex items-center justify-center text-white text-[10px] font-semibold flex-shrink-0">
                     {getInitials(row.employeeName)}
                   </div>
-                  <p className="text-[14px] text-[#f9faff] font-medium truncate">
+                  <p className="text-[13px] text-[#f9faff] font-medium truncate leading-tight">
                     {row.employeeName}
                   </p>
                 </div>
 
-                <div className="w-[80px] flex-shrink-0 flex flex-row items-baseline justify-center gap-1 leading-tight">
-                  <p className="text-[14px] text-[#f9faff] tabular-nums">{row.totalHours}</p>
-                  <p className="text-[10px] text-[#c3c8d9] tabular-nums">hrs</p>
+                <div className="text-right tabular-nums leading-tight">
+                  <span className="text-[13px] text-[#f9faff]">{row.totalHours}</span>{" "}
+                  <span className="text-[10px] text-[#c3c8d9]">hrs</span>
                 </div>
 
-                <p className="w-[100px] flex-shrink-0 text-[13px] text-[#c3c8d9] truncate tabular-nums">
+                <p className="text-[13px] text-[#c3c8d9] tabular-nums text-right truncate">
                   {formatAmount(row.basicSalary)}
                 </p>
-                <p className="w-[90px] flex-shrink-0 text-[13px] text-[#c3c8d9] truncate tabular-nums">
+                <p className="text-[13px] text-[#c3c8d9] tabular-nums text-right truncate">
                   {formatAmount(row.medical)}
                 </p>
-                <p className="w-[90px] flex-shrink-0 text-[13px] text-[#c3c8d9] truncate tabular-nums">
+                <p className="text-[13px] text-[#c3c8d9] tabular-nums text-right truncate">
                   {formatAmount(row.transport)}
                 </p>
-                <p className="w-[90px] flex-shrink-0 text-[13px] text-[#c3c8d9] truncate tabular-nums">
+                <p className="text-[13px] text-[#c3c8d9] tabular-nums text-right truncate">
                   {formatAmount(row.hoursPay)}
                 </p>
-                <p className="w-[100px] flex-shrink-0 text-[13px] text-[#f9faff] font-semibold truncate tabular-nums">
+                <p className="text-[13px] text-[#f9faff] font-semibold tabular-nums text-right truncate">
                   {formatAmount(row.grossSalary)}
                 </p>
-                <p className="w-[80px] flex-shrink-0 text-[13px] text-[#ff7bd4] truncate tabular-nums">
+                <p className="text-[13px] text-[#ff7bd4] tabular-nums text-right truncate">
                   {formatAmount(row.tax)}
                 </p>
 
-                <div className="w-[100px] flex-shrink-0 flex justify-center">
+                <div className="flex justify-center">
                   <input
                     type="number"
                     inputMode="decimal"
                     min={0}
                     value={row.loanInput}
-                    placeholder=""
                     onChange={(e) => onLoanChange(row.employeeId, e.target.value)}
                     className={deductionInputClass}
                     aria-label={`Loan deduction for ${row.employeeName}`}
                   />
                 </div>
-                <div className="w-[100px] flex-shrink-0 flex justify-center">
+                <div className="flex justify-center">
                   <input
                     type="number"
                     inputMode="decimal"
                     min={0}
                     value={row.advanceInput}
-                    placeholder=""
                     onChange={(e) => onAdvanceChange(row.employeeId, e.target.value)}
                     className={deductionInputClass}
                     aria-label={`Advance deduction for ${row.employeeName}`}
                   />
                 </div>
 
-                <p className="w-[110px] flex-shrink-0 text-[14px] text-[#2f8cff] font-semibold truncate tabular-nums">
+                <p className="text-[13px] text-[#2f8cff] font-semibold tabular-nums text-right truncate">
                   {formatNetSalary(row.displayNetSalary)}
                 </p>
 
-                {canSave && (
-                  <div className="w-[120px] flex-shrink-0 flex justify-end">
+                <div className="flex justify-center">
+                  {canSave ? (
                     <PurpleLiquidButton
                       onClick={() => onSave(row)}
                       height={32}
@@ -154,8 +163,8 @@ export default function PayrollTable({
                     >
                       Save
                     </PurpleLiquidButton>
-                  </div>
-                )}
+                  ) : null}
+                </div>
               </div>
             );
           })

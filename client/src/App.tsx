@@ -279,7 +279,7 @@ function AuthenticatedLayout() {
     },
     "/employees/disabled": {
       title: "Disabled Employees",
-      description: "View offboarded employees who are no longer active"
+      description: "Offboarded employees who are no longer active."
     },
     "/org-chart": {
       title: "Organization Chart",
