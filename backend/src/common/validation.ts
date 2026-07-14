@@ -219,6 +219,63 @@ export const updateEmployeeSchema = createEmployeeSchema.partial();
 
 export type CreateEmployeeInput = z.infer<typeof createEmployeeSchema>;
 
+const clearanceStatusSchema = z.enum(["Pending", "Approved", "Rejected"]);
+
+export const reasonForLeavingSchema = z.enum([
+  "Resignation",
+  "Termination",
+  "Retirement",
+  "Contract End",
+  "Absconded",
+  "Deceased",
+  "Other",
+]);
+
+export const exitTypeSchema = z.enum(["Voluntary", "Involuntary"]);
+
+export const settlementPaymentMethodSchema = z.enum([
+  "Bank Transfer",
+  "Cash",
+  "Cheque",
+  "Other",
+]);
+
+const moneyAmountSchema = z.preprocess(
+  (value) => {
+    if (value === null || value === undefined || value === "") return 0;
+    return value;
+  },
+  z.coerce.number({ invalid_type_error: "Invalid amount" }).min(0).max(1_000_000_000),
+);
+
+export const offboardEmployeeSchema = z.object({
+  reasonForLeaving: reasonForLeavingSchema,
+  resignationDate: z.string().optional().nullable().or(z.literal("")),
+  lastWorkingDay: z.string().min(1, "Last working day is required"),
+  noticePeriod: z.string().trim().max(100).optional().nullable().or(z.literal("")),
+  effectiveTerminationDate: z.string().optional().nullable().or(z.literal("")),
+  exitType: z.union([exitTypeSchema, z.literal(""), z.null()]).optional(),
+  rehireEligible: z.boolean().default(false),
+  hrRemarks: z.string().trim().max(2000).optional().nullable().or(z.literal("")),
+  reportingManagerClearance: clearanceStatusSchema.default("Pending"),
+  hrClearance: clearanceStatusSchema.default("Pending"),
+  itClearance: clearanceStatusSchema.default("Pending"),
+  financeClearance: clearanceStatusSchema.default("Pending"),
+  administrationClearance: clearanceStatusSchema.default("Pending"),
+  lastSalary: moneyAmountSchema,
+  pendingSalary: moneyAmountSchema,
+  leaveEncashment: moneyAmountSchema,
+  bonus: moneyAmountSchema,
+  overtime: moneyAmountSchema,
+  deductions: moneyAmountSchema,
+  loanRecovery: moneyAmountSchema,
+  finalSettlementAmount: moneyAmountSchema,
+  paymentMethod: z.union([settlementPaymentMethodSchema, z.literal(""), z.null()]).optional(),
+  settlementDate: z.string().optional().nullable().or(z.literal("")),
+});
+
+export type OffboardEmployeeInput = z.infer<typeof offboardEmployeeSchema>;
+
 
 export const createDeviceSchema = z.object({
   name: z.string().min(2),

@@ -26,6 +26,7 @@ import type { ComponentType } from "react";
 import Landing from "@/pages/landing";
 import HrManagementDashboard from "@/pages/dashboard";
 import Employees from "@/pages/employees";
+import DisabledEmployees from "@/pages/disabled-employees";
 import Departments from "@/pages/departments";
 import DepartmentEmployees from "@/pages/department-employees";
 import Attendance from "@/pages/attendance";
@@ -117,6 +118,7 @@ function Router() {
             )}
           </Route>
           <Route path="/employees">{protectedPage(Employees, "/employees")}</Route>
+          <Route path="/employees/disabled">{protectedPage(DisabledEmployees, "/employees/disabled")}</Route>
           <Route path="/org-chart">{protectedPage(OrgChart, "/org-chart")}</Route>
           <Route path="/departments/:id">{protectedPage(DepartmentEmployees, "/departments/:id")}</Route>
           <Route path="/departments">{protectedPage(Departments, "/departments")}</Route>
@@ -274,6 +276,10 @@ function AuthenticatedLayout() {
     "/employees": {
       title: "Employees",
       description: "Manage your workforce and employee information"
+    },
+    "/employees/disabled": {
+      title: "Disabled Employees",
+      description: "View offboarded employees who are no longer active"
     },
     "/org-chart": {
       title: "Organization Chart",

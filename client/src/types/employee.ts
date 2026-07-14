@@ -21,7 +21,10 @@ export interface Employee {
   phone?: string | null;
   position?: string | null;
   status: EmployeeStatus | string;
+  isActive?: boolean;
   hireDate?: IsoDateString | Date | null;
+  offboardedAt?: IsoDateString | Date | null;
+  offboardedBy?: string | null;
   biometricId?: string | null;
   deviceUserId?: string | null;
   departmentId?: Uuid | null;

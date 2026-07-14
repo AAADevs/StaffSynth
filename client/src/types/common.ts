@@ -16,7 +16,7 @@ export type DecimalLike = number | string;
 /** API uses UUID strings; some legacy UI state may still use numeric ids. */
 export type EntityId = string | number;
 
-export type EmployeeStatus = "active" | "inactive" | "terminated" | "on_leave";
+export type EmployeeStatus = "active" | "inactive" | "terminated" | "on_leave" | "disabled";
 
 export type SalaryType = "MONTHLY" | "HOURLY";
 

@@ -143,4 +143,27 @@ export class EmployeeController {
       next(error);
     }
   }
+
+  async getDisabled(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId as string;
+      const employees = await employeeService.getDisabled(tenantId);
+      res.json(employees);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async offboard(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const id = req.params.id as string;
+      const tenantId = req.tenantId as string;
+      const performedByUserId = req.user?.id as string;
+
+      const employee = await employeeService.offboard(id, tenantId, performedByUserId, req.body);
+      res.json(employee);
+    } catch (error) {
+      next(error);
+    }
+  }
 }

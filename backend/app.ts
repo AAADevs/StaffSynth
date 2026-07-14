@@ -13,7 +13,7 @@ import { tenantIsolationMiddleware } from './src/middlewares/tenant.middleware';
 import { requirePermission } from './src/middlewares/rbac.middleware';
 import { errorHandler } from './src/middlewares/error.middleware';
 import { validateRequest } from './src/middlewares/validation.middleware';
-import { registerSchema, loginSchema, verifySignupOtpSchema, forgotPasswordSchema, verifyResetOtpSchema, resetPasswordSchema, resendAuthOtpSchema, createEmployeeSchema, updateEmployeeSchema, createShiftSchema, createDepartmentSchema, updateDepartmentSchema, deleteDepartmentSchema, createDeviceSchema, deleteShiftSchema, deleteEmployeeSchema, assignReportingManagerSchema, updateTenantSettingSchema, idParamSchema } from './src/common/validation';
+import { registerSchema, loginSchema, verifySignupOtpSchema, forgotPasswordSchema, verifyResetOtpSchema, resetPasswordSchema, resendAuthOtpSchema, createEmployeeSchema, updateEmployeeSchema, createShiftSchema, createDepartmentSchema, updateDepartmentSchema, deleteDepartmentSchema, createDeviceSchema, deleteShiftSchema, deleteEmployeeSchema, assignReportingManagerSchema, updateTenantSettingSchema, idParamSchema, offboardEmployeeSchema } from './src/common/validation';
 import leaveRoutes     from './modules/leave/leave.route'; 
 import tenantRoutes    from './modules/tenant/tenant.route';
 import reportRoutes    from './modules/reports/reports.route';
@@ -91,10 +91,12 @@ apiRouter.delete('/departments/:id', requirePermission("departments", "delete"),
 // Employees
 apiRouter.post('/employees', requirePermission("employees", "create"), validateRequest(createEmployeeSchema), (req, res, next) => employeeController.create(req, res, next));
 apiRouter.get('/employees', requirePermission("employees", "view"), (req, res, next) => employeeController.getAll(req, res, next));
+apiRouter.get('/employees/disabled', requirePermission("employees", "view"), (req, res, next) => employeeController.getDisabled(req, res, next));
 apiRouter.get('/employees/me/reporting-manager', (req, res, next) => employeeController.getMyReportingManager(req, res, next));
 apiRouter.get('/employees/me/direct-reports', (req, res, next) => employeeController.getMyDirectReports(req, res, next));
 apiRouter.get('/employees/org-tree', requirePermission("employees", "manage"), (req, res, next) => employeeController.getOrgTree(req, res, next));
 apiRouter.patch('/employees/:id/reporting-manager', requirePermission("employees", "edit"), validateRequest(deleteEmployeeSchema, 'params'), validateRequest(assignReportingManagerSchema), (req, res, next) => employeeController.assignReportingManager(req, res, next));
+apiRouter.post('/employees/:id/offboard', requirePermission("employees", "edit"), validateRequest(deleteEmployeeSchema, 'params'), validateRequest(offboardEmployeeSchema), (req, res, next) => employeeController.offboard(req, res, next));
 apiRouter.patch('/employees/:id', requirePermission("employees", "edit"), validateRequest(updateEmployeeSchema), (req, res, next) => employeeController.update(req, res, next));
 apiRouter.delete('/employees/:id', requirePermission("employees", "delete"), validateRequest(deleteEmployeeSchema, 'params'), (req, res, next) => employeeController.delete(req, res, next));
 

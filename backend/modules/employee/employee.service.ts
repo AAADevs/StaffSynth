@@ -1,5 +1,5 @@
 import { prisma } from "../../src/services/prisma.service";
-import { activeEmployeeFilter } from "./employee.filters";
+import { activeEmployeeFilter, directoryEmployeeFilter, disabledEmployeeFilter } from "./employee.filters";
 import { archiveEmployeeOperationalData } from "./employee-archive.service";
 
 type EmployeeTreeNode = {
@@ -331,7 +331,7 @@ export class EmployeeService {
 
   async getAll(tenantId: string) {
     return prisma.employee.findMany({
-      where: { tenantId, ...activeEmployeeFilter },
+      where: { tenantId, ...directoryEmployeeFilter },
       include: {
         department: true,
         shift: true,
@@ -340,6 +340,22 @@ export class EmployeeService {
           select: this.employeeSummarySelect,
         },
       },
+    });
+  }
+
+  async getDisabled(tenantId: string) {
+    return prisma.employee.findMany({
+      where: { tenantId, ...disabledEmployeeFilter },
+      include: {
+        department: true,
+        shift: true,
+        documents: true,
+        offboarding: true,
+        reportingManager: {
+          select: this.employeeSummarySelect,
+        },
+      },
+      orderBy: { offboardedAt: "desc" },
     });
   }
 
@@ -443,6 +459,7 @@ export class EmployeeService {
         data: {
           deletedAt: new Date(),
           status: "inactive",
+          isActive: false,
           inactiveAt: new Date(),
           employeeId: `${employee.employeeId}${deletedSuffix}`,
           biometricId: null,
@@ -451,6 +468,170 @@ export class EmployeeService {
       });
 
       return archived;
+    });
+  }
+
+  async offboard(
+    id: string,
+    tenantId: string,
+    performedByUserId: string,
+    data: {
+      reasonForLeaving: string;
+      resignationDate?: string | null;
+      lastWorkingDay: string;
+      noticePeriod?: string | null;
+      effectiveTerminationDate?: string | null;
+      exitType?: string | null;
+      rehireEligible?: boolean;
+      hrRemarks?: string | null;
+      reportingManagerClearance?: string;
+      hrClearance?: string;
+      itClearance?: string;
+      financeClearance?: string;
+      administrationClearance?: string;
+      lastSalary?: number | string | null;
+      pendingSalary?: number | string | null;
+      leaveEncashment?: number | string | null;
+      bonus?: number | string | null;
+      overtime?: number | string | null;
+      deductions?: number | string | null;
+      loanRecovery?: number | string | null;
+      finalSettlementAmount?: number | string | null;
+      paymentMethod?: string | null;
+      settlementDate?: string | null;
+    },
+  ) {
+    const employee = await this.getById(id, tenantId);
+    if (!employee) {
+      throw employeeNotFoundError();
+    }
+    if (employee.status === "disabled" || employee.isActive === false) {
+      throw badRequestError("Employee is already offboarded.");
+    }
+
+    const parseDate = (value?: string | null) => {
+      if (!value || !String(value).trim()) return null;
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) {
+        throw badRequestError("Invalid date value provided.");
+      }
+      return date;
+    };
+
+    const parseMoney = (value?: number | string | null) => {
+      if (value === null || value === undefined || value === "") return 0;
+      const num = typeof value === "number" ? value : Number(value);
+      if (Number.isNaN(num) || num < 0) {
+        throw badRequestError("Invalid settlement amount provided.");
+      }
+      return num;
+    };
+
+    const lastWorkingDay = parseDate(data.lastWorkingDay);
+    if (!lastWorkingDay) {
+      throw badRequestError("Last working day is required.");
+    }
+
+    const exitType = data.exitType?.trim() || null;
+    if (exitType && !["Voluntary", "Involuntary"].includes(exitType)) {
+      throw badRequestError("Exit type must be Voluntary or Involuntary.");
+    }
+
+    const paymentMethod = data.paymentMethod?.trim() || null;
+    if (
+      paymentMethod &&
+      !["Bank Transfer", "Cash", "Cheque", "Other"].includes(paymentMethod)
+    ) {
+      throw badRequestError("Invalid payment method.");
+    }
+
+    const clearance = (value?: string) => {
+      const next = (value || "Pending").trim();
+      if (!["Pending", "Approved", "Rejected"].includes(next)) {
+        throw badRequestError(`Invalid clearance status: ${next}`);
+      }
+      return next;
+    };
+
+    const now = new Date();
+
+    return prisma.$transaction(async (tx) => {
+      await tx.employee.update({
+        where: { id },
+        data: {
+          status: "disabled",
+          isActive: false,
+          inactiveAt: now,
+          offboardedAt: now,
+          offboardedBy: performedByUserId,
+          reportingManagerId: null,
+        },
+      });
+
+      await tx.employee.updateMany({
+        where: { tenantId, reportingManagerId: id },
+        data: { reportingManagerId: null },
+      });
+
+      // Disable login but keep employee link for history
+      await tx.user.updateMany({
+        where: { employeeId: id, tenantId },
+        data: {
+          isActive: false,
+          authTokenVersion: { increment: 1 },
+        },
+      });
+
+      const offboardingPayload = {
+        tenantId,
+        reasonForLeaving: data.reasonForLeaving.trim(),
+        resignationDate: parseDate(data.resignationDate ?? null),
+        lastWorkingDay,
+        noticePeriod: data.noticePeriod?.trim() || null,
+        effectiveTerminationDate: parseDate(data.effectiveTerminationDate ?? null),
+        exitType,
+        rehireEligible: data.rehireEligible === true,
+        hrRemarks: data.hrRemarks?.trim() || null,
+        reportingManagerClearance: clearance(data.reportingManagerClearance),
+        hrClearance: clearance(data.hrClearance),
+        itClearance: clearance(data.itClearance),
+        financeClearance: clearance(data.financeClearance),
+        administrationClearance: clearance(data.administrationClearance),
+        lastSalary: parseMoney(data.lastSalary),
+        pendingSalary: parseMoney(data.pendingSalary),
+        leaveEncashment: parseMoney(data.leaveEncashment),
+        bonus: parseMoney(data.bonus),
+        overtime: parseMoney(data.overtime),
+        deductions: parseMoney(data.deductions),
+        loanRecovery: parseMoney(data.loanRecovery),
+        finalSettlementAmount: parseMoney(data.finalSettlementAmount),
+        paymentMethod,
+        settlementDate: parseDate(data.settlementDate ?? null),
+        completedAt: now,
+        completedBy: performedByUserId,
+      };
+
+      await tx.employeeOffboarding.upsert({
+        where: { employeeId: id },
+        create: {
+          employeeId: id,
+          ...offboardingPayload,
+        },
+        update: offboardingPayload,
+      });
+
+      return tx.employee.findFirst({
+        where: { id, tenantId },
+        include: {
+          department: true,
+          shift: true,
+          documents: true,
+          offboarding: true,
+          reportingManager: {
+            select: this.employeeSummarySelect,
+          },
+        },
+      });
     });
   }
 
