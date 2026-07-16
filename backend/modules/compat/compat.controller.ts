@@ -7,7 +7,6 @@ import { TenantSettingService } from "../tenant/tenant-setting.service";
 import { DeviceService } from "../device/device.service";
 import { EmployeeService } from "../employee/employee.service";
 import { prisma } from "../../src/services/prisma.service";
-import { AttendanceStatus, LeaveStatus } from "@prisma/client";
 import { zkService } from "../../src/services/zk.service";
 import { runNightlyReconciliation } from "../../src/attendance/attendance-reconciliation.service";
 import { deviceManagerService } from "../device/device-manager.service";
@@ -15,6 +14,8 @@ import { attendanceAdminService } from "../../src/attendance/attendance-admin.se
 import { punchRejectionService } from "../../src/attendance/punch-rejection.service";
 import { getMyAttendance } from "../../src/attendance/my-attendance.service";
 import { getTeamAttendanceToday } from "../../src/attendance/team-attendance-today.service";
+import { getDashboardStats } from "../../src/attendance/attendance-summary.service";
+import { getCompanyTimezone } from "../../src/common/company-time";
 import { getResolvedPermissionKeys } from "../../src/middlewares/rbac.middleware";
 import { HolidayService } from "../holiday/holiday.service";
 import { restoreActiveEmployeeAttendance } from "../employee/employee-archive.service";
@@ -238,46 +239,9 @@ export class CompatController {
   async getStats(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.tenantId!;
-      const today = new Date().toISOString().split("T")[0];
-
-      const [totalEmployees, todayAttendance] = await Promise.all([
-        prisma.employee.count({ where: { tenantId, status: "active", deletedAt: null } }),
-        prisma.attendance.findMany({
-          where: {
-            tenantId,
-            workDate: today,
-            employee: { deletedAt: null },
-          },
-        }),
-      ]);
-
-      const activeSessions = todayAttendance.filter((a) => a.checkIn && !a.checkOut).length;
-      const presentToday = todayAttendance.filter(
-        (a) =>
-          Boolean(a.checkIn) ||
-          a.status === AttendanceStatus.PRESENT ||
-          a.status === AttendanceStatus.LATE ||
-          a.status === AttendanceStatus.HALF_DAY,
-      ).length;
-      const absentToday = todayAttendance.filter(
-        (a) => a.status === AttendanceStatus.ABSENT && !a.checkIn,
-      ).length;
-
-      res.json({
-        totalEmployees,
-        presentToday,
-        absentToday,
-        activeSessions,
-        onLeaveToday: todayAttendance.filter((a) => a.status === AttendanceStatus.LEAVE || a.status === AttendanceStatus.PAID_LEAVE).length,
-        comparison: {
-          period: "yesterday",
-          label: "vs yesterday",
-          presentToday: presentToday,
-          absentToday: absentToday,
-          totalEmployees,
-          activeSessions,
-        },
-      });
+      const timezone = await getCompanyTimezone(tenantId);
+      const stats = await getDashboardStats(tenantId, timezone);
+      res.json(stats);
     } catch (error) {
       next(error);
     }

@@ -1,5 +1,10 @@
 import { prisma } from "../../src/services/prisma.service";
-import { activeEmployeeFilter, directoryEmployeeFilter, disabledEmployeeFilter } from "./employee.filters";
+import {
+  activeEmployeeFilter,
+  assertEmployeeOperational,
+  directoryEmployeeFilter,
+  disabledEmployeeFilter,
+} from "./employee.filters";
 import { archiveEmployeeOperationalData } from "./employee-archive.service";
 
 type EmployeeTreeNode = {
@@ -379,6 +384,8 @@ export class EmployeeService {
       throw employeeNotFoundError();
     }
 
+    assertEmployeeOperational(employee);
+
     if (data.departmentId && data.departmentId !== employee.departmentId) {
       await assertActiveDepartment(data.departmentId, tenantId);
     }
@@ -633,6 +640,65 @@ export class EmployeeService {
         },
       });
     });
+  }
+
+  async restore(id: string, tenantId: string) {
+    const employee = await prisma.employee.findFirst({
+      where: { id, tenantId, ...disabledEmployeeFilter },
+      include: { offboarding: true },
+    });
+    if (!employee) {
+      throw employeeNotFoundError();
+    }
+
+    return prisma.$transaction(async (tx) => {
+      await tx.employee.update({
+        where: { id },
+        data: {
+          status: "active",
+          isActive: true,
+          inactiveAt: null,
+          offboardedAt: null,
+          offboardedBy: null,
+        },
+      });
+
+      await tx.user.updateMany({
+        where: { employeeId: id, tenantId },
+        data: {
+          isActive: true,
+          authTokenVersion: { increment: 1 },
+        },
+      });
+
+      return tx.employee.findFirst({
+        where: { id, tenantId },
+        include: {
+          department: true,
+          shift: true,
+          documents: true,
+          offboarding: true,
+          reportingManager: {
+            select: this.employeeSummarySelect,
+          },
+        },
+      });
+    });
+  }
+
+  /**
+   * Permanently remove a disabled employee from the archive (soft-delete).
+   * Historical attendance/payroll/loan rows remain; employee is hidden via deletedAt.
+   */
+  async permanentDelete(id: string, tenantId: string) {
+    const employee = await prisma.employee.findFirst({
+      where: { id, tenantId, ...disabledEmployeeFilter },
+    });
+    if (!employee) {
+      throw employeeNotFoundError();
+    }
+
+    return this.softDelete(id, tenantId);
   }
 
   async assignReportingManager(

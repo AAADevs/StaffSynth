@@ -13,3 +13,27 @@ export const disabledEmployeeFilter = {
   deletedAt: null,
   status: "disabled",
 } as const;
+
+type OperationalEmployeeLike = {
+  status?: string | null;
+  isActive?: boolean | null;
+  deletedAt?: Date | string | null;
+};
+
+/** True when the employee may appear in day-to-day operational workflows. */
+export function isEmployeeOperational(employee: OperationalEmployeeLike): boolean {
+  if (employee.deletedAt) return false;
+  if (employee.isActive === false) return false;
+  if (String(employee.status ?? "").toLowerCase() === "disabled") return false;
+  return true;
+}
+
+/** Reject mutating operational actions against an offboarded/disabled employee. */
+export function assertEmployeeOperational(employee: OperationalEmployeeLike): void {
+  if (isEmployeeOperational(employee)) return;
+  const err = new Error(
+    "This employee is disabled/offboarded. Operational changes are blocked until the employee is restored.",
+  ) as Error & { statusCode: number };
+  err.statusCode = 400;
+  throw err;
+}

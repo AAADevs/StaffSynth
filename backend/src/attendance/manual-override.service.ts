@@ -18,6 +18,7 @@ import {
 } from "../payroll/payroll-period-lock.service";
 import { resolveLogicalWorkDateKey } from "./shift-window.service";
 import { buildShiftConfig } from "./shift-punch-classifier";
+import { assertEmployeeOperational } from "../../modules/employee/employee.filters";
 
 export interface ManualUpsertPayload {
   employeeId: string;
@@ -115,6 +116,8 @@ export async function applyManualUpsertWithAudit(
   if (!employee) {
     throw new Error(`Employee not found: ${payload.employeeId}`);
   }
+
+  assertEmployeeOperational(employee);
 
   const existing = await prisma.attendance.findUnique({
     where: {

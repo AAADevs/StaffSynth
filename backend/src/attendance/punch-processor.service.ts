@@ -18,6 +18,7 @@ import {
 } from "./attendance-engine";
 import { getShiftWindowForPunch } from "./shift-window.service";
 import { isAttendancePayrollLocked } from "../payroll/payroll-period-lock.service";
+import { isEmployeeOperational } from "../../modules/employee/employee.filters";
 
 export interface ProcessRawPunchInput {
   id: string;
@@ -283,6 +284,14 @@ export async function processRawPunchForPrisma(
         data: { isProcessed: true },
       });
       return { success: false, reason: "NO_SHIFT" };
+    }
+
+    if (!isEmployeeOperational(employee)) {
+      await prisma.rawPunch.update({
+        where: { id: punch.id },
+        data: { isProcessed: true },
+      });
+      return { success: false, reason: "EMPLOYEE_DISABLED" };
     }
 
     const tz = settings?.timezone || "Asia/Karachi";

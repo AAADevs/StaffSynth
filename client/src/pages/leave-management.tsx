@@ -8,7 +8,8 @@
  * - Leave settings audit trail
  */
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { useLocation } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -99,7 +100,13 @@ interface AuditLog {
 
 export default function LeaveManagement() {
   const { hasAnyPermission, isLoading } = usePermissions();
+  const [, setLocation] = useLocation();
+  const initialEmployeeId =
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("employeeId") || ""
+      : "";
   const [activeTab, setActiveTab] = useState("requests");
+  const [employeeFilter, setEmployeeFilter] = useState(initialEmployeeId);
 
   const canManageLeaves = hasAnyPermission(["leaves:view", "leaves:edit", "leaves:manage"]);
 
@@ -130,7 +137,13 @@ export default function LeaveManagement() {
         </TabsList>
 
         <TabsContent value="requests">
-          <LeaveRequestsTab />
+          <LeaveRequestsTab
+            employeeId={employeeFilter}
+            onClearEmployeeFilter={() => {
+              setEmployeeFilter("");
+              setLocation("/leave-management");
+            }}
+          />
         </TabsContent>
         <TabsContent value="policies">
           <LeavePoliciesTab />
@@ -150,7 +163,13 @@ export default function LeaveManagement() {
 // LEAVE REQUESTS TAB
 // ============================================================================
 
-function LeaveRequestsTab() {
+function LeaveRequestsTab({
+  employeeId = "",
+  onClearEmployeeFilter,
+}: {
+  employeeId?: string;
+  onClearEmployeeFilter?: () => void;
+}) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { hasAnyPermission } = usePermissions();
@@ -160,14 +179,24 @@ function LeaveRequestsTab() {
   const canUpdateLeaveRequests = hasAnyPermission(["leaves:edit", "leaves:manage"]);
 
   const { data: requests = [], isLoading } = useQuery<LeaveRequest[]>({
-    queryKey: ["/api/admin/leave-requests", { status: statusFilter }],
+    queryKey: ["/api/admin/leave-requests", { status: statusFilter, employeeId }],
     queryFn: async () => {
-      const params = statusFilter !== 'all' ? `?status=${statusFilter}` : '';
-      const res = await fetch(`/api/admin/leave-requests${params}`);
+      const params = new URLSearchParams();
+      if (statusFilter !== "all") params.set("status", statusFilter);
+      if (employeeId) params.set("employeeId", employeeId);
+      const query = params.toString();
+      const res = await fetch(`/api/admin/leave-requests${query ? `?${query}` : ""}`);
       if (!res.ok) throw new Error("Failed to fetch");
       return res.json();
     },
   });
+
+  const filteredRequests = useMemo(() => {
+    if (!employeeId) return requests;
+    return requests.filter(
+      (request) => String(request.employeeId) === String(employeeId),
+    );
+  }, [employeeId, requests]);
 
   const { data: leaveTypes = [] } = useQuery<LeaveType[]>({
     queryKey: ["/api/leave-types"],
@@ -200,8 +229,24 @@ function LeaveRequestsTab() {
 
   return (
     <Card className="bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.3)]">
-      <CardHeader className="flex flex-row items-center justify-between">
-        <CardTitle className="text-[#f9faff]">Leave Requests</CardTitle>
+      <CardHeader className="flex flex-row items-center justify-between gap-3">
+        <div className="space-y-1">
+          <CardTitle className="text-[#f9faff]">Leave Requests</CardTitle>
+          {employeeId && (
+            <p className="text-xs text-[#676d7f]">
+              Showing archived employee history only.
+              {onClearEmployeeFilter && (
+                <button
+                  type="button"
+                  className="ml-2 text-[#8fc4ff] hover:underline"
+                  onClick={onClearEmployeeFilter}
+                >
+                  Clear filter
+                </button>
+              )}
+            </p>
+          )}
+        </div>
         <Select value={statusFilter} onValueChange={setStatusFilter}>
           <SelectTrigger className="w-[130px] bg-[rgba(8,13,31,0.6)] border-[rgba(38,52,83,0.5)] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
             <SelectValue />
@@ -217,7 +262,7 @@ function LeaveRequestsTab() {
       <CardContent>
         {isLoading ? (
           <p className="text-[#c3c8d9] text-center py-8">Loading...</p>
-        ) : requests.length > 0 ? (
+        ) : filteredRequests.length > 0 ? (
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
@@ -234,7 +279,7 @@ function LeaveRequestsTab() {
                 </tr>
               </thead>
               <tbody>
-                {requests.map(req => (
+                {filteredRequests.map(req => (
                   <tr key={req.id} className="border-b border-[rgba(38,52,83,0.15)] hover:bg-[rgba(38,52,83,0.1)]">
                     <td className="py-3 px-3 text-sm text-[#f9faff]">{req.employeeName || `#${req.employeeId}`}</td>
                     <td className="py-3 px-3 text-sm text-[#c3c8d9]">{getLeaveTypeName(req.leaveTypeId)}</td>

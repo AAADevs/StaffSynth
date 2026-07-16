@@ -97,6 +97,8 @@ apiRouter.get('/employees/me/direct-reports', (req, res, next) => employeeContro
 apiRouter.get('/employees/org-tree', requirePermission("employees", "manage"), (req, res, next) => employeeController.getOrgTree(req, res, next));
 apiRouter.patch('/employees/:id/reporting-manager', requirePermission("employees", "edit"), validateRequest(deleteEmployeeSchema, 'params'), validateRequest(assignReportingManagerSchema), (req, res, next) => employeeController.assignReportingManager(req, res, next));
 apiRouter.post('/employees/:id/offboard', requirePermission("employees", "edit"), validateRequest(deleteEmployeeSchema, 'params'), validateRequest(offboardEmployeeSchema), (req, res, next) => employeeController.offboard(req, res, next));
+apiRouter.post('/employees/:id/restore', requirePermission("employees", "edit"), validateRequest(deleteEmployeeSchema, 'params'), (req, res, next) => employeeController.restore(req, res, next));
+apiRouter.delete('/employees/:id/permanent', requirePermission("employees", "delete"), validateRequest(deleteEmployeeSchema, 'params'), (req, res, next) => employeeController.permanentDelete(req, res, next));
 apiRouter.patch('/employees/:id', requirePermission("employees", "edit"), validateRequest(updateEmployeeSchema), (req, res, next) => employeeController.update(req, res, next));
 apiRouter.delete('/employees/:id', requirePermission("employees", "delete"), validateRequest(deleteEmployeeSchema, 'params'), (req, res, next) => employeeController.delete(req, res, next));
 

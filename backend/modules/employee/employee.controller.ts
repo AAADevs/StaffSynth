@@ -166,4 +166,32 @@ export class EmployeeController {
       next(error);
     }
   }
+
+  async restore(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const id = req.params.id as string;
+      const tenantId = req.tenantId as string;
+      const employee = await employeeService.restore(id, tenantId);
+      res.json(employee);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async permanentDelete(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const id = req.params.id as string;
+      const tenantId = req.tenantId as string;
+
+      if (String(req.user?.role ?? "").toUpperCase() !== "SUPER_ADMIN") {
+        res.status(403).json({ message: "Only Super Admins can permanently delete employees." });
+        return;
+      }
+
+      const archived = await employeeService.permanentDelete(id, tenantId);
+      res.json({ success: true, archived });
+    } catch (error) {
+      next(error);
+    }
+  }
 }

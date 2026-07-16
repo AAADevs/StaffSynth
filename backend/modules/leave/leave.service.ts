@@ -13,6 +13,7 @@ import {
 } from "./leave-days.util";
 import { assertWorkDatesMutable } from "../../src/payroll/payroll-period-lock.service";
 import { leaveAccrualService } from "./leave-accrual.service";
+import { assertEmployeeOperational } from "../employee/employee.filters";
 
 function inferLeaveType(name: string): LeaveType {
   const normalized = name.toLowerCase();
@@ -354,6 +355,9 @@ export class LeaveService {
       },
       select: {
         id: true,
+        status: true,
+        isActive: true,
+        deletedAt: true,
         reportingManagerId: true,
       },
     });
@@ -361,6 +365,8 @@ export class LeaveService {
     if (!employee) {
       throw notFoundError("Employee not found");
     }
+
+    assertEmployeeOperational(employee);
 
     const calendar = await this.loadLeaveCalendarContext(tenantId);
     const { totalDays, workDateKeys } = this.resolveLeaveDays(
