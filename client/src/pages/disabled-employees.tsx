@@ -46,6 +46,7 @@ import {
   DialogContent,
 } from "@/components/ui/dialog";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
+import { EmployeeOffboardExportDialog } from "@/components/employee-offboard-export-dialog";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
@@ -59,6 +60,9 @@ import { cn } from "@/lib/utils";
 
 type DisabledEmployee = EmployeeWithDepartment & {
   offboardedAt?: string | Date | null;
+  dataRetentionUntil?: string | null;
+  dataRetentionUntilLabel?: string | null;
+  retentionDays?: number;
   offboarding?: {
     reasonForLeaving?: string;
     lastWorkingDay?: string | Date;
@@ -313,6 +317,7 @@ export default function DisabledEmployees() {
   const [documentsEmployee, setDocumentsEmployee] = useState<DisabledEmployee | null>(null);
   const [restoreEmployee, setRestoreEmployee] = useState<DisabledEmployee | null>(null);
   const [deleteEmployee, setDeleteEmployee] = useState<DisabledEmployee | null>(null);
+  const [exportEmployee, setExportEmployee] = useState<DisabledEmployee | null>(null);
   const [payrollEmployee, setPayrollEmployee] = useState<DisabledEmployee | null>(null);
   const [payrollYear, setPayrollYear] = useState(String(new Date().getFullYear()));
   const [downloadingPayslipId, setDownloadingPayslipId] = useState<string | null>(null);
@@ -368,7 +373,10 @@ export default function DisabledEmployees() {
       queryClient.invalidateQueries({ queryKey: ["/api/employees/disabled"] });
       queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
       setDeleteEmployee(null);
-      toast({ title: "Employee removed from archive" });
+      toast({
+        title: "Employee permanently deleted",
+        description: "All related records for this employee were hard-deleted from the server.",
+      });
     },
     onError: (error: Error) => {
       toast({ title: "Delete failed", description: error.message, variant: "destructive" });
@@ -459,7 +467,11 @@ export default function DisabledEmployees() {
         <div className="absolute bg-[rgba(47,140,255,0.08)] blur-[100px] filter right-[-120px] rounded-full w-[360px] h-[360px] top-[-40px] pointer-events-none" />
 
         <div className="relative px-2 pt-4 pb-4">
-          <h2 className="text-[16px] leading-[24px] text-[#f9faff] mb-4">Disabled Employees</h2>
+          <h2 className="text-[16px] leading-[24px] text-[#f9faff] mb-1">Disabled Employees</h2>
+          <p className="text-[12px] text-[#8a90a3] mb-4">
+            Offboarded records are kept for 30 days, then permanently deleted. Use Export / Email
+            Records to save CSV and PDF copies before that date.
+          </p>
 
           <div className="flex items-center justify-between gap-4">
             <div className="relative bg-[rgba(14,22,42,0.6)] h-[36px] rounded-[10px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] flex-1 max-w-[827px]">
@@ -660,6 +672,15 @@ export default function DisabledEmployees() {
                                 wrapClass="bg-[rgba(195,200,217,0.08)] border-[rgba(195,200,217,0.14)]"
                                 onClick={() => openAuditLog(String(employee.id))}
                               />
+                              {canEdit && (
+                                <ArchiveMenuItem
+                                  icon={Download}
+                                  label="Export / Email Records"
+                                  iconClass="text-[#fbbf24]"
+                                  wrapClass="bg-[rgba(251,191,36,0.12)] border-[rgba(251,191,36,0.22)]"
+                                  onClick={() => setExportEmployee(employee)}
+                                />
+                              )}
                               {(canRestore || (canDelete && isSuperAdmin)) && (
                                 <>
                                   <DropdownMenuSeparator className="my-1.5 bg-[rgba(38,52,83,0.55)]" />
@@ -820,6 +841,14 @@ export default function DisabledEmployees() {
                         label: "Offboarded",
                         value: formatDate(profileEmployee.offboardedAt),
                         tone: "bg-[#ff3e7a]",
+                      },
+                      {
+                        label: "Data removed on",
+                        value:
+                          profileEmployee.dataRetentionUntilLabel ||
+                          formatDate(profileEmployee.dataRetentionUntil) ||
+                          "30 days after offboarding",
+                        tone: "bg-[#f59e0b]",
                       },
                     ].map((step) => (
                       <div key={step.label} className="relative flex gap-3 pb-4 last:pb-0">
@@ -1175,7 +1204,7 @@ export default function DisabledEmployees() {
         title="Permanent Delete"
         description={
           deleteEmployee
-            ? `Remove "${deleteEmployee.firstName} ${deleteEmployee.lastName}" from the archive? Historical attendance, payroll, and loan records stay, but the employee will no longer appear in Disabled Employees. Super Admin only.`
+            ? `Hard-delete "${deleteEmployee.firstName} ${deleteEmployee.lastName}" and ALL related attendance, payroll, loan, document, and audit data from the server? This cannot be undone. Super Admin only. Prefer exporting records first.`
             : ""
         }
         itemName={
@@ -1185,6 +1214,25 @@ export default function DisabledEmployees() {
         }
         confirmLabel={permanentDeleteMutation.isPending ? "Deleting..." : "Delete Permanently"}
         confirmDisabled={permanentDeleteMutation.isPending}
+      />
+
+      <EmployeeOffboardExportDialog
+        employee={
+          exportEmployee
+            ? {
+                id: String(exportEmployee.id),
+                firstName: exportEmployee.firstName,
+                lastName: exportEmployee.lastName,
+                employeeId: exportEmployee.employeeId,
+                dataRetentionUntil: exportEmployee.dataRetentionUntil,
+                dataRetentionUntilLabel: exportEmployee.dataRetentionUntilLabel,
+              }
+            : null
+        }
+        open={!!exportEmployee}
+        onOpenChange={(open) => {
+          if (!open) setExportEmployee(null);
+        }}
       />
     </div>
   );

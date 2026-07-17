@@ -6,6 +6,12 @@ import {
   disabledEmployeeFilter,
 } from "./employee.filters";
 import { archiveEmployeeOperationalData } from "./employee-archive.service";
+import {
+  computeDataRetentionUntil,
+  formatRetentionDate,
+  OFFBOARD_RETENTION_DAYS,
+} from "./employee-retention";
+import { hardDeleteOffboardedEmployee } from "./employee-hard-delete.service";
 
 type EmployeeTreeNode = {
   id: string;
@@ -349,7 +355,7 @@ export class EmployeeService {
   }
 
   async getDisabled(tenantId: string) {
-    return prisma.employee.findMany({
+    const employees = await prisma.employee.findMany({
       where: { tenantId, ...disabledEmployeeFilter },
       include: {
         department: true,
@@ -361,6 +367,17 @@ export class EmployeeService {
         },
       },
       orderBy: { offboardedAt: "desc" },
+    });
+
+    return employees.map((employee) => {
+      const offboardedAt = employee.offboardedAt ?? employee.inactiveAt ?? new Date();
+      const dataRetentionUntil = computeDataRetentionUntil(offboardedAt);
+      return {
+        ...employee,
+        retentionDays: OFFBOARD_RETENTION_DAYS,
+        dataRetentionUntil: dataRetentionUntil.toISOString(),
+        dataRetentionUntilLabel: formatRetentionDate(dataRetentionUntil),
+      };
     });
   }
 
@@ -627,7 +644,7 @@ export class EmployeeService {
         update: offboardingPayload,
       });
 
-      return tx.employee.findFirst({
+      const updated = await tx.employee.findFirst({
         where: { id, tenantId },
         include: {
           department: true,
@@ -639,6 +656,18 @@ export class EmployeeService {
           },
         },
       });
+
+      if (!updated) {
+        throw employeeNotFoundError();
+      }
+
+      const dataRetentionUntil = computeDataRetentionUntil(now);
+      return {
+        ...updated,
+        retentionDays: OFFBOARD_RETENTION_DAYS,
+        dataRetentionUntil: dataRetentionUntil.toISOString(),
+        dataRetentionUntilLabel: formatRetentionDate(dataRetentionUntil),
+      };
     });
   }
 
@@ -687,18 +716,11 @@ export class EmployeeService {
   }
 
   /**
-   * Permanently remove a disabled employee from the archive (soft-delete).
-   * Historical attendance/payroll/loan rows remain; employee is hidden via deletedAt.
+   * Permanently hard-delete a disabled employee and all employee-scoped records.
+   * Super Admin only (enforced in controller). Prefer waiting for the 30-day retention job.
    */
   async permanentDelete(id: string, tenantId: string) {
-    const employee = await prisma.employee.findFirst({
-      where: { id, tenantId, ...disabledEmployeeFilter },
-    });
-    if (!employee) {
-      throw employeeNotFoundError();
-    }
-
-    return this.softDelete(id, tenantId);
+    return hardDeleteOffboardedEmployee(id, tenantId);
   }
 
   async assignReportingManager(

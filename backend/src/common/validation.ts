@@ -276,6 +276,20 @@ export const offboardEmployeeSchema = z.object({
 
 export type OffboardEmployeeInput = z.infer<typeof offboardEmployeeSchema>;
 
+export const emailOffboardExportSchema = z.object({
+  email: z
+    .string()
+    .trim()
+    .email("Enter a valid email address")
+    .max(255),
+  includeCsv: z.boolean().default(true),
+  includePdf: z.boolean().default(true),
+}).refine((data) => data.includeCsv || data.includePdf, {
+  message: "Select at least one attachment (CSV or PDF)",
+  path: ["includeCsv"],
+});
+
+export type EmailOffboardExportInput = z.infer<typeof emailOffboardExportSchema>;
 
 export const createDeviceSchema = z.object({
   name: z.string().min(2),

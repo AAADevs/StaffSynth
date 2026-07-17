@@ -20,6 +20,10 @@ import {
 } from "@/components/ui/select";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import {
+  EmployeeOffboardExportDialog,
+  type OffboardExportEmployee,
+} from "@/components/employee-offboard-export-dialog";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
@@ -287,6 +291,8 @@ export function EmployeeOffboardDialog({
   const [completedSteps, setCompletedSteps] = useState<OffboardingStepId[]>([]);
   const [form, setForm] = useState<OffboardFormState>(EMPTY_FORM);
   const [showConfirm, setShowConfirm] = useState(false);
+  const [exportEmployee, setExportEmployee] = useState<OffboardExportEmployee | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
 
   const activeStepIndex = OFFBOARDING_STEPS.findIndex((step) => step.id === activeStep);
   const activeMeta = OFFBOARDING_STEPS[activeStepIndex];
@@ -313,16 +319,35 @@ export function EmployeeOffboardDialog({
       const res = await apiRequest("POST", `/api/employees/${employee.id}/offboard`, payload);
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
       queryClient.invalidateQueries({ queryKey: ["/api/employees/disabled"] });
       queryClient.invalidateQueries({ queryKey: ["/api/users"] });
+      const retentionLabel =
+        data?.dataRetentionUntilLabel ||
+        (data?.dataRetentionUntil
+          ? new Date(data.dataRetentionUntil).toLocaleDateString("en-GB", {
+              year: "numeric",
+              month: "long",
+              day: "numeric",
+              timeZone: "UTC",
+            })
+          : "30 days from today");
       toast({
         title: "Employee offboarded",
-        description: `${employeeName} is now disabled and removed from the active list.`,
+        description: `${employeeName} is disabled. Record will be permanently deleted on ${retentionLabel}.`,
+      });
+      setExportEmployee({
+        id: String(data?.id || employee?.id || ""),
+        firstName: data?.firstName ?? employee?.firstName,
+        lastName: data?.lastName ?? employee?.lastName,
+        employeeId: data?.employeeId ?? employee?.employeeId,
+        dataRetentionUntil: data?.dataRetentionUntil ?? null,
+        dataRetentionUntilLabel: data?.dataRetentionUntilLabel ?? null,
       });
       reset();
       onOpenChange(false);
+      setExportOpen(true);
     },
     onError: (error: Error) => {
       toast({
@@ -838,7 +863,8 @@ export function EmployeeOffboardDialog({
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
                 >
                   On complete: status becomes Disabled, login is turned off, and the employee moves
-                  to the Disabled Employees list.
+                  to the Disabled Employees list. Their data is kept for 30 days, then permanently
+                  deleted. You will get options to download CSV/PDF or email the records.
                 </p>
               </div>
             )}
@@ -911,10 +937,19 @@ export function EmployeeOffboardDialog({
         title="Finish Employee Offboarding"
         description={
           employeeName
-            ? `Complete offboarding for ${employeeName}? Status will become Disabled.`
-            : "Complete offboarding for this employee?"
+            ? `Complete offboarding for ${employeeName}? Status will become Disabled. Their record will be kept for 30 days, then permanently deleted.`
+            : "Complete offboarding for this employee? Their record will be kept for 30 days, then permanently deleted."
         }
         confirmText="Finish"
+      />
+
+      <EmployeeOffboardExportDialog
+        employee={exportEmployee}
+        open={exportOpen}
+        onOpenChange={(next) => {
+          setExportOpen(next);
+          if (!next) setExportEmployee(null);
+        }}
       />
     </>
   );
