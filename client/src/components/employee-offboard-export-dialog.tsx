@@ -168,10 +168,6 @@ export function EmployeeOffboardExportDialog({
             <DialogTitle style={{ fontFamily: "'Aeonik', sans-serif" }}>
               Download Offboarding Records
             </DialogTitle>
-            <DialogDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Export {employeeName}
-              {employee?.employeeId ? ` (${employee.employeeId})` : ""} data before it is removed.
-            </DialogDescription>
           </DialogHeader>
 
           <div
@@ -192,11 +188,11 @@ export function EmployeeOffboardExportDialog({
             </div>
           </div>
 
-          <div className="mt-4 space-y-3">
+          <div className="mt-2 space-y-3">
             <p className="text-xs text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              <strong className="text-[#f9faff]">CSV</strong> — attendance history only.
+              <strong className="text-[#f9faff]">CSV :</strong> Attendance history only.
               <br />
-              <strong className="text-[#f9faff]">PDF</strong> — salaries, employment exit history,
+              <strong className="text-[#f9faff]">PDF :</strong> Salaries, employment exit history,
               payrolls, loans, documents list, and audit logs.
             </p>
 
