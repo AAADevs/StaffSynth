@@ -8,10 +8,8 @@ import {
   History,
   CalendarDays,
   Wallet,
-  Palmtree,
   Banknote,
   FileText,
-  ScrollText,
   RotateCcw,
   Trash2,
   ClipboardList,
@@ -400,14 +398,6 @@ export default function DisabledEmployees() {
     setLocation(`/attendance?employeeId=${employeeId}`);
   };
 
-  const openLeaveHistory = (employeeId: string) => {
-    setLocation(`/leave-management?employeeId=${employeeId}`);
-  };
-
-  const openAuditLog = (employeeId: string) => {
-    setLocation(`/reports?employee=${employeeId}&mode=attendance`);
-  };
-
   const { data: payrollHistory, isLoading: payrollHistoryLoading } = useQuery<{
     summary: { totalGross: number; totalDeductions: number; totalNetPay: number };
     history: Array<{
@@ -638,13 +628,6 @@ export default function DisabledEmployees() {
                                 onClick={() => setPayrollEmployee(employee)}
                               />
                               <ArchiveMenuItem
-                                icon={Palmtree}
-                                label="Leave History"
-                                iconClass="text-[#ffd966]"
-                                wrapClass="bg-[rgba(255,201,74,0.1)] border-[rgba(255,201,74,0.18)]"
-                                onClick={() => openLeaveHistory(String(employee.id))}
-                              />
-                              <ArchiveMenuItem
                                 icon={Banknote}
                                 label="Loan History"
                                 iconClass="text-[#ff9fbc]"
@@ -664,13 +647,6 @@ export default function DisabledEmployees() {
                                 iconClass="text-[#76b4ff]"
                                 wrapClass="bg-[rgba(47,140,255,0.1)] border-[rgba(47,140,255,0.18)]"
                                 onClick={() => setSettlementEmployee(employee)}
-                              />
-                              <ArchiveMenuItem
-                                icon={ScrollText}
-                                label="Audit Log"
-                                iconClass="text-[#c3c8d9]"
-                                wrapClass="bg-[rgba(195,200,217,0.08)] border-[rgba(195,200,217,0.14)]"
-                                onClick={() => openAuditLog(String(employee.id))}
                               />
                               {canEdit && (
                                 <ArchiveMenuItem
