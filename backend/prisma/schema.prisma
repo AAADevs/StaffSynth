@@ -169,16 +169,17 @@ model Permission {
 }
 
 model Department {
-  id        String            @id @default(uuid())
-  name      String
-  isActive  Boolean           @default(true)
-  policyId  String?
-  policy    AttendancePolicy? @relation(fields: [policyId], references: [id])
-  tenantId  String
-  tenant    Tenant            @relation(fields: [tenantId], references: [id])
-  employees Employee[]
-  createdAt DateTime          @default(now())
-  updatedAt DateTime          @updatedAt
+  id             String          @id @default(uuid())
+  name           String
+  isActive       Boolean         @default(true)
+  policyId       String?
+  policy         AttendancePolicy? @relation(fields: [policyId], references: [id])
+  tenantId       String
+  tenant         Tenant          @relation(fields: [tenantId], references: [id])
+  employees      Employee[]
+  payrollPeriods PayrollPeriod[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
 
   @@index([tenantId, policyId])
 }
@@ -855,6 +856,8 @@ model Payroll {
   overtimePay      Decimal           @default(0)
   medicalAllowance Decimal           @default(0)
   transportationAllowance Decimal    @default(0)
+  houseAllowance   Decimal           @default(0)
+  otherAllowances  Decimal           @default(0)
   absentDeduction  Decimal           @default(0)
   taxDeduction     Decimal           @default(0)
   loanDeduction    Decimal           @default(0)
@@ -873,6 +876,7 @@ model Payroll {
   updatedAt        DateTime          @updatedAt
   loanInstallments LoanInstallment[]
   status           PayrollStatus?    @default(DRAFT)
+  onHold           Boolean           @default(false)
   approvedBy       String? // Track which admin approved it
   approvedAt       DateTime?
   paidBy           String?
@@ -884,25 +888,28 @@ model Payroll {
 }
 
 model PayrollPeriod {
-  id          String    @id @default(uuid())
-  tenantId    String
-  tenant      Tenant    @relation(fields: [tenantId], references: [id])
-  periodStart DateTime
-  periodEnd   DateTime
-  month       Int
-  year        Int
-  status      String    @default("draft") // draft, processing, approved, locked
-  notes       String?
-  approvedBy  String?
-  approvedAt  DateTime?
-  lockedBy    String?
-  lockedAt    DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
-  payrolls    Payroll[]
+  id           String      @id @default(uuid())
+  tenantId     String
+  tenant       Tenant      @relation(fields: [tenantId], references: [id])
+  departmentId String?
+  department   Department? @relation(fields: [departmentId], references: [id])
+  periodStart  DateTime
+  periodEnd    DateTime
+  month        Int
+  year         Int
+  status       String      @default("draft") // draft, processing, approved, locked
+  notes        String?
+  approvedBy   String?
+  approvedAt   DateTime?
+  lockedBy     String?
+  lockedAt     DateTime?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  payrolls     Payroll[]
 
-  @@unique([tenantId, periodStart, periodEnd])
+  @@unique([tenantId, departmentId, periodStart, periodEnd])
   @@index([tenantId, status])
+  @@index([tenantId, departmentId])
 }
 
 model Holiday {

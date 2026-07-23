@@ -5,6 +5,13 @@ export type HolidayDateRange = {
   endDate: Date | null;
 };
 
+export type LeaveDateRange = {
+  startDate: Date;
+  endDate: Date;
+  /** Defaults to paid when omitted. */
+  isPaid?: boolean;
+};
+
 export type AttendanceRowLike = {
   workDate: string;
   status: AttendanceStatus;
@@ -26,15 +33,39 @@ export function isDateKeyOnHoliday(
   });
 }
 
+function isLeavePaid(leave: LeaveDateRange): boolean {
+  return leave.isPaid !== false;
+}
+
+function isDateInLeaveRange(dateKey: string, leave: LeaveDateRange): boolean {
+  const startStr = leave.startDate.toISOString().split("T")[0];
+  const endStr = leave.endDate.toISOString().split("T")[0];
+  return dateKey >= startStr && dateKey <= endStr;
+}
+
 export function isDateOnApprovedLeave(
   dateKey: string,
-  leaveRanges: Array<{ startDate: Date; endDate: Date }>,
+  leaveRanges: LeaveDateRange[],
 ): boolean {
-  return leaveRanges.some((leave) => {
-    const startStr = leave.startDate.toISOString().split("T")[0];
-    const endStr = leave.endDate.toISOString().split("T")[0];
-    return dateKey >= startStr && dateKey <= endStr;
-  });
+  return leaveRanges.some((leave) => isDateInLeaveRange(dateKey, leave));
+}
+
+export function isDateOnPaidLeave(
+  dateKey: string,
+  leaveRanges: LeaveDateRange[],
+): boolean {
+  return leaveRanges.some(
+    (leave) => isLeavePaid(leave) && isDateInLeaveRange(dateKey, leave),
+  );
+}
+
+export function isDateOnUnpaidLeave(
+  dateKey: string,
+  leaveRanges: LeaveDateRange[],
+): boolean {
+  return leaveRanges.some(
+    (leave) => !isLeavePaid(leave) && isDateInLeaveRange(dateKey, leave),
+  );
 }
 
 export type DayClassification =
@@ -42,6 +73,7 @@ export type DayClassification =
   | "after_inactive"
   | "holiday"
   | "leave"
+  | "unpaid_leave"
   | "absent"
   | "present";
 
@@ -50,7 +82,7 @@ export function classifyPayrollWorkDay(input: {
   hireDateKey?: string | null;
   inactiveDateKey?: string | null;
   holidays: HolidayDateRange[];
-  leaveRanges: Array<{ startDate: Date; endDate: Date }>;
+  leaveRanges: LeaveDateRange[];
   attendance?: AttendanceRowLike | null;
 }): DayClassification {
   const { dateKey, hireDateKey, inactiveDateKey, holidays, leaveRanges, attendance } = input;
@@ -70,10 +102,16 @@ export function classifyPayrollWorkDay(input: {
     return "holiday";
   }
 
-  if (
-    attendance?.status === AttendanceStatus.LEAVE ||
-    attendance?.status === AttendanceStatus.PAID_LEAVE
-  ) {
+  // Unpaid leave deducts like absence (check before treating attendance leave as paid).
+  if (isDateOnUnpaidLeave(dateKey, leaveRanges)) {
+    return "unpaid_leave";
+  }
+
+  if (attendance?.status === AttendanceStatus.PAID_LEAVE) {
+    return "leave";
+  }
+
+  if (attendance?.status === AttendanceStatus.LEAVE) {
     return "leave";
   }
 
@@ -87,6 +125,10 @@ export function classifyPayrollWorkDay(input: {
 
   if (attendance?.status === AttendanceStatus.ABSENT) {
     return "absent";
+  }
+
+  if (isDateOnPaidLeave(dateKey, leaveRanges)) {
+    return "leave";
   }
 
   if (isDateOnApprovedLeave(dateKey, leaveRanges)) {

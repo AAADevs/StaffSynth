@@ -24,6 +24,18 @@ export class PayrollController {
     }
   }
 
+  async deletePeriod(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const result = await payrollService.deletePeriod(
+        req.tenantId as string,
+        String(req.params.id),
+      );
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async activatePeriod(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const period = await payrollService.activatePeriod(
@@ -51,12 +63,49 @@ export class PayrollController {
 
   async calculatePeriod(req: AuthRequest, res: Response, next: NextFunction) {
     try {
+      const excludeEmployeeIds = Array.isArray(req.body?.excludeEmployeeIds)
+        ? req.body.excludeEmployeeIds.map(String)
+        : undefined;
       const result = await payrollService.calculatePeriodPayroll(
         req.tenantId as string,
         String(req.params.id),
         req.user?.id,
+        { excludeEmployeeIds },
       );
       res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async exportPaymentFile(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const result = await payrollService.exportPeriodPaymentFile(
+        req.tenantId as string,
+        String(req.params.id),
+      );
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="${result.filename}"`,
+      );
+      res.setHeader("X-Payment-Row-Count", String(result.rowCount));
+      res.setHeader("X-Payment-Missing-Bank", String(result.missingBankCount));
+      res.send(result.csv);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async setEntryHold(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const onHold = req.body?.onHold !== false && req.body?.onHold !== "false";
+      const entry = await payrollService.setEntryOnHold(
+        req.tenantId as string,
+        String(req.params.id),
+        Boolean(onHold),
+      );
+      res.json(entry);
     } catch (error) {
       next(error);
     }

@@ -164,7 +164,9 @@ export class LeaveService {
     },
     workDateKeys: string[],
   ) {
-    await assertWorkDatesMutable(tenantId, workDateKeys);
+    await assertWorkDatesMutable(tenantId, workDateKeys, {
+      employeeId: leave.employeeId,
+    });
 
     for (const workDate of workDateKeys) {
       await tx.attendance.upsert({

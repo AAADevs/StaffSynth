@@ -20,6 +20,8 @@ export interface SalarySlipData {
     overtimePay?: number;
     medicalAllowance?: number;
     transportationAllowance?: number;
+    houseAllowance?: number;
+    otherAllowances?: number;
     absentDeduction?: number;
     grossPay: number;
     taxDeduction?: number;
@@ -179,6 +181,10 @@ export async function generateSalarySlipPDF(
       "Transportation Allowance",
       data.entry.transportationAllowance,
     ]);
+  if (data.entry.houseAllowance)
+    earnings.push(["House Allowance", data.entry.houseAllowance]);
+  if (data.entry.otherAllowances)
+    earnings.push(["Other Allowances", data.entry.otherAllowances]);
 
   if (earnings.length === 0) {
     earnings.push(["Gross Pay", data.entry.grossPay]);

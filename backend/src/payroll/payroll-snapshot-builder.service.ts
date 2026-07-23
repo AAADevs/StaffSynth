@@ -29,6 +29,8 @@ export interface PayrollSnapshot {
   fullPeriodWorkingDays: number;
   presentDays: number;
   leaveDays: number;
+  /** Unpaid leave days (also included in absentDays for deduction). */
+  unpaidLeaveDays: number;
   holidayDays: number;
   snapshotDate: Date;
 }
@@ -101,7 +103,11 @@ class PayrollSnapshotBuilder {
             startDate: { lte: periodEnd },
             endDate: { gte: periodStart },
           },
-          select: { startDate: true, endDate: true },
+          select: {
+            startDate: true,
+            endDate: true,
+            policy: { select: { isPaid: true, type: true } },
+          },
         }),
       ]);
 
@@ -122,6 +128,11 @@ class PayrollSnapshotBuilder {
     const attendanceByDate = new Map(
       attendanceRows.map((row) => [row.workDate, row]),
     );
+    const leaveRanges = approvedLeaves.map((leave) => ({
+      startDate: leave.startDate,
+      endDate: leave.endDate,
+      isPaid: leave.policy.isPaid !== false && leave.policy.type !== "UNPAID",
+    }));
     const workingDateKeys = listWorkingDateKeysInRange(
       startKey,
       endKey,
@@ -134,6 +145,7 @@ class PayrollSnapshotBuilder {
     let absentDays = 0;
     let presentDays = 0;
     let leaveDays = 0;
+    let unpaidLeaveDays = 0;
     let holidayDays = 0;
     let totalDays = 0;
     let fullPeriodWorkingDays = 0;
@@ -147,7 +159,7 @@ class PayrollSnapshotBuilder {
         hireDateKey,
         inactiveDateKey,
         holidays,
-        leaveRanges: approvedLeaves,
+        leaveRanges,
         attendance,
       });
 
@@ -163,6 +175,10 @@ class PayrollSnapshotBuilder {
           break;
         case "leave":
           leaveDays++;
+          break;
+        case "unpaid_leave":
+          unpaidLeaveDays++;
+          absentDays++;
           break;
         case "absent":
           absentDays++;
@@ -197,6 +213,7 @@ class PayrollSnapshotBuilder {
       fullPeriodWorkingDays,
       presentDays,
       leaveDays,
+      unpaidLeaveDays,
       holidayDays,
       snapshotDate: new Date(),
     };

@@ -35,7 +35,8 @@ import Shifts from "@/pages/shifts";
 import Reports from "@/pages/reports";
 import Settings from "@/pages/settings";
 import Users from "@/pages/users";
-import Payroll from "@/pages/payroll";
+import Payroll from "@/pages/new-payroll";
+import PayrollPeriodEntries from "@/pages/payroll-period-entries";
 import LoansAdvances from "@/pages/loans-advances";
 import AcceptInvitation from "@/pages/accept-invitation";
 import Onboarding from "@/pages/onboarding";
@@ -135,6 +136,13 @@ function Router() {
           <Route path="/shifts">{protectedPage(Shifts, "/shifts")}</Route>
           <Route path="/reports">{protectedPage(Reports, "/reports")}</Route>
           <Route path="/payroll/loans">{protectedPage(LoansAdvances, "/payroll/loans")}</Route>
+          <Route path="/payroll/periods/:periodId">
+            {canViewAllPayroll ? (
+              protectedPage(PayrollPeriodEntries, "/payroll")
+            ) : (
+              <AccessDenied />
+            )}
+          </Route>
           <Route path="/payroll">
             {canViewAllPayroll ? (
               protectedPage(Payroll, "/payroll")
@@ -321,6 +329,10 @@ function AuthenticatedLayout() {
       title: "Loans & Advances",
       description: "Manage employee loans and salary advances"
     },
+    "/payroll/periods": {
+      title: "Payroll Entries",
+      description: "Review employee payroll calculations for a period"
+    },
     "/leave-management": {
       title: "Leave Management",
       description: "Manage leave policies, requests, and balances"
@@ -373,6 +385,14 @@ function AuthenticatedLayout() {
       return {
         title: "Department Employees",
         description: "View employees assigned to this department",
+      };
+    }
+
+    const payrollPeriodMatch = location.match(/^\/payroll\/periods\/([^/]+)$/);
+    if (payrollPeriodMatch) {
+      return {
+        title: "Payroll Entries",
+        description: "Review employee payroll calculations for a period",
       };
     }
 

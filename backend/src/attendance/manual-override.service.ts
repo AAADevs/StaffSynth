@@ -134,7 +134,9 @@ export async function applyManualUpsertWithAudit(
     );
   }
 
-  await assertAttendanceMutable(tenantId, payload.workDate);
+  await assertAttendanceMutable(tenantId, payload.workDate, {
+    employeeId: payload.employeeId,
+  });
 
   const needsReason =
     !!existing || normalizeStatus(payload.status) === AttendanceStatus.ABSENT;
@@ -303,7 +305,9 @@ export async function applyManualUpdateByIdWithAudit(
         : {},
   };
 
-  await assertAttendanceMutable(tenantId, workDate);
+  await assertAttendanceMutable(tenantId, workDate, {
+    employeeId: payload.employeeId,
+  });
 
   const record = await prisma.attendance.upsert(
     buildUpsert(tenantId, payload, adminId, employee),
@@ -345,7 +349,9 @@ export async function applyManualDeleteWithAudit(
     );
   }
 
-  await assertAttendanceMutable(tenantId, existing.workDate);
+  await assertAttendanceMutable(tenantId, existing.workDate, {
+    employeeId: existing.employeeId,
+  });
 
   const before = toAttendanceAuditSnapshot(existing);
 

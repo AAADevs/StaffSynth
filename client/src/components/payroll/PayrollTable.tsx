@@ -107,16 +107,16 @@ export default function PayrollTable({
                   <span className="text-[10px] text-[#c3c8d9]">hrs</span>
                 </div>
 
-                <p className="text-[13px] text-[#c3c8d9] tabular-nums text-right truncate">
+                <p className="text-[13px] text-[#f9faff] tabular-nums text-right truncate">
                   {formatAmount(row.basicSalary)}
                 </p>
-                <p className="text-[13px] text-[#c3c8d9] tabular-nums text-right truncate">
+                <p className="text-[13px] text-[#f9faff] tabular-nums text-right truncate">
                   {formatAmount(row.medical)}
                 </p>
-                <p className="text-[13px] text-[#c3c8d9] tabular-nums text-right truncate">
+                <p className="text-[13px] text-[#f9faff] tabular-nums text-right truncate">
                   {formatAmount(row.transport)}
                 </p>
-                <p className="text-[13px] text-[#c3c8d9] tabular-nums text-right truncate">
+                <p className="text-[13px] text-[#f9faff] tabular-nums text-right truncate">
                   {formatAmount(row.hoursPay)}
                 </p>
                 <p className="text-[13px] text-[#f9faff] font-semibold tabular-nums text-right truncate">

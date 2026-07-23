@@ -94,12 +94,6 @@ const hrMenuItems = [
 
   { title: "Reports", url: "/reports", icon: imgIcon5, lucideIcon: FileText, required: ["reports:view"] },
   { title: "Payroll", url: "/payroll", icon: imgIcon6, lucideIcon: DollarSign, required: ["payroll:view"] },
-  // {
-  //   title: "New Payroll",
-  //   url: "/new-payroll",
-  //   icon: imgIcon6,
-  //   lucideIcon: DollarSign,
-  // },
   {
     title: "Leave Management",
     url: "/leave-management",

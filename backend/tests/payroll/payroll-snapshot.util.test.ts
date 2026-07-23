@@ -4,6 +4,7 @@ import {
   accumulateAttendanceHours,
   classifyPayrollWorkDay,
   isDateOnApprovedLeave,
+  isDateOnUnpaidLeave,
 } from "../../src/payroll/payroll-snapshot.util";
 import { payrollRuleEngine } from "../../src/payroll/payroll-rule-engine";
 
@@ -42,6 +43,16 @@ describe("classifyPayrollWorkDay", () => {
         leaveRanges: leaves,
       }),
     ).toBe("leave");
+  });
+
+  it("marks unpaid leave as unpaid_leave", () => {
+    expect(
+      classifyPayrollWorkDay({
+        dateKey: "2026-06-11",
+        holidays: [],
+        leaveRanges: [{ ...leaves[0], isPaid: false }],
+      }),
+    ).toBe("unpaid_leave");
   });
 
   it("marks company holiday", () => {
@@ -104,6 +115,7 @@ describe("payrollRuleEngine monthly proration", () => {
         fullPeriodWorkingDays: 20,
         presentDays: 10,
         leaveDays: 0,
+        unpaidLeaveDays: 0,
         holidayDays: 0,
         snapshotDate: new Date(),
       },
@@ -134,6 +146,7 @@ describe("payrollRuleEngine monthly proration", () => {
         fullPeriodWorkingDays: 20,
         presentDays: 18,
         leaveDays: 0,
+        unpaidLeaveDays: 0,
         holidayDays: 0,
         snapshotDate: new Date(),
       },
@@ -150,6 +163,40 @@ describe("payrollRuleEngine monthly proration", () => {
     expect(result.absentDeduction).toBe(2000);
     expect(result.grossPay).toBe(18000);
   });
+
+  it("includes house and other allowances in monthly gross", () => {
+    const result = payrollRuleEngine.calculate({
+      snapshot: {
+        employeeId: "emp-1",
+        periodStart: new Date("2026-06-01"),
+        periodEnd: new Date("2026-06-30"),
+        workHours: 160,
+        absentDays: 0,
+        overtimeHours: 0,
+        totalDays: 20,
+        fullPeriodWorkingDays: 20,
+        presentDays: 20,
+        leaveDays: 0,
+        unpaidLeaveDays: 0,
+        holidayDays: 0,
+        snapshotDate: new Date(),
+      },
+      employee: {
+        id: "emp-1",
+        salaryType: "MONTHLY",
+        basicSalary: 20000,
+        medicalAllowance: 1000,
+        transportationAllowance: 1000,
+        houseAllowance: 3000,
+        otherAllowances: 500,
+        currency: "PKR",
+      },
+    });
+
+    expect(result.houseAllowance).toBe(3000);
+    expect(result.otherAllowances).toBe(500);
+    expect(result.grossPay).toBe(25500);
+  });
 });
 
 describe("isDateOnApprovedLeave", () => {
@@ -162,5 +209,28 @@ describe("isDateOnApprovedLeave", () => {
         },
       ]),
     ).toBe(true);
+  });
+});
+
+describe("isDateOnUnpaidLeave", () => {
+  it("matches unpaid leave ranges only", () => {
+    expect(
+      isDateOnUnpaidLeave("2026-06-11", [
+        {
+          startDate: new Date("2026-06-10T00:00:00.000Z"),
+          endDate: new Date("2026-06-12T00:00:00.000Z"),
+          isPaid: false,
+        },
+      ]),
+    ).toBe(true);
+    expect(
+      isDateOnUnpaidLeave("2026-06-11", [
+        {
+          startDate: new Date("2026-06-10T00:00:00.000Z"),
+          endDate: new Date("2026-06-12T00:00:00.000Z"),
+          isPaid: true,
+        },
+      ]),
+    ).toBe(false);
   });
 });
