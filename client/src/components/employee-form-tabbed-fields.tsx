@@ -19,6 +19,10 @@ import {
 } from "@/components/ui/select";
 import { PhoneCountryInput } from "@/components/phone-country-input";
 import { EmployeeDocumentUploader } from "@/components/employee-document-uploader";
+import {
+  EmployeeAssetAllocationStep,
+  type AssetAllocationFormItem,
+} from "@/components/employee-asset-allocation-step";
 import type { Department, Employee, Shift } from "@/types";
 import { cn } from "@/lib/utils";
 
@@ -42,6 +46,11 @@ export const ONBOARDING_STEPS = [
     id: "documents",
     label: "Documents",
     description: "Identity, education, and compliance files",
+  },
+  {
+    id: "assets",
+    label: "Assets",
+    description: "Allocate laptops, phones, and other equipment",
   },
   {
     id: "review",
@@ -124,6 +133,7 @@ export const STEP_FIELDS: Record<OnboardingStepId, string[]> = {
     "ndaDocumentUrl",
     "otherDocumentsUrl",
   ],
+  assets: ["assetAllocations"],
   review: ["confirmInfoCorrect", "agreeToPolicies"],
 };
 
@@ -252,6 +262,7 @@ type EmployeeOnboardingStepsProps = {
   onStepSelect?: (step: OnboardingStepId) => void;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   values?: Record<string, any>;
+  onAssetAllocationsChange?: (next: AssetAllocationFormItem[]) => void;
 };
 
 export function EmployeeOnboardingSteps({
@@ -264,6 +275,7 @@ export function EmployeeOnboardingSteps({
   completedSteps,
   onStepSelect,
   values = {},
+  onAssetAllocationsChange,
 }: EmployeeOnboardingStepsProps) {
   const activeIndex = ONBOARDING_STEPS.findIndex((s) => s.id === activeStep);
   const activeMeta = ONBOARDING_STEPS[activeIndex];
@@ -277,14 +289,14 @@ export function EmployeeOnboardingSteps({
 
   return (
     <div className="w-full pb-2">
-      <div className="mb-6 flex items-center gap-2 overflow-x-auto">
+      <div className="mb-6 flex items-center gap-1 sm:gap-2">
         {ONBOARDING_STEPS.map((step, index) => {
           const isActive = step.id === activeStep;
           const isCompleted = completedSteps.includes(step.id);
           const isPast = index < activeIndex;
 
           return (
-            <div key={step.id} className="flex min-w-[110px] flex-1 items-center gap-2">
+            <div key={step.id} className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={() => onStepSelect?.(step.id)}
@@ -302,7 +314,7 @@ export function EmployeeOnboardingSteps({
               <div className="min-w-0 flex-1">
                 <p
                   className={cn(
-                    "truncate text-xs leading-4",
+                    "truncate text-[10px] leading-4 sm:text-xs",
                     isActive ? "text-[#f9faff]" : "text-[#676d7f]",
                   )}
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
@@ -2083,6 +2095,14 @@ export function EmployeeOnboardingSteps({
         </div>
       )}
 
+      {activeStep === "assets" && (
+        <EmployeeAssetAllocationStep
+          control={control}
+          allocations={Array.isArray(values.assetAllocations) ? values.assetAllocations : []}
+          onChange={(next) => onAssetAllocationsChange?.(next)}
+        />
+      )}
+
       {activeStep === "review" && (
         <div className="space-y-6">
           <div className="rounded-[12px] bg-[rgba(14,22,42,0.45)] p-4">
@@ -2191,6 +2211,36 @@ export function EmployeeOnboardingSteps({
             <ReviewRow label="Signed Contract" value={values.signedContractUrl ? "Uploaded" : ""} />
             <ReviewRow label="NDA" value={values.ndaDocumentUrl ? "Uploaded" : ""} />
             <ReviewRow label="Other Documents" value={values.otherDocumentsUrl ? "Uploaded" : ""} />
+          </div>
+
+          <div className="rounded-[12px] bg-[rgba(14,22,42,0.45)] p-4">
+            <h4
+              className="mb-2 text-sm font-medium text-[#f9faff]"
+              style={{ fontFamily: "'Aeonik', sans-serif" }}
+            >
+              Asset Allocation
+            </h4>
+            {Array.isArray(values.assetAllocations) && values.assetAllocations.length > 0 ? (
+              values.assetAllocations.map(
+                (
+                  item: {
+                    name?: string;
+                    category?: string;
+                    serialNumber?: string;
+                    condition?: string;
+                  },
+                  index: number,
+                ) => (
+                  <ReviewRow
+                    key={`${item.name}-${index}`}
+                    label={item.category || "Asset"}
+                    value={`${item.name || "—"}${item.serialNumber ? ` · SN ${item.serialNumber}` : ""}${item.condition ? ` · ${item.condition}` : ""}`}
+                  />
+                ),
+              )
+            ) : (
+              <ReviewRow label="Assets" value="None allocated" />
+            )}
           </div>
 
           <div className="space-y-4 pt-2">

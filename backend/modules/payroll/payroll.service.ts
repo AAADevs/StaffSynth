@@ -18,6 +18,11 @@ import {
   resolveInactiveDateKey,
   shouldIncludeInactiveEmployeeInPayrollPeriod,
 } from "../employee/employee-inactive.util";
+import {
+  assertEmployeeInApprovalScope,
+  assertPeriodInApprovalScope,
+  type PayrollApprovalScope,
+} from "./payroll-approval-scope";
 
 const db = prisma as any;
 
@@ -507,12 +512,25 @@ export class PayrollService {
     tenantId: string,
     payrollId: string,
     onHold: boolean,
+    options?: {
+      scope?: PayrollApprovalScope;
+    },
   ) {
     const existing = await prisma.payroll.findFirst({
       where: { id: payrollId, tenantId },
-      include: { period: true } as any,
+      include: {
+        period: true,
+        employee: { select: { id: true, departmentId: true } },
+      } as any,
     } as any);
     if (!existing) throw new Error("Payroll entry not found");
+
+    if (options?.scope) {
+      assertEmployeeInApprovalScope(
+        (existing as any).employee?.departmentId,
+        options.scope,
+      );
+    }
 
     const periodStatus = String((existing as any).period?.status || "").toLowerCase();
     if (periodStatus === "locked") {
@@ -648,10 +666,17 @@ export class PayrollService {
     tenantId: string,
     periodId: string,
     adminId: string,
+    options?: {
+      scope?: PayrollApprovalScope;
+    },
   ) {
     const period = await this.getPeriodOrThrow(tenantId, periodId);
     if (period.status === "locked") {
       throw new Error("Locked payroll periods are already closed");
+    }
+
+    if (options?.scope) {
+      assertPeriodInApprovalScope(period, options.scope);
     }
 
     const result = await prisma.$transaction(async (tx) => {

@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Check } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { ArrowLeft, ArrowRight, Check, Package } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -24,6 +24,7 @@ import {
   EmployeeOffboardExportDialog,
   type OffboardExportEmployee,
 } from "@/components/employee-offboard-export-dialog";
+import { ASSET_CONDITIONS } from "@/components/employee-asset-allocation-step";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
@@ -41,6 +42,11 @@ const OFFBOARDING_STEPS = [
     description: "Department clearances before exit",
   },
   {
+    id: "assets",
+    label: "Asset Handover",
+    description: "Return or write off allocated company assets (AHR)",
+  },
+  {
     id: "payroll",
     label: "Payroll",
     description: "Final payroll amounts and settlement",
@@ -54,6 +60,7 @@ const OFFBOARDING_STEPS = [
 
 type OffboardingStepId = (typeof OFFBOARDING_STEPS)[number]["id"];
 type ClearanceStatus = "Pending" | "Approved" | "Rejected";
+type AssetHandoverDisposition = "RETURNED" | "LOST" | "PENDING";
 type ReasonForLeaving =
   | "Resignation"
   | "Termination"
@@ -84,6 +91,22 @@ const PAYMENT_METHODS: Exclude<PaymentMethod, "">[] = [
 
 const CLEARANCE_OPTIONS: ClearanceStatus[] = ["Pending", "Approved", "Rejected"];
 
+const HANDOVER_DISPOSITIONS: Array<{
+  value: AssetHandoverDisposition;
+  label: string;
+}> = [
+  { value: "RETURNED", label: "Returned" },
+  { value: "LOST", label: "Lost / Unrecovered" },
+  { value: "PENDING", label: "Pending" },
+];
+
+type AssetHandoverLine = {
+  assignmentId: string;
+  disposition: AssetHandoverDisposition;
+  condition: string;
+  notes: string;
+};
+
 type OffboardFormState = {
   reasonForLeaving: ReasonForLeaving | "";
   resignationDate: string;
@@ -108,6 +131,7 @@ type OffboardFormState = {
   finalSettlementAmount: string;
   paymentMethod: PaymentMethod;
   settlementDate: string;
+  assetHandovers: AssetHandoverLine[];
   confirmInfoCorrect: boolean;
 };
 
@@ -135,7 +159,22 @@ const EMPTY_FORM: OffboardFormState = {
   finalSettlementAmount: "",
   paymentMethod: "",
   settlementDate: "",
+  assetHandovers: [],
   confirmInfoCorrect: false,
+};
+
+type AssignedAssetRow = {
+  id: string;
+  assetId: string;
+  condition?: string | null;
+  notes?: string | null;
+  asset: {
+    name: string;
+    category: string;
+    serialNumber?: string | null;
+    brand?: string | null;
+    model?: string | null;
+  };
 };
 
 const LABEL_CLASS = "mb-1 block shrink-0 text-xs leading-5 text-[#f9faff]";
@@ -305,6 +344,37 @@ export function EmployeeOffboardDialog({
     [employee],
   );
 
+  const { data: assignedAssets = [], isLoading: assetsLoading } = useQuery<AssignedAssetRow[]>({
+    queryKey: ["/api/assets/employee", employee?.id],
+    enabled: Boolean(open && employee?.id),
+    queryFn: async () => {
+      const res = await apiRequest("GET", `/api/assets/employee/${employee!.id}`);
+      if (!res.ok) return [];
+      return await res.json();
+    },
+  });
+
+  useEffect(() => {
+    if (!open || !employee?.id) return;
+    setForm((prev) => {
+      const byId = new Map(prev.assetHandovers.map((line) => [line.assignmentId, line]));
+      return {
+        ...prev,
+        assetHandovers: assignedAssets.map((assignment) => {
+          const existing = byId.get(assignment.id);
+          return (
+            existing || {
+              assignmentId: assignment.id,
+              disposition: "PENDING" as AssetHandoverDisposition,
+              condition: assignment.condition || "Good",
+              notes: assignment.notes || "",
+            }
+          );
+        }),
+      };
+    });
+  }, [open, employee?.id, assignedAssets]);
+
   const reset = () => {
     setActiveStep("info");
     setCompletedSteps([]);
@@ -323,6 +393,7 @@ export function EmployeeOffboardDialog({
       queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
       queryClient.invalidateQueries({ queryKey: ["/api/employees/disabled"] });
       queryClient.invalidateQueries({ queryKey: ["/api/users"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/assets"] });
       const retentionLabel =
         data?.dataRetentionUntilLabel ||
         (data?.dataRetentionUntil
@@ -361,6 +432,21 @@ export function EmployeeOffboardDialog({
   const update = <K extends keyof OffboardFormState>(key: K, value: OffboardFormState[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }));
   };
+
+  const updateHandover = (
+    assignmentId: string,
+    patch: Partial<Omit<AssetHandoverLine, "assignmentId">>,
+  ) => {
+    setForm((prev) => ({
+      ...prev,
+      assetHandovers: prev.assetHandovers.map((line) =>
+        line.assignmentId === assignmentId ? { ...line, ...patch } : line,
+      ),
+    }));
+  };
+
+  const pendingAssetCount = form.assetHandovers.filter((line) => line.disposition === "PENDING")
+    .length;
 
   const updatePayrollField = (
     key:
@@ -405,13 +491,34 @@ export function EmployeeOffboardDialog({
         return false;
       }
     }
-    if (activeStep === "review" && !form.confirmInfoCorrect) {
+    if (activeStep === "assets" && form.assetHandovers.length > 0 && pendingAssetCount > 0) {
       toast({
-        title: "Please confirm the information is correct",
-        description: "Confirm the review checkbox before finishing.",
+        title: "Complete asset handover",
+        description:
+          "Mark every allocated asset as Returned or Lost before continuing. Pending items block AHR clearance.",
         variant: "destructive",
       });
       return false;
+    }
+    if (activeStep === "review") {
+      if (form.assetHandovers.length > 0 && pendingAssetCount > 0) {
+        toast({
+          title: "Asset handover incomplete",
+          description:
+            "Return or write off all allocated assets on the Asset Handover step before finishing.",
+          variant: "destructive",
+        });
+        setActiveStep("assets");
+        return false;
+      }
+      if (!form.confirmInfoCorrect) {
+        toast({
+          title: "Please confirm the information is correct",
+          description: "Confirm the review checkbox before finishing.",
+          variant: "destructive",
+        });
+        return false;
+      }
     }
     return true;
   };
@@ -447,7 +554,15 @@ export function EmployeeOffboardDialog({
   };
 
   const handleClear = () => {
-    setForm(EMPTY_FORM);
+    setForm({
+      ...EMPTY_FORM,
+      assetHandovers: assignedAssets.map((assignment) => ({
+        assignmentId: assignment.id,
+        disposition: "PENDING" as AssetHandoverDisposition,
+        condition: assignment.condition || "Good",
+        notes: assignment.notes || "",
+      })),
+    });
     setActiveStep("info");
     setCompletedSteps([]);
   };
@@ -693,6 +808,155 @@ export function EmployeeOffboardDialog({
               </div>
             )}
 
+            {activeStep === "assets" && (
+              <div className="space-y-4 pb-2">
+                <div className="rounded-[12px] bg-[rgba(14,22,42,0.4)] p-4">
+                  <h4
+                    className="mb-1 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-[#b24cff]"
+                    style={{ fontFamily: "'Aeonik', sans-serif" }}
+                  >
+                    <Package className="h-3.5 w-3.5" />
+                    Asset Handover (AHR)
+                  </h4>
+                  <p
+                    className="text-[11px] leading-4 text-[#676d7f]"
+                    style={{ fontFamily: "'Aeonik', sans-serif" }}
+                  >
+                    Record return or write-off of company assets before exit. Mark each item as
+                    Returned (back to inventory) or Lost / Unrecovered.
+                  </p>
+                </div>
+
+                {assetsLoading ? (
+                  <p
+                    className="text-xs text-[#676d7f]"
+                    style={{ fontFamily: "'Aeonik', sans-serif" }}
+                  >
+                    Loading allocated assets…
+                  </p>
+                ) : assignedAssets.length === 0 ? (
+                  <div className="rounded-[12px] bg-[rgba(14,22,42,0.35)] p-4">
+                    <p
+                      className="text-xs text-[#c3c8d9]"
+                      style={{ fontFamily: "'Aeonik', sans-serif" }}
+                    >
+                      No active assets allocated to this employee. You can continue.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {assignedAssets.map((assignment) => {
+                      const line = form.assetHandovers.find(
+                        (item) => item.assignmentId === assignment.id,
+                      ) || {
+                        assignmentId: assignment.id,
+                        disposition: "PENDING" as AssetHandoverDisposition,
+                        condition: assignment.condition || "Good",
+                        notes: "",
+                      };
+
+                      return (
+                        <div
+                          key={assignment.id}
+                          className="rounded-[12px] bg-[rgba(14,22,42,0.45)] p-4"
+                        >
+                          <div className="mb-3">
+                            <p
+                              className="text-sm text-[#f9faff]"
+                              style={{ fontFamily: "'Aeonik', sans-serif" }}
+                            >
+                              {assignment.asset.name}
+                              <span className="ml-2 text-xs text-[#676d7f]">
+                                {assignment.asset.category}
+                              </span>
+                            </p>
+                            <p
+                              className="mt-0.5 text-[11px] text-[#676d7f]"
+                              style={{ fontFamily: "'Aeonik', sans-serif" }}
+                            >
+                              {[assignment.asset.brand, assignment.asset.model]
+                                .filter(Boolean)
+                                .join(" · ") || "—"}
+                              {assignment.asset.serialNumber
+                                ? ` · SN ${assignment.asset.serialNumber}`
+                                : ""}
+                            </p>
+                          </div>
+                          <div className="grid grid-cols-2 gap-3">
+                            <FieldShell label="Disposition">
+                              <Select
+                                value={line.disposition}
+                                onValueChange={(v) =>
+                                  updateHandover(assignment.id, {
+                                    disposition: v as AssetHandoverDisposition,
+                                  })
+                                }
+                              >
+                                <SelectTrigger
+                                  className={SELECT_TRIGGER_CLASS}
+                                  style={{ fontFamily: "'Aeonik', sans-serif" }}
+                                >
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent className="border-[rgba(38,52,83,0.5)] bg-[rgba(14,22,42,0.95)]">
+                                  {HANDOVER_DISPOSITIONS.map((option) => (
+                                    <SelectItem
+                                      key={option.value}
+                                      value={option.value}
+                                      className="text-[#f9faff]"
+                                    >
+                                      {option.label}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </FieldShell>
+                            <FieldShell label="Condition">
+                              <Select
+                                value={line.condition || "Good"}
+                                onValueChange={(v) =>
+                                  updateHandover(assignment.id, { condition: v })
+                                }
+                              >
+                                <SelectTrigger
+                                  className={SELECT_TRIGGER_CLASS}
+                                  style={{ fontFamily: "'Aeonik', sans-serif" }}
+                                >
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent className="border-[rgba(38,52,83,0.5)] bg-[rgba(14,22,42,0.95)]">
+                                  {ASSET_CONDITIONS.map((condition) => (
+                                    <SelectItem
+                                      key={condition}
+                                      value={condition}
+                                      className="text-[#f9faff]"
+                                    >
+                                      {condition}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </FieldShell>
+                            <FieldShell label="Handover notes" fullWidth>
+                              <Input
+                                value={line.notes}
+                                onChange={(e) =>
+                                  updateHandover(assignment.id, { notes: e.target.value })
+                                }
+                                placeholder="Optional AHR notes"
+                                className={INPUT_CLASS}
+                                style={{ fontFamily: "'Aeonik', sans-serif" }}
+                              />
+                            </FieldShell>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
             {activeStep === "payroll" && (
               <div className="grid grid-cols-2 gap-x-5 gap-y-4 pb-2">
                 <SectionTitle>Payroll</SectionTitle>
@@ -811,6 +1075,31 @@ export function EmployeeOffboardDialog({
                   <ReviewRow label="IT" value={form.itClearance} />
                   <ReviewRow label="Finance" value={form.financeClearance} />
                   <ReviewRow label="Administration" value={form.administrationClearance} />
+                </div>
+                <div className="rounded-[12px] bg-[rgba(14,22,42,0.45)] p-4">
+                  <h4
+                    className="mb-2 text-sm font-medium text-[#f9faff]"
+                    style={{ fontFamily: "'Aeonik', sans-serif" }}
+                  >
+                    Asset Handover (AHR)
+                  </h4>
+                  {form.assetHandovers.length === 0 ? (
+                    <ReviewRow label="Assets" value="None allocated" />
+                  ) : (
+                    form.assetHandovers.map((line) => {
+                      const assignment = assignedAssets.find((a) => a.id === line.assignmentId);
+                      const dispositionLabel =
+                        HANDOVER_DISPOSITIONS.find((d) => d.value === line.disposition)?.label ||
+                        line.disposition;
+                      return (
+                        <ReviewRow
+                          key={line.assignmentId}
+                          label={assignment?.asset.name || "Asset"}
+                          value={`${dispositionLabel}${line.condition ? ` · ${line.condition}` : ""}`}
+                        />
+                      );
+                    })
+                  )}
                 </div>
                 <div className="rounded-[12px] bg-[rgba(14,22,42,0.45)] p-4">
                   <h4

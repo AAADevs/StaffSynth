@@ -2,6 +2,7 @@
 import { Response, NextFunction } from "express";
 import { PayrollService } from "./payroll.service";
 import { AuthRequest } from "../../src/middlewares/auth.middleware";
+import { resolvePayrollApprovalScope } from "./payroll-approval-scope";
 
 const payrollService = new PayrollService();
 
@@ -99,11 +100,13 @@ export class PayrollController {
 
   async setEntryHold(req: AuthRequest, res: Response, next: NextFunction) {
     try {
+      const scope = await resolvePayrollApprovalScope(req);
       const onHold = req.body?.onHold !== false && req.body?.onHold !== "false";
       const entry = await payrollService.setEntryOnHold(
         req.tenantId as string,
         String(req.params.id),
         Boolean(onHold),
+        { scope },
       );
       res.json(entry);
     } catch (error) {
@@ -125,10 +128,12 @@ export class PayrollController {
 
   async approvePeriod(req: AuthRequest, res: Response, next: NextFunction) {
     try {
+      const scope = await resolvePayrollApprovalScope(req);
       const result = await payrollService.approvePeriodPayroll(
         req.tenantId as string,
         String(req.params.id),
         req.user!.id,
+        { scope },
       );
       res.json(result);
     } catch (error) {

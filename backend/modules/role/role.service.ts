@@ -104,6 +104,8 @@ export class RoleService {
    * Get the master list of all available system permissions
    */
   async getAllPermissions() {
+    // Keep catalog in sync so new actions (e.g. payroll:approve) appear without a manual re-init.
+    await this.initializePermissions();
     return prisma.permission.findMany({
       orderBy: [
         { resource: 'asc' },
@@ -201,7 +203,10 @@ async updateRole(tenantId: string, id: string, data: { name?: string; descriptio
       RBAC_ACTIONS.map((action) => ({
         resource,
         action,
-        description: `${action} ${resource.replace("_", " ")}`,
+        description:
+          resource === "payroll" && action === "approve"
+            ? "Approve departmental payroll and hold/release employee salary"
+            : `${action} ${resource.replace("_", " ")}`,
       })),
     );
 

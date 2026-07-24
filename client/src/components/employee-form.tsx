@@ -22,6 +22,7 @@ import {
   STEP_FIELDS,
   type OnboardingStepId,
 } from "@/components/employee-form-tabbed-fields";
+import type { AssetAllocationFormItem } from "@/components/employee-asset-allocation-step";
 import {
   isValidPhoneNumber,
   PHONE_VALIDATION_MESSAGE,
@@ -34,6 +35,36 @@ const optionalMoney = z.preprocess(
   (v) => (v === "" || v == null ? undefined : v),
   z.coerce.number().min(0).optional(),
 );
+
+const assetAllocationSchema = z
+  .object({
+    assetId: z.string().uuid().optional().or(z.literal("")),
+    name: z.string().trim().max(120).optional().or(z.literal("")),
+    category: z.string().trim().max(50).optional().or(z.literal("")),
+    serialNumber: z.string().trim().max(100).optional().or(z.literal("")),
+    brand: z.string().trim().max(80).optional().or(z.literal("")),
+    model: z.string().trim().max(80).optional().or(z.literal("")),
+    condition: z.string().trim().max(50).optional().or(z.literal("")),
+    notes: z.string().trim().max(500).optional().or(z.literal("")),
+  })
+  .superRefine((item, ctx) => {
+    const hasAssetId = Boolean(item.assetId && String(item.assetId).trim());
+    if (hasAssetId) return;
+    if (!item.name?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Asset name is required",
+        path: ["name"],
+      });
+    }
+    if (!item.category?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Category is required",
+        path: ["category"],
+      });
+    }
+  });
 
 /** Aligned with staffsynth PG backend createEmployeeSchema */
 const formSchema = z
@@ -157,6 +188,7 @@ const formSchema = z
     signedContractUrl: z.string().default(""),
     ndaDocumentUrl: z.string().default(""),
     otherDocumentsUrl: z.string().default(""),
+    assetAllocations: z.array(assetAllocationSchema).default([]),
     confirmInfoCorrect: z.boolean().default(false),
     agreeToPolicies: z.boolean().default(false),
   })
@@ -284,6 +316,7 @@ function emptyCreateValues(): FormValues {
     signedContractUrl: "",
     ndaDocumentUrl: "",
     otherDocumentsUrl: "",
+    assetAllocations: [],
     confirmInfoCorrect: false,
     agreeToPolicies: false,
   };
@@ -390,6 +423,16 @@ function toApiPayload(data: FormValues) {
     signedContractUrl: data.signedContractUrl?.trim() || "",
     ndaDocumentUrl: data.ndaDocumentUrl?.trim() || "",
     otherDocumentsUrl: data.otherDocumentsUrl?.trim() || "",
+    assetAllocations: (data.assetAllocations || []).map((item) => ({
+      assetId: item.assetId?.trim() || undefined,
+      name: item.name?.trim() || "",
+      category: item.category?.trim() || "",
+      serialNumber: item.serialNumber?.trim() || "",
+      brand: item.brand?.trim() || "",
+      model: item.model?.trim() || "",
+      condition: item.condition?.trim() || "",
+      notes: item.notes?.trim() || "",
+    })),
   };
 }
 
@@ -478,6 +521,7 @@ function employeeToFormValues(employee: Employee, defaultCurrency = "PKR"): Form
     signedContractUrl: getEmployeeDocumentUrl(employee, "SIGNED_CONTRACT"),
     ndaDocumentUrl: getEmployeeDocumentUrl(employee, "NDA"),
     otherDocumentsUrl: getEmployeeDocumentUrl(employee, "OTHER_DOCUMENTS"),
+    assetAllocations: [],
     confirmInfoCorrect: true,
     agreeToPolicies: true,
   };
@@ -554,6 +598,29 @@ export function EmployeeForm({ employee, onSuccess, onCancel }: EmployeeFormProp
     },
   });
 
+  const { data: existingAssignments = [] } = useQuery<
+    Array<{
+      assetId: string;
+      condition?: string | null;
+      notes?: string | null;
+      asset: {
+        name: string;
+        category: string;
+        serialNumber?: string | null;
+        brand?: string | null;
+        model?: string | null;
+      };
+    }>
+  >({
+    queryKey: ["/api/assets/employee", employee?.id],
+    enabled: Boolean(employee?.id),
+    queryFn: async () => {
+      const res = await apiRequest("GET", `/api/assets/employee/${employee!.id}`);
+      if (!res.ok) return [];
+      return await res.json();
+    },
+  });
+
   const managers = useMemo(
     () =>
       allEmployees.filter(
@@ -606,6 +673,21 @@ export function EmployeeForm({ employee, onSuccess, onCancel }: EmployeeFormProp
   }, [employee?.id]);
 
   useEffect(() => {
+    if (!employee?.id) return;
+    const mapped: AssetAllocationFormItem[] = existingAssignments.map((assignment) => ({
+      assetId: assignment.assetId,
+      name: assignment.asset.name,
+      category: assignment.asset.category,
+      serialNumber: assignment.asset.serialNumber || "",
+      brand: assignment.asset.brand || "",
+      model: assignment.asset.model || "",
+      condition: assignment.condition || "Good",
+      notes: assignment.notes || "",
+    }));
+    form.setValue("assetAllocations", mapped);
+  }, [employee?.id, existingAssignments, form]);
+
+  useEffect(() => {
     if (isEditing || skipDraftSave.current) return;
     const timer = window.setTimeout(() => {
       saveCreateDraft({
@@ -645,6 +727,7 @@ export function EmployeeForm({ employee, onSuccess, onCancel }: EmployeeFormProp
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/assets"] });
       if (!isEditing) {
         skipDraftSave.current = true;
         clearCreateDraft();
@@ -863,6 +946,7 @@ export function EmployeeForm({ employee, onSuccess, onCancel }: EmployeeFormProp
           completedSteps={completedSteps}
           onStepSelect={handleStepSelect}
           values={watchedValues}
+          onAssetAllocationsChange={(next) => form.setValue("assetAllocations", next, { shouldDirty: true })}
         />
 
         <div className="sticky bottom-0 z-20 -mx-8 mt-8 flex justify-center border-t border-[rgba(38,52,83,0.35)] bg-[rgba(5,8,20,0.95)] px-8 py-4 backdrop-blur-sm">

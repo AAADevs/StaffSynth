@@ -83,6 +83,23 @@ export interface Employee {
   updatedAt?: IsoDateString | Date;
   inactiveAt?: IsoDateString | Date | null;
   documents?: EmployeeDocument[];
+  assetAssignments?: Array<{
+    id: string;
+    assetId: string;
+    status: string;
+    condition?: string | null;
+    notes?: string | null;
+    assignedAt?: IsoDateString | Date;
+    asset?: {
+      id: string;
+      name: string;
+      category: string;
+      serialNumber?: string | null;
+      brand?: string | null;
+      model?: string | null;
+      status?: string;
+    };
+  }>;
 }
 
 export interface EmployeeWithDepartment extends Employee {

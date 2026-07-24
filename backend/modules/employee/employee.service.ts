@@ -12,6 +12,10 @@ import {
   OFFBOARD_RETENTION_DAYS,
 } from "./employee-retention";
 import { hardDeleteOffboardedEmployee } from "./employee-hard-delete.service";
+import {
+  assetService,
+  type AssetAllocationInput,
+} from "../assets/asset.service";
 
 type EmployeeTreeNode = {
   id: string;
@@ -97,6 +101,23 @@ function extractEmployeeDocumentFields(data: Record<string, unknown>) {
   }));
 
   return { employeeData: employeePayload as any, documents, hasDocumentFields };
+}
+
+function extractAssetAllocations(data: Record<string, unknown>): {
+  employeeData: any;
+  assetAllocations: AssetAllocationInput[] | undefined;
+  hasAssetAllocations: boolean;
+} {
+  const employeeData = { ...data };
+  const hasAssetAllocations = "assetAllocations" in employeeData;
+  const raw = employeeData.assetAllocations;
+  delete employeeData.assetAllocations;
+
+  const assetAllocations = Array.isArray(raw)
+    ? (raw as AssetAllocationInput[])
+    : undefined;
+
+  return { employeeData: employeeData as any, assetAllocations, hasAssetAllocations };
 }
 
 function normalizeEmployeeWriteData(data: Record<string, unknown>) {
@@ -249,9 +270,14 @@ export class EmployeeService {
     }
 
     const status = data.status || "active";
-    const { employeeData: rawEmployeeData, documents, hasDocumentFields } =
+    const { employeeData: withoutDocs, documents, hasDocumentFields } =
       extractEmployeeDocumentFields(data);
-    const employeeData = normalizeEmployeeWriteData(rawEmployeeData);
+    const {
+      employeeData: rawEmployeeData,
+      assetAllocations,
+      hasAssetAllocations,
+    } = extractAssetAllocations(withoutDocs);
+    const employeeData = normalizeEmployeeWriteData(rawEmployeeData) as any;
 
     const employee = await prisma.employee.create({
       data: {
@@ -324,12 +350,28 @@ export class EmployeeService {
 
     if (hasDocumentFields) {
       await syncEmployeeDocuments(employee.id, documents);
+    }
+
+    if (hasAssetAllocations && assetAllocations) {
+      await assetService.syncEmployeeAllocations(
+        tenantId,
+        employee.id,
+        assetAllocations,
+        { replace: false },
+      );
+    }
+
+    if (hasDocumentFields || hasAssetAllocations) {
       return prisma.employee.findFirst({
         where: { id: employee.id, tenantId },
         include: {
           department: true,
           shift: true,
           documents: true,
+          assetAssignments: {
+            where: { status: "ACTIVE" },
+            include: { asset: true },
+          },
           reportingManager: {
             select: this.employeeSummarySelect,
           },
@@ -407,9 +449,14 @@ export class EmployeeService {
       await assertActiveDepartment(data.departmentId, tenantId);
     }
 
-    const { employeeData: rawEmployeeData, documents, hasDocumentFields } =
+    const { employeeData: withoutDocs, documents, hasDocumentFields } =
       extractEmployeeDocumentFields(data);
-    const employeeData = normalizeEmployeeWriteData(rawEmployeeData);
+    const {
+      employeeData: rawEmployeeData,
+      assetAllocations,
+      hasAssetAllocations,
+    } = extractAssetAllocations(withoutDocs);
+    const employeeData = normalizeEmployeeWriteData(rawEmployeeData) as any;
     if (typeof employeeData.photoUrl === "string") {
       employeeData.photoUrl = employeeData.photoUrl.trim() || null;
     }
@@ -433,6 +480,15 @@ export class EmployeeService {
       await syncEmployeeDocuments(id, documents);
     }
 
+    if (hasAssetAllocations && assetAllocations) {
+      await assetService.syncEmployeeAllocations(
+        tenantId,
+        id,
+        assetAllocations,
+        { replace: true },
+      );
+    }
+
     if (employeeData.status && employeeData.status !== "active") {
       await prisma.employee.updateMany({
         where: { tenantId, reportingManagerId: id },
@@ -440,13 +496,17 @@ export class EmployeeService {
       });
     }
 
-    if (hasDocumentFields) {
+    if (hasDocumentFields || hasAssetAllocations) {
       return prisma.employee.findFirst({
         where: { id, tenantId },
         include: {
           department: true,
           shift: true,
           documents: true,
+          assetAssignments: {
+            where: { status: "ACTIVE" },
+            include: { asset: true },
+          },
           reportingManager: {
             select: this.employeeSummarySelect,
           },
@@ -523,6 +583,12 @@ export class EmployeeService {
       finalSettlementAmount?: number | string | null;
       paymentMethod?: string | null;
       settlementDate?: string | null;
+      assetHandovers?: Array<{
+        assignmentId: string;
+        disposition: "RETURNED" | "LOST" | "PENDING";
+        condition?: string;
+        notes?: string;
+      }>;
     },
   ) {
     const employee = await this.getById(id, tenantId);
@@ -643,6 +709,15 @@ export class EmployeeService {
         },
         update: offboardingPayload,
       });
+
+      if (Array.isArray(data.assetHandovers) && data.assetHandovers.length > 0) {
+        await assetService.processEmployeeHandovers(
+          tenantId,
+          id,
+          data.assetHandovers,
+          tx,
+        );
+      }
 
       const updated = await tx.employee.findFirst({
         where: { id, tenantId },

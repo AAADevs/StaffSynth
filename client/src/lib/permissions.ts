@@ -15,7 +15,7 @@ export const RESOURCES = [
   "biometric_devices",
 ] as const;
 
-export const ACTIONS = ["view", "create", "edit", "delete", "manage"] as const;
+export const ACTIONS = ["view", "create", "edit", "approve", "delete", "manage"] as const;
 
 export type Resource = typeof RESOURCES[number];
 export type Action = typeof ACTIONS[number];

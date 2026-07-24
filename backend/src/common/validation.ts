@@ -99,6 +99,49 @@ export const deleteEmployeeSchema = z.object({
   id: z.string().uuid("Invalid employee ID format"),
 });
 
+export const employeeIdParamSchema = z.object({
+  employeeId: z.string().uuid("Invalid employee ID format"),
+});
+
+export const createAssetSchema = z.object({
+  name: z.string().trim().min(1, "Asset name is required").max(120),
+  category: z.string().trim().min(1, "Category is required").max(50),
+  serialNumber: z.string().trim().max(100).optional().or(z.literal("")),
+  brand: z.string().trim().max(80).optional().or(z.literal("")),
+  model: z.string().trim().max(80).optional().or(z.literal("")),
+  notes: z.string().trim().max(500).optional().or(z.literal("")),
+});
+
+export const assetAllocationItemSchema = z
+  .object({
+    assetId: z.string().uuid().optional().or(z.literal("")),
+    name: z.string().trim().max(120).optional().or(z.literal("")),
+    category: z.string().trim().max(50).optional().or(z.literal("")),
+    serialNumber: z.string().trim().max(100).optional().or(z.literal("")),
+    brand: z.string().trim().max(80).optional().or(z.literal("")),
+    model: z.string().trim().max(80).optional().or(z.literal("")),
+    condition: z.string().trim().max(50).optional().or(z.literal("")),
+    notes: z.string().trim().max(500).optional().or(z.literal("")),
+  })
+  .superRefine((item, ctx) => {
+    const hasAssetId = Boolean(item.assetId && String(item.assetId).trim());
+    if (hasAssetId) return;
+    if (!item.name?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Asset name is required for new assets",
+        path: ["name"],
+      });
+    }
+    if (!item.category?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Category is required for new assets",
+        path: ["category"],
+      });
+    }
+  });
+
 export const assignReportingManagerSchema = z.object({
   reportingManagerId: z
     .string()
@@ -213,6 +256,7 @@ export const createEmployeeSchema = z.object({
   signedContractUrl: z.string().trim().max(1000).optional().or(z.literal("")),
   ndaDocumentUrl: z.string().trim().max(1000).optional().or(z.literal("")),
   otherDocumentsUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  assetAllocations: z.array(assetAllocationItemSchema).optional().default([]),
 });
 
 export const updateEmployeeSchema = createEmployeeSchema.partial();
@@ -272,6 +316,18 @@ export const offboardEmployeeSchema = z.object({
   finalSettlementAmount: moneyAmountSchema,
   paymentMethod: z.union([settlementPaymentMethodSchema, z.literal(""), z.null()]).optional(),
   settlementDate: z.string().optional().nullable().or(z.literal("")),
+  /** Asset handover (AHR) lines for exit clearance */
+  assetHandovers: z
+    .array(
+      z.object({
+        assignmentId: z.string().uuid("Invalid assignment ID"),
+        disposition: z.enum(["RETURNED", "LOST", "PENDING"]),
+        condition: z.string().trim().max(50).optional().or(z.literal("")),
+        notes: z.string().trim().max(500).optional().or(z.literal("")),
+      }),
+    )
+    .optional()
+    .default([]),
 });
 
 export type OffboardEmployeeInput = z.infer<typeof offboardEmployeeSchema>;

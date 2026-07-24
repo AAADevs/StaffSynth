@@ -4,6 +4,7 @@ import { useLocation } from "wouter";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
+import { usePermissions } from "@/hooks/usePermissions";
 import { apiRequest } from "@/lib/queryClient";
 import {
   Dialog,
@@ -167,6 +168,7 @@ interface PayrollEntry {
 export default function Payroll() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const { hasPermission } = usePermissions();
   const [, setLocation] = useLocation();
   const now = new Date();
   const [createPeriodOpen, setCreatePeriodOpen] = useState(false);
@@ -552,10 +554,15 @@ export default function Payroll() {
     0,
   );
   const selectedPeriod = periods.find((p) => p.id === selectedPeriodId);
+  const canApproveOrHold =
+    hasPermission("payroll", "approve") || hasPermission("payroll", "edit");
+  const canEditPayroll = hasPermission("payroll", "edit");
+
   const canToggleHold =
-    selectedPeriod?.status === "draft" ||
-    selectedPeriod?.status === "processing" ||
-    selectedPeriod?.status === "approved";
+    canApproveOrHold &&
+    (selectedPeriod?.status === "draft" ||
+      selectedPeriod?.status === "processing" ||
+      selectedPeriod?.status === "approved");
   const isReviewMode =
     selectedPeriod?.status === "processing" && entries.length > 0;
 
@@ -600,7 +607,7 @@ export default function Payroll() {
 
   const renderPeriodActions = (period: PayrollPeriod) => (
     <div className="flex items-center gap-2 flex-wrap justify-end">
-      {period.status === "draft" && (
+      {period.status === "draft" && canEditPayroll && (
         <PurpleLiquidButton
           onClick={(e) => {
             e.stopPropagation();
@@ -967,42 +974,48 @@ export default function Payroll() {
                       selectedPeriod.periodStart,
                       selectedPeriod.periodEnd,
                     )}
-                    . Review totals and employees, then approve or hold anyone
-                    who should be excluded.
+                    . Review totals and employees
+                    {canApproveOrHold
+                      ? ", then approve or hold anyone who should be excluded."
+                      : ". You have view-only access — ask HR/Admin with approve permission to approve or hold."}
                   </DialogDescription>
                 </DialogHeader>
 
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <PurpleLiquidButton
-                    onClick={() =>
-                      calculatePayrollMutation.mutate(selectedPeriod.id)
-                    }
-                    disabled={calculatePayrollMutation.isPending}
-                    icon={Calculator}
-                    iconSize={14}
-                    height={36}
-                    borderRadius={10}
-                    className="disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {calculatePayrollMutation.isPending
-                      ? "Recalculating..."
-                      : "Recalculate"}
-                  </PurpleLiquidButton>
-                  <PurpleLiquidButton
-                    onClick={() => setApproveConfirmOpen(true)}
-                    disabled={
-                      approvePayrollMutation.isPending ||
-                      payableEntries.length === 0
-                    }
-                    icon={CheckCircle2}
-                    iconSize={14}
-                    height={36}
-                    borderRadius={10}
-                    variant="green"
-                    className="disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    Approve Payroll
-                  </PurpleLiquidButton>
+                  {canEditPayroll && (
+                    <PurpleLiquidButton
+                      onClick={() =>
+                        calculatePayrollMutation.mutate(selectedPeriod.id)
+                      }
+                      disabled={calculatePayrollMutation.isPending}
+                      icon={Calculator}
+                      iconSize={14}
+                      height={36}
+                      borderRadius={10}
+                      className="disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {calculatePayrollMutation.isPending
+                        ? "Recalculating..."
+                        : "Recalculate"}
+                    </PurpleLiquidButton>
+                  )}
+                  {canApproveOrHold && (
+                    <PurpleLiquidButton
+                      onClick={() => setApproveConfirmOpen(true)}
+                      disabled={
+                        approvePayrollMutation.isPending ||
+                        payableEntries.length === 0
+                      }
+                      icon={CheckCircle2}
+                      iconSize={14}
+                      height={36}
+                      borderRadius={10}
+                      variant="green"
+                      className="disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      Approve Payroll
+                    </PurpleLiquidButton>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3 py-2">

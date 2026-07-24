@@ -22,6 +22,7 @@ import userRoutes      from './modules/user/user.routes';
 import deviceRoutes    from './modules/device/device.route'
 import roleRoutes      from './modules/role/role.routes'
 import attendanceRoutes from './modules/attendance/attendance.routes'
+import assetRoutes from './modules/assets/asset.route';
 import compatRoutes from './modules/compat/compat.routes';
 import path from 'path';
 
@@ -121,6 +122,7 @@ apiRouter.use('/user',       userRoutes);
 apiRouter.use('/devices',    deviceRoutes);
 apiRouter.use('/roles',      roleRoutes);
 apiRouter.use('/attendance', attendanceRoutes);
+apiRouter.use('/assets',     assetRoutes);
 
 // modules/user/user.route.ts
 // POST /api/users/setup-password
