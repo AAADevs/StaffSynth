@@ -20,4 +20,4 @@ backend/error.log
 .env.development
 .env.*.local
 .env.backup
-.env.backup.*
+.env.backup.*backend/error.log
