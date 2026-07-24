@@ -13,7 +13,7 @@ import { tenantIsolationMiddleware } from './src/middlewares/tenant.middleware';
 import { requirePermission } from './src/middlewares/rbac.middleware';
 import { errorHandler } from './src/middlewares/error.middleware';
 import { validateRequest } from './src/middlewares/validation.middleware';
-import { registerSchema, loginSchema, verifySignupOtpSchema, forgotPasswordSchema, verifyResetOtpSchema, resetPasswordSchema, resendAuthOtpSchema, createEmployeeSchema, updateEmployeeSchema, createShiftSchema, createDepartmentSchema, updateDepartmentSchema, deleteDepartmentSchema, createDeviceSchema, deleteShiftSchema, deleteEmployeeSchema, assignReportingManagerSchema, updateTenantSettingSchema, idParamSchema } from './src/common/validation';
+import { registerSchema, loginSchema, verifySignupOtpSchema, forgotPasswordSchema, verifyResetOtpSchema, resetPasswordSchema, resendAuthOtpSchema, createEmployeeSchema, updateEmployeeSchema, createShiftSchema, createDepartmentSchema, updateDepartmentSchema, deleteDepartmentSchema, createDeviceSchema, deleteShiftSchema, deleteEmployeeSchema, assignReportingManagerSchema, updateTenantSettingSchema, idParamSchema, offboardEmployeeSchema, emailOffboardExportSchema } from './src/common/validation';
 import leaveRoutes     from './modules/leave/leave.route'; 
 import tenantRoutes    from './modules/tenant/tenant.route';
 import reportRoutes    from './modules/reports/reports.route';
@@ -22,6 +22,7 @@ import userRoutes      from './modules/user/user.routes';
 import deviceRoutes    from './modules/device/device.route'
 import roleRoutes      from './modules/role/role.routes'
 import attendanceRoutes from './modules/attendance/attendance.routes'
+import assetRoutes from './modules/assets/asset.route';
 import compatRoutes from './modules/compat/compat.routes';
 import path from 'path';
 
@@ -91,10 +92,17 @@ apiRouter.delete('/departments/:id', requirePermission("departments", "delete"),
 // Employees
 apiRouter.post('/employees', requirePermission("employees", "create"), validateRequest(createEmployeeSchema), (req, res, next) => employeeController.create(req, res, next));
 apiRouter.get('/employees', requirePermission("employees", "view"), (req, res, next) => employeeController.getAll(req, res, next));
+apiRouter.get('/employees/disabled', requirePermission("employees", "view"), (req, res, next) => employeeController.getDisabled(req, res, next));
 apiRouter.get('/employees/me/reporting-manager', (req, res, next) => employeeController.getMyReportingManager(req, res, next));
 apiRouter.get('/employees/me/direct-reports', (req, res, next) => employeeController.getMyDirectReports(req, res, next));
 apiRouter.get('/employees/org-tree', requirePermission("employees", "manage"), (req, res, next) => employeeController.getOrgTree(req, res, next));
 apiRouter.patch('/employees/:id/reporting-manager', requirePermission("employees", "edit"), validateRequest(deleteEmployeeSchema, 'params'), validateRequest(assignReportingManagerSchema), (req, res, next) => employeeController.assignReportingManager(req, res, next));
+apiRouter.post('/employees/:id/offboard', requirePermission("employees", "edit"), validateRequest(deleteEmployeeSchema, 'params'), validateRequest(offboardEmployeeSchema), (req, res, next) => employeeController.offboard(req, res, next));
+apiRouter.get('/employees/:id/offboard-export/attendance.csv', requirePermission("employees", "edit"), validateRequest(deleteEmployeeSchema, 'params'), (req, res, next) => employeeController.downloadOffboardAttendanceCsv(req, res, next));
+apiRouter.get('/employees/:id/offboard-export/records.pdf', requirePermission("employees", "edit"), validateRequest(deleteEmployeeSchema, 'params'), (req, res, next) => employeeController.downloadOffboardRecordsPdf(req, res, next));
+apiRouter.post('/employees/:id/offboard-export/email', requirePermission("employees", "edit"), validateRequest(deleteEmployeeSchema, 'params'), validateRequest(emailOffboardExportSchema), (req, res, next) => employeeController.emailOffboardExport(req, res, next));
+apiRouter.post('/employees/:id/restore', requirePermission("employees", "edit"), validateRequest(deleteEmployeeSchema, 'params'), (req, res, next) => employeeController.restore(req, res, next));
+apiRouter.delete('/employees/:id/permanent', requirePermission("employees", "delete"), validateRequest(deleteEmployeeSchema, 'params'), (req, res, next) => employeeController.permanentDelete(req, res, next));
 apiRouter.patch('/employees/:id', requirePermission("employees", "edit"), validateRequest(updateEmployeeSchema), (req, res, next) => employeeController.update(req, res, next));
 apiRouter.delete('/employees/:id', requirePermission("employees", "delete"), validateRequest(deleteEmployeeSchema, 'params'), (req, res, next) => employeeController.delete(req, res, next));
 
@@ -114,6 +122,7 @@ apiRouter.use('/user',       userRoutes);
 apiRouter.use('/devices',    deviceRoutes);
 apiRouter.use('/roles',      roleRoutes);
 apiRouter.use('/attendance', attendanceRoutes);
+apiRouter.use('/assets',     assetRoutes);
 
 // modules/user/user.route.ts
 // POST /api/users/setup-password

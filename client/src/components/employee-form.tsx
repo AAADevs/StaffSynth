@@ -1,26 +1,15 @@
-import { useState, useEffect, useMemo, type ComponentProps } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useForm, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { ArrowLeft, ArrowRight, Plus } from "lucide-react";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import {
   Form,
   FormControl,
   FormField,
   FormItem,
-  FormLabel,
-  FormMessage,
 } from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
-import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import type { Employee, Department, Shift } from "@/types";
@@ -28,57 +17,54 @@ import { z } from "zod";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { EmployeePhotoUploader } from "@/components/employee-photo-uploader";
 import {
+  EmployeeOnboardingSteps,
+  ONBOARDING_STEPS,
+  STEP_FIELDS,
+  type OnboardingStepId,
+} from "@/components/employee-form-tabbed-fields";
+import type { AssetAllocationFormItem } from "@/components/employee-asset-allocation-step";
+import {
   isValidPhoneNumber,
-  PHONE_INPUT_MAX_LENGTH,
   PHONE_VALIDATION_MESSAGE,
 } from "@/lib/phone";
-import { cn } from "@/lib/utils";
 
-const FORM_ROW_HEIGHT = 102;
-const FORM_START_TOP = 193;
+const DRAFT_STORAGE_KEY = "staffsynth:employee-onboarding-draft";
 
-function formRowTop(index: number) {
-  return FORM_START_TOP + index * FORM_ROW_HEIGHT;
-}
+const optionalText = (max = 100) => z.string().trim().max(max).optional().or(z.literal(""));
+const optionalMoney = z.preprocess(
+  (v) => (v === "" || v == null ? undefined : v),
+  z.coerce.number().min(0).optional(),
+);
 
-const DIVIDER_AFTER_PERSONAL_TOP = formRowTop(6);
-const PAYROLL_HEADING_TOP = DIVIDER_AFTER_PERSONAL_TOP + 21;
-const PAYROLL_ROW_1_TOP = PAYROLL_HEADING_TOP + 52;
-const PAYROLL_ROW_2_TOP = PAYROLL_ROW_1_TOP + FORM_ROW_HEIGHT;
-const PAYROLL_ROW_3_TOP = PAYROLL_ROW_2_TOP + FORM_ROW_HEIGHT;
-
-const EMPLOYEE_FORM_LABEL_CLASS =
-  "mb-1 block shrink-0 text-xs leading-5 text-[#f9faff]";
-
-function EmployeeFormField({
-  className,
-  children,
-  ...props
-}: ComponentProps<typeof FormItem>) {
-  return (
-    <FormItem
-      className={cn(
-        "absolute flex h-[96px] flex-col space-y-0 overflow-hidden",
-        className,
-      )}
-      {...props}
-    >
-      {children}
-    </FormItem>
-  );
-}
-
-function EmployeeFieldError({ className }: { className?: string }) {
-  return (
-    <FormMessage
-      className={cn(
-        "mt-1 min-h-[18px] text-[11px] leading-4 text-[#ff3e7a] line-clamp-2",
-        className,
-      )}
-      style={{ fontFamily: "'Aeonik', sans-serif" }}
-    />
-  );
-}
+const assetAllocationSchema = z
+  .object({
+    assetId: z.string().uuid().optional().or(z.literal("")),
+    name: z.string().trim().max(120).optional().or(z.literal("")),
+    category: z.string().trim().max(50).optional().or(z.literal("")),
+    serialNumber: z.string().trim().max(100).optional().or(z.literal("")),
+    brand: z.string().trim().max(80).optional().or(z.literal("")),
+    model: z.string().trim().max(80).optional().or(z.literal("")),
+    condition: z.string().trim().max(50).optional().or(z.literal("")),
+    notes: z.string().trim().max(500).optional().or(z.literal("")),
+  })
+  .superRefine((item, ctx) => {
+    const hasAssetId = Boolean(item.assetId && String(item.assetId).trim());
+    if (hasAssetId) return;
+    if (!item.name?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Asset name is required",
+        path: ["name"],
+      });
+    }
+    if (!item.category?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Category is required",
+        path: ["category"],
+      });
+    }
+  });
 
 /** Aligned with staffsynth PG backend createEmployeeSchema */
 const formSchema = z
@@ -87,53 +73,124 @@ const formSchema = z
       .string()
       .trim()
       .min(1, "Employee ID is required")
-      .max(50, "Employee ID must be 50 characters or less"),
+      .max(10, "Employee ID must be 10 characters or less")
+      .regex(/^[a-zA-Z0-9]+$/, "Employee ID can only contain letters and numbers"),
     firstName: z
       .string()
       .trim()
       .min(1, "First name is required")
-      .max(100, "First name is too long"),
+      .max(50, "First name must be 50 characters or less")
+      .regex(/^[\p{L}\s'-]+$/u, "First name can only contain letters"),
     lastName: z
       .string()
       .trim()
       .min(1, "Last name is required")
-      .max(100, "Last name is too long"),
+      .max(50, "Last name must be 50 characters or less")
+      .regex(/^[\p{L}\s'-]+$/u, "Last name can only contain letters"),
     email: z
       .string()
       .trim()
       .min(1, "Email is required")
+      .max(100, "Email is too long")
       .email("Please enter a valid email address"),
     phone: z
       .string()
       .trim()
       .optional()
       .refine(isValidPhoneNumber, PHONE_VALIDATION_MESSAGE),
+    dateOfBirth: optionalText(20),
+    maritalStatus: optionalText(30),
+    nationality: optionalText(50),
+    nationalId: optionalText(30),
+    country: optionalText(50),
+    province: optionalText(50),
+    city: optionalText(50),
+    emergencyContactName: optionalText(80),
+    emergencyContactRelationship: optionalText(50),
+    emergencyContactPhone: z
+      .string()
+      .trim()
+      .optional()
+      .refine(isValidPhoneNumber, PHONE_VALIDATION_MESSAGE),
+
+    hireDate: optionalText(20),
+    employmentType: optionalText(30),
+    probationPeriod: optionalText(50),
+    companyName: optionalText(100),
+    branch: optionalText(100),
+    team: optionalText(100),
+    designation: optionalText(100),
+    workLocation: optionalText(100),
+    workMode: optionalText(30),
+    reportingManagerId: z.preprocess(
+      (v) => (v === "" || v == null ? undefined : v),
+      z.string().uuid().optional(),
+    ),
+
     departmentId: z
       .string({ required_error: "Please select a department" })
       .uuid("Please select a valid department"),
     shiftId: z
       .string({ required_error: "Please select a shift" })
       .uuid("Please select a valid shift"),
-    position: z.string().trim().optional(),
-    status: z.enum(["active", "inactive", "on_leave"], {
-      required_error: "Please select a status",
-    }),
-    biometricId: z.string().trim().optional(),
-    basicSalary: z.coerce.number().min(0, "Basic salary cannot be negative").default(0),
-    medicalAllowance: z.coerce.number().min(0, "Medical allowance cannot be negative").default(0),
-    transportationAllowance: z.coerce
-      .number()
-      .min(0, "Transportation allowance cannot be negative")
-      .default(0),
-    hourlyRate: z.coerce.number().min(0).optional(),
-    overtimeHourlyRate: z.coerce.number().min(0).optional(),
-    overtimeRate: z.coerce.number().min(1, "Overtime multiplier must be at least 1").default(1.5),
+    position: z.string().trim().max(100, "Job title is too long").optional(),
+    status: z.preprocess(
+      (v) => (v === "" || v == null ? undefined : v),
+      z.enum(["active", "inactive", "on_leave"], {
+        required_error: "Please select a status",
+      }),
+    ),
+    biometricId: z.string().trim().max(50, "Biometric ID is too long").optional(),
+
+    basicSalary: optionalMoney,
+    houseAllowance: optionalMoney,
+    medicalAllowance: optionalMoney,
+    transportationAllowance: optionalMoney,
+    otherAllowances: optionalMoney,
+    hourlyRate: optionalMoney,
+    overtimeHourlyRate: optionalMoney,
+    overtimeRate: z.preprocess(
+      (v) => (v === "" || v == null ? undefined : v),
+      z.coerce.number().min(1, "Overtime multiplier must be at least 1").optional(),
+    ),
     overtimeEligible: z.boolean().default(false),
-    monthlyTaxDeduction: z.coerce.number().min(0).optional(),
+    monthlyTaxDeduction: optionalMoney,
     isExemptEmployee: z.boolean().default(false),
-    currency: z.string().default("PKR"),
+    currency: z.preprocess(
+      (v) => (v === "" || v == null ? undefined : v),
+      z.string().min(1, "Please select a currency"),
+    ),
+    payrollGroup: optionalText(50),
+    payFrequency: optionalText(30),
+    bankName: optionalText(100),
+    accountTitle: optionalText(100),
+    accountNumber: optionalText(50),
+    iban: optionalText(34),
+    bankBranchName: optionalText(100),
+    taxNumber: optionalText(50),
+    taxCategory: optionalText(50),
     photoUrl: z.string().default(""),
-    salaryType: z.enum(["MONTHLY", "HOURLY"]).default("MONTHLY"),
+    salaryType: z.preprocess(
+      (v) => (v === "" || v == null ? undefined : v),
+      z.enum(["MONTHLY", "HOURLY"], {
+        required_error: "Please select a salary type",
+      }),
+    ),
+    nicFrontDocumentUrl: z.string().default(""),
+    nicBackDocumentUrl: z.string().default(""),
+    passportDocumentUrl: z.string().default(""),
+    qualificationDocumentUrl: z.string().default(""),
+    additionalCertificatesUrl: z.string().default(""),
+    resumeDocumentUrl: z.string().default(""),
+    appointmentLetterUrl: z.string().default(""),
+    experienceCertificateUrl: z.string().default(""),
+    employerCertificateUrl: z.string().default(""),
+    signedContractUrl: z.string().default(""),
+    ndaDocumentUrl: z.string().default(""),
+    otherDocumentsUrl: z.string().default(""),
+    assetAllocations: z.array(assetAllocationSchema).default([]),
+    confirmInfoCorrect: z.boolean().default(false),
+    agreeToPolicies: z.boolean().default(false),
   })
   .superRefine((data, ctx) => {
     if (data.salaryType === "HOURLY" && (data.hourlyRate == null || data.hourlyRate <= 0)) {
@@ -145,7 +202,6 @@ const formSchema = z
     }
   });
 
-/** Prisma Decimal / API string salaries → form numbers */
 function toFormNumber(value: unknown, fallback = 0): number {
   if (value == null || value === "") return fallback;
   const n = Number(value);
@@ -158,6 +214,148 @@ function toOptionalFormNumber(value: unknown): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
+function toDateInputValue(value?: string | Date | null): string {
+  if (!value) return "";
+  const date = typeof value === "string" ? new Date(value) : value;
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toISOString().slice(0, 10);
+}
+
+function getEmployeeDocumentUrl(employee: Employee | undefined, documentType: string): string {
+  return employee?.documents?.find((doc) => doc.documentType === documentType)?.fileUrl ?? "";
+}
+
+function getNicFrontDocumentUrl(employee: Employee | undefined): string {
+  return getEmployeeDocumentUrl(employee, "NIC_FRONT") || getEmployeeDocumentUrl(employee, "NIC");
+}
+
+function normalizeStepId(step?: string): OnboardingStepId {
+  const legacy: Record<string, OnboardingStepId> = {
+    personal: "basic",
+    payroll: "salary",
+  };
+  const mapped = legacy[step || ""] || step;
+  return ONBOARDING_STEPS.some((s) => s.id === mapped)
+    ? (mapped as OnboardingStepId)
+    : "basic";
+}
+
+type FormValues = z.infer<typeof formSchema>;
+type EmployeeFormStatus = "active" | "inactive" | "on_leave";
+
+type OnboardingDraft = {
+  values: FormValues;
+  activeStep: OnboardingStepId;
+  completedSteps: OnboardingStepId[];
+};
+
+function emptyCreateValues(): FormValues {
+  return {
+    employeeId: "",
+    firstName: "",
+    lastName: "",
+    email: "",
+    phone: "",
+    dateOfBirth: "",
+    maritalStatus: "",
+    nationality: "",
+    nationalId: "",
+    country: "",
+    province: "",
+    city: "",
+    emergencyContactName: "",
+    emergencyContactRelationship: "",
+    emergencyContactPhone: "",
+    hireDate: "",
+    employmentType: "",
+    probationPeriod: "",
+    companyName: "",
+    branch: "",
+    team: "",
+    designation: "",
+    workLocation: "",
+    workMode: "",
+    reportingManagerId: "",
+    departmentId: "",
+    shiftId: "",
+    position: "",
+    status: undefined as unknown as FormValues["status"],
+    biometricId: "",
+    basicSalary: undefined,
+    houseAllowance: undefined,
+    medicalAllowance: undefined,
+    transportationAllowance: undefined,
+    otherAllowances: undefined,
+    hourlyRate: undefined,
+    overtimeHourlyRate: undefined,
+    overtimeRate: undefined,
+    overtimeEligible: false,
+    monthlyTaxDeduction: undefined,
+    isExemptEmployee: false,
+    currency: undefined as unknown as string,
+    payrollGroup: "",
+    payFrequency: "",
+    bankName: "",
+    accountTitle: "",
+    accountNumber: "",
+    iban: "",
+    bankBranchName: "",
+    taxNumber: "",
+    taxCategory: "",
+    photoUrl: "",
+    salaryType: undefined as unknown as FormValues["salaryType"],
+    nicFrontDocumentUrl: "",
+    nicBackDocumentUrl: "",
+    passportDocumentUrl: "",
+    qualificationDocumentUrl: "",
+    additionalCertificatesUrl: "",
+    resumeDocumentUrl: "",
+    appointmentLetterUrl: "",
+    experienceCertificateUrl: "",
+    employerCertificateUrl: "",
+    signedContractUrl: "",
+    ndaDocumentUrl: "",
+    otherDocumentsUrl: "",
+    assetAllocations: [],
+    confirmInfoCorrect: false,
+    agreeToPolicies: false,
+  };
+}
+
+function loadCreateDraft(): OnboardingDraft | null {
+  try {
+    const raw = sessionStorage.getItem(DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as OnboardingDraft;
+    if (!parsed?.values || typeof parsed.values !== "object") return null;
+    return {
+      ...parsed,
+      activeStep: normalizeStepId(parsed.activeStep),
+      completedSteps: Array.isArray(parsed.completedSteps)
+        ? parsed.completedSteps.map(normalizeStepId)
+        : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveCreateDraft(draft: OnboardingDraft) {
+  try {
+    sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
+  } catch {
+    // ignore quota / private mode
+  }
+}
+
+function clearCreateDraft() {
+  try {
+    sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 function toApiPayload(data: FormValues) {
   return {
     employeeId: data.employeeId.trim(),
@@ -165,28 +363,78 @@ function toApiPayload(data: FormValues) {
     lastName: data.lastName.trim(),
     email: data.email.trim(),
     phone: data.phone?.trim() || "",
+    dateOfBirth: data.dateOfBirth?.trim() || null,
+    maritalStatus: data.maritalStatus?.trim() || "",
+    nationality: data.nationality?.trim() || "",
+    nationalId: data.nationalId?.trim() || "",
+    country: data.country?.trim() || "",
+    province: data.province?.trim() || "",
+    city: data.city?.trim() || "",
+    emergencyContactName: data.emergencyContactName?.trim() || "",
+    emergencyContactRelationship: data.emergencyContactRelationship?.trim() || "",
+    emergencyContactPhone: data.emergencyContactPhone?.trim() || "",
+    hireDate: data.hireDate?.trim() || null,
+    employmentType: data.employmentType?.trim() || "",
+    probationPeriod: data.probationPeriod?.trim() || "",
+    companyName: data.companyName?.trim() || "",
+    branch: data.branch?.trim() || "",
+    team: data.team?.trim() || "",
+    designation: data.designation?.trim() || "",
+    workLocation: data.workLocation?.trim() || "",
+    workMode: data.workMode?.trim() || "",
+    reportingManagerId: data.reportingManagerId?.trim() || null,
     departmentId: data.departmentId,
     shiftId: data.shiftId,
     position: data.position?.trim() || "",
     status: data.status === "on_leave" ? "inactive" : data.status,
     biometricId: data.biometricId?.trim() || undefined,
     salaryType: data.salaryType || "MONTHLY",
-    basicSalary: data.basicSalary || 0,
-    medicalAllowance: data.medicalAllowance || 0,
-    transportationAllowance: data.transportationAllowance || 0,
-    overtimeRate: data.overtimeRate || 1.5,
+    basicSalary: data.basicSalary ?? 0,
+    houseAllowance: data.houseAllowance ?? 0,
+    medicalAllowance: data.medicalAllowance ?? 0,
+    transportationAllowance: data.transportationAllowance ?? 0,
+    otherAllowances: data.otherAllowances ?? 0,
+    overtimeRate: data.overtimeRate ?? 1.5,
     overtimeEligible: data.overtimeEligible ?? false,
     currency: data.currency || "PKR",
+    payrollGroup: data.payrollGroup?.trim() || "",
+    payFrequency: data.payFrequency?.trim() || "",
+    bankName: data.bankName?.trim() || "",
+    accountTitle: data.accountTitle?.trim() || "",
+    accountNumber: data.accountNumber?.trim() || "",
+    iban: data.iban?.trim() || "",
+    bankBranchName: data.bankBranchName?.trim() || "",
+    taxNumber: data.taxNumber?.trim() || "",
+    taxCategory: data.taxCategory?.trim() || "",
     isExemptEmployee: data.isExemptEmployee ?? false,
     hourlyRate: data.salaryType === "HOURLY" ? data.hourlyRate : undefined,
     overtimeHourlyRate: data.overtimeHourlyRate || undefined,
     monthlyTaxDeduction: data.monthlyTaxDeduction || undefined,
     photoUrl: data.photoUrl?.trim() || undefined,
+    nicFrontDocumentUrl: data.nicFrontDocumentUrl?.trim() || "",
+    nicBackDocumentUrl: data.nicBackDocumentUrl?.trim() || "",
+    passportDocumentUrl: data.passportDocumentUrl?.trim() || "",
+    qualificationDocumentUrl: data.qualificationDocumentUrl?.trim() || "",
+    additionalCertificatesUrl: data.additionalCertificatesUrl?.trim() || "",
+    resumeDocumentUrl: data.resumeDocumentUrl?.trim() || "",
+    appointmentLetterUrl: data.appointmentLetterUrl?.trim() || "",
+    experienceCertificateUrl: data.experienceCertificateUrl?.trim() || "",
+    employerCertificateUrl: data.employerCertificateUrl?.trim() || "",
+    signedContractUrl: data.signedContractUrl?.trim() || "",
+    ndaDocumentUrl: data.ndaDocumentUrl?.trim() || "",
+    otherDocumentsUrl: data.otherDocumentsUrl?.trim() || "",
+    assetAllocations: (data.assetAllocations || []).map((item) => ({
+      assetId: item.assetId?.trim() || undefined,
+      name: item.name?.trim() || "",
+      category: item.category?.trim() || "",
+      serialNumber: item.serialNumber?.trim() || "",
+      brand: item.brand?.trim() || "",
+      model: item.model?.trim() || "",
+      condition: item.condition?.trim() || "",
+      notes: item.notes?.trim() || "",
+    })),
   };
 }
-
-type FormValues = z.infer<typeof formSchema>;
-type EmployeeFormStatus = FormValues["status"];
 
 function normalizeEmployeeStatus(status?: string | null): EmployeeFormStatus {
   if (status === "active" || status === "inactive" || status === "on_leave") {
@@ -198,48 +446,121 @@ function normalizeEmployeeStatus(status?: string | null): EmployeeFormStatus {
 type EmployeeFormProps = {
   employee?: Employee;
   onSuccess?: () => void;
+  onCancel?: () => void;
 };
 
-function employeeToFormValues(
-  employee: Employee | undefined,
-  defaultCurrency = "PKR",
-): FormValues {
+function employeeToFormValues(employee: Employee, defaultCurrency = "PKR"): FormValues {
   return {
-    employeeId: employee?.employeeId || "",
-    firstName: employee?.firstName || "",
-    lastName: employee?.lastName || "",
-    email: employee?.email || "",
-    phone: employee?.phone || "",
-    departmentId: employee?.departmentId ? String(employee.departmentId) : "",
-    shiftId: employee?.shiftId ? String(employee.shiftId) : "",
-    position: employee?.position || "",
-    status: normalizeEmployeeStatus(employee?.status),
-    biometricId: employee?.biometricId || "",
-    basicSalary: toFormNumber(employee?.basicSalary, 0),
-    medicalAllowance: toFormNumber(employee?.medicalAllowance, 0),
-    transportationAllowance: toFormNumber(employee?.transportationAllowance, 0),
-    hourlyRate: toOptionalFormNumber(employee?.hourlyRate),
-    overtimeHourlyRate: toOptionalFormNumber(employee?.overtimeHourlyRate),
+    employeeId: employee.employeeId || "",
+    firstName: employee.firstName || "",
+    lastName: employee.lastName || "",
+    email: employee.email || "",
+    phone: employee.phone || "",
+    dateOfBirth: toDateInputValue(employee.dateOfBirth),
+    maritalStatus: employee.maritalStatus || "",
+    nationality: employee.nationality || "",
+    nationalId: employee.nationalId || "",
+    country: employee.country || "",
+    province: employee.province || "",
+    city: employee.city || "",
+    emergencyContactName: employee.emergencyContactName || "",
+    emergencyContactRelationship: employee.emergencyContactRelationship || "",
+    emergencyContactPhone: employee.emergencyContactPhone || "",
+    hireDate: toDateInputValue(employee.hireDate),
+    employmentType: employee.employmentType || "",
+    probationPeriod: employee.probationPeriod || "",
+    companyName: employee.companyName || "",
+    branch: employee.branch || "",
+    team: employee.team || "",
+    designation: employee.designation || "",
+    workLocation: employee.workLocation || "",
+    workMode: employee.workMode || "",
+    reportingManagerId: employee.reportingManagerId || "",
+    departmentId: employee.departmentId ? String(employee.departmentId) : "",
+    shiftId: employee.shiftId ? String(employee.shiftId) : "",
+    position: employee.position || "",
+    status: normalizeEmployeeStatus(employee.status),
+    biometricId: employee.biometricId || "",
+    basicSalary: toFormNumber(employee.basicSalary, 0),
+    houseAllowance: toOptionalFormNumber(employee.houseAllowance),
+    medicalAllowance: toFormNumber(employee.medicalAllowance, 0),
+    transportationAllowance: toFormNumber(employee.transportationAllowance, 0),
+    otherAllowances: toOptionalFormNumber(employee.otherAllowances),
+    hourlyRate: toOptionalFormNumber(employee.hourlyRate),
+    overtimeHourlyRate: toOptionalFormNumber(employee.overtimeHourlyRate),
     salaryType:
-      employee?.salaryType && String(employee.salaryType).toUpperCase() === "HOURLY"
+      employee.salaryType && String(employee.salaryType).toUpperCase() === "HOURLY"
         ? "HOURLY"
         : "MONTHLY",
-    overtimeRate: toFormNumber(employee?.overtimeRate, 1.5),
-    overtimeEligible: employee?.overtimeEligible ?? false,
-    monthlyTaxDeduction: toOptionalFormNumber(employee?.monthlyTaxDeduction),
+    overtimeRate: toFormNumber(employee.overtimeRate, 1.5),
+    overtimeEligible: employee.overtimeEligible ?? false,
+    monthlyTaxDeduction: toOptionalFormNumber(employee.monthlyTaxDeduction),
     isExemptEmployee:
-      employee?.isExemptEmployee ??
-      (employee?.position?.toLowerCase().includes("manager") ? true : false),
-    currency: employee?.currency || defaultCurrency,
-    photoUrl: employee?.photoUrl || "",
+      employee.isExemptEmployee ??
+      (employee.position?.toLowerCase().includes("manager") ? true : false),
+    currency: employee.currency || defaultCurrency,
+    payrollGroup: employee.payrollGroup || "",
+    payFrequency: employee.payFrequency || "",
+    bankName: employee.bankName || "",
+    accountTitle: employee.accountTitle || "",
+    accountNumber: employee.accountNumber || "",
+    iban: employee.iban || "",
+    bankBranchName: employee.bankBranchName || "",
+    taxNumber: employee.taxNumber || "",
+    taxCategory: employee.taxCategory || "",
+    photoUrl: employee.photoUrl || "",
+    nicFrontDocumentUrl: getNicFrontDocumentUrl(employee),
+    nicBackDocumentUrl: getEmployeeDocumentUrl(employee, "NIC_BACK"),
+    passportDocumentUrl: getEmployeeDocumentUrl(employee, "PASSPORT"),
+    qualificationDocumentUrl: getEmployeeDocumentUrl(employee, "QUALIFICATION"),
+    additionalCertificatesUrl: getEmployeeDocumentUrl(employee, "ADDITIONAL_CERTIFICATES"),
+    resumeDocumentUrl: getEmployeeDocumentUrl(employee, "RESUME"),
+    appointmentLetterUrl: getEmployeeDocumentUrl(employee, "APPOINTMENT_LETTER"),
+    experienceCertificateUrl: getEmployeeDocumentUrl(employee, "EXPERIENCE_CERTIFICATE"),
+    employerCertificateUrl: getEmployeeDocumentUrl(employee, "EMPLOYER_CERTIFICATE"),
+    signedContractUrl: getEmployeeDocumentUrl(employee, "SIGNED_CONTRACT"),
+    ndaDocumentUrl: getEmployeeDocumentUrl(employee, "NDA"),
+    otherDocumentsUrl: getEmployeeDocumentUrl(employee, "OTHER_DOCUMENTS"),
+    assetAllocations: [],
+    confirmInfoCorrect: true,
+    agreeToPolicies: true,
   };
 }
 
-export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
+function getInitialCreateState(): OnboardingDraft {
+  const draft = loadCreateDraft();
+  if (draft?.values) {
+    return {
+      values: { ...emptyCreateValues(), ...draft.values },
+      activeStep: draft.activeStep || "basic",
+      completedSteps: Array.isArray(draft.completedSteps) ? draft.completedSteps : [],
+    };
+  }
+  return {
+    values: emptyCreateValues(),
+    activeStep: "basic",
+    completedSteps: [],
+  };
+}
+
+export function EmployeeForm({ employee, onSuccess, onCancel }: EmployeeFormProps) {
   const { toast } = useToast();
   const isEditing = !!employee;
   const [showConfirm, setShowConfirm] = useState(false);
   const [pendingData, setPendingData] = useState<FormValues | null>(null);
+  const initialCreate = useRef(!employee ? getInitialCreateState() : null);
+  const [activeStep, setActiveStep] = useState<OnboardingStepId>(() =>
+    employee ? "basic" : normalizeStepId(initialCreate.current?.activeStep),
+  );
+  const [completedSteps, setCompletedSteps] = useState<OnboardingStepId[]>(() =>
+    employee
+      ? ONBOARDING_STEPS.map((s) => s.id)
+      : (initialCreate.current?.completedSteps || []).map(normalizeStepId),
+  );
+  const activeStepIndex = ONBOARDING_STEPS.findIndex((s) => s.id === activeStep);
+  const isLastStep = activeStepIndex === ONBOARDING_STEPS.length - 1;
+  const isFirstStep = activeStepIndex <= 0;
+  const skipDraftSave = useRef(false);
 
   const { data: departments = [] } = useQuery<Department[]>({
     queryKey: ["/api/departments"],
@@ -259,8 +580,7 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
     },
   });
 
-  // Fetch company settings to get default currency
-  const { data: companySettings } = useQuery<{ defaultCurrency?: string }>({
+  const { data: companySettings } = useQuery<{ defaultCurrency?: string; companyName?: string }>({
     queryKey: ["/api/settings/company"],
     queryFn: async () => {
       const res = await apiRequest("GET", "/api/settings/company");
@@ -269,58 +589,128 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
     },
   });
 
-  // Get currency symbol helper
-  const getCurrencySymbol = (currencyCode: string): string => {
-    const currencyMap: Record<string, string> = {
-      PKR: "₨",
-      USD: "$",
-      EUR: "€",
-      GBP: "£",
-      AED: "د.إ",
-      SAR: "﷼",
-      INR: "₹",
-    };
-    return currencyMap[currencyCode] || currencyCode;
-  };
+  const { data: allEmployees = [] } = useQuery<Employee[]>({
+    queryKey: ["/api/employees"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/employees");
+      if (!res.ok) return [];
+      return await res.json();
+    },
+  });
+
+  const { data: existingAssignments = [] } = useQuery<
+    Array<{
+      assetId: string;
+      condition?: string | null;
+      notes?: string | null;
+      asset: {
+        name: string;
+        category: string;
+        serialNumber?: string | null;
+        brand?: string | null;
+        model?: string | null;
+      };
+    }>
+  >({
+    queryKey: ["/api/assets/employee", employee?.id],
+    enabled: Boolean(employee?.id),
+    queryFn: async () => {
+      const res = await apiRequest("GET", `/api/assets/employee/${employee!.id}`);
+      if (!res.ok) return [];
+      return await res.json();
+    },
+  });
+
+  const managers = useMemo(
+    () =>
+      allEmployees.filter(
+        (e) =>
+          e.status === "active" &&
+          (!employee || String(e.id) !== String(employee.id)),
+      ),
+    [allEmployees, employee],
+  );
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema) as Resolver<FormValues>,
     mode: "onTouched",
     reValidateMode: "onChange",
-    defaultValues: employeeToFormValues(employee, companySettings?.defaultCurrency || "PKR"),
+    defaultValues: employee
+      ? employeeToFormValues(employee, companySettings?.defaultCurrency || "PKR")
+      : {
+          ...initialCreate.current!.values,
+          companyName:
+            initialCreate.current!.values.companyName ||
+            companySettings?.companyName ||
+            "",
+        },
   });
-
-  // Get current currency (from form or default from settings) - must be after form initialization
-  const currentCurrency = form.watch("currency") || companySettings?.defaultCurrency || "PKR";
-  const currencySymbol = getCurrencySymbol(currentCurrency);
 
   const salaryType = form.watch("salaryType");
   const isHourly = salaryType === "HOURLY";
   const position = form.watch("position");
+  const watchedValues = form.watch();
   
-  // Auto-set isExemptEmployee to true if position contains "manager" (case insensitive)
   useEffect(() => {
     if (position && position.toLowerCase().includes("manager")) {
       form.setValue("isExemptEmployee", true);
     }
   }, [position, form]);
 
-  const overtimeEligibleTop =
-    PAYROLL_ROW_2_TOP + FORM_ROW_HEIGHT + (isHourly ? FORM_ROW_HEIGHT * 2 : 0);
-  const taxTop = overtimeEligibleTop + 75;
-  const exemptTop = taxTop + 130; // Tax field has description text (~30px extra), so needs 130px not 93px
-  const dividerTop = exemptTop + 75; // Exempt checkbox+text area is ~75px tall (no input box)
-
-  // Reset form when employee changes (for editing) or when company settings load
   useEffect(() => {
-    if (employee) {
-      form.reset(employeeToFormValues(employee, companySettings?.defaultCurrency || "PKR"));
-    } else if (companySettings?.defaultCurrency && !form.getValues("currency")) {
-      // Set default currency for new employees when settings load
-      form.setValue("currency", companySettings.defaultCurrency);
+    if (employee || form.getValues("companyName")) return;
+    if (companySettings?.companyName) {
+      form.setValue("companyName", companySettings.companyName);
     }
+  }, [companySettings?.companyName, employee, form]);
+
+  useEffect(() => {
+    if (!employee) return;
+    setActiveStep("basic");
+    setCompletedSteps(ONBOARDING_STEPS.map((s) => s.id));
+      form.reset(employeeToFormValues(employee, companySettings?.defaultCurrency || "PKR"));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [employee?.id, companySettings?.defaultCurrency]); // Only reset when employee ID or default currency changes
+  }, [employee?.id]);
+
+  useEffect(() => {
+    if (!employee?.id) return;
+    const mapped: AssetAllocationFormItem[] = existingAssignments.map((assignment) => ({
+      assetId: assignment.assetId,
+      name: assignment.asset.name,
+      category: assignment.asset.category,
+      serialNumber: assignment.asset.serialNumber || "",
+      brand: assignment.asset.brand || "",
+      model: assignment.asset.model || "",
+      condition: assignment.condition || "Good",
+      notes: assignment.notes || "",
+    }));
+    form.setValue("assetAllocations", mapped);
+  }, [employee?.id, existingAssignments, form]);
+
+  useEffect(() => {
+    if (isEditing || skipDraftSave.current) return;
+    const timer = window.setTimeout(() => {
+      saveCreateDraft({
+        values: form.getValues(),
+        activeStep,
+        completedSteps,
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [watchedValues, activeStep, completedSteps, isEditing, form]);
+
+  useEffect(() => {
+    return () => {
+      if (!isEditing && !skipDraftSave.current) {
+        saveCreateDraft({
+          values: form.getValues(),
+          activeStep,
+          completedSteps,
+        });
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function mutationFn(data: FormValues) {
     const payload = toApiPayload(data);
@@ -337,6 +727,11 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/assets"] });
+      if (!isEditing) {
+        skipDraftSave.current = true;
+        clearCreateDraft();
+      }
       toast({
         title: "Success",
         description: `Employee ${isEditing ? "updated" : "created"} successfully`,
@@ -381,12 +776,107 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
     },
   });
 
+  const handleClear = () => {
+    if (isEditing && employee) {
+      form.reset(employeeToFormValues(employee, companySettings?.defaultCurrency || "PKR"));
+      setActiveStep("basic");
+      setCompletedSteps(ONBOARDING_STEPS.map((s) => s.id));
+      return;
+    }
+
+    clearCreateDraft();
+    form.reset({
+      ...emptyCreateValues(),
+      companyName: companySettings?.companyName || "",
+    });
+    setActiveStep("basic");
+    setCompletedSteps([]);
+  };
+
+  const markStepCompleted = (step: OnboardingStepId) => {
+    setCompletedSteps((prev) => (prev.includes(step) ? prev : [...prev, step]));
+  };
+
+  const handleNext = async () => {
+    const fields = STEP_FIELDS[activeStep] as (keyof FormValues)[];
+    const valid = await form.trigger(fields as never);
+    if (!valid) {
+      toast({
+        title: "Please fill all the required fields.",
+        description: "Some required fields are missing before continuing.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    markStepCompleted(activeStep);
+    const next = ONBOARDING_STEPS[activeStepIndex + 1];
+    if (next) {
+      setActiveStep(next.id);
+    }
+  };
+
+  const handleBack = () => {
+    const prev = ONBOARDING_STEPS[activeStepIndex - 1];
+    if (prev) {
+      setActiveStep(prev.id);
+    }
+  };
+
+  const handleStepSelect = async (step: OnboardingStepId) => {
+    const targetIndex = ONBOARDING_STEPS.findIndex((s) => s.id === step);
+    if (targetIndex <= activeStepIndex || completedSteps.includes(step)) {
+      setActiveStep(step);
+      return;
+    }
+
+    const fields = STEP_FIELDS[activeStep] as (keyof FormValues)[];
+    const valid = await form.trigger(fields as never);
+    if (!valid) {
+      toast({
+        title: "Complete this step first",
+        description: "Fix the highlighted fields before moving ahead.",
+        variant: "destructive",
+      });
+      return;
+    }
+    markStepCompleted(activeStep);
+    setActiveStep(step);
+  };
+
   const onSubmit = (data: FormValues) => {
+    if (!data.confirmInfoCorrect || !data.agreeToPolicies) {
+      if (!data.confirmInfoCorrect) {
+        form.setError("confirmInfoCorrect", {
+          message: "Please confirm the information is correct",
+        });
+      }
+      if (!data.agreeToPolicies) {
+        form.setError("agreeToPolicies", {
+          message: "Please agree to company policies",
+        });
+      }
+      setActiveStep("review");
+      toast({
+        title: "Confirmations required",
+        description: "Please check both confirmation boxes before submitting.",
+        variant: "destructive",
+      });
+      return;
+    }
     setPendingData(data);
     setShowConfirm(true);
   };
 
   const onInvalid = () => {
+    const errors = form.formState.errors;
+    const errorKeys = Object.keys(errors);
+    for (const step of ONBOARDING_STEPS) {
+      if (STEP_FIELDS[step.id].some((field) => errorKeys.includes(field))) {
+        setActiveStep(step.id);
+        break;
+      }
+    }
     toast({
       title: "Please fix the highlighted fields",
       description: "Some required fields are missing or invalid. Check the form and try again.",
@@ -411,735 +901,127 @@ export function EmployeeForm({ employee, onSuccess }: EmployeeFormProps) {
 
   return (
     <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit, onInvalid)} className="relative w-full pb-[160px]" style={{ minHeight: `${dividerTop + 200}px` }}>
-        {/* Profile Photo Section - top: 92px */}
+      <form
+        autoComplete="off"
+        onSubmit={(e) => {
+          if (!isLastStep) {
+            e.preventDefault();
+            void handleNext();
+            return;
+          }
+          void form.handleSubmit(onSubmit, onInvalid)(e);
+        }}
+        className="relative flex w-full flex-col px-8 pt-2"
+      >
         <FormField
           control={form.control}
           name="photoUrl"
           render={({ field }) => (
-            <FormItem className="absolute left-[32px] top-[92px] flex items-center justify-between w-[656px]">
-              <div className="flex items-center gap-2.5">
-                <div className="relative w-[60px] h-[60px] rounded-full bg-[rgba(255,255,255,0.3)] border-0 flex items-center justify-center overflow-hidden flex-shrink-0 shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]" style={{ transform: 'translateZ(0)', backfaceVisibility: 'hidden', WebkitFontSmoothing: 'antialiased', MozOsxFontSmoothing: 'grayscale' }}>
-                  {/* Liquid-button border effect - using SVG for smooth circular border */}
-                  <svg 
-                    className="absolute inset-0 w-full h-full z-0 pointer-events-none"
-                    style={{ transform: 'translateZ(0)', backfaceVisibility: 'hidden' }}
-                  >
-                    <defs>
-                      <linearGradient id="circleBorderGradient" x1="0%" y1="0%" x2="100%" y2="100%" gradientUnits="userSpaceOnUse">
-                        <stop offset="0%" stopColor="rgba(255,255,255,0.4)" />
-                        <stop offset="25%" stopColor="rgba(255,255,255,0.15)" />
-                        <stop offset="50%" stopColor="rgba(255,255,255,0.05)" />
-                        <stop offset="75%" stopColor="rgba(255,255,255,0.15)" />
-                        <stop offset="100%" stopColor="rgba(255,255,255,0.4)" />
-                      </linearGradient>
-                    </defs>
-                    <circle
-                      cx="30"
-                      cy="30"
-                      r="29"
-                      fill="none"
-                      stroke="url(#circleBorderGradient)"
-                      strokeWidth="1.5"
-                      style={{ transform: 'rotate(-45deg)', transformOrigin: '30px 30px' }}
-                    />
-                  </svg>
-                  {field.value ? (
-                    <img 
-                      src={field.value.startsWith("data:") || field.value.startsWith("http") 
-                        ? field.value 
-                        : field.value.startsWith("/") 
-                          ? field.value 
-                          : `/uploads/${field.value}`} 
-                      alt="Profile" 
-                      className="w-full h-full object-cover rounded-full relative z-10"
-                    />
-                  ) : (
-                    <div className="w-6 h-6 text-[#c3c8d9] relative z-10">
-                      <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                        <path d="M12 12C14.21 12 16 10.21 16 8C16 5.79 14.21 4 12 4C9.79 4 8 5.79 8 8C8 10.21 9.79 12 12 12ZM12 14C9.33 14 4 15.34 4 18V20H20V18C20 15.34 14.67 14 12 14Z" fill="currentColor"/>
-                      </svg>
-                    </div>
-                  )}
-                </div>
-                <div className="text-[10px] text-[#c3c8d9] leading-[18px] tracking-[0.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  <p className="mb-0">• JPG, PNG, or WEBP up to 5MB</p>
-                  <p>• Crop to a square before saving</p>
-                </div>
-              </div>
-              <EmployeePhotoUploader
-                value={field.value}
-                fallbackLabel={initials}
-                onChange={(val) => {
-                  field.onChange(val);
-                  if (isEditing) {
-                    photoMutation.mutate(val);
-                  }
-                }}
-              />
+            <FormItem className="mb-6 w-full space-y-0">
+              <FormControl>
+                <EmployeePhotoUploader
+                  value={field.value}
+                  fallbackLabel={initials}
+                  onChange={(val) => {
+                    field.onChange(val);
+                    if (isEditing) {
+                      photoMutation.mutate(val);
+                    }
+                  }}
+                />
+              </FormControl>
             </FormItem>
           )}
         />
 
-        {/* Divider - top: 172px */}
-        <div className="absolute flex h-px items-center justify-center left-1/2 top-[172px] -translate-x-1/2 w-[656px]">
-          <div className="bg-[rgba(38,52,83,0.5)] h-px w-full" />
-        </div>
+        <div className="mb-6 h-px w-full bg-[rgba(38,52,83,0.5)]" />
 
-        {/* Employee ID - top: 193px, left: 32px */}
-          <FormField
-            control={form.control}
-            name="employeeId"
-            render={({ field }) => (
-            <EmployeeFormField className="left-[32px] w-[318px]" style={{ top: formRowTop(0) }}>
-              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Employee ID <span className="text-[#ff3e7a]">*</span>
-              </FormLabel>
-                <FormControl>
-                <Input
-                  placeholder="EMP0001"
-                  {...field}
-                  data-testid="input-employee-id"
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
+        <EmployeeOnboardingSteps
+          control={form.control}
+          departments={departments}
+          shifts={shifts}
+          managers={managers}
+          isHourly={isHourly}
+          activeStep={activeStep}
+          completedSteps={completedSteps}
+          onStepSelect={handleStepSelect}
+          values={watchedValues}
+          onAssetAllocationsChange={(next) => form.setValue("assetAllocations", next, { shouldDirty: true })}
+        />
+
+        <div className="sticky bottom-0 z-20 -mx-8 mt-8 flex justify-center border-t border-[rgba(38,52,83,0.35)] bg-[rgba(5,8,20,0.95)] px-8 py-4 backdrop-blur-sm">
+          <div className="flex w-full max-w-[720px] items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              {!isFirstStep && (
+                <button
+                  type="button"
+                  onClick={handleBack}
+                  data-testid="button-wizard-back"
+                  className="relative h-[46px] px-4 bg-[rgba(14,22,42,0.8)] border-0 rounded-[14px] text-xs text-[#c3c8d9] hover:opacity-80 transition-opacity overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] flex items-center gap-2"
                   style={{ fontFamily: "'Aeonik', sans-serif" }}
-                />
-                </FormControl>
-              <EmployeeFieldError />
-              </EmployeeFormField>
-            )}
-          />
-
-        {/* Status - top: 193px, left: 267px */}
-          <FormField
-            control={form.control}
-            name="status"
-            render={({ field }) => (
-            <EmployeeFormField className="left-[370px] w-[318px]" style={{ top: formRowTop(0) }}>
-              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Status
-              </FormLabel>
-              <Select onValueChange={field.onChange} value={field.value}>
-                  <FormControl>
-                  <SelectTrigger 
-                    data-testid="select-status"
-                    className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] focus:ring-0 focus:ring-offset-0 px-[15px]"
-                    style={{ fontFamily: "'Aeonik', sans-serif" }}
-                  >
-                      <SelectValue placeholder="Select status" />
-                    </SelectTrigger>
-                  </FormControl>
-                <SelectContent className="bg-[rgba(14,22,42,0.95)] border-[rgba(38,52,83,0.5)]">
-                  <SelectItem value="active" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Active</SelectItem>
-                  <SelectItem value="inactive" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Inactive</SelectItem>
-                  <SelectItem value="on_leave" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>On Leave</SelectItem>
-                  </SelectContent>
-                </Select>
-                <EmployeeFieldError />
-              </EmployeeFormField>
-            )}
-          />
-
-        {/* First Name - top: 286px, left: 32px */}
-          <FormField
-            control={form.control}
-            name="firstName"
-            render={({ field }) => (
-            <EmployeeFormField className="left-[32px] w-[318px]" style={{ top: formRowTop(1) }}>
-              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                First Name <span className="text-[#ff3e7a]">*</span>
-              </FormLabel>
-                <FormControl>
-                <Input
-                  placeholder="John"
-                  {...field}
-                  data-testid="input-first-name"
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
-                  style={{ fontFamily: "'Aeonik', sans-serif" }}
-                />
-                </FormControl>
-              <EmployeeFieldError />
-              </EmployeeFormField>
-            )}
-          />
-
-        {/* Last Name - top: 286px, left: 267px */}
-          <FormField
-            control={form.control}
-            name="lastName"
-            render={({ field }) => (
-            <EmployeeFormField className="left-[370px] w-[318px]" style={{ top: formRowTop(1) }}>
-              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Last Name <span className="text-[#ff3e7a]">*</span>
-              </FormLabel>
-                <FormControl>
-                <Input
-                  placeholder="Doe"
-                  {...field}
-                  data-testid="input-last-name"
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
-                  style={{ fontFamily: "'Aeonik', sans-serif" }}
-                />
-                </FormControl>
-              <EmployeeFieldError />
-              </EmployeeFormField>
-            )}
-          />
-
-        {/* Email - top: 379px, left: 32px */}
-          <FormField
-            control={form.control}
-            name="email"
-            render={({ field }) => (
-            <EmployeeFormField className="left-[32px] w-[318px]" style={{ top: formRowTop(2) }}>
-              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Email <span className="text-[#ff3e7a]">*</span>
-              </FormLabel>
-                <FormControl>
-                <Input
-                  type="email"
-                  placeholder="john.doe@gmail.com"
-                  {...field}
-                  data-testid="input-email"
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
-                  style={{ fontFamily: "'Aeonik', sans-serif" }}
-                />
-                </FormControl>
-              <EmployeeFieldError />
-              </EmployeeFormField>
-            )}
-          />
-
-        {/* Phone - top: 379px, left: 267px */}
-          <FormField
-            control={form.control}
-            name="phone"
-            render={({ field }) => (
-            <EmployeeFormField className="left-[370px] w-[318px]" style={{ top: formRowTop(2) }}>
-              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Phone (optional)
-              </FormLabel>
-                <FormControl>
-                <Input 
-                  placeholder="03001234567" 
-                  {...field} 
-                  value={field.value ?? ""}
-                  maxLength={PHONE_INPUT_MAX_LENGTH}
-                  inputMode="tel"
-                  autoComplete="tel"
-                  data-testid="input-phone"
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
-                  style={{ fontFamily: "'Aeonik', sans-serif" }}
-                />
-                </FormControl>
-              <EmployeeFieldError />
-              </EmployeeFormField>
-            )}
-          />
-
-        {/* Department - top: 472px, left: 32px */}
-          <FormField
-            control={form.control}
-            name="departmentId"
-            render={({ field }) => (
-            <EmployeeFormField className="left-[32px] w-[318px]" style={{ top: formRowTop(3) }}>
-              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Department <span className="text-[#ff3e7a]">*</span>
-              </FormLabel>
-                <Select
-                  onValueChange={field.onChange}
-                  value={field.value ?? ""}
                 >
-                  <FormControl>
-                  <SelectTrigger 
-                    data-testid="select-department"
-                    className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus:ring-0 focus:ring-offset-0 px-[15px]"
-                    style={{ fontFamily: "'Aeonik', sans-serif" }}
-                  >
-                      <SelectValue placeholder="Select department" />
-                    </SelectTrigger>
-                  </FormControl>
-                <SelectContent className="bg-[rgba(14,22,42,0.95)] border-[rgba(38,52,83,0.5)]">
-                    {departments
-                      .filter((dept) => (dept as Department & { isActive?: boolean }).isActive !== false)
-                      .map((dept) => (
-                    <SelectItem key={dept.id} value={dept.id.toString()} className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                        {dept.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <EmployeeFieldError />
-              </EmployeeFormField>
-            )}
-          />
+                  <ArrowLeft className="relative z-10 h-4 w-4" />
+                  <span className="relative z-10">Previous</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleClear}
+                data-testid="button-wizard-clear"
+                className="relative h-[46px] w-[100px] bg-[rgba(14,22,42,0.8)] border-0 rounded-[14px] text-xs text-[#ff3e7a] hover:opacity-80 transition-opacity overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] disabled:opacity-50 disabled:cursor-not-allowed"
+                style={{ fontFamily: "'Aeonik', sans-serif" }}
+              >
+                <span className="relative z-10">Clear</span>
+              </button>
+            </div>
 
-        {/* Shift - top: 472px, left: 267px */}
-          <FormField
-            control={form.control}
-            name="shiftId"
-            render={({ field }) => (
-            <EmployeeFormField className="left-[370px] w-[318px]" style={{ top: formRowTop(3) }}>
-              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Shift <span className="text-[#ff3e7a]">*</span>
-              </FormLabel>
-                <Select
-                  onValueChange={field.onChange}
-                  value={field.value ?? ""}
+            <div className="flex items-center gap-3">
+              {isLastStep ? (
+                <PurpleLiquidButton
+                  type="submit"
+                  disabled={mutation.isPending}
+                  data-testid="button-save-employee"
+                  icon={Plus}
+                  iconSize={20}
+                  width={180}
+                  height={46}
+                  borderRadius={14}
+                  className="text-xs disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  <FormControl>
-                  <SelectTrigger 
-                    data-testid="select-shift"
-                    className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[#676d7f] focus:ring-0 focus:ring-offset-0 px-[15px]"
-                    style={{ fontFamily: "'Aeonik', sans-serif" }}
-                  >
-                      <SelectValue placeholder="Select shift" />
-                    </SelectTrigger>
-                  </FormControl>
-                <SelectContent className="bg-[rgba(14,22,42,0.95)] border-[rgba(38,52,83,0.5)]">
-                    {shifts.map((shift) => (
-                    <SelectItem key={shift.id} value={shift.id.toString()} className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                        {shift.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <EmployeeFieldError />
-              </EmployeeFormField>
-            )}
-          />
-
-        {/* Position - top: 565px, left: 32px, width: 459px */}
-          <FormField
-            control={form.control}
-            name="position"
-            render={({ field }) => (
-            <EmployeeFormField className="left-[32px] w-[656px]" style={{ top: formRowTop(4) }}>
-              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Position (optional)
-              </FormLabel>
-                <FormControl>
-                <Input 
-                  placeholder="Software Engineer" 
-                  {...field} 
-                  value={field.value ?? ""} 
-                  data-testid="input-position"
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
-                  style={{ fontFamily: "'Aeonik', sans-serif" }}
+                  {mutation.isPending
+                    ? "Saving..."
+                    : isEditing
+                      ? "Update Employee"
+                      : "Submit Employee"}
+                </PurpleLiquidButton>
+              ) : (
+                <PurpleLiquidButton
+                  type="button"
+                  onClick={handleNext}
+                  data-testid="button-wizard-next"
+                  aria-label="Next"
+                  icon={ArrowRight}
+                  iconSize={20}
+                  width={46}
+                  height={46}
+                  borderRadius={14}
                 />
-                </FormControl>
-              <EmployeeFieldError />
-              </EmployeeFormField>
-            )}
-          />
-
-        {/* Biometric ID - top: 658px, left: 32px */}
-          <FormField
-            control={form.control}
-            name="biometricId"
-            render={({ field }) => (
-            <EmployeeFormField className="left-[32px] w-[318px]" style={{ top: formRowTop(5) }}>
-              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Biometric ID (optional)
-              </FormLabel>
-                <FormControl>
-                <Input 
-                  placeholder="Device user ID" 
-                  {...field} 
-                  value={field.value ?? ""} 
-                  data-testid="input-biometric-id"
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
-                  style={{ fontFamily: "'Aeonik', sans-serif" }}
-                />
-                </FormControl>
-              <EmployeeFieldError />
-              </EmployeeFormField>
-            )}
-          />
-
-        {/* Divider - top: 756px */}
-        <div className="absolute flex h-px items-center justify-center left-1/2 -translate-x-1/2 w-[656px]" style={{ top: DIVIDER_AFTER_PERSONAL_TOP }}>
-          <div className="bg-[rgba(38,52,83,0.5)] h-px w-full" />
-        </div>
-
-        {/* Payroll Information Heading - top: 777px */}
-        <h3 className="absolute left-[32px] text-xl font-medium text-[#f9faff] leading-8" style={{ top: PAYROLL_HEADING_TOP, fontFamily: "'Aeonik', sans-serif" }}>
-          Payroll Information
-        </h3>
-          
-        {/* Salary Type - top: 829px, left: 32px */}
-            <FormField
-              control={form.control}
-              name="salaryType"
-              render={({ field }) => (
-            <EmployeeFormField className="left-[32px] w-[318px]" style={{ top: PAYROLL_ROW_1_TOP }}>
-              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Salary Type
-              </FormLabel>
-                  <Select onValueChange={(val) => field.onChange(val.toUpperCase())} value={field.value ?? "MONTHLY"}>
-                    <FormControl>
-                  <SelectTrigger 
-                    data-testid="select-salary-type"
-                    className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus:ring-0 focus:ring-offset-0 px-[15px]"
-                    style={{ fontFamily: "'Aeonik', sans-serif" }}
-                  >
-                        <SelectValue placeholder="Select salary type" />
-                      </SelectTrigger>
-                    </FormControl>
-                <SelectContent className="bg-[rgba(14,22,42,0.95)] border-[rgba(38,52,83,0.5)]">
-                  <SelectItem value="HOURLY" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Hourly</SelectItem>
-                  <SelectItem value="MONTHLY" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Monthly</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <EmployeeFieldError />
-                </EmployeeFormField>
               )}
-            />
-
-        {/* Currency - top: 829px, left: 267px */}
-            <FormField
-              control={form.control}
-              name="currency"
-              render={({ field }) => (
-            <EmployeeFormField className="left-[370px] w-[318px]" style={{ top: PAYROLL_ROW_1_TOP }}>
-              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Currency
-              </FormLabel>
-                  <Select onValueChange={field.onChange} value={field.value ?? "PKR"}>
-                    <FormControl>
-                  <SelectTrigger 
-                    data-testid="select-currency"
-                    className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[#676d7f] focus:ring-0 focus:ring-offset-0 px-[15px]"
-                    style={{ fontFamily: "'Aeonik', sans-serif" }}
-                  >
-                        <SelectValue placeholder="Select currency" />
-                      </SelectTrigger>
-                    </FormControl>
-                <SelectContent className="bg-[rgba(14,22,42,0.95)] border-[rgba(38,52,83,0.5)]">
-                  <SelectItem value="PKR" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>PKR - Pakistani Rupee</SelectItem>
-                  <SelectItem value="USD" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>USD - US Dollar</SelectItem>
-                  <SelectItem value="AED" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>AED - UAE Dirham</SelectItem>
-                  <SelectItem value="EUR" className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>EUR - Euro</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <EmployeeFieldError />
-                </EmployeeFormField>
-              )}
-            />
-
-        {/* Basic Salary - top: 922px, left: 32px, width: 150px */}
-            <FormField
-              control={form.control}
-              name="basicSalary"
-              render={({ field }) => (
-            <EmployeeFormField className="left-[32px] w-[205px]" style={{ top: PAYROLL_ROW_2_TOP }}>
-              <FormLabel className={cn(EMPLOYEE_FORM_LABEL_CLASS, "min-h-[32px]")} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Basic Salary
-              </FormLabel>
-                  <FormControl>
-                    <Input 
-                      type="number" 
-                      step="0.01" 
-                      placeholder="5000.00" 
-                      value={field.value || ""}
-                      onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
-                      name={field.name}
-                      onBlur={field.onBlur}
-                      ref={field.ref}
-                      data-testid="input-basic-salary" 
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                  style={{ fontFamily: "'Aeonik', sans-serif" }}
-                    />
-                  </FormControl>
-              <EmployeeFieldError />
-                </EmployeeFormField>
-              )}
-            />
-
-        {/* Medical Allowance - top: 922px, left: 187px, width: 150px */}
-            <FormField
-              control={form.control}
-              name="medicalAllowance"
-              render={({ field }) => (
-            <EmployeeFormField className="left-[251px] w-[205px]" style={{ top: PAYROLL_ROW_2_TOP }}>
-              <FormLabel className={cn(EMPLOYEE_FORM_LABEL_CLASS, "min-h-[32px]")} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Medical Allowance
-              </FormLabel>
-                  <FormControl>
-                    <Input 
-                      type="number" 
-                      step="0.01" 
-                      placeholder="500.00" 
-                      value={field.value || ""}
-                      onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
-                      name={field.name}
-                      onBlur={field.onBlur}
-                      ref={field.ref}
-                      data-testid="input-medical-allowance" 
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[#676d7f] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                  style={{ fontFamily: "'Aeonik', sans-serif" }}
-                    />
-                  </FormControl>
-              <EmployeeFieldError />
-                </EmployeeFormField>
-              )}
-            />
-
-        {/* Transportation Allowance - top: 922px, left: 342px, width: 150px */}
-            <FormField
-              control={form.control}
-              name="transportationAllowance"
-              render={({ field }) => (
-            <EmployeeFormField className="left-[470px] w-[205px]" style={{ top: PAYROLL_ROW_2_TOP }}>
-              <FormLabel className={cn(EMPLOYEE_FORM_LABEL_CLASS, "min-h-[32px]")} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Transportation Allowance
-              </FormLabel>
-                  <FormControl>
-                    <Input 
-                      type="number" 
-                      step="0.01" 
-                  placeholder="200.00" 
-                      value={field.value || ""}
-                      onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
-                      name={field.name}
-                      onBlur={field.onBlur}
-                      ref={field.ref}
-                      data-testid="input-transportation-allowance" 
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[#676d7f] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                  style={{ fontFamily: "'Aeonik', sans-serif" }}
-                    />
-                  </FormControl>
-              <EmployeeFieldError />
-                </EmployeeFormField>
-              )}
-            />
-
-          {/* Hourly Rate Fields - only for hourly employees */}
-          {isHourly && (
-          <>
-              <FormField
-                control={form.control}
-                name="hourlyRate"
-                render={({ field }) => (
-                <EmployeeFormField className="left-[32px] w-[318px]" style={{ top: PAYROLL_ROW_3_TOP }}>
-                  <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                    Hourly Rate
-                  </FormLabel>
-                    <FormControl>
-                      <Input 
-                        type="number" 
-                        step="0.01" 
-                        placeholder="25.00" 
-                        value={field.value || ""}
-                        onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
-                        name={field.name}
-                        onBlur={field.onBlur}
-                        ref={field.ref}
-                        data-testid="input-hourly-rate" 
-                      className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
-                      style={{ fontFamily: "'Aeonik', sans-serif" }}
-                      />
-                    </FormControl>
-                    <EmployeeFieldError />
-                  </EmployeeFormField>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="overtimeHourlyRate"
-                render={({ field }) => (
-                <EmployeeFormField className="left-[370px] w-[318px]" style={{ top: PAYROLL_ROW_3_TOP + FORM_ROW_HEIGHT }}>
-                  <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                    Overtime Hourly Rate (Optional)
-                  </FormLabel>
-                    <FormControl>
-                      <Input 
-                        type="number" 
-                        step="0.01" 
-                        placeholder="37.50" 
-                        value={field.value || ""}
-                        onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
-                        name={field.name}
-                        onBlur={field.onBlur}
-                        ref={field.ref}
-                        data-testid="input-overtime-hourly-rate" 
-                      className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
-                      style={{ fontFamily: "'Aeonik', sans-serif" }}
-                      />
-                    </FormControl>
-                    <EmployeeFieldError />
-                  </EmployeeFormField>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="overtimeRate"
-                render={({ field }) => (
-                <EmployeeFormField className="left-[32px] w-[318px]" style={{ top: PAYROLL_ROW_3_TOP + FORM_ROW_HEIGHT * 2 }}>
-                  <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                    Overtime Multiplier
-                  </FormLabel>
-                    <FormControl>
-                      <Input 
-                        type="number" 
-                        step="0.1" 
-                        placeholder="1.5" 
-                        value={field.value || ""}
-                        onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
-                        name={field.name}
-                        onBlur={field.onBlur}
-                        ref={field.ref}
-                        data-testid="input-overtime-rate" 
-                      className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[#f9faff] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px]"
-                      style={{ fontFamily: "'Aeonik', sans-serif" }}
-                      />
-                    </FormControl>
-                    <EmployeeFieldError />
-                  </EmployeeFormField>
-                )}
-              />
-          </>
-          )}
-
-        {/* Overtime Eligibility Checkbox - dynamic top */}
-          <FormField
-            control={form.control}
-            name="overtimeEligible"
-            render={({ field }) => (
-            <FormItem className="absolute left-[32px] w-[656px] flex flex-row items-start space-x-3 space-y-0" style={{ top: `${overtimeEligibleTop}px` }}>
-              <FormControl>
-                <Checkbox
-                  checked={field.value}
-                  onCheckedChange={field.onChange}
-                  data-testid="checkbox-overtime-eligible"
-                  className="mt-1"
-                />
-              </FormControl>
-              <div className="space-y-1 leading-none flex-1">
-                <FormLabel className="text-xs text-[#f9faff] leading-5" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  Assign Overtime
-                </FormLabel>
-                <p className="text-xs text-[#c3c8d9] leading-5" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  Enable this only if the employee should receive overtime badges and overtime pay.
-                </p>
-                <EmployeeFieldError />
-              </div>
-            </FormItem>
-            )}
-          />
-
-        {/* Monthly Tax Deduction - dynamic top, left: 32px, width: 459px */}
-          <FormField
-            control={form.control}
-            name="monthlyTaxDeduction"
-            render={({ field }) => (
-            <FormItem className="absolute left-[32px] w-[656px] flex flex-col space-y-0" style={{ top: `${taxTop}px` }}>
-              <FormLabel className={EMPLOYEE_FORM_LABEL_CLASS} style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Monthly Tax Deduction
-              </FormLabel>
-                <FormControl>
-                  <Input 
-                    type="number" 
-                    step="0.01" 
-                    placeholder="0.00" 
-                    value={field.value || ""}
-                    onChange={(e) => field.onChange(e.target.value === "" ? undefined : parseFloat(e.target.value))}
-                    name={field.name}
-                    onBlur={field.onBlur}
-                    ref={field.ref}
-                    data-testid="input-monthly-tax-deduction" 
-                  className="h-[50px] bg-[rgba(14,22,42,0.6)] border-0 rounded-[10px] text-sm text-[rgba(195,200,217,0.5)] placeholder:text-[rgba(195,200,217,0.5)] focus-visible:ring-0 focus-visible:ring-offset-0 px-[15px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                  style={{ fontFamily: "'Aeonik', sans-serif" }}
-                  />
-                </FormControl>
-                <EmployeeFieldError />
-              <p className="text-xs text-[#c3c8d9] leading-5 mt-1" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Enter the monthly tax deduction amount, or leave empty to set as 0.
-                </p>
-              </FormItem>
-            )}
-          />
-
-        {/* Exempt Employee Checkbox - dynamic top */}
-          <FormField
-            control={form.control}
-            name="isExemptEmployee"
-            render={({ field }) => (
-            <FormItem className="absolute left-[32px] w-[656px] flex flex-row items-start space-x-3 space-y-0" style={{ top: `${exemptTop}px` }}>
-              <FormControl>
-                <Checkbox
-                  checked={field.value}
-                  onCheckedChange={field.onChange}
-                  data-testid="checkbox-exempt-employee"
-                  className="mt-1"
-                />
-              </FormControl>
-              <div className="space-y-1 leading-none flex-1">
-                <FormLabel className="text-xs text-[#f9faff] leading-5" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  Exempt Employee
-                </FormLabel>
-                <p className="text-xs text-[#c3c8d9] leading-5" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  Check if employee is exempt from overtime pay (e.g., managers). Automatically set for positions containing "manager".
-                </p>
-                <EmployeeFieldError />
-              </div>
-            </FormItem>
-            )}
-          />
-
-        {/* Divider - dynamic top */}
-        <div className="absolute flex h-px items-center justify-center left-1/2 -translate-x-1/2 w-[656px]" style={{ top: `${dividerTop}px` }}>
-          <div className="bg-[rgba(38,52,83,0.5)] h-px w-full" />
-        </div>
-
-        {/* Action Buttons - fixed at bottom */}
-        <div className="absolute left-1/2 -translate-x-1/2 bottom-[20px] flex items-center justify-end gap-3">
-          <button
-            type="button"
-            onClick={() => onSuccess?.()}
-            className="relative h-[46px] w-[163px] bg-[rgba(14,22,42,0.8)] border-0 rounded-[14px] text-xs text-[#ff3e7a] hover:opacity-80 transition-opacity overflow-hidden shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] disabled:opacity-50 disabled:cursor-not-allowed"
-            style={{ fontFamily: "'Aeonik', sans-serif" }}
-          >
-            {/* Liquid-button border effect */}
-            <div
-              className="absolute inset-0 rounded-[14px] z-0"
-              style={{
-                padding: '1px',
-                background: 'linear-gradient(-45deg, rgba(255,62,122,0.4) 0%, rgba(255,62,122,0.15) 25%, rgba(255,62,122,0.05) 50%, rgba(255,62,122,0.15) 75%, rgba(255,62,122,0.4) 100%)',
-                WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                WebkitMaskComposite: 'xor',
-                mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-                maskComposite: 'exclude',
-                pointerEvents: 'none'
-              }}
-            />
-            <span className="relative z-10">Cancel</span>
-          </button>
-          <PurpleLiquidButton
-            type="submit"
-            disabled={mutation.isPending}
-            data-testid="button-save-employee"
-            icon={Plus}
-            iconSize={20}
-            width={163}
-            height={46}
-            borderRadius={14}
-            className="text-xs disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {mutation.isPending ? "Saving..." : isEditing ? "Update Employee" : "Add Employee"}
-          </PurpleLiquidButton>
+            </div>
+          </div>
         </div>
       </form>
       <ConfirmDialog
         open={showConfirm}
         onOpenChange={setShowConfirm}
         onConfirm={handleConfirm}
-        title={isEditing ? "Update Employee" : "Create Employee"}
+        title={isEditing ? "Update Employee" : "Finish Employee Onboarding"}
         description={
           isEditing
             ? `Are you sure you want to update ${pendingData?.firstName} ${pendingData?.lastName}'s information?`
-            : `Are you sure you want to create a new employee record for ${pendingData?.firstName} ${pendingData?.lastName}?`
+            : `Complete onboarding and create the employee record for ${pendingData?.firstName} ${pendingData?.lastName}?`
         }
-        confirmText={isEditing ? "Update" : "Create"}
+        confirmText={isEditing ? "Update" : "Finish"}
       />
     </Form>
   );

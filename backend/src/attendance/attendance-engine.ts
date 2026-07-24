@@ -357,6 +357,43 @@ function computeSessionWorkMinutes(
   );
 }
 
+/**
+ * Full-day shifts keep company Present/Half-Day minute thresholds.
+ * Custom/short shifts (scheduled length below the Present bar) scale those
+ * thresholds to the assigned shift so completing the shift counts as Present.
+ */
+export function resolveStatusThresholds(params: {
+  presentMinMinutes?: number;
+  halfdayMinMinutes?: number;
+  shiftDurationMinutes?: number | null;
+  /** Minutes short of full shift still counted as Present (punch/early-out slack). */
+  presentCompletionBufferMinutes?: number;
+}): { presentMinMinutes: number; halfdayMinMinutes: number } {
+  const presentMin =
+    params.presentMinMinutes ?? ATTENDANCE_CONSTANTS.PRESENT_MIN_MINUTES;
+  const halfdayMin =
+    params.halfdayMinMinutes ?? ATTENDANCE_CONSTANTS.HALFDAY_MIN_MINUTES;
+  const shiftMinutes = params.shiftDurationMinutes;
+  const buffer = Math.max(0, params.presentCompletionBufferMinutes ?? 15);
+
+  if (shiftMinutes == null || shiftMinutes <= 0 || shiftMinutes >= presentMin) {
+    return { presentMinMinutes: presentMin, halfdayMinMinutes: halfdayMin };
+  }
+
+  const scale = shiftMinutes / presentMin;
+  let presentForShift = Math.max(1, shiftMinutes - buffer);
+  let halfdayForShift = Math.max(1, Math.round(halfdayMin * scale));
+
+  if (halfdayForShift >= presentForShift) {
+    halfdayForShift = Math.max(1, presentForShift - 1);
+  }
+
+  return {
+    presentMinMinutes: presentForShift,
+    halfdayMinMinutes: halfdayForShift,
+  };
+}
+
 export function computeAttendanceStatus(
   workMinutes: number,
   thresholds?: { presentMinMinutes?: number; halfdayMinMinutes?: number },

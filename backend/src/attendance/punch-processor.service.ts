@@ -12,12 +12,15 @@ import logger from "../common/logger";
 import {
   processPunch,
   computeAttendanceStatus,
+  resolveStatusThresholds,
+  ATTENDANCE_CONSTANTS,
   type AttendanceDayState,
   type AttendanceSessionState,
   type AttendanceState,
 } from "./attendance-engine";
 import { getShiftWindowForPunch } from "./shift-window.service";
 import { isAttendancePayrollLocked } from "../payroll/payroll-period-lock.service";
+import { isEmployeeOperational } from "../../modules/employee/employee.filters";
 
 export interface ProcessRawPunchInput {
   id: string;
@@ -285,6 +288,14 @@ export async function processRawPunchForPrisma(
       return { success: false, reason: "NO_SHIFT" };
     }
 
+    if (!isEmployeeOperational(employee)) {
+      await prisma.rawPunch.update({
+        where: { id: punch.id },
+        data: { isProcessed: true },
+      });
+      return { success: false, reason: "EMPLOYEE_DISABLED" };
+    }
+
     const tz = settings?.timezone || "Asia/Karachi";
     const policy = await resolveAttendancePolicy(employee);
     const window = getShiftWindowForPunch(
@@ -376,16 +387,32 @@ export async function processRawPunchForPrisma(
       };
     }
 
-    const presentMin =
+    const basePresentMin =
       policy?.presentThresholdMinutes ??
       (settings?.minHoursForPresent != null
         ? Math.round(settings.minHoursForPresent * 60)
-        : undefined);
-    const halfdayMin =
+        : ATTENDANCE_CONSTANTS.PRESENT_MIN_MINUTES);
+    const baseHalfdayMin =
       policy?.halfDayThresholdMinutes ??
       (settings?.minHoursForHalfDay != null
         ? Math.round(settings.minHoursForHalfDay * 60)
-        : undefined);
+        : ATTENDANCE_CONSTANTS.HALFDAY_MIN_MINUTES);
+    const shiftDurationMinutes = Math.max(
+      0,
+      Math.round(
+        (window.shiftEnd.getTime() - window.shiftStart.getTime()) / 60_000,
+      ),
+    );
+    const { presentMinMinutes, halfdayMinMinutes } = resolveStatusThresholds({
+      presentMinMinutes: basePresentMin,
+      halfdayMinMinutes: baseHalfdayMin,
+      shiftDurationMinutes,
+      presentCompletionBufferMinutes: Math.max(
+        window.graceOutMinutes ?? 0,
+        employee.shift.clockOutEarlyMargin ?? 0,
+        15,
+      ),
+    });
     const metrics = resolveDailyMetrics({
       sessions: machine.sessions,
       shiftStart: window.shiftStart,
@@ -400,8 +427,8 @@ export async function processRawPunchForPrisma(
       machine.state === "IN"
         ? "present"
         : computeAttendanceStatus(metrics.payableMinutes, {
-            presentMinMinutes: presentMin,
-            halfdayMinMinutes: halfdayMin,
+            presentMinMinutes,
+            halfdayMinMinutes,
           });
 
     const prismaStatus = mapEngineStatusToPrisma(engineStatus, {

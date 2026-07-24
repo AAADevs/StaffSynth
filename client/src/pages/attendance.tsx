@@ -217,8 +217,8 @@ export default function Attendance() {
   // Get distinct attendance statuses for dynamic filter options
   const distinctStatuses = getDistinctAttendanceStatuses(attendance);
 
-  // Fetch employees for Employee Overview
-  const { data: employees } = useQuery<EmployeeWithDepartment[]>({
+  // Fetch employees for Employee Overview (active + disabled for archive history views)
+  const { data: activeEmployees } = useQuery<EmployeeWithDepartment[]>({
     queryKey: ["/api/employees"],
     queryFn: async () => {
       const res = await apiRequest("GET", "/api/employees");
@@ -226,6 +226,23 @@ export default function Attendance() {
       return await res.json();
     },
   });
+
+  const { data: disabledEmployees = [] } = useQuery<EmployeeWithDepartment[]>({
+    queryKey: ["/api/employees/disabled"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/employees/disabled");
+      if (!res.ok) return [];
+      return res.json();
+    },
+  });
+
+  const employees = useMemo(() => {
+    const byId = new Map<string, EmployeeWithDepartment>();
+    for (const employee of [...(activeEmployees || []), ...disabledEmployees]) {
+      byId.set(String(employee.id), employee);
+    }
+    return Array.from(byId.values());
+  }, [activeEmployees, disabledEmployees]);
 
   const editShiftTimes = useMemo(() => {
     if (!editingRecord) return getShiftTimeDefaults();
@@ -834,6 +851,7 @@ export default function Attendance() {
                   {(employees || []).map((employee) => (
                     <SelectItem key={employee.id} value={String(employee.id)} className="text-[#f9faff]">
                       {employee.firstName} {employee.lastName}
+                      {employee.status === "disabled" ? " (Archived)" : ""}
                     </SelectItem>
                   ))}
                 </SelectContent>

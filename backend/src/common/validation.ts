@@ -99,6 +99,49 @@ export const deleteEmployeeSchema = z.object({
   id: z.string().uuid("Invalid employee ID format"),
 });
 
+export const employeeIdParamSchema = z.object({
+  employeeId: z.string().uuid("Invalid employee ID format"),
+});
+
+export const createAssetSchema = z.object({
+  name: z.string().trim().min(1, "Asset name is required").max(120),
+  category: z.string().trim().min(1, "Category is required").max(50),
+  serialNumber: z.string().trim().max(100).optional().or(z.literal("")),
+  brand: z.string().trim().max(80).optional().or(z.literal("")),
+  model: z.string().trim().max(80).optional().or(z.literal("")),
+  notes: z.string().trim().max(500).optional().or(z.literal("")),
+});
+
+export const assetAllocationItemSchema = z
+  .object({
+    assetId: z.string().uuid().optional().or(z.literal("")),
+    name: z.string().trim().max(120).optional().or(z.literal("")),
+    category: z.string().trim().max(50).optional().or(z.literal("")),
+    serialNumber: z.string().trim().max(100).optional().or(z.literal("")),
+    brand: z.string().trim().max(80).optional().or(z.literal("")),
+    model: z.string().trim().max(80).optional().or(z.literal("")),
+    condition: z.string().trim().max(50).optional().or(z.literal("")),
+    notes: z.string().trim().max(500).optional().or(z.literal("")),
+  })
+  .superRefine((item, ctx) => {
+    const hasAssetId = Boolean(item.assetId && String(item.assetId).trim());
+    if (hasAssetId) return;
+    if (!item.name?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Asset name is required for new assets",
+        path: ["name"],
+      });
+    }
+    if (!item.category?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Category is required for new assets",
+        path: ["category"],
+      });
+    }
+  });
+
 export const assignReportingManagerSchema = z.object({
   reportingManagerId: z
     .string()
@@ -110,9 +153,22 @@ export const assignReportingManagerSchema = z.object({
 
 
 export const createEmployeeSchema = z.object({
-  employeeId: z.string().min(1, "Employee ID is required"), // e.g., "CC021"
-  firstName: z.string().min(1, "First name is required"),
-  lastName: z.string().min(1, "Last name is required"),
+  employeeId: z
+    .string()
+    .trim()
+    .min(1, "Employee ID is required")
+    .max(10, "Employee ID must be 10 characters or less")
+    .regex(/^[a-zA-Z0-9]+$/, "Employee ID can only contain letters and numbers"),
+  firstName: z
+    .string()
+    .trim()
+    .min(1, "First name is required")
+    .regex(/^[\p{L}\s'-]+$/u, "First name can only contain letters"),
+  lastName: z
+    .string()
+    .trim()
+    .min(1, "Last name is required")
+    .regex(/^[\p{L}\s'-]+$/u, "Last name can only contain letters"),
   email: z.string().email().optional().or(z.literal("")),
   phone: z
     .string()
@@ -133,28 +189,163 @@ export const createEmployeeSchema = z.object({
   // IDs for relations
   departmentId: z.string().uuid("Invalid department selection"),
   shiftId: z.string().uuid("Invalid shift selection"),
-  biometricId: z.string().optional(), // Maps to "17" in your JSON
+  biometricId: z.string().optional(),
+  reportingManagerId: z.string().uuid().optional().nullable().or(z.literal("")),
+
+  // Personal / identity
+  dateOfBirth: z.string().optional().nullable().or(z.literal("")),
+  maritalStatus: z.string().optional().or(z.literal("")),
+  nationality: z.string().optional().or(z.literal("")),
+  nationalId: z.string().optional().or(z.literal("")),
+  country: z.string().optional().or(z.literal("")),
+  province: z.string().optional().or(z.literal("")),
+  city: z.string().optional().or(z.literal("")),
+  emergencyContactName: z.string().optional().or(z.literal("")),
+  emergencyContactRelationship: z.string().optional().or(z.literal("")),
+  emergencyContactPhone: z.string().optional().or(z.literal("")),
+
+  // Employment
+  employmentType: z.string().optional().or(z.literal("")),
+  probationPeriod: z.string().optional().or(z.literal("")),
+  companyName: z.string().optional().or(z.literal("")),
+  branch: z.string().optional().or(z.literal("")),
+  team: z.string().optional().or(z.literal("")),
+  designation: z.string().optional().or(z.literal("")),
+  workLocation: z.string().optional().or(z.literal("")),
+  workMode: z.string().optional().or(z.literal("")),
   
   // Finance & Salary (Coerced to handle form string inputs)
   salaryType: z.enum(["MONTHLY", "HOURLY"]).default("MONTHLY"),
   basicSalary: z.coerce.number().min(0).default(0),
   medicalAllowance: z.coerce.number().min(0).default(0),
   transportationAllowance: z.coerce.number().min(0).default(0),
+  houseAllowance: z.coerce.number().min(0).default(0),
+  otherAllowances: z.coerce.number().min(0).default(0),
   overtimeRate: z.coerce.number().min(0).default(1.5),
   overtimeEligible: z.boolean().default(false),
   currency: z.string().default("PKR"),
+  payrollGroup: z.string().optional().or(z.literal("")),
+  payFrequency: z.string().optional().or(z.literal("")),
+  hourlyRate: z.coerce.number().min(0).optional().nullable(),
+  overtimeHourlyRate: z.coerce.number().min(0).optional().nullable(),
+  monthlyTaxDeduction: z.coerce.number().min(0).optional().nullable(),
+
+  // Bank & Tax
+  bankName: z.string().optional().or(z.literal("")),
+  accountTitle: z.string().optional().or(z.literal("")),
+  accountNumber: z.string().optional().or(z.literal("")),
+  iban: z.string().optional().or(z.literal("")),
+  bankBranchName: z.string().optional().or(z.literal("")),
+  taxNumber: z.string().optional().or(z.literal("")),
+  taxCategory: z.string().optional().or(z.literal("")),
   
   // Status and Dates
   status: z.enum(["active", "inactive", "terminated"]).default("active"),
   hireDate: z.string().optional().nullable(), // Accepts ISO strings or null
   isExemptEmployee: z.boolean().default(false),
   photoUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  nicFrontDocumentUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  nicBackDocumentUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  qualificationDocumentUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  employerCertificateUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  passportDocumentUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  additionalCertificatesUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  resumeDocumentUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  appointmentLetterUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  experienceCertificateUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  signedContractUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  ndaDocumentUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  otherDocumentsUrl: z.string().trim().max(1000).optional().or(z.literal("")),
+  assetAllocations: z.array(assetAllocationItemSchema).optional().default([]),
 });
 
 export const updateEmployeeSchema = createEmployeeSchema.partial();
 
 export type CreateEmployeeInput = z.infer<typeof createEmployeeSchema>;
 
+const clearanceStatusSchema = z.enum(["Pending", "Approved", "Rejected"]);
+
+export const reasonForLeavingSchema = z.enum([
+  "Resignation",
+  "Termination",
+  "Retirement",
+  "Contract End",
+  "Absconded",
+  "Deceased",
+  "Other",
+]);
+
+export const exitTypeSchema = z.enum(["Voluntary", "Involuntary"]);
+
+export const settlementPaymentMethodSchema = z.enum([
+  "Bank Transfer",
+  "Cash",
+  "Cheque",
+  "Other",
+]);
+
+const moneyAmountSchema = z.preprocess(
+  (value) => {
+    if (value === null || value === undefined || value === "") return 0;
+    return value;
+  },
+  z.coerce.number({ invalid_type_error: "Invalid amount" }).min(0).max(1_000_000_000),
+);
+
+export const offboardEmployeeSchema = z.object({
+  reasonForLeaving: reasonForLeavingSchema,
+  resignationDate: z.string().optional().nullable().or(z.literal("")),
+  lastWorkingDay: z.string().min(1, "Last working day is required"),
+  noticePeriod: z.string().trim().max(100).optional().nullable().or(z.literal("")),
+  effectiveTerminationDate: z.string().optional().nullable().or(z.literal("")),
+  exitType: z.union([exitTypeSchema, z.literal(""), z.null()]).optional(),
+  rehireEligible: z.boolean().default(false),
+  hrRemarks: z.string().trim().max(2000).optional().nullable().or(z.literal("")),
+  reportingManagerClearance: clearanceStatusSchema.default("Pending"),
+  hrClearance: clearanceStatusSchema.default("Pending"),
+  itClearance: clearanceStatusSchema.default("Pending"),
+  financeClearance: clearanceStatusSchema.default("Pending"),
+  administrationClearance: clearanceStatusSchema.default("Pending"),
+  lastSalary: moneyAmountSchema,
+  pendingSalary: moneyAmountSchema,
+  leaveEncashment: moneyAmountSchema,
+  bonus: moneyAmountSchema,
+  overtime: moneyAmountSchema,
+  deductions: moneyAmountSchema,
+  loanRecovery: moneyAmountSchema,
+  finalSettlementAmount: moneyAmountSchema,
+  paymentMethod: z.union([settlementPaymentMethodSchema, z.literal(""), z.null()]).optional(),
+  settlementDate: z.string().optional().nullable().or(z.literal("")),
+  /** Asset handover (AHR) lines for exit clearance */
+  assetHandovers: z
+    .array(
+      z.object({
+        assignmentId: z.string().uuid("Invalid assignment ID"),
+        disposition: z.enum(["RETURNED", "LOST", "PENDING"]),
+        condition: z.string().trim().max(50).optional().or(z.literal("")),
+        notes: z.string().trim().max(500).optional().or(z.literal("")),
+      }),
+    )
+    .optional()
+    .default([]),
+});
+
+export type OffboardEmployeeInput = z.infer<typeof offboardEmployeeSchema>;
+
+export const emailOffboardExportSchema = z.object({
+  email: z
+    .string()
+    .trim()
+    .email("Enter a valid email address")
+    .max(255),
+  includeCsv: z.boolean().default(true),
+  includePdf: z.boolean().default(true),
+}).refine((data) => data.includeCsv || data.includePdf, {
+  message: "Select at least one attachment (CSV or PDF)",
+  path: ["includeCsv"],
+});
+
+export type EmailOffboardExportInput = z.infer<typeof emailOffboardExportSchema>;
 
 export const createDeviceSchema = z.object({
   name: z.string().min(2),

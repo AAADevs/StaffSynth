@@ -79,6 +79,8 @@ model Tenant {
   subscriptions        Subscription[]
   announcements        Announcement[]
   tasks                Task[]
+  assets               Asset[]
+  assetAssignments     AssetAssignment[]
   whatsAppIntegration  WhatsAppIntegration?
   whatsAppMessageLogs  WhatsAppMessageLog[]
   whatsAppUsages       WhatsAppUsage[]
@@ -169,16 +171,17 @@ model Permission {
 }
 
 model Department {
-  id        String            @id @default(uuid())
-  name      String
-  isActive  Boolean           @default(true)
-  policyId  String?
-  policy    AttendancePolicy? @relation(fields: [policyId], references: [id])
-  tenantId  String
-  tenant    Tenant            @relation(fields: [tenantId], references: [id])
-  employees Employee[]
-  createdAt DateTime          @default(now())
-  updatedAt DateTime          @updatedAt
+  id             String          @id @default(uuid())
+  name           String
+  isActive       Boolean         @default(true)
+  policyId       String?
+  policy         AttendancePolicy? @relation(fields: [policyId], references: [id])
+  tenantId       String
+  tenant         Tenant          @relation(fields: [tenantId], references: [id])
+  employees      Employee[]
+  payrollPeriods PayrollPeriod[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
 
   @@index([tenantId, policyId])
 }
@@ -192,20 +195,58 @@ model Employee {
   phone        String?
   position     String?   @default("")
   status       String    @default("active")
+  isActive     Boolean   @default(true)
   hireDate     DateTime?
   inactiveAt   DateTime?
+  offboardedAt DateTime?
+  offboardedBy String?
   biometricId  String? // Maps to "17" in your JSON
   deviceUserId String? // Still useful for ZKTeco mapping
+
+  // Personal / identity
+  dateOfBirth                  DateTime?
+  maritalStatus                String?
+  nationality                  String?
+  nationalId                   String? // CNIC / National ID number
+  country                      String?
+  province                     String?
+  city                         String?
+  emergencyContactName         String?
+  emergencyContactRelationship String?
+  emergencyContactPhone        String?
+
+  // Employment extras
+  employmentType  String? // Permanent | Contract | Intern | Part-time
+  probationPeriod String?
+  companyName     String?
+  branch          String?
+  team            String?
+  designation     String?
+  workLocation    String?
+  workMode        String? // Office | Remote | Hybrid
 
   // Salary & Finance
   salaryType              String  @default("MONTHLY") // MONTHLY
   basicSalary             Decimal @default(0) // 6000
   medicalAllowance        Decimal @default(0) // 600
   transportationAllowance Decimal @default(0) // 2000
+  houseAllowance          Decimal @default(0)
+  otherAllowances         Decimal @default(0)
   overtimeRate            Decimal @default(1.5) // 1.5
   overtimeEligible        Boolean @default(false)
   currency                String  @default("PKR") // PKR
   isExemptEmployee        Boolean @default(false)
+  payrollGroup            String?
+  payFrequency            String?
+
+  // Bank & Tax
+  bankName       String?
+  accountTitle   String?
+  accountNumber  String?
+  iban           String?
+  bankBranchName String?
+  taxNumber      String?
+  taxCategory    String?
 
   // Rates (can be nullable based on your JSON)
   hourlyRate          Decimal?
@@ -237,6 +278,8 @@ model Employee {
   payrolls          Payroll[]
   loans             Loan[]
   assignedTasks     Task[]
+  assetAssignments  AssetAssignment[]
+  offboarding       EmployeeOffboarding?
 
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -247,6 +290,96 @@ model Employee {
   @@unique([tenantId, id])
   @@index([tenantId, policyId])
   @@index([tenantId, reportingManagerId])
+  @@index([tenantId, isActive, status])
+}
+
+model Asset {
+  id           String      @id @default(uuid())
+  tenantId     String
+  tenant       Tenant      @relation(fields: [tenantId], references: [id])
+  name         String
+  category     String // Laptop | Phone | Monitor | Access Card | Other
+  serialNumber String?
+  brand        String?
+  model        String?
+  status       AssetStatus @default(AVAILABLE)
+  notes        String?
+
+  assignments AssetAssignment[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  archivedAt DateTime?
+
+  @@index([tenantId, status])
+  @@index([tenantId, category])
+  @@unique([tenantId, serialNumber])
+}
+
+model AssetAssignment {
+  id         String                @id @default(uuid())
+  tenantId   String
+  tenant     Tenant                @relation(fields: [tenantId], references: [id])
+  assetId    String
+  asset      Asset                 @relation(fields: [assetId], references: [id])
+  employeeId String
+  employee   Employee              @relation(fields: [employeeId], references: [id])
+
+  status      AssetAssignmentStatus @default(ACTIVE)
+  condition   String? // New | Good | Fair | Damaged
+  notes       String?
+  assignedAt  DateTime              @default(now())
+  returnedAt  DateTime?
+  assignedBy  String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId, employeeId])
+  @@index([tenantId, assetId, status])
+  @@index([employeeId, status])
+}
+
+model EmployeeOffboarding {
+  id         String   @id @default(uuid())
+  employeeId String   @unique
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  tenantId   String
+
+  reasonForLeaving          String // Resignation | Termination | Retirement | Contract End | Absconded | Deceased | Other
+  resignationDate           DateTime?
+  lastWorkingDay            DateTime
+  noticePeriod              String? // e.g. "30 days"
+  effectiveTerminationDate  DateTime?
+  exitType                  String? // Voluntary | Involuntary
+  rehireEligible            Boolean  @default(false)
+  hrRemarks                 String?
+
+  reportingManagerClearance  String @default("Pending") // Pending | Approved | Rejected
+  hrClearance                String @default("Pending")
+  itClearance                String @default("Pending")
+  financeClearance           String @default("Pending")
+  administrationClearance    String @default("Pending")
+
+  // Payroll settlement
+  lastSalary             Decimal @default(0)
+  pendingSalary          Decimal @default(0)
+  leaveEncashment        Decimal @default(0)
+  bonus                  Decimal @default(0)
+  overtime               Decimal @default(0)
+  deductions             Decimal @default(0)
+  loanRecovery           Decimal @default(0)
+  finalSettlementAmount  Decimal @default(0)
+  paymentMethod          String? // Bank Transfer | Cash | Cheque | Other
+  settlementDate         DateTime?
+
+  completedAt DateTime?
+  completedBy String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId])
 }
 
 model EmployeeDocument {
@@ -773,6 +906,8 @@ model Payroll {
   overtimePay      Decimal           @default(0)
   medicalAllowance Decimal           @default(0)
   transportationAllowance Decimal    @default(0)
+  houseAllowance   Decimal           @default(0)
+  otherAllowances  Decimal           @default(0)
   absentDeduction  Decimal           @default(0)
   taxDeduction     Decimal           @default(0)
   loanDeduction    Decimal           @default(0)
@@ -791,6 +926,7 @@ model Payroll {
   updatedAt        DateTime          @updatedAt
   loanInstallments LoanInstallment[]
   status           PayrollStatus?    @default(DRAFT)
+  onHold           Boolean           @default(false)
   approvedBy       String? // Track which admin approved it
   approvedAt       DateTime?
   paidBy           String?
@@ -802,25 +938,28 @@ model Payroll {
 }
 
 model PayrollPeriod {
-  id          String    @id @default(uuid())
-  tenantId    String
-  tenant      Tenant    @relation(fields: [tenantId], references: [id])
-  periodStart DateTime
-  periodEnd   DateTime
-  month       Int
-  year        Int
-  status      String    @default("draft") // draft, processing, approved, locked
-  notes       String?
-  approvedBy  String?
-  approvedAt  DateTime?
-  lockedBy    String?
-  lockedAt    DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
-  payrolls    Payroll[]
+  id           String      @id @default(uuid())
+  tenantId     String
+  tenant       Tenant      @relation(fields: [tenantId], references: [id])
+  departmentId String?
+  department   Department? @relation(fields: [departmentId], references: [id])
+  periodStart  DateTime
+  periodEnd    DateTime
+  month        Int
+  year         Int
+  status       String      @default("draft") // draft, processing, approved, locked
+  notes        String?
+  approvedBy   String?
+  approvedAt   DateTime?
+  lockedBy     String?
+  lockedAt     DateTime?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  payrolls     Payroll[]
 
-  @@unique([tenantId, periodStart, periodEnd])
+  @@unique([tenantId, departmentId, periodStart, periodEnd])
   @@index([tenantId, status])
+  @@index([tenantId, departmentId])
 }
 
 model Holiday {
@@ -959,6 +1098,18 @@ enum Role {
   ADMIN
   SUPER_ADMIN
   MANAGER
+}
+
+enum AssetStatus {
+  AVAILABLE
+  ASSIGNED
+  RETIRED
+  LOST
+}
+
+enum AssetAssignmentStatus {
+  ACTIVE
+  RETURNED
 }
 
 enum LoanType {

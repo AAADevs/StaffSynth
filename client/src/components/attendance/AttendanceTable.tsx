@@ -216,21 +216,6 @@ export function AttendanceTable({
     }
   };
 
-  // Calculate hours for half day detection (safe parsing)
-  const calculateHours = (clockIn: Date | string, clockOut: Date | string | null): number => {
-    if (!clockOut) return 0;
-    try {
-      const start = clockIn instanceof Date ? clockIn : new Date(clockIn);
-      const end = clockOut instanceof Date ? clockOut : new Date(clockOut);
-      if (isNaN(start.getTime()) || isNaN(end.getTime())) return 0;
-      const diff = Math.abs(end.getTime() - start.getTime());
-      const capped = Math.min(diff, 24 * 60 * 60 * 1000);
-      return capped / (1000 * 60 * 60);
-    } catch {
-      return 0;
-    }
-  };
-
   // STEP 4: Sort by workDate desc, clockIn asc, createdAt asc
   // Safe date parsing to prevent crashes
   const sortedRecords = useMemo(() => {
@@ -506,11 +491,6 @@ export function AttendanceTable({
                 ? calculateDuration(clockInValue, clockOutValue)
                 : null;
               
-              // Calculate hours worked for half day detection
-              const hoursWorked = !isActive && (!isAbsentOrLeave || hasPunchTimes) && clockInValue && clockOutValue
-                ? calculateHours(clockInValue, clockOutValue)
-                : 0;
-              const isHalfDay = normalizedStatus === "half_day" || (hoursWorked >= 4.5 && hoursWorked < 6);
               const isUrgency = normalizedStatus === "urgency";
               const isClockedOut = record.clockOut !== null && record.clockOut !== undefined;
               const workDateForDisplay = resolveWorkDate(record, companyTimezone);

@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { Plus, Search, Edit, Trash2, Mail, Phone, RefreshCw, X, UserRoundCheck, MoreHorizontal } from "lucide-react";
+import { Plus, Search, Edit, Trash2, Mail, Phone, RefreshCw, X, UserRoundCheck, MoreHorizontal, UserMinus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import { Input } from "@/components/ui/input";
@@ -31,6 +31,7 @@ import {
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { EmployeeForm } from "@/components/employee-form";
 import { EmployeeDetailsDialog } from "@/components/employee-details-dialog";
+import { EmployeeOffboardDialog } from "@/components/employee-offboard-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
@@ -57,6 +58,7 @@ export default function Employees() {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<EmployeeWithDepartment | null>(null);
   const [deletingEmployee, setDeletingEmployee] = useState<EmployeeWithDepartment | null>(null);
+  const [offboardingEmployee, setOffboardingEmployee] = useState<EmployeeWithDepartment | null>(null);
   const [viewingEmployee, setViewingEmployee] = useState<EmployeeWithDepartment | null>(null);
   const [addingToDeviceEmployee, setAddingToDeviceEmployee] = useState<EmployeeWithDepartment | null>(null);
   const [managingEmployee, setManagingEmployee] = useState<EmployeeRow | null>(null);
@@ -310,21 +312,20 @@ export default function Employees() {
                         <X className="w-6 h-6" />
                       </DialogClose>
                       <div className="relative flex-1 w-full overflow-y-auto min-h-0">
-                        <div className="relative w-[720px] min-h-[1224px] pb-4">
-                          <div className="absolute flex flex-col gap-1 left-[32px] top-[24px] w-[656px]">
+                        <div className="relative w-[720px] pb-4">
+                          <div className="relative flex flex-col gap-1 px-8 pt-6 pb-2">
                             <h2 className="text-2xl font-medium text-[#f9faff] leading-8" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                              {editingEmployee ? "Edit Employee" : "Add New Employees"}
+                              Employee Onboarding
                             </h2>
                             <p className="text-sm text-[#c3c8d9] leading-6" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                              Create a new employee record in the system
+                              Complete each step to register a new employee
                             </p>
                           </div>
-                          <EmployeeForm 
-                            employee={editingEmployee || undefined} 
+                          <EmployeeForm
+                            onCancel={() => setIsCreateOpen(false)}
                             onSuccess={() => {
                               setIsCreateOpen(false);
-                              setEditingEmployee(null);
-                            }} 
+                            }}
                           />
                         </div>
                       </div>
@@ -544,6 +545,16 @@ export default function Employees() {
                                     Assign manager
                                   </DropdownMenuItem>
                                 )}
+                                {canEditEmployee && (
+                                  <DropdownMenuItem
+                                    className="cursor-pointer focus:bg-[rgba(255,62,122,0.12)] focus:text-[#f9faff]"
+                                    data-testid={`button-offboard-${employee.id}`}
+                                    onClick={() => setOffboardingEmployee(employee)}
+                                  >
+                                    <UserMinus className="h-4 w-4 text-[#ff9fbc]" />
+                                    Offboard employee
+                                  </DropdownMenuItem>
+                                )}
                                 {canEditEmployee && canDeleteEmployee && (
                                   <DropdownMenuSeparator className="bg-[rgba(38,52,83,0.5)]" />
                                 )}
@@ -554,7 +565,7 @@ export default function Employees() {
                                     onClick={() => setDeletingEmployee(employee)}
                                   >
                                     <Trash2 className="h-4 w-4 text-[#ff3e7a]" />
-                                    Delete employee
+                                    Soft delete
                                   </DropdownMenuItem>
                                 )}
                               </DropdownMenuContent>
@@ -745,17 +756,18 @@ export default function Employees() {
                 <X className="w-6 h-6" />
               </DialogClose>
               <div className="relative flex-1 w-full overflow-y-auto min-h-0">
-                <div className="relative w-[720px] min-h-[1224px] pb-4">
-                  <div className="absolute flex flex-col gap-1 left-[32px] top-[24px] w-[656px]">
+                <div className="relative w-[720px] pb-4">
+                  <div className="relative flex flex-col gap-1 px-8 pt-6 pb-2">
                     <h2 className="text-2xl font-medium text-[#f9faff] leading-8" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       Edit Employee
                     </h2>
                     <p className="text-sm text-[#c3c8d9] leading-6" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                      Update employee information
+                      Review each step and update employee details
                     </p>
                   </div>
                   <EmployeeForm
                     employee={editingEmployee}
+                    onCancel={() => setEditingEmployee(null)}
                     onSuccess={() => setEditingEmployee(null)}
                   />
                 </div>
@@ -774,9 +786,19 @@ export default function Employees() {
             deleteMutation.mutate(deletingEmployee.id);
           }
         }}
-        title="Delete Employee"
-        description={deletingEmployee ? `Are you sure you want to delete "${deletingEmployee.firstName} ${deletingEmployee.lastName}"? This will permanently delete the employee and all associated attendance records. This action cannot be undone.` : ""}
+        title="Soft Delete Employee"
+        description={
+          deletingEmployee
+            ? `Soft-delete "${deletingEmployee.firstName} ${deletingEmployee.lastName}"? This is for Super Admin / maintenance only (e.g. test or duplicate records). Normal HR exits should use Offboard instead. The record will be hidden and marked deleted.`
+            : ""
+        }
         itemName={deletingEmployee ? `${deletingEmployee.firstName} ${deletingEmployee.lastName}` : undefined}
+      />
+
+      <EmployeeOffboardDialog
+        employee={offboardingEmployee}
+        open={!!offboardingEmployee}
+        onOpenChange={(open) => !open && setOffboardingEmployee(null)}
       />
 
       {/* Employee Details Dialog */}

@@ -12,9 +12,11 @@ const storage = multer.diskStorage({
     const subFolder =
       file.fieldname === "logo"
         ? "logo"
-        : file.fieldname === "file" || file.fieldname === "photo"
-          ? "photos"
-          : "photos";
+        : file.fieldname === "document"
+          ? "documents"
+          : file.fieldname === "file" || file.fieldname === "photo"
+            ? "photos"
+            : "photos";
 
     // 3. Create a dynamic path: uploads/tenants/{id}/{subFolder}
     const tenantDir = path.join(process.cwd(), "uploads", "tenants", tenantId, subFolder);
@@ -45,4 +47,25 @@ export const upload = multer({
   storage, 
   fileFilter,
   limits: { fileSize: 5 * 1024 * 1024 } 
+});
+
+const ALLOWED_DOCUMENT_MIMES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "application/pdf",
+]);
+
+const documentFileFilter = (req: any, file: any, cb: any) => {
+  if (ALLOWED_DOCUMENT_MIMES.has(file.mimetype)) {
+    cb(null, true);
+  } else {
+    cb(new Error("Only JPG, PNG, WEBP, or PDF files are allowed!"), false);
+  }
+};
+
+export const documentUpload = multer({
+  storage,
+  fileFilter: documentFileFilter,
+  limits: { fileSize: 10 * 1024 * 1024 },
 });

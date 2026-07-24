@@ -2,6 +2,7 @@
 import { Response, NextFunction } from "express";
 import { PayrollService } from "./payroll.service";
 import { AuthRequest } from "../../src/middlewares/auth.middleware";
+import { resolvePayrollApprovalScope } from "./payroll-approval-scope";
 
 const payrollService = new PayrollService();
 
@@ -19,6 +20,18 @@ export class PayrollController {
     try {
       const period = await payrollService.createPeriod(req.tenantId as string, req.body);
       res.status(201).json(period);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async deletePeriod(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const result = await payrollService.deletePeriod(
+        req.tenantId as string,
+        String(req.params.id),
+      );
+      res.json(result);
     } catch (error) {
       next(error);
     }
@@ -51,12 +64,51 @@ export class PayrollController {
 
   async calculatePeriod(req: AuthRequest, res: Response, next: NextFunction) {
     try {
+      const excludeEmployeeIds = Array.isArray(req.body?.excludeEmployeeIds)
+        ? req.body.excludeEmployeeIds.map(String)
+        : undefined;
       const result = await payrollService.calculatePeriodPayroll(
         req.tenantId as string,
         String(req.params.id),
         req.user?.id,
+        { excludeEmployeeIds },
       );
       res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async exportPaymentFile(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const result = await payrollService.exportPeriodPaymentFile(
+        req.tenantId as string,
+        String(req.params.id),
+      );
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="${result.filename}"`,
+      );
+      res.setHeader("X-Payment-Row-Count", String(result.rowCount));
+      res.setHeader("X-Payment-Missing-Bank", String(result.missingBankCount));
+      res.send(result.csv);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async setEntryHold(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const scope = await resolvePayrollApprovalScope(req);
+      const onHold = req.body?.onHold !== false && req.body?.onHold !== "false";
+      const entry = await payrollService.setEntryOnHold(
+        req.tenantId as string,
+        String(req.params.id),
+        Boolean(onHold),
+        { scope },
+      );
+      res.json(entry);
     } catch (error) {
       next(error);
     }
@@ -76,10 +128,12 @@ export class PayrollController {
 
   async approvePeriod(req: AuthRequest, res: Response, next: NextFunction) {
     try {
+      const scope = await resolvePayrollApprovalScope(req);
       const result = await payrollService.approvePeriodPayroll(
         req.tenantId as string,
         String(req.params.id),
         req.user!.id,
+        { scope },
       );
       res.json(result);
     } catch (error) {

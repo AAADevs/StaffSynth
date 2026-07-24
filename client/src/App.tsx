@@ -26,6 +26,7 @@ import type { ComponentType } from "react";
 import Landing from "@/pages/landing";
 import HrManagementDashboard from "@/pages/dashboard";
 import Employees from "@/pages/employees";
+import DisabledEmployees from "@/pages/disabled-employees";
 import Departments from "@/pages/departments";
 import DepartmentEmployees from "@/pages/department-employees";
 import Attendance from "@/pages/attendance";
@@ -34,7 +35,8 @@ import Shifts from "@/pages/shifts";
 import Reports from "@/pages/reports";
 import Settings from "@/pages/settings";
 import Users from "@/pages/users";
-import Payroll from "@/pages/payroll";
+import Payroll from "@/pages/new-payroll";
+import PayrollPeriodEntries from "@/pages/payroll-period-entries";
 import LoansAdvances from "@/pages/loans-advances";
 import AcceptInvitation from "@/pages/accept-invitation";
 import Onboarding from "@/pages/onboarding";
@@ -117,6 +119,7 @@ function Router() {
             )}
           </Route>
           <Route path="/employees">{protectedPage(Employees, "/employees")}</Route>
+          <Route path="/employees/disabled">{protectedPage(DisabledEmployees, "/employees/disabled")}</Route>
           <Route path="/org-chart">{protectedPage(OrgChart, "/org-chart")}</Route>
           <Route path="/departments/:id">{protectedPage(DepartmentEmployees, "/departments/:id")}</Route>
           <Route path="/departments">{protectedPage(Departments, "/departments")}</Route>
@@ -133,6 +136,13 @@ function Router() {
           <Route path="/shifts">{protectedPage(Shifts, "/shifts")}</Route>
           <Route path="/reports">{protectedPage(Reports, "/reports")}</Route>
           <Route path="/payroll/loans">{protectedPage(LoansAdvances, "/payroll/loans")}</Route>
+          <Route path="/payroll/periods/:periodId">
+            {canViewAllPayroll ? (
+              protectedPage(PayrollPeriodEntries, "/payroll")
+            ) : (
+              <AccessDenied />
+            )}
+          </Route>
           <Route path="/payroll">
             {canViewAllPayroll ? (
               protectedPage(Payroll, "/payroll")
@@ -275,6 +285,10 @@ function AuthenticatedLayout() {
       title: "Employees",
       description: "Manage your workforce and employee information"
     },
+    "/employees/disabled": {
+      title: "Disabled Employees",
+      description: "Offboarded employees who are no longer active."
+    },
     "/org-chart": {
       title: "Organization Chart",
       description: "View reporting hierarchy and manager relationships",
@@ -314,6 +328,10 @@ function AuthenticatedLayout() {
     "/payroll/loans": {
       title: "Loans & Advances",
       description: "Manage employee loans and salary advances"
+    },
+    "/payroll/periods": {
+      title: "Payroll Entries",
+      description: "Review employee payroll calculations for a period"
     },
     "/leave-management": {
       title: "Leave Management",
@@ -367,6 +385,14 @@ function AuthenticatedLayout() {
       return {
         title: "Department Employees",
         description: "View employees assigned to this department",
+      };
+    }
+
+    const payrollPeriodMatch = location.match(/^\/payroll\/periods\/([^/]+)$/);
+    if (payrollPeriodMatch) {
+      return {
+        title: "Payroll Entries",
+        description: "Review employee payroll calculations for a period",
       };
     }
 

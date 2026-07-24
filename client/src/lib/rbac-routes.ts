@@ -3,6 +3,7 @@ import type { PermissionInput } from "@/lib/rbac";
 export type AppRouteKey =
   | "/"
   | "/employees"
+  | "/employees/disabled"
   | "/org-chart"
   | "/departments"
   | "/departments/:id"
@@ -19,6 +20,7 @@ export type AppRouteKey =
 export const ROUTE_PERMISSIONS: Partial<Record<AppRouteKey, PermissionInput[]>> = {
   "/": ["dashboard:view"],
   "/employees": ["employees:view"],
+  "/employees/disabled": ["employees:view"],
   "/org-chart": ["employees:manage"],
   "/departments": ["departments:view"],
   "/departments/:id": ["departments:view", "employees:view"],

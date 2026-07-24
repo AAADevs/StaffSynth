@@ -1,5 +1,6 @@
 /**
  * Payroll period lock — freezes attendance for approved/locked pay periods.
+ * When a period is department-scoped, only that department's attendance is locked.
  */
 
 import { Prisma } from "@prisma/client";
@@ -13,6 +14,7 @@ export type PayrollPeriodLike = {
   status: string;
   periodStart: Date;
   periodEnd: Date;
+  departmentId?: string | null;
 };
 
 function payrollLockError(message: string): Error & { statusCode: number } {
@@ -53,11 +55,32 @@ export async function getTenantTimezone(tenantId: string): Promise<string> {
   return settings?.timezone ?? "UTC";
 }
 
+function periodAppliesToDepartment(
+  period: Pick<PayrollPeriodLike, "departmentId">,
+  departmentId: string | null | undefined,
+): boolean {
+  // Legacy company-wide periods (no department) lock everyone.
+  if (!period.departmentId) return true;
+  if (!departmentId) return false;
+  return period.departmentId === departmentId;
+}
+
 export async function findClosedPeriodForWorkDate(
   tenantId: string,
   workDateKey: string,
+  options?: { departmentId?: string | null; employeeId?: string },
 ): Promise<PayrollPeriodLike | null> {
   const timezone = await getTenantTimezone(tenantId);
+
+  let departmentId = options?.departmentId;
+  if (departmentId === undefined && options?.employeeId) {
+    const employee = await prisma.employee.findFirst({
+      where: { id: options.employeeId, tenantId },
+      select: { departmentId: true },
+    });
+    departmentId = employee?.departmentId ?? null;
+  }
+
   const periods = await prisma.payrollPeriod.findMany({
     where: {
       tenantId,
@@ -68,10 +91,12 @@ export async function findClosedPeriodForWorkDate(
       status: true,
       periodStart: true,
       periodEnd: true,
+      departmentId: true,
     },
   });
 
   for (const period of periods) {
+    if (!periodAppliesToDepartment(period, departmentId)) continue;
     const { startKey, endKey } = periodToWorkDateRange(period, timezone);
     if (isWorkDateInRange(workDateKey, startKey, endKey)) {
       return period;
@@ -84,8 +109,9 @@ export async function findClosedPeriodForWorkDate(
 export async function assertAttendanceMutable(
   tenantId: string,
   workDateKey: string,
+  options?: { employeeId?: string; departmentId?: string | null },
 ): Promise<void> {
-  const period = await findClosedPeriodForWorkDate(tenantId, workDateKey);
+  const period = await findClosedPeriodForWorkDate(tenantId, workDateKey, options);
   if (period) {
     throw payrollLockError(
       `Attendance for ${workDateKey} is locked by payroll period (${period.status}).`,
@@ -96,10 +122,11 @@ export async function assertAttendanceMutable(
 export async function assertWorkDatesMutable(
   tenantId: string,
   workDateKeys: string[],
+  options?: { employeeId?: string; departmentId?: string | null },
 ): Promise<void> {
   const unique = [...new Set(workDateKeys)];
   for (const workDateKey of unique) {
-    await assertAttendanceMutable(tenantId, workDateKey);
+    await assertAttendanceMutable(tenantId, workDateKey, options);
   }
 }
 
@@ -107,6 +134,7 @@ export async function findClosedPeriodOverlappingRange(
   tenantId: string,
   rangeStart: Date,
   rangeEnd: Date,
+  options?: { departmentId?: string | null },
 ): Promise<PayrollPeriodLike | null> {
   const timezone = await getTenantTimezone(tenantId);
   const startKey = formatInTimeZone(rangeStart, timezone, "yyyy-MM-dd");
@@ -124,10 +152,12 @@ export async function findClosedPeriodOverlappingRange(
       status: true,
       periodStart: true,
       periodEnd: true,
+      departmentId: true,
     },
   });
 
   for (const period of periods) {
+    if (!periodAppliesToDepartment(period, options?.departmentId)) continue;
     const periodRange = periodToWorkDateRange(period, timezone);
     if (
       isWorkDateInRange(startKey, periodRange.startKey, periodRange.endKey) ||
@@ -145,11 +175,13 @@ export async function assertPayrollDateRangeEditable(
   tenantId: string,
   rangeStart: Date,
   rangeEnd: Date,
+  options?: { departmentId?: string | null },
 ): Promise<void> {
   const period = await findClosedPeriodOverlappingRange(
     tenantId,
     rangeStart,
     rangeEnd,
+    options,
   );
   if (period) {
     throw payrollLockError(
@@ -175,11 +207,16 @@ export async function lockAttendanceForPeriod(
   const { startKey, endKey } = periodToWorkDateRange(period, timezone);
   const nowIso = new Date().toISOString();
 
+  const departmentId = (period as { departmentId?: string | null }).departmentId;
+
   const records = await client.attendance.findMany({
     where: {
       tenantId,
       deletedAt: null,
       workDate: { gte: startKey, lte: endKey },
+      ...(departmentId
+        ? { employee: { departmentId } }
+        : {}),
     },
     select: { id: true, flags: true },
   });
@@ -203,6 +240,7 @@ export async function lockAttendanceForPeriod(
           payrollLocked: true,
           payrollPeriodId: periodId,
           payrollLockedAt: nowIso,
+          ...(departmentId ? { payrollDepartmentId: departmentId } : {}),
         },
       },
     });
@@ -210,4 +248,66 @@ export async function lockAttendanceForPeriod(
   }
 
   return locked;
+}
+
+export async function unlockAttendanceForPeriod(
+  tenantId: string,
+  periodId: string,
+  tx?: Prisma.TransactionClient,
+): Promise<number> {
+  const client = tx ?? prisma;
+  const period = await client.payrollPeriod.findFirst({
+    where: { id: periodId, tenantId },
+  });
+  if (!period) {
+    throw new Error("Payroll period not found");
+  }
+
+  const timezone = await getTenantTimezone(tenantId);
+  const { startKey, endKey } = periodToWorkDateRange(period, timezone);
+  const departmentId = (period as { departmentId?: string | null }).departmentId;
+
+  const records = await client.attendance.findMany({
+    where: {
+      tenantId,
+      deletedAt: null,
+      workDate: { gte: startKey, lte: endKey },
+      ...(departmentId ? { employee: { departmentId } } : {}),
+    },
+    select: { id: true, flags: true },
+  });
+
+  let unlocked = 0;
+  for (const record of records) {
+    const flags =
+      record.flags && typeof record.flags === "object"
+        ? { ...(record.flags as Record<string, unknown>) }
+        : {};
+
+    if (flags.payrollLocked !== true) continue;
+    if (
+      flags.payrollPeriodId != null &&
+      String(flags.payrollPeriodId) !== String(periodId)
+    ) {
+      continue;
+    }
+
+    const {
+      payrollLocked: _locked,
+      payrollPeriodId: _periodId,
+      payrollLockedAt: _lockedAt,
+      payrollDepartmentId: _deptId,
+      ...rest
+    } = flags;
+
+    await client.attendance.update({
+      where: { id: record.id },
+      data: {
+        flags: Object.keys(rest).length > 0 ? rest : {},
+      },
+    });
+    unlocked++;
+  }
+
+  return unlocked;
 }

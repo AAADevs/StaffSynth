@@ -229,6 +229,15 @@ export function requireSystemRole(...roles: Role[]) {
   };
 }
 
+export async function requesterHasPermission(
+  req: AuthRequest,
+  resource: RbacResource,
+  action: RbacAction,
+): Promise<boolean> {
+  const resolved = await resolvePermissions(req);
+  return hasPermission(resolved, resource, action);
+}
+
 export async function getResolvedPermissionKeys(req: AuthRequest): Promise<string[]> {
   const resolved = await resolvePermissions(req);
   return [...resolved.permissions].sort();
