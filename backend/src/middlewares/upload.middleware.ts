@@ -69,3 +69,12 @@ export const documentUpload = multer({
   fileFilter: documentFileFilter,
   limits: { fileSize: 10 * 1024 * 1024 },
 });
+
+/**
+ * Memory storage for R2-backed DocumentService uploads.
+ */
+export const documentMemoryUpload = multer({
+  storage: multer.memoryStorage(),
+  fileFilter: documentFileFilter,
+  limits: { fileSize: 10 * 1024 * 1024 },
+});

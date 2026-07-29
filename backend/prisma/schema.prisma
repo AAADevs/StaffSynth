@@ -81,6 +81,7 @@ model Tenant {
   tasks                Task[]
   assets               Asset[]
   assetAssignments     AssetAssignment[]
+  documents            Document[]
   whatsAppIntegration  WhatsAppIntegration?
   whatsAppMessageLogs  WhatsAppMessageLog[]
   whatsAppUsages       WhatsAppUsage[]
@@ -106,12 +107,9 @@ model User {
   isActive  Boolean @default(true)
   emailVerified Boolean @default(true)
   invitationTokenVersion Int @default(0)
-  /// Bumped on password reset/change to invalidate all existing JWTs
   authTokenVersion Int @default(0)
-  /// Super Admin single-device session id (embedded in JWT as sid)
   activeSessionId  String?
   sessionExpiresAt DateTime?
-  /// Updated on sign-in and periodic API activity; used for online-user counts
   lastActiveAt     DateTime?
 
   customRoleId String?
@@ -389,6 +387,26 @@ model EmployeeDocument {
   fileUrl      String
   expiryDate   DateTime?
   employee     Employee  @relation(fields: [employeeId], references: [id])
+}
+
+model Document {
+  id               String   @id @default(uuid())
+  tenantId         String
+  tenant           Tenant   @relation(fields: [tenantId], references: [id])
+  entityType       String // EMPLOYEE | ONBOARDING | PAYROLL
+  entityId         String
+  documentType     String
+  originalFileName String
+  storageKey       String
+  mimeType         String
+  fileSize         Int
+  uploadedBy       String? 
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@unique([tenantId, storageKey])
+  @@index([tenantId, entityType, entityId])
+  @@index([tenantId, entityType, entityId, documentType])
 }
 
 model Loan {

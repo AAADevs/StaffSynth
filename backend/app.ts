@@ -23,6 +23,8 @@ import deviceRoutes    from './modules/device/device.route'
 import roleRoutes      from './modules/role/role.routes'
 import attendanceRoutes from './modules/attendance/attendance.routes'
 import assetRoutes from './modules/assets/asset.route';
+import documentRoutes from './modules/documents/document.route';
+import employeeDocumentRoutes from './modules/documents/document.employee.route';
 import compatRoutes from './modules/compat/compat.routes';
 import path from 'path';
 
@@ -106,6 +108,9 @@ apiRouter.delete('/employees/:id/permanent', requirePermission("employees", "del
 apiRouter.patch('/employees/:id', requirePermission("employees", "edit"), validateRequest(updateEmployeeSchema), (req, res, next) => employeeController.update(req, res, next));
 apiRouter.delete('/employees/:id', requirePermission("employees", "delete"), validateRequest(deleteEmployeeSchema, 'params'), (req, res, next) => employeeController.delete(req, res, next));
 
+// Employee / onboarding / payroll documents (DocumentService — R2-backed)
+apiRouter.use('/employees', employeeDocumentRoutes);
+
 // Shifts
 apiRouter.post('/shifts', requirePermission("shifts", "create"), validateRequest(createShiftSchema), (req, res, next) => shiftController.create(req, res, next));
 apiRouter.get('/shifts', requirePermission("shifts", "view"), (req, res, next) => shiftController.getAll(req, res, next));
@@ -123,6 +128,7 @@ apiRouter.use('/devices',    deviceRoutes);
 apiRouter.use('/roles',      roleRoutes);
 apiRouter.use('/attendance', attendanceRoutes);
 apiRouter.use('/assets',     assetRoutes);
+apiRouter.use('/documents',  documentRoutes);
 
 // modules/user/user.route.ts
 // POST /api/users/setup-password
