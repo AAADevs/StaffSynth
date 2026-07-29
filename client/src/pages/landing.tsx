@@ -30,6 +30,9 @@ export default function Landing() {
   const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
   const [invitationToken, setInvitationToken] = useState<string | null>(null);
 
+  // Pricing Toggle
+  const [billingCycle, setBillingCycle] = useState<"monthly" | "annually">("monthly");
+
   // Add class to body for CSS targeting
   useEffect(() => {
     document.body.classList.add('landing-page');
@@ -109,11 +112,11 @@ export default function Landing() {
           {/* Left Content */}
           <div className="flex-1 space-y-6" style={{ fontFamily: "'Aeonik', sans-serif" }}>
             <h1 className="text-[40px] font-normal leading-[46px] text-white sm:text-[72px] sm:leading-[79.2px]">
-              <span className="block">Unify Your Workforce.</span>
-              <span className="block">Simplify Operations.</span>
+              <span className="block">Cloud HR Management.</span>
+              <span className="block">Built for Modern Teams.</span>
             </h1>
             <p className="w-full max-w-[555px] text-[16px] leading-[26px] text-[#90a1b9] whitespace-pre-wrap sm:text-[20px] sm:leading-[32.5px]">
-              {`Stop Managing Timesheets. Start Managing Growth. Presenting our time & attendance solution to help you track time accurately, eliminate payroll errors, and manage attendance, all in one app. With Staff Synth, businesses can track employees’ time from Clock-In to Paycheck at their fingertips. `}
+              {`Simplify workforce management with StaffSynth, a cloud-based HR Management System that centralizes biometric attendance, employee management, organizational structure, leave tracking, payroll, and reporting. No local installation required—simply connect your biometric device through a Static IP and manage your workforce securely from anywhere. `}
             </p>
           </div>
 
@@ -130,8 +133,8 @@ export default function Landing() {
                 </div>
                 <div className="h-[44px]">
                   <p className="text-[12px] leading-[20px] tracking-[0.3px] text-white whitespace-nowrap sm:text-[13px] sm:leading-[23px]" style={{ fontFamily: "Arial, sans-serif" }}>
-                    <span className="block">Real-Time</span>
-                    <span className="block">Attendance</span>
+                    <span className="block">Cloud HR</span>
+                    <span className="block">Platform</span>
                   </p>
           </div>
                 </div>
@@ -145,7 +148,7 @@ export default function Landing() {
                   <Fingerprint className="h-6 w-6 text-pink-400" />
                   </div>
                 <p className="text-[12px] leading-[18px] text-white sm:text-[13px] sm:leading-[19.5px]" style={{ fontFamily: "Arial, sans-serif" }}>
-                  Smart Integrations
+                  Biometric Integration
                 </p>
                 <div className="absolute left-[94px] top-[calc(50%+15px)] h-[136px] w-[136px] -translate-y-1/2 opacity-20">
                   <Fingerprint className="h-full w-full text-pink-400" />
@@ -161,7 +164,7 @@ export default function Landing() {
               </div>
               <input
                 type="text"
-                placeholder="Search"
+                placeholder="Search employees, reports..."
                 className="flex-1 bg-transparent text-[15px] text-[#62748e] placeholder:text-[#62748e] focus:outline-none"
                 style={{ fontFamily: "Arial, sans-serif" }}
               />
@@ -181,13 +184,13 @@ export default function Landing() {
                 <div className="relative w-full h-full">
                   {/* Number "1,069" - positioned at x=25, y=27.5 (relative to inner group) */}
                   <p className="absolute left-0 top-0 text-[40px] font-bold leading-[44px] text-white sm:top-[2.5px] sm:text-[56px] sm:leading-[56px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                    1,069
+                    2,548
                   </p>
                   
                   {/* Title "Total Active Employees" - positioned at x=25, y=99.5 */}
                   
                   <p className="absolute left-0 top-[56px] text-[12px] font-medium tracking-[1px] text-[#c3c8d9] sm:top-[74.5px] sm:text-[14px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                    Total Active Employees
+                    Employees Managed
                   </p>
                   
                   {/* Unified line chart to match design */}
@@ -248,7 +251,7 @@ export default function Landing() {
               <AnimatedBorder borderRadius="24px" duration={7} lightColor="rgba(195, 196, 197, 0.8)">
                 <div className="relative h-[300px] w-full rounded-[24px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-[20px] shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] sm:h-[372px] sm:w-[201px] sm:p-[25px]">
                 <p className="mb-4 text-[14px] text-white" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  Real-Time Activity Feed
+                  Today's Workforce Activity
                 </p>
                 <div className="mb-4 flex flex-col gap-4">
                   <div className="relative h-14 w-14 rounded-full shadow-[0px_10px_15px_-3px_rgba(0,0,0,0.1),0px_4px_6px_-4px_rgba(0,0,0,0.1)]" style={{ backgroundImage: "linear-gradient(135deg, rgba(0, 211, 242, 1) 0%, rgba(81, 162, 255, 1) 50%, rgba(43, 127, 255, 1) 100%)" }}>
@@ -261,25 +264,25 @@ export default function Landing() {
                       Sarah Daniels
                     </p>
                     <p className="text-[13px] leading-[19.5px] text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                      tasks for three teams
+                      HR Operations Manager
                     </p>
                   </div>
                 </div>
                 <p className="mb-4 text-[12px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  10:00 AM - 07:00 PM
+                  Checked In • 09:01 AM
                 </p>
                 <div className="mb-4 flex items-center gap-2">
                   <p className="text-[16px] font-medium text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                    Tasks
+                    Updates
                   </p>
                   <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#fb2c36] shadow-[0px_10px_15px_-3px_rgba(0,0,0,0.1),0px_4px_6px_-4px_rgba(0,0,0,0.1)]">
                     <span className="text-[13px] text-white" style={{ fontFamily: "Arial, sans-serif" }}>3</span>
                   </div>
                 </div>
-                <div className="flex flex-col gap-[5px] text-[12px] leading-[21px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                  <p>UI Design Updates</p>
-                  <p>Daily Scrum Meeting</p>
-                  <p>DevOps Fixes</p>
+                <div className="flex flex-col gap-[3px] text-[12px] leading-[21px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  <p>Payroll Approved</p>
+                  <p>2 Leave Requests</p>
+                  <p>18 Employees Checked In</p>
                 </div>
               </div>
               </AnimatedBorder>
@@ -289,7 +292,7 @@ export default function Landing() {
             <AnimatedBorder borderRadius="28px" duration={5} lightColor="rgba(195, 196, 197, 0.8)" className="w-full lg:self-end">
               <div className="relative h-auto w-full rounded-[28px] border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.06)] p-5 shadow-[0px_20px_25px_-5px_rgba(0,0,0,0.1),0px_8px_10px_-6px_rgba(0,0,0,0.1)] sm:h-[363px] sm:w-[703px] sm:p-[29px]">
               <p className="mb-4 text-[13px] leading-[21px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-                Employee Performance Heatmap
+                Attendance & Productivity Overview
               </p>
               <div className="grid grid-cols-13 gap-1 sm:gap-2" style={{ gridTemplateColumns: "repeat(13, minmax(0, 1fr))" }}>
                 {heatmapColors.map((row, rowIndex) =>
@@ -340,11 +343,11 @@ export default function Landing() {
         }} />
         
         <h2 className="mb-6 text-[36px] font-normal leading-[44px] text-white relative z-10 sm:text-[72px] sm:leading-[79.2px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-          <span className="block">How StaffSynth Helps You</span>
-          <span className="block">Run Your Workforce Smoothly</span>
+          <span className="block">Everything You Need to</span>
+          <span className="block">Manage Your Workforce</span>
         </h2>
         <p className="mb-10 w-full max-w-[961px] text-[16px] leading-[26px] text-[#90a1b9] whitespace-pre-wrap relative z-10 sm:mb-12 sm:text-[20px] sm:leading-[32.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-          {`In a fast-moving business world, every minute counts, whether it's your employees or yours. StaffSynth handles the complexity of full-time attendance management so you can focus on what matters`}
+          {`StaffSynth combines cloud HR management, biometric attendance, payroll, leave management, employee records, organizational structure, and reporting into one secure platform, helping businesses improve productivity while reducing manual work.`}
         </p>
 
         {/* Feature Cards Row 1 */}
@@ -357,10 +360,10 @@ export default function Landing() {
               <Calendar className="h-9 w-9 text-pink-400" />
             </div>
             <h3 className="mb-3 mt-12 text-[22px] leading-[33px] text-white" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Employee Scheduling
+              Employee & Company Structure
             </h3>
             <p className="text-[14px] leading-[22px] text-[#c3c8d9] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Create, adjust, and publish shift schedules instantly. Employees can view schedules and request changes with self-service features.
+              Organize departments, teams, reporting hierarchy, designations, and employee records from one centralized cloud HR platform.
             </p>
             </div>
           </AnimatedBorder>
@@ -373,10 +376,10 @@ export default function Landing() {
               <Activity className="h-9 w-9 text-green-400" />
             </div>
             <h3 className="mb-3 mt-12 text-[22px] leading-[33px] text-white" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Real-Time Attendance
+              Cloud Connectivity
             </h3>
             <p className="text-[14px] leading-[22px] text-[#c3c8d9] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              With mobile and biometric syncing, track important stats like employee work hours, absences, late clock-ins, PTO, and all the important time sheet data in real-time.
+              No local installation required. Access StaffSynth securely from anywhere by connecting your biometric device using a Static IP.
             </p>
             </div>
           </AnimatedBorder>
@@ -389,10 +392,10 @@ export default function Landing() {
               <DollarSign className="h-9 w-9 text-blue-400" />
             </div>
             <h3 className="mb-3 mt-12 text-[22px] leading-[33px] text-white" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Automated Payroll
+              Smart Payroll
             </h3>
             <p className="text-[14px] leading-[22px] text-[#c3c8d9] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Generate error-free payrolls based on actual hours worked and overtime. Our tax-ready reports help you finish payroll in minutes, not hours.
+              Automatically calculate salaries, overtime, deductions, and allowances while generating accurate payroll and compliance-ready reports.
             </p>
                   </div>
           </AnimatedBorder>
@@ -408,10 +411,10 @@ export default function Landing() {
               <Fingerprint className="h-9 w-9 text-pink-400" />
             </div>
             <h3 className="mb-3 mt-12 text-[22px] leading-[33px] text-white" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Smart Integrations
+              Biometric Attendance
             </h3>
             <p className="mt-4 text-[14px] leading-[22px] text-[#c3c8d9] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Connect StaffSynth with your CRM and payroll data to access unified data and set up seamless workflows without on and off manual syncing.
+              Sync biometric devices through a Static IP and monitor attendance, late arrivals, work hours, overtime, and shifts in real time.
             </p>
                   </div>
           </AnimatedBorder>
@@ -424,10 +427,10 @@ export default function Landing() {
               <Shield className="h-9 w-9 text-green-400" />
             </div>
             <h3 className="mb-3 mt-12 text-[22px] leading-[33px] text-white" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Secure & Reliable
+              Enterprise Security
             </h3>
             <p className="text-[14px] leading-[22px] text-[#c3c8d9] whitespace-pre-wrap" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Our app is integrated with enterprise-grade security features like role-based access, encrypted records, detailed audit trails, and dependable cloud backups to protect your workforce data from breaches.
+              Protect sensitive HR data with role-based access, encrypted cloud storage, activity logs, automatic backups, and secure authentication.
             </p>
             </div>
           </AnimatedBorder>
@@ -437,20 +440,20 @@ export default function Landing() {
       {/* Why Businesses Choose StaffSynth Section */}
       <section className="relative z-10 px-6 py-16 sm:px-[120px] sm:py-20">
         <h2 className="mb-6 text-[36px] font-normal leading-[44px] text-white sm:text-[72px] sm:leading-[79.2px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-          Why Businesses Choose StaffSynth?
+          Why Businesses Trust StaffSynth?
         </h2>
         <p className="mb-10 mt-4 w-full max-w-[1000px] text-[16px] leading-[26px] text-[#90a1b9] whitespace-pre-wrap sm:mb-14 sm:pb-12 sm:text-[20px] sm:leading-[32.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-        Perfect for IT firms, corporate offices, media companies, healthcare, retail, manufacturing, and growing SMEs.
+        Built for startups, SMEs, enterprises, healthcare, education, logistics, retail, manufacturing, corporate offices, and multi-location organizations seeking a secure cloud HR management solution.
         </p>
 
         <div className="grid grid-cols-1 gap-10 sm:grid-cols-2 sm:gap-20">
           {/* Leave Management */}
           <div className="relative flex flex-col items-center gap-5">
             <p className="text-[22px] font-medium leading-[28px] text-[#ffc0d1] text-center sm:text-[30px] sm:leading-[32.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Leave Management
+              Smart Leave Management
             </p>
             <p className="text-[16px] leading-[26px] text-[#c3c8d9] text-center w-full max-w-[555.398px] whitespace-pre-wrap sm:text-[20px] sm:leading-[32.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Employees can easily request PTO, FMLA, holidays, and sick time, while managers can review and approve requests.
+              Employees can request annual, sick, casual, and unpaid leave online while managers review, approve, and monitor balances from one centralized dashboard.
             </p>
             <div className="absolute left-[198px] top-[3px] h-[33px] w-[270px] rounded-full bg-[rgba(255,63,191,0.3)] blur-[25px]" />
                 </div>
@@ -458,10 +461,10 @@ export default function Landing() {
           {/* Instant setup */}
           <div className="relative flex flex-col items-center gap-5">
             <p className="text-[22px] font-medium leading-[28px] text-[#c4ffd0] text-center sm:text-[30px] sm:leading-[32.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Instant setup
+              No Local Installation
             </p>
             <p className="text-[16px] leading-[26px] text-[#c3c8d9] text-center w-full max-w-[555.398px] whitespace-pre-wrap sm:text-[20px] sm:leading-[32.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Get your company & staff registered with a click and start tracking immediately.
+              Simply connect your biometric device using a Static IP and start managing attendance, payroll, and HR operations from anywhere.
             </p>
             <div className="absolute left-[245px] top-[3px] h-[33px] w-[180px] rounded-full blur-[25px]" style={{ backgroundImage: "linear-gradient(169.61114218453037deg, rgba(5, 223, 114, 0.3) 0%, rgba(0, 212, 146, 0.3) 100%)" }} />
             </div>
@@ -469,10 +472,10 @@ export default function Landing() {
           {/* Real-time employee insights */}
           <div className="relative flex flex-col items-center gap-5">
             <p className="text-[22px] font-medium leading-[28px] text-[#76b4ff] text-center sm:text-[30px] sm:leading-[32.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Real-time employee insights
+              Real-Time Workforce Insights
             </p>
             <p className="text-[16px] leading-[26px] text-[#c3c8d9] text-center w-full max-w-[555.398px] whitespace-pre-wrap sm:text-[20px] sm:leading-[32.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Leverage crucial data like number of hours worked, overtime, pay rates, leave requests, and accruals to optimize workforce management.
+              Track attendance, working hours, overtime, late arrivals, leave history, payroll data, and workforce performance with live dashboards.
             </p>
             <div className="absolute left-[140px] top-[3px] h-[33px] w-[387px] rounded-full bg-[rgba(118,180,255,0.3)] blur-[25px]" />
             </div>
@@ -480,10 +483,10 @@ export default function Landing() {
           {/* Scale easily: */}
           <div className="relative flex flex-col items-center gap-5">
             <p className="text-[22px] font-medium leading-[28px] text-[#ffe7ae] text-center sm:text-[30px] sm:leading-[32.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-            Scale easily
+            Built to Scale
             </p>
             <p className="text-[16px] leading-[26px] text-[#c3c8d9] text-center w-full max-w-[555.398px] whitespace-pre-wrap sm:text-[20px] sm:leading-[32.5px]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-               Our software is designed to grow with you, so you can keep adding new employees without extra hassle. 
+               Start with a small team and expand effortlessly by adding employees, branches, departments, and user licenses as your business grows. 
             </p>
             <div className="absolute left-[254px] top-[3px] h-[33px] w-[180px] rounded-full bg-[rgba(255,184,76,0.1)] blur-[25px]" />
                   </div>
