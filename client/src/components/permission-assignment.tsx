@@ -192,7 +192,7 @@ export function PermissionAssignment({
                       </Label>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3 ml-6">
+                  <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 ml-6">
                     {ACTIONS.map((action) => {
                       const permission = permissions.find((p) => p.action === action);
                       if (!permission) return null;

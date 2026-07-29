@@ -16,7 +16,7 @@ export const RBAC_RESOURCES = [
   "biometric_devices",
 ] as const;
 
-export const RBAC_ACTIONS = ["view", "create", "edit", "delete", "manage"] as const;
+export const RBAC_ACTIONS = ["view", "create", "edit", "approve", "delete", "manage"] as const;
 
 export type RbacResource = (typeof RBAC_RESOURCES)[number];
 export type RbacAction = (typeof RBAC_ACTIONS)[number];

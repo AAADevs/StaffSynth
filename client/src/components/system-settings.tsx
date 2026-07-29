@@ -24,7 +24,7 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { DollarSign, Trash2, AlertTriangle, BarChart3, UserX, Shield, Clock, Calendar, Plus, Edit, CalendarDays, Palmtree, Pencil } from "lucide-react";
+import { DollarSign, Trash2, AlertTriangle, BarChart3, UserX, Shield, Clock, Calendar, Plus, Edit, CalendarDays, Palmtree, Pencil, Users } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -108,6 +108,32 @@ type CompanyHoliday = {
   isRecurring: boolean;
   createdAt: string;
 };
+
+type OnlineUsersSnapshot = {
+  thresholdMinutes: number;
+  totalActiveUsers: number;
+  onlineUsers: number;
+  onlineWithEmployeeProfile: number;
+  users: Array<{
+    id: string;
+    email: string;
+    name: string;
+    role: string | null;
+    employeeId: string | null;
+    employeeCode: string | null;
+    employeeName: string | null;
+    lastActiveAt: string | null;
+  }>;
+};
+
+function formatRoleLabel(role: string | null) {
+  if (!role) return "No role";
+  return role
+    .toLowerCase()
+    .split("_")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
 
 export function SystemSettings() {
   const { toast } = useToast();
@@ -368,6 +394,17 @@ export function SystemSettings() {
       }
     },
     enabled: isSuperAdmin && !!currentUser,
+    retry: false,
+  });
+
+  const { data: onlineUsersSnapshot, isLoading: isOnlineUsersLoading } = useQuery<OnlineUsersSnapshot>({
+    queryKey: ["/api/system/online-users"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/system/online-users");
+      return await res.json();
+    },
+    enabled: isSuperAdmin && !!currentUser,
+    refetchInterval: 60_000,
     retry: false,
   });
 
@@ -639,6 +676,91 @@ export function SystemSettings() {
               />
             </div>
           </div>
+
+          {isSuperAdmin && (
+            <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-6">
+              <div className="flex items-center gap-2 mb-2">
+                <Users className="w-5 h-5 text-[#b24cff]" />
+                <h3 className="text-[14px] leading-[20px] text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif", fontWeight: 500 }}>
+                  Online Users
+                </h3>
+              </div>
+              <p className="text-[12px] text-[#c3c8d9] mb-4" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                See who is currently using the system. A user is counted as online if they were active in the last {onlineUsersSnapshot?.thresholdMinutes ?? 15} minutes.
+              </p>
+
+              {isOnlineUsersLoading ? (
+                <p className="text-[#c3c8d9] text-sm" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  Loading online users...
+                </p>
+              ) : onlineUsersSnapshot ? (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="rounded-[10px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.45)] p-4">
+                      <p className="text-[12px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Online now</p>
+                      <p className="text-[24px] leading-[32px] text-[#f9faff] font-medium" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        {onlineUsersSnapshot.onlineUsers}
+                      </p>
+                    </div>
+                    <div className="rounded-[10px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.45)] p-4">
+                      <p className="text-[12px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Employees online</p>
+                      <p className="text-[24px] leading-[32px] text-[#f9faff] font-medium" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        {onlineUsersSnapshot.onlineWithEmployeeProfile}
+                      </p>
+                    </div>
+                    <div className="rounded-[10px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.45)] p-4">
+                      <p className="text-[12px] text-[#8a90a3]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Total active accounts</p>
+                      <p className="text-[24px] leading-[32px] text-[#f9faff] font-medium" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        {onlineUsersSnapshot.totalActiveUsers}
+                      </p>
+                    </div>
+                  </div>
+
+                  {onlineUsersSnapshot.users.length > 0 ? (
+                    <div className="rounded-[10px] border border-[rgba(38,52,83,0.5)] overflow-hidden">
+                      <div className="grid grid-cols-[1.4fr_1fr_1fr_0.9fr] gap-3 px-4 py-3 bg-[rgba(8,13,31,0.55)] text-[12px] text-[#8a90a3] uppercase tracking-wide" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                        <span>User</span>
+                        <span>Role</span>
+                        <span>Employee</span>
+                        <span>Last active</span>
+                      </div>
+                      {onlineUsersSnapshot.users.map((onlineUser) => (
+                        <div
+                          key={onlineUser.id}
+                          className="grid grid-cols-[1.4fr_1fr_1fr_0.9fr] gap-3 px-4 py-3 border-t border-[rgba(38,52,83,0.35)] text-[13px]"
+                          style={{ fontFamily: "'Aeonik', sans-serif" }}
+                        >
+                          <div>
+                            <p className="text-[#f9faff]">{onlineUser.name}</p>
+                            <p className="text-[#8a90a3] text-[12px]">{onlineUser.email}</p>
+                          </div>
+                          <div className="text-[#c3c8d9] self-center">{formatRoleLabel(onlineUser.role)}</div>
+                          <div className="text-[#c3c8d9] self-center">
+                            {onlineUser.employeeName
+                              ? `${onlineUser.employeeName}${onlineUser.employeeCode ? ` (${onlineUser.employeeCode})` : ""}`
+                              : "—"}
+                          </div>
+                          <div className="text-[#c3c8d9] self-center">
+                            {onlineUser.lastActiveAt
+                              ? format(new Date(onlineUser.lastActiveAt), "MMM d, h:mm a")
+                              : "—"}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[#c3c8d9] text-sm" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                      No users are currently online.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <p className="text-[#c3c8d9] text-sm" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+                  Unable to load online users.
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Company Timezone (Super Admin only) */}
           {isSuperAdmin && (

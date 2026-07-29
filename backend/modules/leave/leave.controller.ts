@@ -171,6 +171,24 @@ export class LeaveController {
     }
   }
 
+  /** POST /api/leaves/accrual/sync — run accrual sync for current tenant */
+  async syncAccruals(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId as string;
+      const year = req.body?.year
+        ? Number(req.body.year)
+        : new Date().getFullYear();
+
+      const result = await leaveService.syncTenantAccruals(tenantId, year);
+      res.json({
+        message: "Leave accrual sync completed",
+        ...result,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   /** GET /api/leaves/preview-days?startDate=&endDate= */
   async previewDays(req: AuthRequest, res: Response, next: NextFunction) {
     try {

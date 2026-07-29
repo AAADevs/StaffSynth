@@ -10,6 +10,8 @@ export interface PayrollEmployeeInput {
   basicSalary?: unknown;
   medicalAllowance?: unknown;
   transportationAllowance?: unknown;
+  houseAllowance?: unknown;
+  otherAllowances?: unknown;
   hourlyRate?: unknown;
   overtimeHourlyRate?: unknown;
   overtimeRate?: unknown;
@@ -27,6 +29,8 @@ export interface PayrollCalculation {
   overtimePay: number;
   medicalAllowance: number;
   transportationAllowance: number;
+  houseAllowance: number;
+  otherAllowances: number;
   absentDeduction: number;
   grossPay: number;
   currency: string;
@@ -53,6 +57,8 @@ class PayrollRuleEngine {
     const basicSalary = Number(employee.basicSalary || 0);
     const medical = Number(employee.medicalAllowance || 0);
     const transport = Number(employee.transportationAllowance || 0);
+    const house = Number(employee.houseAllowance || 0);
+    const other = Number(employee.otherAllowances || 0);
     const hourlyRate = Number(employee.hourlyRate || 0);
     const overtimeHourlyRate = Number(employee.overtimeHourlyRate || 0);
     const overtimeRate = Number(employee.overtimeRate || 1.5);
@@ -63,6 +69,8 @@ class PayrollRuleEngine {
     let baseSalary = 0;
     let medicalAllowance = 0;
     let transportationAllowance = 0;
+    let houseAllowance = 0;
+    let otherAllowances = 0;
 
     if (calculationType === "EXEMPT" || calculationType === "HOURLY") {
       regularPay = snapshot.workHours * hourlyRate;
@@ -85,7 +93,14 @@ class PayrollRuleEngine {
       baseSalary = basicSalary * prorationFactor;
       medicalAllowance = medical * prorationFactor;
       transportationAllowance = transport * prorationFactor;
-      const totalMonthlyGross = baseSalary + medicalAllowance + transportationAllowance;
+      houseAllowance = house * prorationFactor;
+      otherAllowances = other * prorationFactor;
+      const totalMonthlyGross =
+        baseSalary +
+        medicalAllowance +
+        transportationAllowance +
+        houseAllowance +
+        otherAllowances;
 
       if (snapshot.absentDays > 0 && snapshot.totalDays > 0) {
         const dailySalary = totalMonthlyGross / snapshot.totalDays;
@@ -110,7 +125,9 @@ class PayrollRuleEngine {
       regularPay +
       overtimePay +
       medicalAllowance +
-      transportationAllowance -
+      transportationAllowance +
+      houseAllowance +
+      otherAllowances -
       absentDeduction;
 
     return {
@@ -122,6 +139,8 @@ class PayrollRuleEngine {
       overtimePay: Math.round(overtimePay),
       medicalAllowance: Math.round(medicalAllowance),
       transportationAllowance: Math.round(transportationAllowance),
+      houseAllowance: Math.round(houseAllowance),
+      otherAllowances: Math.round(otherAllowances),
       absentDeduction: Math.round(absentDeduction),
       grossPay: Math.round(grossPay),
       currency: employee.currency || "PKR",

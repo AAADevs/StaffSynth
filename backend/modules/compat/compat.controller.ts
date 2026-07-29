@@ -7,13 +7,15 @@ import { TenantSettingService } from "../tenant/tenant-setting.service";
 import { DeviceService } from "../device/device.service";
 import { EmployeeService } from "../employee/employee.service";
 import { prisma } from "../../src/services/prisma.service";
-import { AttendanceStatus, LeaveStatus } from "@prisma/client";
 import { zkService } from "../../src/services/zk.service";
 import { runNightlyReconciliation } from "../../src/attendance/attendance-reconciliation.service";
 import { deviceManagerService } from "../device/device-manager.service";
 import { attendanceAdminService } from "../../src/attendance/attendance-admin.service";
 import { punchRejectionService } from "../../src/attendance/punch-rejection.service";
 import { getMyAttendance } from "../../src/attendance/my-attendance.service";
+import { getTeamAttendanceToday } from "../../src/attendance/team-attendance-today.service";
+import { getDashboardStats } from "../../src/attendance/attendance-summary.service";
+import { getCompanyTimezone } from "../../src/common/company-time";
 import { getResolvedPermissionKeys } from "../../src/middlewares/rbac.middleware";
 import { HolidayService } from "../holiday/holiday.service";
 import { restoreActiveEmployeeAttendance } from "../employee/employee-archive.service";
@@ -21,6 +23,7 @@ import { PayrollService } from "../payroll/payroll.service";
 import { LoanService } from "../loan/loan.service";
 import { LeaveService } from "../leave/leave.service";
 import { deleteTenantAndAllData } from "../tenant/tenant-delete.service";
+import { getOnlineUsersSnapshot } from "../../src/services/online-users.service";
 import {
   listNotifications,
   unreadNotificationCount,
@@ -236,46 +239,9 @@ export class CompatController {
   async getStats(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.tenantId!;
-      const today = new Date().toISOString().split("T")[0];
-
-      const [totalEmployees, todayAttendance] = await Promise.all([
-        prisma.employee.count({ where: { tenantId, status: "active", deletedAt: null } }),
-        prisma.attendance.findMany({
-          where: {
-            tenantId,
-            workDate: today,
-            employee: { deletedAt: null },
-          },
-        }),
-      ]);
-
-      const activeSessions = todayAttendance.filter((a) => a.checkIn && !a.checkOut).length;
-      const presentToday = todayAttendance.filter(
-        (a) =>
-          Boolean(a.checkIn) ||
-          a.status === AttendanceStatus.PRESENT ||
-          a.status === AttendanceStatus.LATE ||
-          a.status === AttendanceStatus.HALF_DAY,
-      ).length;
-      const absentToday = todayAttendance.filter(
-        (a) => a.status === AttendanceStatus.ABSENT && !a.checkIn,
-      ).length;
-
-      res.json({
-        totalEmployees,
-        presentToday,
-        absentToday,
-        activeSessions,
-        onLeaveToday: todayAttendance.filter((a) => a.status === AttendanceStatus.LEAVE || a.status === AttendanceStatus.PAID_LEAVE).length,
-        comparison: {
-          period: "yesterday",
-          label: "vs yesterday",
-          presentToday: presentToday,
-          absentToday: absentToday,
-          totalEmployees,
-          activeSessions,
-        },
-      });
+      const timezone = await getCompanyTimezone(tenantId);
+      const stats = await getDashboardStats(tenantId, timezone);
+      res.json(stats);
     } catch (error) {
       next(error);
     }
@@ -336,6 +302,21 @@ export class CompatController {
       }
       const tenantId = req.tenantId!;
       const filePath = `/uploads/tenants/${tenantId}/photos/${file.filename}`;
+      res.status(200).json({ filePath, url: filePath });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** POST /api/documents/upload */
+  async uploadDocument(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const file = (req as AuthRequest & { file?: Express.Multer.File }).file;
+      if (!file) {
+        return res.status(400).json({ error: "No file uploaded" });
+      }
+      const tenantId = req.tenantId!;
+      const filePath = `/uploads/tenants/${tenantId}/documents/${file.filename}`;
       res.status(200).json({ filePath, url: filePath });
     } catch (error) {
       next(error);
@@ -790,6 +771,26 @@ export class CompatController {
   async fixTimezoneOffset(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       res.json(await attendanceAdminService.fixTimezoneOffset(req.tenantId!));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** POST /api/admin/attendance/repair-device-timestamps — fix UTC-server wall-clock ingest bug */
+  async repairDeviceWallClockTimestamps(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const daysBack = parseInt(String(req.body?.daysBack ?? 30), 10) || 30;
+      const apply =
+        req.body?.dryRun === false ||
+        req.body?.dryRun === "false" ||
+        req.body?.confirm === true ||
+        req.body?.confirm === "true";
+      res.json(
+        await attendanceAdminService.repairDeviceWallClockTimestamps(req.tenantId!, {
+          daysBack,
+          dryRun: !apply,
+        }),
+      );
     } catch (error) {
       next(error);
     }
@@ -1616,6 +1617,21 @@ export class CompatController {
     }
   }
 
+  /** GET /api/my/team/today-status — today's attendance for manager direct reports */
+  async getMyTeamTodayStatus(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const managerEmployeeId = await this.getLinkedEmployeeId(req);
+      if (!managerEmployeeId) {
+        return res.status(400).json({ error: "Current user is not linked to an employee profile" });
+      }
+
+      const result = await getTeamAttendanceToday(req.tenantId!, managerEmployeeId);
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   /** GET /api/my/team/leave-requests — manager queue for direct-report leave requests */
   async getMyTeamLeaveRequests(req: AuthRequest, res: Response, next: NextFunction) {
     try {
@@ -1890,6 +1906,21 @@ export class CompatController {
     }
   }
 
+  /** GET /api/system/online-users — tenant-scoped; never accepts tenantId from client */
+  async getOnlineUsers(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.user?.tenantId;
+      if (!tenantId || req.tenantId !== tenantId) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
+
+      const snapshot = await getOnlineUsersSnapshot(tenantId);
+      res.json(snapshot);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   /** GET /api/system/super-admins/current */
   async getCurrentSuperAdmin(req: AuthRequest, res: Response, next: NextFunction) {
     try {
@@ -1958,11 +1989,13 @@ export class CompatController {
     try {
       const page = parseInt(String(req.query.page ?? "1"), 10) || 1;
       const limit = parseInt(String(req.query.limit ?? "50"), 10) || 50;
+      const includeSystemBroadcasts = isSuperAdminRole(req.user?.role);
       const result = await listNotifications(
         req.tenantId!,
         req.user?.id,
         page,
         limit,
+        includeSystemBroadcasts,
       );
       res.json(result);
     } catch (error) {
@@ -1972,7 +2005,12 @@ export class CompatController {
 
   async getNotificationUnreadCount(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const result = await unreadNotificationCount(req.tenantId!, req.user?.id);
+      const includeSystemBroadcasts = isSuperAdminRole(req.user?.role);
+      const result = await unreadNotificationCount(
+        req.tenantId!,
+        req.user?.id,
+        includeSystemBroadcasts,
+      );
       res.json(result);
     } catch (error) {
       next(error);
@@ -1982,7 +2020,13 @@ export class CompatController {
   async markNotificationsRead(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
-      const result = await markNotificationsRead(req.tenantId!, req.user?.id, ids);
+      const includeSystemBroadcasts = isSuperAdminRole(req.user?.role);
+      const result = await markNotificationsRead(
+        req.tenantId!,
+        req.user?.id,
+        ids,
+        includeSystemBroadcasts,
+      );
       res.json(result);
     } catch (error) {
       next(error);
@@ -1991,7 +2035,12 @@ export class CompatController {
 
   async markAllNotificationsRead(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const result = await markAllNotificationsRead(req.tenantId!, req.user?.id);
+      const includeSystemBroadcasts = isSuperAdminRole(req.user?.role);
+      const result = await markAllNotificationsRead(
+        req.tenantId!,
+        req.user?.id,
+        includeSystemBroadcasts,
+      );
       res.json(result);
     } catch (error) {
       next(error);
@@ -2001,7 +2050,13 @@ export class CompatController {
   async clearNotifications(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String).filter(Boolean) : [];
-      const result = await clearNotifications(req.tenantId!, req.user?.id, ids);
+      const includeSystemBroadcasts = isSuperAdminRole(req.user?.role);
+      const result = await clearNotifications(
+        req.tenantId!,
+        req.user?.id,
+        ids,
+        includeSystemBroadcasts,
+      );
       res.json(result);
     } catch (error) {
       next(error);
@@ -2010,7 +2065,12 @@ export class CompatController {
 
   async clearAllNotifications(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const result = await clearAllNotifications(req.tenantId!, req.user?.id);
+      const includeSystemBroadcasts = isSuperAdminRole(req.user?.role);
+      const result = await clearAllNotifications(
+        req.tenantId!,
+        req.user?.id,
+        includeSystemBroadcasts,
+      );
       res.json(result);
     } catch (error) {
       next(error);
@@ -2019,7 +2079,12 @@ export class CompatController {
 
   async streamNotifications(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      notificationEvents.subscribe(req.tenantId!, req.user?.id, res);
+      notificationEvents.subscribe(
+        req.tenantId!,
+        req.user?.id,
+        isSuperAdminRole(req.user?.role),
+        res,
+      );
     } catch (error) {
       next(error);
     }

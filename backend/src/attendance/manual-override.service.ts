@@ -18,6 +18,7 @@ import {
 } from "../payroll/payroll-period-lock.service";
 import { resolveLogicalWorkDateKey } from "./shift-window.service";
 import { buildShiftConfig } from "./shift-punch-classifier";
+import { assertEmployeeOperational } from "../../modules/employee/employee.filters";
 
 export interface ManualUpsertPayload {
   employeeId: string;
@@ -116,6 +117,8 @@ export async function applyManualUpsertWithAudit(
     throw new Error(`Employee not found: ${payload.employeeId}`);
   }
 
+  assertEmployeeOperational(employee);
+
   const existing = await prisma.attendance.findUnique({
     where: {
       employeeId_workDate: {
@@ -131,7 +134,9 @@ export async function applyManualUpsertWithAudit(
     );
   }
 
-  await assertAttendanceMutable(tenantId, payload.workDate);
+  await assertAttendanceMutable(tenantId, payload.workDate, {
+    employeeId: payload.employeeId,
+  });
 
   const needsReason =
     !!existing || normalizeStatus(payload.status) === AttendanceStatus.ABSENT;
@@ -300,7 +305,9 @@ export async function applyManualUpdateByIdWithAudit(
         : {},
   };
 
-  await assertAttendanceMutable(tenantId, workDate);
+  await assertAttendanceMutable(tenantId, workDate, {
+    employeeId: payload.employeeId,
+  });
 
   const record = await prisma.attendance.upsert(
     buildUpsert(tenantId, payload, adminId, employee),
@@ -342,7 +349,9 @@ export async function applyManualDeleteWithAudit(
     );
   }
 
-  await assertAttendanceMutable(tenantId, existing.workDate);
+  await assertAttendanceMutable(tenantId, existing.workDate, {
+    employeeId: existing.employeeId,
+  });
 
   const before = toAttendanceAuditSnapshot(existing);
 

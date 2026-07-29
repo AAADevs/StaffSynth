@@ -141,11 +141,15 @@ export class ReportsService {
     // 1. Build Dynamic Employee Filter
     const employeeWhere: any = { 
       tenantId, 
-      status: status,
       deletedAt: null,
       ...(departmentId && { departmentId }),
       ...(employeeType && { salaryType: employeeType }) // e.g., 'monthly' or 'hourly'
     };
+
+    // Active / Disabled / All — do not filter status when "all" (or omitted as all)
+    if (status && status !== "all") {
+      employeeWhere.status = status;
+    }
 
     // 2. Fetch Data (Headcount and Attendance in Parallel)
     const [totalEmployees, attendanceRecords] = await Promise.all([
@@ -260,6 +264,157 @@ export class ReportsService {
       totalPayrollCost: totalCost,
       employeeCount: payrolls.length,
       averageSalary: payrolls.length > 0 ? totalCost / payrolls.length : 0
+    };
+  }
+
+  async getEmployeeAnalytics(
+    tenantId: string,
+    employeeId: string,
+    options: { period: string; startDate: string; endDate: string },
+  ) {
+    const { period, startDate, endDate } = options;
+
+    const employee = await prisma.employee.findFirst({
+      where: { id: employeeId, tenantId },
+      include: { department: true, shift: true },
+    });
+
+    if (!employee) {
+      const err = new Error("Employee not found") as Error & { statusCode?: number };
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const records = await prisma.attendance.findMany({
+      where: {
+        tenantId,
+        employeeId,
+        workDate: { gte: startDate, lte: endDate },
+      },
+      include: { shift: true },
+      orderBy: { workDate: "asc" },
+    });
+
+    const expectedDailyHours = employee.shift
+      ? (() => {
+          const start = String(employee.shift.startTime || "09:00:00");
+          const end = String(employee.shift.endTime || "17:00:00");
+          const [sh, sm] = start.split(":").map(Number);
+          const [eh, em] = end.split(":").map(Number);
+          const hours = eh + em / 60 - (sh + sm / 60);
+          return hours > 0 ? hours : 8;
+        })()
+      : 8;
+
+    const workingDaysInPeriod = daysBetween(startDate, endDate);
+    const expectedTotalHours = Number((workingDaysInPeriod * expectedDailyHours).toFixed(2));
+
+    let totalHours = 0;
+    let presentDays = 0;
+    let lateArrivals = 0;
+    let onTimeArrivals = 0;
+    let earlyDepartures = 0;
+    const dailyHours: Array<{
+      date: string;
+      name: string;
+      hours: number;
+      expected: number;
+    }> = [];
+    const weeklyMap = new Map<string, number>();
+
+    for (const record of records) {
+      const workDate = String(record.workDate).slice(0, 10);
+      const hours = Number(record.totalHours ?? 0);
+      const isPresent = countsAsPresentForChart(record);
+
+      if (isPresent) {
+        presentDays += 1;
+        totalHours += hours;
+        dailyHours.push({
+          date: workDate,
+          name: formatShortDate(workDate),
+          hours: Number(hours.toFixed(1)),
+          expected: expectedDailyHours,
+        });
+
+        const shiftStart = record.shift?.startTime || employee.shift?.startTime;
+        if (record.checkIn && shiftStart) {
+          if (record.checkIn > shiftStart) lateArrivals += 1;
+          else onTimeArrivals += 1;
+        } else if (record.checkIn) {
+          onTimeArrivals += 1;
+        }
+
+        const shiftEnd = record.shift?.endTime || employee.shift?.endTime;
+        if (record.checkOut && shiftEnd && record.checkOut < shiftEnd) {
+          earlyDepartures += 1;
+        }
+
+        const weekStart = parseDateKey(workDate);
+        weekStart.setUTCDate(weekStart.getUTCDate() - weekStart.getUTCDay());
+        const weekKey = weekStart.toISOString().slice(0, 10);
+        weeklyMap.set(weekKey, (weeklyMap.get(weekKey) || 0) + hours);
+      }
+    }
+
+    const averageHoursPerDay = presentDays > 0 ? totalHours / presentDays : 0;
+    const attendanceRate =
+      workingDaysInPeriod > 0
+        ? Math.round((presentDays / workingDaysInPeriod) * 100)
+        : 0;
+    const hoursScore =
+      expectedTotalHours > 0
+        ? Math.min(100, Math.round((totalHours / expectedTotalHours) * 100))
+        : 0;
+    const punctualityScore =
+      presentDays > 0 ? Math.round((onTimeArrivals / presentDays) * 100) : 100;
+    const performanceScore = Math.round((hoursScore + punctualityScore) / 2);
+
+    const weeklyHours = Array.from(weeklyMap.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([weekKey, hours]) => ({
+        week: `Week of ${formatShortDate(weekKey)}`,
+        hours: Number(hours.toFixed(1)),
+        expected: Number((expectedDailyHours * 5).toFixed(1)),
+      }));
+
+    return {
+      employee: {
+        id: employee.id,
+        firstName: employee.firstName,
+        lastName: employee.lastName,
+        position: employee.position,
+        departmentId: employee.departmentId,
+        status: employee.status,
+      },
+      period,
+      stats: {
+        totalHours: Number(totalHours.toFixed(1)),
+        presentDays,
+        attendanceRate,
+        averageHoursPerDay: Number(averageHoursPerDay.toFixed(1)),
+      },
+      summary: {
+        totalHours: Number(totalHours.toFixed(1)),
+        totalDays: presentDays,
+        averageHoursPerDay: Number(averageHoursPerDay.toFixed(1)),
+        attendanceRate,
+        performanceScore,
+        hoursScore,
+        punctualityScore,
+      },
+      attendance: {
+        onTimeArrivals,
+        lateArrivals,
+        earlyDepartures,
+        totalRecords: records.length,
+      },
+      charts: {
+        hours: dailyHours.slice(-60),
+        weeklyHours: weeklyHours.slice(-16),
+      },
+      expectedHours: expectedTotalHours,
+      workingDaysInPeriod,
     };
   }
 }

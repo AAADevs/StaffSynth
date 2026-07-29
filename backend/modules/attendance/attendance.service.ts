@@ -512,6 +512,8 @@ export class AttendanceService {
       resolveWorkingDays(settings),
     );
 
+    await this.cleanupOrphanedHolidayAttendance(tenantId, settings);
+
     // 1. Determine the Date Filter logic
     let rangeStart: string | undefined;
     let rangeEnd: string | undefined;
@@ -1003,6 +1005,108 @@ export class AttendanceService {
     return !!this.findHolidayForDate(workDateStr, holidays, timezone);
   }
 
+  private async reprocessShiftPunchesForDate(
+    tenantId: string,
+    employeeId: string,
+    workDate: string,
+    shift: {
+      startTime: string;
+      endTime: string;
+      crossesMidnight?: boolean;
+      clockInLateMargin?: number;
+      clockOutEarlyMargin?: number;
+      gracePeriod?: number;
+    },
+    tz: string,
+    shiftDefaults: { startTime?: string; endTime?: string },
+    settings?: any,
+  ) {
+    const shiftWindow = getShiftWindowForPunch(
+      fromZonedTime(`${workDate}T12:00:00`, tz),
+      shift,
+      tz,
+      shiftDefaults,
+    );
+    const punches = await prisma.rawPunch.findMany({
+      where: {
+        tenantId,
+        employeeId,
+        isValid: true,
+        timestamp: {
+          gte: shiftWindow.shiftStart,
+          lte: shiftWindow.shiftEnd,
+        },
+      },
+      orderBy: { timestamp: "asc" },
+    });
+    if (punches.length === 0) return false;
+
+    await prisma.rawPunch.updateMany({
+      where: { id: { in: punches.map((punch) => punch.id) } },
+      data: {
+        isProcessed: false,
+        rejectedReason: null,
+        lastProcessingError: null,
+      },
+    });
+
+    for (const punch of punches) {
+      await this.processRawPunch(punch, settings);
+    }
+    return true;
+  }
+
+  /** HOLIDAY rows left after calendar delete (e.g. biometric source skipped by older revert). */
+  private async cleanupOrphanedHolidayAttendance(
+    tenantId: string,
+    settings?: any,
+  ) {
+    const orphanExists = await prisma.attendance.findFirst({
+      where: {
+        tenantId,
+        deletedAt: null,
+        status: AttendanceStatus.HOLIDAY,
+        isManualEdit: false,
+        isOverride: false,
+      },
+      select: { id: true },
+    });
+    if (!orphanExists) return;
+
+    const tz = settings?.timezone || "Asia/Karachi";
+    const holidays = await prisma.holiday.findMany({ where: { tenantId } });
+    const holidayRows = await prisma.attendance.findMany({
+      where: {
+        tenantId,
+        deletedAt: null,
+        status: AttendanceStatus.HOLIDAY,
+        isManualEdit: false,
+        isOverride: false,
+      },
+      select: { workDate: true },
+      distinct: ["workDate"],
+    });
+
+    const orphanedDateKeys = [
+      ...new Set(
+        holidayRows
+          .map((row) => row.workDate)
+          .filter(
+            (workDate) => !this.isDateInHolidayRange(workDate, holidays, tz),
+          ),
+      ),
+    ];
+
+    for (const dateKey of orphanedDateKeys) {
+      await this.revertHolidayAttendance(
+        tenantId,
+        fromZonedTime(`${dateKey}T00:00:00`, tz),
+        fromZonedTime(`${dateKey}T23:59:59.999`, tz),
+        settings,
+      );
+    }
+  }
+
   /** Re-evaluate attendance after a holiday is removed from the calendar. */
   async revertHolidayAttendance(
     tenantId: string,
@@ -1025,8 +1129,9 @@ export class AttendanceService {
         tenantId,
         deletedAt: null,
         workDate: { gte: startStr, lte: endStr },
-        status: { in: [AttendanceStatus.HOLIDAY, AttendanceStatus.PRESENT] },
-        source: "system",
+        status: AttendanceStatus.HOLIDAY,
+        isManualEdit: false,
+        isOverride: false,
       },
       include: { employee: { include: { shift: true } } },
     });
@@ -1043,26 +1148,20 @@ export class AttendanceService {
         continue;
       }
 
-      const shift = row.employee?.shift;
-      if (shift) {
-        const shiftWindow = getShiftWindowForPunch(
-          fromZonedTime(`${row.workDate}T12:00:00`, tz),
+      const shift = row.employee?.shift
+        ? this.resolveEffectiveShift(row.employee.shift, shiftDefaults)
+        : null;
+      if (shift?.startTime && shift?.endTime) {
+        const reprocessed = await this.reprocessShiftPunchesForDate(
+          tenantId,
+          row.employeeId,
+          row.workDate,
           shift,
           tz,
           shiftDefaults,
+          settings,
         );
-        const pendingPunch = await prisma.rawPunch.findFirst({
-          where: {
-            tenantId,
-            employeeId: row.employeeId,
-            isValid: true,
-            timestamp: {
-              gte: shiftWindow.shiftStart,
-              lte: shiftWindow.shiftEnd,
-            },
-          },
-        });
-        if (pendingPunch) continue;
+        if (reprocessed) continue;
       }
 
       if (row.workDate === todayStr && shift) {
@@ -1874,27 +1973,6 @@ export class AttendanceService {
     return listAttendanceManualAudits(tenantId, filters);
   }
 
-
-  // modules/attendance/attendance.service.ts
-
-async repairAttendanceTimezone(tenantId: string, hourOffset: number) {
-  const offsetString = `${hourOffset} hours`;
-
-  return await prisma.$executeRaw`
-    UPDATE "Attendance"
-    SET 
-      "checkIn" = TO_CHAR("checkIn"::timestamp + ${offsetString}::interval, 'YYYY-MM-DD"T"HH24:MI:SS'),
-      "checkOut" = CASE 
-        WHEN "checkOut" IS NOT NULL 
-        THEN TO_CHAR("checkOut"::timestamp + ${offsetString}::interval, 'YYYY-MM-DD"T"HH24:MI:SS')
-        ELSE NULL 
-      END
-    WHERE "tenantId" = ${tenantId}
-  `;
-}
-
-
-  // modules/attendance/attendance.service.ts
   async getHeatmapData(
     tenantId: string,
     filters: {

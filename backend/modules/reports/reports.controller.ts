@@ -29,6 +29,10 @@ function resolveDateRange(period?: string, startDate?: string, endDate?: string)
       // Rolling 7-day window ending today (Mon–Sun agnostic, always 7 calendar days).
       start.setDate(end.getDate() - 6);
       break;
+    case "quarter":
+      start.setMonth(end.getMonth() - 3);
+      start.setDate(end.getDate() + 1);
+      break;
     case "year":
       start.setMonth(0, 1);
       end.setMonth(11, 31);
@@ -81,6 +85,28 @@ export class ReportsController {
 
       const stats = await reportsService.getPayrollStats(tenantId, month, year);
       res.json(stats);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getEmployeeAnalytics(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId as string;
+      const employeeId = req.params.id as string;
+      const range = resolveDateRange(
+        req.query.period as string,
+        req.query.startDate as string,
+        req.query.endDate as string,
+      );
+
+      const analytics = await reportsService.getEmployeeAnalytics(tenantId, employeeId, {
+        period: (req.query.period as string) || "month",
+        startDate: range.startDate,
+        endDate: range.endDate,
+      });
+
+      res.json(analytics);
     } catch (error) {
       next(error);
     }

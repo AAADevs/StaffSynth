@@ -1,7 +1,13 @@
 // src/middlewares/auth.middleware.ts
-import { Request, Response, NextFunction } from 'express';
-import jwt from 'jsonwebtoken';
+import { Request, Response, NextFunction } from "express";
+import jwt from "jsonwebtoken";
 import "multer";
+import { prisma } from "../services/prisma.service";
+import {
+  hasActiveSuperAdminSession,
+  isSuperAdminRole,
+} from "../common/super-admin-session";
+import { touchUserActivity } from "../common/user-activity";
 
 export interface AuthRequest extends Request {
   user?: {
@@ -19,7 +25,7 @@ export interface AuthRequest extends Request {
   file?: Express.Multer.File; 
 }
 
-export const authMiddleware = (req: AuthRequest, res: Response, next: NextFunction) => {
+export const authMiddleware = async (req: AuthRequest, res: Response, next: NextFunction) => {
   // 1. Check cookies first, then fallback to the Authorization header
   const token = req.cookies?.auth_token || req.headers.authorization?.split(' ')[1];
 
@@ -28,19 +34,78 @@ export const authMiddleware = (req: AuthRequest, res: Response, next: NextFuncti
   }
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET as string) as any;
+    const decoded = jwt.verify(token, process.env.JWT_SECRET as string) as {
+      id: string;
+      tenantId: string;
+      email: string;
+      role: string;
+      v?: number;
+      sid?: string;
+    };
+
+    const user = await prisma.user.findFirst({
+      where: { id: decoded.id, isActive: true, deletedAt: null },
+      select: {
+        id: true,
+        authTokenVersion: true,
+        tenantId: true,
+        role: true,
+        activeSessionId: true,
+        sessionExpiresAt: true,
+      },
+    });
+
+    if (!user) {
+      return res.status(401).json({ message: "Invalid or expired token" });
+    }
+
+    // Never trust JWT tenant alone — must match the user's actual tenant in DB
+    if (decoded.tenantId !== user.tenantId) {
+      return res.status(401).json({ message: "Invalid tenant context" });
+    }
+
+    const tokenVersion = decoded.v ?? 0;
+    if (tokenVersion !== user.authTokenVersion) {
+      return res.status(401).json({ message: "Session expired. Please sign in again." });
+    }
+
+    if (isSuperAdminRole(user.role)) {
+      if (
+        !user.activeSessionId ||
+        !decoded.sid ||
+        decoded.sid !== user.activeSessionId
+      ) {
+        return res.status(401).json({
+          message: "You signed in on another device. Please sign in again.",
+          sessionInvalidated: true,
+        });
+      }
+
+      if (
+        user.sessionExpiresAt &&
+        user.sessionExpiresAt <= new Date() &&
+        !hasActiveSuperAdminSession(user)
+      ) {
+        await prisma.user.update({
+          where: { id: user.id },
+          data: { activeSessionId: null, sessionExpiresAt: null },
+        });
+        return res.status(401).json({ message: "Session expired. Please sign in again." });
+      }
+    }
     
-    // 2. Attach the decoded token (which has your tenantId) to req.user
+    // Use DB tenant as source of truth for all downstream tenant-scoped queries
     req.user = {
       id: decoded.id,
-      tenantId: decoded.tenantId,
+      tenantId: user.tenantId,
       email: decoded.email,
       role: decoded.role,
     };
 
-    req.tenantId = decoded.tenantId;
+    req.tenantId = user.tenantId;
 
-    
+    touchUserActivity(user.id);
+
     next();
   } catch (error) {
     return res.status(401).json({ message: 'Invalid or expired token' });

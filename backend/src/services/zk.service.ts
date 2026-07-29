@@ -4,8 +4,9 @@ import { socketService } from "./socket.service";
 import { AttendanceService } from "../../modules/attendance/attendance.service";
 import logger from "../common/logger";
 import {
-  buildEmployeeDeviceMap,
   extractDeviceUserId,
+  loadTenantEmployeeDeviceMap,
+  normalizeDeviceUserId,
   parseDeviceRecordTime,
 } from "../attendance/employee-device-resolve";
 import {
@@ -66,129 +67,104 @@ export class ZKService {
       await zkInstance.createSocket();
 
       const { data: logs } = await zkInstance.getAttendances();
-
-      if (!logs || logs.length === 0) {
-        if (syncLogId) {
-          await prisma.deviceSyncLog.update({
-            where: { id: syncLogId },
-            data: {
-              status: "success",
-              recordsProcessed: 0,
-              completedAt: new Date(),
-              duration: Date.now() - syncStartedAt.getTime(),
-            },
-          });
-        }
-        socketService.emitToTenant(device.tenantId, "sync_status", {
-          status: "completed",
-          message: "No new logs found on device.",
-        });
-        return;
-      }
-
-      socketService.emitToTenant(device.tenantId, "sync_status", {
-        status: "fetching",
-        message: "Downloading logs from device...",
-      });
-
-      const typedLogs = logs as Array<Record<string, unknown>>;
-      const deviceUserIds: string[] = Array.from(
-        new Set(
-          typedLogs
-            .map((log) => extractDeviceUserId(log))
-            .filter((id) => id.length > 0),
-        ),
-      );
-
-      const employees = await prisma.employee.findMany({
-        where: {
-          tenantId: device.tenantId,
-          deletedAt: null,
-          OR: [
-            { deviceUserId: { in: deviceUserIds } },
-            { biometricId: { in: deviceUserIds } },
-          ],
-        },
-        select: { id: true, deviceUserId: true, biometricId: true },
-      });
-
-      const employeeMap = buildEmployeeDeviceMap(employees);
+      const deviceLogs = Array.isArray(logs) ? logs : [];
+      const timezone = settings?.timezone ?? "Asia/Karachi";
+      const employeeMap = await loadTenantEmployeeDeviceMap(device.tenantId);
 
       let newFromDevice = 0;
       let skippedFromDevice = 0;
-      for (const log of logs) {
-        const deviceUserId = extractDeviceUserId(log as Record<string, unknown>);
-        if (!deviceUserId) continue;
+      let parseFailures = 0;
 
-        const timezone = settings?.timezone ?? "Asia/Karachi";
-        const timestamp = parseDeviceRecordTime(
-          log as Record<string, unknown>,
-          timezone,
-        );
-        if (isNaN(timestamp.getTime())) continue;
-
-        const employeeId = employeeMap.get(deviceUserId) ?? "";
-        const hasEmployee = Boolean(employeeId);
-
-        const punchKey = {
-          deviceUserId_timestamp_tenantId: {
-            deviceUserId,
-            timestamp,
-            tenantId: device.tenantId,
-          },
-        };
-        const existingPunch = await prisma.rawPunch.findUnique({
-          where: punchKey,
-          select: { id: true, employeeId: true, isProcessed: true },
+      if (deviceLogs.length > 0) {
+        socketService.emitToTenant(device.tenantId, "sync_status", {
+          status: "fetching",
+          message: "Downloading logs from device...",
         });
 
-        if (existingPunch) {
-          skippedFromDevice++;
-          const needsEmployeeLink =
-            hasEmployee &&
-            (!existingPunch.employeeId || existingPunch.employeeId === "");
-
-          if (needsEmployeeLink) {
-            await prisma.rawPunch.update({
-              where: punchKey,
-              data: {
-                employeeId,
-                isValid: true,
-                rejectedReason: null,
-                isProcessed: false,
-                deviceId: device.id,
-                deviceName: device.name,
-                punchType: (log as { state?: number }).state ?? 0,
-              },
-            });
-          } else {
-            await prisma.rawPunch.update({
-              where: punchKey,
-              data: {
-                deviceId: device.id,
-                deviceName: device.name,
-                punchType: (log as { state?: number }).state ?? 0,
-              },
-            });
+        for (const log of deviceLogs) {
+          const deviceUserId = extractDeviceUserId(log as Record<string, unknown>);
+          if (!deviceUserId) {
+            parseFailures++;
+            continue;
           }
-          continue;
-        }
 
-        await prisma.rawPunch.create({
-          data: {
-            employeeId,
-            deviceUserId,
-            timestamp,
-            deviceId: device.id,
-            deviceName: device.name,
-            tenantId: device.tenantId,
-            punchType: (log as { state?: number }).state ?? 0,
-            isProcessed: false,
-            isValid: hasEmployee,
-            rejectedReason: hasEmployee ? null : "NO_EMPLOYEE_MAPPING",
-          },
+          const timestamp = parseDeviceRecordTime(
+            log as Record<string, unknown>,
+            timezone,
+          );
+          if (isNaN(timestamp.getTime())) {
+            parseFailures++;
+            continue;
+          }
+
+          const employeeId = employeeMap.get(deviceUserId) ?? "";
+          const hasEmployee = Boolean(employeeId);
+
+          const punchKey = {
+            deviceUserId_timestamp_tenantId: {
+              deviceUserId,
+              timestamp,
+              tenantId: device.tenantId,
+            },
+          };
+          const existingPunch = await prisma.rawPunch.findUnique({
+            where: punchKey,
+            select: { id: true, employeeId: true, isProcessed: true },
+          });
+
+          if (existingPunch) {
+            skippedFromDevice++;
+            const needsEmployeeLink =
+              hasEmployee &&
+              (!existingPunch.employeeId || existingPunch.employeeId === "");
+
+            if (needsEmployeeLink) {
+              await prisma.rawPunch.update({
+                where: punchKey,
+                data: {
+                  employeeId,
+                  isValid: true,
+                  rejectedReason: null,
+                  isProcessed: false,
+                  deviceId: device.id,
+                  deviceName: device.name,
+                  punchType: (log as { state?: number }).state ?? 0,
+                },
+              });
+            } else {
+              await prisma.rawPunch.update({
+                where: punchKey,
+                data: {
+                  deviceId: device.id,
+                  deviceName: device.name,
+                  punchType: (log as { state?: number }).state ?? 0,
+                },
+              });
+            }
+            continue;
+          }
+
+          await prisma.rawPunch.create({
+            data: {
+              employeeId,
+              deviceUserId,
+              timestamp,
+              deviceId: device.id,
+              deviceName: device.name,
+              tenantId: device.tenantId,
+              punchType: (log as { state?: number }).state ?? 0,
+              isProcessed: false,
+              isValid: hasEmployee,
+              rejectedReason: hasEmployee ? null : "NO_EMPLOYEE_MAPPING",
+            },
+          });
+          newFromDevice++;
+        }
+      } else {
+        socketService.emitToTenant(device.tenantId, "sync_status", {
+          status: "fetching",
+          message: "No new logs on device — checking pending punches...",
         });
-        newFromDevice++;
       }
 
       // Re-link punches that were stored without an employee mapping
@@ -199,8 +175,11 @@ export class ZKService {
         },
       });
 
+      let relinkedOrphans = 0;
       for (const punch of orphans) {
-        const matchedEmployeeId = employeeMap.get(punch.deviceUserId);
+        const matchedEmployeeId =
+          employeeMap.get(normalizeDeviceUserId(punch.deviceUserId)) ??
+          employeeMap.get(punch.deviceUserId.trim());
         if (!matchedEmployeeId) continue;
 
         await prisma.rawPunch.update({
@@ -212,6 +191,7 @@ export class ZKService {
             isProcessed: false,
           },
         });
+        relinkedOrphans++;
       }
 
       const unprocessedPunches = await prisma.rawPunch.findMany({
@@ -261,12 +241,14 @@ export class ZKService {
               failedCount > 0 && processedCount === 0 ? "failed" : "success",
             recordsProcessed: total,
             recordsCreated: processedCount,
-            recordsUpdated: skippedFromDevice,
+            recordsUpdated: skippedFromDevice + relinkedOrphans,
             recordsFailed: failedCount,
             details: {
-              deviceLogsFetched: logs.length,
+              deviceLogsFetched: deviceLogs.length,
               newFromDevice,
               alreadyMapped: skippedFromDevice,
+              parseFailures,
+              relinkedOrphans,
             },
             completedAt: new Date(),
             duration: Date.now() - syncStartedAt.getTime(),
@@ -301,12 +283,14 @@ export class ZKService {
         status: "completed",
         message:
           unmappedCount > 0
-            ? `Sync finished. Processed ${total} punches. ${unmappedCount} punch(es) have no employee mapping — set biometricId on employees.`
-            : `Sync finished! Processed ${total} records.`,
+            ? `Sync finished. Processed ${processedCount} punches. ${unmappedCount} punch(es) have no employee mapping — set biometricId on employees.`
+            : deviceLogs.length === 0 && processedCount === 0
+              ? "No new logs found on device."
+              : `Sync finished! Processed ${processedCount} records.`,
       });
 
       logger.info(
-        `Device sync ${device.name}: new=${newFromDevice}, skipped=${skippedFromDevice}, processed=${total}, unmapped=${unmappedCount}`,
+        `Device sync ${device.name}: fetched=${deviceLogs.length}, new=${newFromDevice}, skipped=${skippedFromDevice}, parseFailures=${parseFailures}, relinked=${relinkedOrphans}, processed=${processedCount}, unmapped=${unmappedCount}`,
       );
     } catch (error) {
       logger.error(`Error connecting to device ${device.name}:`, error);

@@ -1,5 +1,6 @@
 import { LoanStatus, LoanType, Prisma } from "@prisma/client";
 import { prisma } from "../../src/services/prisma.service";
+import { assertEmployeeOperational } from "../employee/employee.filters";
 
 type CreateLoanInput = {
   employeeId: string;
@@ -97,6 +98,7 @@ export class LoanService {
     if (!employee) {
       throw new Error("Employee not found");
     }
+    assertEmployeeOperational(employee);
 
     const totalAmount = Number(data.totalAmount);
     const monthlyDeduction = Number(data.monthlyDeduction);

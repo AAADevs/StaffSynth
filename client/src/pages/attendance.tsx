@@ -18,7 +18,7 @@ import { Calendar, Download, Filter, Clock, User, Pencil, Trash2, ArrowRight, Ar
 import { Button } from "@/components/ui/button";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import { Link } from "wouter";
-import { getDistinctAttendanceStatuses, getAttendanceStatusLabel } from "@/lib/attendance-filters";
+import { getDistinctAttendanceStatuses, getAttendanceStatusLabel, filterAttendanceRecords } from "@/lib/attendance-filters";
 import { invalidateAttendanceQueries } from "@/lib/attendance-sync";
 
 import {
@@ -217,8 +217,8 @@ export default function Attendance() {
   // Get distinct attendance statuses for dynamic filter options
   const distinctStatuses = getDistinctAttendanceStatuses(attendance);
 
-  // Fetch employees for Employee Overview
-  const { data: employees } = useQuery<EmployeeWithDepartment[]>({
+  // Fetch employees for Employee Overview (active + disabled for archive history views)
+  const { data: activeEmployees } = useQuery<EmployeeWithDepartment[]>({
     queryKey: ["/api/employees"],
     queryFn: async () => {
       const res = await apiRequest("GET", "/api/employees");
@@ -226,6 +226,23 @@ export default function Attendance() {
       return await res.json();
     },
   });
+
+  const { data: disabledEmployees = [] } = useQuery<EmployeeWithDepartment[]>({
+    queryKey: ["/api/employees/disabled"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/employees/disabled");
+      if (!res.ok) return [];
+      return res.json();
+    },
+  });
+
+  const employees = useMemo(() => {
+    const byId = new Map<string, EmployeeWithDepartment>();
+    for (const employee of [...(activeEmployees || []), ...disabledEmployees]) {
+      byId.set(String(employee.id), employee);
+    }
+    return Array.from(byId.values());
+  }, [activeEmployees, disabledEmployees]);
 
   const editShiftTimes = useMemo(() => {
     if (!editingRecord) return getShiftTimeDefaults();
@@ -333,7 +350,14 @@ export default function Attendance() {
     return map;
   }, [devices]);
 
-  const displayedAttendance = attendance;
+  const displayedAttendance = useMemo(
+    () =>
+      filterAttendanceRecords(attendance, {
+        employeeId: filterEmployeeId,
+        status: filterStatus,
+      }),
+    [attendance, filterEmployeeId, filterStatus],
+  );
 
   const getExportRangeDefaults = () => {
     if (dateRange.startDate && dateRange.endDate) {
@@ -419,7 +443,7 @@ export default function Attendance() {
   // Reset to first page when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [filterEmployeeId, dateRange.startDate, dateRange.endDate]);
+  }, [filterEmployeeId, filterStatus, dateRange.startDate, dateRange.endDate]);
 
   const invalidateAttendanceEditQueries = () => {
     invalidateAttendanceQueries(queryClient).catch(() => undefined);
@@ -812,7 +836,9 @@ export default function Attendance() {
               {/* Employee Filter Dropdown */}
               <Select
                 value={filterEmployeeId ? String(filterEmployeeId) : "all"}
-                onValueChange={(value) => setFilterEmployeeId(value === "all" ? null : value)}
+                onValueChange={(value) => {
+                  setFilterEmployeeId(value === "all" ? null : value);
+                }}
               >
                 <SelectTrigger
                   className="w-full min-w-[10rem] sm:w-[220px] h-10 bg-[rgba(14,22,42,0.8)] border-[rgba(38,52,83,0.6)] text-[#f9faff] rounded-[14px]"
@@ -825,6 +851,7 @@ export default function Attendance() {
                   {(employees || []).map((employee) => (
                     <SelectItem key={employee.id} value={String(employee.id)} className="text-[#f9faff]">
                       {employee.firstName} {employee.lastName}
+                      {employee.status === "disabled" ? " (Archived)" : ""}
                     </SelectItem>
                   ))}
                 </SelectContent>

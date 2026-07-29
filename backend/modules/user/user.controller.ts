@@ -1,9 +1,15 @@
 import { Request, Response, NextFunction } from "express";
+import jwt from "jsonwebtoken";
 import { UserService } from "./user.service";
 import { AuthRequest } from "../../src/middlewares/auth.middleware";
 import { isRequesterSuperAdmin } from "../../src/middlewares/rbac.middleware";
-import jwt from "jsonwebtoken";
 import { Role } from "@prisma/client";
+import {
+  clearAuthCookie,
+  setAuthCookie,
+} from "../../src/common/auth-token";
+import { isSuperAdminRole } from "../../src/common/super-admin-session";
+import { markUserLoggedOut } from "../../src/common/user-activity";
 
 const userService = new UserService();
 
@@ -11,32 +17,23 @@ export class UserController {
   async register(req: Request, res: Response, next: NextFunction) {
     try {
       const result = await userService.register(req.body);
+
+      if ("otpRequired" in result && result.otpRequired) {
+        return res.status(201).json({
+          message: result.message,
+          email: result.email,
+          otpRequired: true,
+          company: result.company,
+        });
+      }
+
       const { user } = result;
+      const session = await userService.issueSessionForUser(user);
+      setAuthCookie(res, session.token);
 
-      // 1. Generate the token (re-use your JWT logic)
-      const token = jwt.sign(
-        {
-          id: user.id,
-          tenantId: user.tenantId,
-          email: user.email,
-          role: user.role,
-        },
-        process.env.JWT_SECRET || "secret",
-        { expiresIn: "30d" },
-      );
-
-      // 2. Set the HttpOnly cookie
-      res.cookie("auth_token", token, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax",
-        maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
-      });
-
-      // 3. Return user data
       res.status(201).json({
         message: "Account created successfully",
-        user,
+        user: session.user,
       });
     } catch (error) {
       next(error);
@@ -66,7 +63,51 @@ export class UserController {
 
   async login(req: Request, res: Response, next: NextFunction) {
     try {
-      const { user, token } = await userService.login(req.body);
+      const result = await userService.login(req.body);
+
+      if ("emailVerificationRequired" in result && result.emailVerificationRequired) {
+        clearAuthCookie(res);
+        return res.json(result);
+      }
+
+      if (process.env.NODE_ENV === "production") {
+        const email = String(req.body.email ?? "").trim().toLowerCase();
+        try {
+          const { prisma } = await import("../../src/services/prisma.service");
+          const user = await prisma.user.findUnique({
+            where: { email },
+            select: { tenantId: true },
+          });
+          if (user?.tenantId) {
+            const { subscriptionService } = await import(
+              "../subscriptions/subscription.service"
+            );
+            const subscriptionStatus =
+              await subscriptionService.checkSubscriptionStatus(user.tenantId);
+            if (!subscriptionStatus.isActive) {
+              return res.status(402).json({
+                message: "Subscription expired",
+                subscriptionExpired: true,
+                subscription: subscriptionStatus.subscription,
+              });
+            }
+          }
+        } catch {
+          // Continue login if subscription check fails
+        }
+      }
+
+      setAuthCookie(res, result.token);
+      res.json({ user: result.user, message: "Signed in successfully" });
+    } catch (err: any) {
+      const status = err.statusCode || 401;
+      return res.status(status).json({ message: err.message });
+    }
+  }
+
+  async verifySignupOtp(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { user, token } = await userService.verifySignupOtp(req.body);
 
       if (process.env.NODE_ENV === "production" && user.tenantId) {
         try {
@@ -83,38 +124,101 @@ export class UserController {
             });
           }
         } catch {
-          // Continue login if subscription check fails
+          // Continue if subscription check fails
         }
       }
 
-      res.cookie("auth_token", token, {
-        httpOnly: true, // Prevents JS access (XSS protection)
-        secure: process.env.NODE_ENV === "production", // Only over HTTPS in prod
-        sameSite: "lax", // CSRF protection
-        maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
-      });
+      setAuthCookie(res, token);
+      res.json({ user, message: "Email verified. Welcome to StaffSynth!" });
+    } catch (err: any) {
+      const status = err.statusCode || 400;
+      return res.status(status).json({ message: err.message });
+    }
+  }
 
-      // Send user data back, but token is now in the cookie
-      res.json({ user });
-    } catch (err:any) {
-      return res.status(404).json({ message: err.message });
+  async forgotPassword(req: Request, res: Response, next: NextFunction) {
+    try {
+      const result = await userService.requestPasswordReset(req.body.email);
+      res.json(result);
+    } catch (err: any) {
+      const status = err.statusCode || 400;
+      return res.status(status).json({ message: err.message });
+    }
+  }
+
+  async verifyResetOtp(req: Request, res: Response, next: NextFunction) {
+    try {
+      const result = await userService.verifyPasswordResetOtp(req.body);
+      res.json(result);
+    } catch (err: any) {
+      const status = err.statusCode || 400;
+      return res.status(status).json({ message: err.message });
+    }
+  }
+
+  async resetPassword(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { user, token, message } = await userService.resetPassword(req.body);
+      // Version bump invalidated all prior sessions; issue a fresh cookie for this device
+      setAuthCookie(res, token);
+      res.json({ user, message });
+    } catch (err: any) {
+      const status = err.statusCode || 400;
+      return res.status(status).json({ message: err.message });
+    }
+  }
+
+  async resendAuthOtp(req: Request, res: Response, next: NextFunction) {
+    try {
+      const result = await userService.resendAuthOtp(req.body);
+      res.json(result);
+    } catch (err: any) {
+      const status = err.statusCode || 400;
+      return res.status(status).json({ message: err.message });
+    }
+  }
+
+  async changePassword(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const userId = req.user?.id;
+      if (!userId) {
+        return res.status(401).json({ message: "Unauthorized" });
       }
+      const { user, token, message } = await userService.changePassword(userId, req.body);
+      setAuthCookie(res, token);
+      res.json({ user, message });
+    } catch (err: any) {
+      const status = err.statusCode || 400;
+      return res.status(status).json({ message: err.message });
+    }
   }
 
   async logout(req: Request, res: Response, next: NextFunction) {
     try {
-    // Clear the cookie by name
-    res.clearCookie("auth_token", {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/", // Ensure the path matches where the cookie was set
-    });
+      const token = req.cookies?.auth_token;
+      if (token) {
+        try {
+          const decoded = jwt.verify(
+            token,
+            process.env.JWT_SECRET || "secret",
+          ) as { id?: string; role?: string };
 
-    return res.status(200).json({ message: "Logged out successfully" });
-  } catch(err:any) {
-    return res.status(404).json({ message: err.message });
-  }
+          if (decoded.id && isSuperAdminRole(decoded.role)) {
+            await userService.clearSuperAdminSession(decoded.id);
+          }
+          if (decoded.id) {
+            await markUserLoggedOut(decoded.id);
+          }
+        } catch {
+          // Cookie may be expired or invalid; still clear it below.
+        }
+      }
+
+      clearAuthCookie(res);
+      return res.status(200).json({ message: "Logged out successfully" });
+    } catch (err: any) {
+      return res.status(404).json({ message: err.message });
+    }
   }
 
   async getUsers(req: AuthRequest, res: Response, next: NextFunction) {

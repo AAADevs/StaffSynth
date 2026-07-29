@@ -1,4 +1,10 @@
 import type { AttendanceWithEmployee } from "@/types";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 
 interface StatusBadgeProps {
   record: AttendanceWithEmployee;
@@ -57,7 +63,10 @@ export function StatusBadge({ record, className = "" }: StatusBadgeProps) {
   // PRIORITY 1: Overridden (highest — admin used override workflow)
   // ============================================================================
   if (isOverride) {
-    return (
+    const overrideReason =
+      typeof r.overrideReason === "string" ? r.overrideReason.trim() : "";
+
+    const badge = (
       <BadgePill
         className={className}
         bg="rgba(178,76,255,0.2)"
@@ -65,6 +74,37 @@ export function StatusBadge({ record, className = "" }: StatusBadgeProps) {
         textColor="#d08cff"
         label="Overridden"
       />
+    );
+
+    if (!overrideReason) {
+      return badge;
+    }
+
+    return (
+      <TooltipProvider delayDuration={200}>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              className="inline-flex max-w-full cursor-help border-0 bg-transparent p-0"
+              aria-label={`Override reason: ${overrideReason}`}
+            >
+              {badge}
+            </button>
+          </TooltipTrigger>
+          <TooltipContent
+            side="top"
+            className="max-w-xs bg-[rgba(14,22,42,0.95)] border border-[rgba(178,76,255,0.35)] text-[#F9FAFF] p-3 rounded-lg shadow-lg"
+          >
+            <div className="space-y-1 text-xs" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              <p className="font-semibold text-sm text-[#d08cff]">Override Reason</p>
+              <p className="whitespace-pre-wrap break-words text-[#c3c8d9] leading-relaxed">
+                {overrideReason}
+              </p>
+            </div>
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
     );
   }
 

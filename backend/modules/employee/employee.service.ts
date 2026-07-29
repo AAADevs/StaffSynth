@@ -1,6 +1,21 @@
 import { prisma } from "../../src/services/prisma.service";
-import { activeEmployeeFilter } from "./employee.filters";
+import {
+  activeEmployeeFilter,
+  assertEmployeeOperational,
+  directoryEmployeeFilter,
+  disabledEmployeeFilter,
+} from "./employee.filters";
 import { archiveEmployeeOperationalData } from "./employee-archive.service";
+import {
+  computeDataRetentionUntil,
+  formatRetentionDate,
+  OFFBOARD_RETENTION_DAYS,
+} from "./employee-retention";
+import { hardDeleteOffboardedEmployee } from "./employee-hard-delete.service";
+import {
+  assetService,
+  type AssetAllocationInput,
+} from "../assets/asset.service";
 
 type EmployeeTreeNode = {
   id: string;
@@ -26,6 +41,166 @@ function badRequestError(message: string): Error {
   const err = new Error(message) as Error & { statusCode: number };
   err.statusCode = 400;
   return err;
+}
+
+const EMPLOYEE_DOCUMENT_TYPES = [
+  "NIC_FRONT",
+  "NIC_BACK",
+  "QUALIFICATION",
+  "EMPLOYER_CERTIFICATE",
+  "PASSPORT",
+  "ADDITIONAL_CERTIFICATES",
+  "RESUME",
+  "APPOINTMENT_LETTER",
+  "EXPERIENCE_CERTIFICATE",
+  "SIGNED_CONTRACT",
+  "NDA",
+  "OTHER_DOCUMENTS",
+] as const;
+
+const DOCUMENT_FIELD_TO_TYPE: Record<string, (typeof EMPLOYEE_DOCUMENT_TYPES)[number]> = {
+  nicFrontDocumentUrl: "NIC_FRONT",
+  nicBackDocumentUrl: "NIC_BACK",
+  qualificationDocumentUrl: "QUALIFICATION",
+  employerCertificateUrl: "EMPLOYER_CERTIFICATE",
+  passportDocumentUrl: "PASSPORT",
+  additionalCertificatesUrl: "ADDITIONAL_CERTIFICATES",
+  resumeDocumentUrl: "RESUME",
+  appointmentLetterUrl: "APPOINTMENT_LETTER",
+  experienceCertificateUrl: "EXPERIENCE_CERTIFICATE",
+  signedContractUrl: "SIGNED_CONTRACT",
+  ndaDocumentUrl: "NDA",
+  otherDocumentsUrl: "OTHER_DOCUMENTS",
+};
+
+function emptyToNull(value: unknown): string | null {
+  if (value == null) return null;
+  const trimmed = String(value).trim();
+  return trimmed ? trimmed : null;
+}
+
+function parseOptionalDate(value: unknown): Date | null {
+  const raw = emptyToNull(value);
+  if (!raw) return null;
+  const date = new Date(raw);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function extractEmployeeDocumentFields(data: Record<string, unknown>) {
+  const employeePayload = { ...data };
+
+  for (const field of Object.keys(DOCUMENT_FIELD_TO_TYPE)) {
+    delete employeePayload[field];
+  }
+
+  const hasDocumentFields = Object.keys(DOCUMENT_FIELD_TO_TYPE).some((field) => field in data);
+
+  const documents = Object.entries(DOCUMENT_FIELD_TO_TYPE).map(([field, documentType]) => ({
+    documentType,
+    fileUrl: typeof data[field] === "string" ? data[field].trim() : "",
+  }));
+
+  return { employeeData: employeePayload as any, documents, hasDocumentFields };
+}
+
+function extractAssetAllocations(data: Record<string, unknown>): {
+  employeeData: any;
+  assetAllocations: AssetAllocationInput[] | undefined;
+  hasAssetAllocations: boolean;
+} {
+  const employeeData = { ...data };
+  const hasAssetAllocations = "assetAllocations" in employeeData;
+  const raw = employeeData.assetAllocations;
+  delete employeeData.assetAllocations;
+
+  const assetAllocations = Array.isArray(raw)
+    ? (raw as AssetAllocationInput[])
+    : undefined;
+
+  return { employeeData: employeeData as any, assetAllocations, hasAssetAllocations };
+}
+
+function normalizeEmployeeWriteData(data: Record<string, unknown>) {
+  const next = { ...data };
+
+  if ("hireDate" in next) next.hireDate = parseOptionalDate(next.hireDate);
+  if ("dateOfBirth" in next) next.dateOfBirth = parseOptionalDate(next.dateOfBirth);
+
+  if ("reportingManagerId" in next) {
+    next.reportingManagerId = emptyToNull(next.reportingManagerId);
+  }
+
+  const nullableStrings = [
+    "maritalStatus",
+    "nationality",
+    "nationalId",
+    "country",
+    "province",
+    "city",
+    "emergencyContactName",
+    "emergencyContactRelationship",
+    "emergencyContactPhone",
+    "employmentType",
+    "probationPeriod",
+    "companyName",
+    "branch",
+    "team",
+    "designation",
+    "workLocation",
+    "workMode",
+    "payrollGroup",
+    "payFrequency",
+    "bankName",
+    "accountTitle",
+    "accountNumber",
+    "iban",
+    "bankBranchName",
+    "taxNumber",
+    "taxCategory",
+    "biometricId",
+    "position",
+    "email",
+    "phone",
+  ] as const;
+
+  for (const key of nullableStrings) {
+    if (key in next) {
+      next[key] = emptyToNull(next[key]);
+    }
+  }
+
+  return next;
+}
+
+async function syncEmployeeDocuments(
+  employeeId: string,
+  documents: Array<{ documentType: string; fileUrl: string }>,
+) {
+  for (const documentType of EMPLOYEE_DOCUMENT_TYPES) {
+    const incoming = documents.find((doc) => doc.documentType === documentType);
+    const fileUrl = incoming?.fileUrl ?? "";
+    const existing = await prisma.employeeDocument.findFirst({
+      where: { employeeId, documentType },
+    });
+
+    if (fileUrl) {
+      if (existing) {
+        await prisma.employeeDocument.update({
+          where: { id: existing.id },
+          data: { fileUrl },
+        });
+      } else {
+        await prisma.employeeDocument.create({
+          data: { employeeId, documentType, fileUrl },
+        });
+      }
+      continue;
+    }
+
+    if (existing) {
+      await prisma.employeeDocument.delete({ where: { id: existing.id } });
+    }
+  }
 }
 
 function applyInactiveAtOnStatusChange(
@@ -95,49 +270,156 @@ export class EmployeeService {
     }
 
     const status = data.status || "active";
-    return prisma.employee.create({
+    const { employeeData: withoutDocs, documents, hasDocumentFields } =
+      extractEmployeeDocumentFields(data);
+    const {
+      employeeData: rawEmployeeData,
+      assetAllocations,
+      hasAssetAllocations,
+    } = extractAssetAllocations(withoutDocs);
+    const employeeData = normalizeEmployeeWriteData(rawEmployeeData) as any;
+
+    const employee = await prisma.employee.create({
       data: {
-        employeeId: data.employeeId,
-        firstName: data.firstName,
-        lastName: data.lastName,
-        email: data.email || null,
-        phone: data.phone || null,
-        position: data.position || "",
+        employeeId: employeeData.employeeId,
+        firstName: employeeData.firstName,
+        lastName: employeeData.lastName,
+        email: employeeData.email || null,
+        phone: employeeData.phone || null,
+        position: employeeData.position || "",
         status,
+        hireDate: employeeData.hireDate ?? null,
         inactiveAt: status !== "active" ? new Date() : null,
-        biometricId: data.biometricId,
+        biometricId: employeeData.biometricId,
+
+        dateOfBirth: employeeData.dateOfBirth ?? null,
+        maritalStatus: employeeData.maritalStatus,
+        nationality: employeeData.nationality,
+        nationalId: employeeData.nationalId,
+        country: employeeData.country,
+        province: employeeData.province,
+        city: employeeData.city,
+        emergencyContactName: employeeData.emergencyContactName,
+        emergencyContactRelationship: employeeData.emergencyContactRelationship,
+        emergencyContactPhone: employeeData.emergencyContactPhone,
+
+        employmentType: employeeData.employmentType,
+        probationPeriod: employeeData.probationPeriod,
+        companyName: employeeData.companyName,
+        branch: employeeData.branch,
+        team: employeeData.team,
+        designation: employeeData.designation,
+        workLocation: employeeData.workLocation,
+        workMode: employeeData.workMode,
+        reportingManagerId: employeeData.reportingManagerId ?? null,
 
         tenantId: tenantId,
-        departmentId: data.departmentId,
-        shiftId: data.shiftId,
+        departmentId: employeeData.departmentId,
+        shiftId: employeeData.shiftId,
 
-        salaryType: data.salaryType || "MONTHLY",
-        basicSalary: data.basicSalary,
-        medicalAllowance: data.medicalAllowance,
-        transportationAllowance: data.transportationAllowance,
-        overtimeRate: data.overtimeRate || 1.5,
-        overtimeEligible: data.overtimeEligible === true,
-        currency: data.currency || "PKR",
-        isExemptEmployee: !!data.isExemptEmployee,
+        salaryType: employeeData.salaryType || "MONTHLY",
+        basicSalary: employeeData.basicSalary,
+        medicalAllowance: employeeData.medicalAllowance,
+        transportationAllowance: employeeData.transportationAllowance,
+        houseAllowance: employeeData.houseAllowance ?? 0,
+        otherAllowances: employeeData.otherAllowances ?? 0,
+        overtimeRate: employeeData.overtimeRate || 1.5,
+        overtimeEligible: employeeData.overtimeEligible === true,
+        currency: employeeData.currency || "PKR",
+        isExemptEmployee: !!employeeData.isExemptEmployee,
+        payrollGroup: employeeData.payrollGroup,
+        payFrequency: employeeData.payFrequency,
 
-        hourlyRate: data.hourlyRate ? data.hourlyRate : null,
-        overtimeHourlyRate: data.overtimeHourlyRate ? data.overtimeHourlyRate : null,
-        monthlyTaxDeduction: data.monthlyTaxDeduction ? data.monthlyTaxDeduction : null,
-        photoUrl: typeof data.photoUrl === "string" ? data.photoUrl.trim() || null : null,
+        bankName: employeeData.bankName,
+        accountTitle: employeeData.accountTitle,
+        accountNumber: employeeData.accountNumber,
+        iban: employeeData.iban,
+        bankBranchName: employeeData.bankBranchName,
+        taxNumber: employeeData.taxNumber,
+        taxCategory: employeeData.taxCategory,
+
+        hourlyRate: employeeData.hourlyRate ? employeeData.hourlyRate : null,
+        overtimeHourlyRate: employeeData.overtimeHourlyRate ? employeeData.overtimeHourlyRate : null,
+        monthlyTaxDeduction: employeeData.monthlyTaxDeduction ? employeeData.monthlyTaxDeduction : null,
+        photoUrl: typeof employeeData.photoUrl === "string" ? employeeData.photoUrl.trim() || null : null,
+      },
+      include: {
+        documents: true,
       },
     });
+
+    if (hasDocumentFields) {
+      await syncEmployeeDocuments(employee.id, documents);
+    }
+
+    if (hasAssetAllocations && assetAllocations) {
+      await assetService.syncEmployeeAllocations(
+        tenantId,
+        employee.id,
+        assetAllocations,
+        { replace: false },
+      );
+    }
+
+    if (hasDocumentFields || hasAssetAllocations) {
+      return prisma.employee.findFirst({
+        where: { id: employee.id, tenantId },
+        include: {
+          department: true,
+          shift: true,
+          documents: true,
+          assetAssignments: {
+            where: { status: "ACTIVE" },
+            include: { asset: true },
+          },
+          reportingManager: {
+            select: this.employeeSummarySelect,
+          },
+        },
+      });
+    }
+
+    return employee;
   }
 
   async getAll(tenantId: string) {
     return prisma.employee.findMany({
-      where: { tenantId, ...activeEmployeeFilter },
+      where: { tenantId, ...directoryEmployeeFilter },
       include: {
         department: true,
         shift: true,
+        documents: true,
         reportingManager: {
           select: this.employeeSummarySelect,
         },
       },
+    });
+  }
+
+  async getDisabled(tenantId: string) {
+    const employees = await prisma.employee.findMany({
+      where: { tenantId, ...disabledEmployeeFilter },
+      include: {
+        department: true,
+        shift: true,
+        documents: true,
+        offboarding: true,
+        reportingManager: {
+          select: this.employeeSummarySelect,
+        },
+      },
+      orderBy: { offboardedAt: "desc" },
+    });
+
+    return employees.map((employee) => {
+      const offboardedAt = employee.offboardedAt ?? employee.inactiveAt ?? new Date();
+      const dataRetentionUntil = computeDataRetentionUntil(offboardedAt);
+      return {
+        ...employee,
+        retentionDays: OFFBOARD_RETENTION_DAYS,
+        dataRetentionUntil: dataRetentionUntil.toISOString(),
+        dataRetentionUntilLabel: formatRetentionDate(dataRetentionUntil),
+      };
     });
   }
 
@@ -147,6 +429,7 @@ export class EmployeeService {
       include: {
         department: true,
         shift: true,
+        documents: true,
         reportingManager: {
           select: this.employeeSummarySelect,
         },
@@ -160,11 +443,20 @@ export class EmployeeService {
       throw employeeNotFoundError();
     }
 
+    assertEmployeeOperational(employee);
+
     if (data.departmentId && data.departmentId !== employee.departmentId) {
       await assertActiveDepartment(data.departmentId, tenantId);
     }
 
-    const { reportingManagerId: _reportingManagerId, ...employeeData } = data;
+    const { employeeData: withoutDocs, documents, hasDocumentFields } =
+      extractEmployeeDocumentFields(data);
+    const {
+      employeeData: rawEmployeeData,
+      assetAllocations,
+      hasAssetAllocations,
+    } = extractAssetAllocations(withoutDocs);
+    const employeeData = normalizeEmployeeWriteData(rawEmployeeData) as any;
     if (typeof employeeData.photoUrl === "string") {
       employeeData.photoUrl = employeeData.photoUrl.trim() || null;
     }
@@ -177,16 +469,48 @@ export class EmployeeService {
       include: {
         department: true,
         shift: true,
+        documents: true,
         reportingManager: {
           select: this.employeeSummarySelect,
         },
       },
     });
 
+    if (hasDocumentFields) {
+      await syncEmployeeDocuments(id, documents);
+    }
+
+    if (hasAssetAllocations && assetAllocations) {
+      await assetService.syncEmployeeAllocations(
+        tenantId,
+        id,
+        assetAllocations,
+        { replace: true },
+      );
+    }
+
     if (employeeData.status && employeeData.status !== "active") {
       await prisma.employee.updateMany({
         where: { tenantId, reportingManagerId: id },
         data: { reportingManagerId: null },
+      });
+    }
+
+    if (hasDocumentFields || hasAssetAllocations) {
+      return prisma.employee.findFirst({
+        where: { id, tenantId },
+        include: {
+          department: true,
+          shift: true,
+          documents: true,
+          assetAssignments: {
+            where: { status: "ACTIVE" },
+            include: { asset: true },
+          },
+          reportingManager: {
+            select: this.employeeSummarySelect,
+          },
+        },
       });
     }
 
@@ -219,6 +543,7 @@ export class EmployeeService {
         data: {
           deletedAt: new Date(),
           status: "inactive",
+          isActive: false,
           inactiveAt: new Date(),
           employeeId: `${employee.employeeId}${deletedSuffix}`,
           biometricId: null,
@@ -228,6 +553,249 @@ export class EmployeeService {
 
       return archived;
     });
+  }
+
+  async offboard(
+    id: string,
+    tenantId: string,
+    performedByUserId: string,
+    data: {
+      reasonForLeaving: string;
+      resignationDate?: string | null;
+      lastWorkingDay: string;
+      noticePeriod?: string | null;
+      effectiveTerminationDate?: string | null;
+      exitType?: string | null;
+      rehireEligible?: boolean;
+      hrRemarks?: string | null;
+      reportingManagerClearance?: string;
+      hrClearance?: string;
+      itClearance?: string;
+      financeClearance?: string;
+      administrationClearance?: string;
+      lastSalary?: number | string | null;
+      pendingSalary?: number | string | null;
+      leaveEncashment?: number | string | null;
+      bonus?: number | string | null;
+      overtime?: number | string | null;
+      deductions?: number | string | null;
+      loanRecovery?: number | string | null;
+      finalSettlementAmount?: number | string | null;
+      paymentMethod?: string | null;
+      settlementDate?: string | null;
+      assetHandovers?: Array<{
+        assignmentId: string;
+        disposition: "RETURNED" | "LOST" | "PENDING";
+        condition?: string;
+        notes?: string;
+      }>;
+    },
+  ) {
+    const employee = await this.getById(id, tenantId);
+    if (!employee) {
+      throw employeeNotFoundError();
+    }
+    if (employee.status === "disabled" || employee.isActive === false) {
+      throw badRequestError("Employee is already offboarded.");
+    }
+
+    const parseDate = (value?: string | null) => {
+      if (!value || !String(value).trim()) return null;
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) {
+        throw badRequestError("Invalid date value provided.");
+      }
+      return date;
+    };
+
+    const parseMoney = (value?: number | string | null) => {
+      if (value === null || value === undefined || value === "") return 0;
+      const num = typeof value === "number" ? value : Number(value);
+      if (Number.isNaN(num) || num < 0) {
+        throw badRequestError("Invalid settlement amount provided.");
+      }
+      return num;
+    };
+
+    const lastWorkingDay = parseDate(data.lastWorkingDay);
+    if (!lastWorkingDay) {
+      throw badRequestError("Last working day is required.");
+    }
+
+    const exitType = data.exitType?.trim() || null;
+    if (exitType && !["Voluntary", "Involuntary"].includes(exitType)) {
+      throw badRequestError("Exit type must be Voluntary or Involuntary.");
+    }
+
+    const paymentMethod = data.paymentMethod?.trim() || null;
+    if (
+      paymentMethod &&
+      !["Bank Transfer", "Cash", "Cheque", "Other"].includes(paymentMethod)
+    ) {
+      throw badRequestError("Invalid payment method.");
+    }
+
+    const clearance = (value?: string) => {
+      const next = (value || "Pending").trim();
+      if (!["Pending", "Approved", "Rejected"].includes(next)) {
+        throw badRequestError(`Invalid clearance status: ${next}`);
+      }
+      return next;
+    };
+
+    const now = new Date();
+
+    return prisma.$transaction(async (tx) => {
+      await tx.employee.update({
+        where: { id },
+        data: {
+          status: "disabled",
+          isActive: false,
+          inactiveAt: now,
+          offboardedAt: now,
+          offboardedBy: performedByUserId,
+          reportingManagerId: null,
+        },
+      });
+
+      await tx.employee.updateMany({
+        where: { tenantId, reportingManagerId: id },
+        data: { reportingManagerId: null },
+      });
+
+      // Disable login but keep employee link for history
+      await tx.user.updateMany({
+        where: { employeeId: id, tenantId },
+        data: {
+          isActive: false,
+          authTokenVersion: { increment: 1 },
+        },
+      });
+
+      const offboardingPayload = {
+        tenantId,
+        reasonForLeaving: data.reasonForLeaving.trim(),
+        resignationDate: parseDate(data.resignationDate ?? null),
+        lastWorkingDay,
+        noticePeriod: data.noticePeriod?.trim() || null,
+        effectiveTerminationDate: parseDate(data.effectiveTerminationDate ?? null),
+        exitType,
+        rehireEligible: data.rehireEligible === true,
+        hrRemarks: data.hrRemarks?.trim() || null,
+        reportingManagerClearance: clearance(data.reportingManagerClearance),
+        hrClearance: clearance(data.hrClearance),
+        itClearance: clearance(data.itClearance),
+        financeClearance: clearance(data.financeClearance),
+        administrationClearance: clearance(data.administrationClearance),
+        lastSalary: parseMoney(data.lastSalary),
+        pendingSalary: parseMoney(data.pendingSalary),
+        leaveEncashment: parseMoney(data.leaveEncashment),
+        bonus: parseMoney(data.bonus),
+        overtime: parseMoney(data.overtime),
+        deductions: parseMoney(data.deductions),
+        loanRecovery: parseMoney(data.loanRecovery),
+        finalSettlementAmount: parseMoney(data.finalSettlementAmount),
+        paymentMethod,
+        settlementDate: parseDate(data.settlementDate ?? null),
+        completedAt: now,
+        completedBy: performedByUserId,
+      };
+
+      await tx.employeeOffboarding.upsert({
+        where: { employeeId: id },
+        create: {
+          employeeId: id,
+          ...offboardingPayload,
+        },
+        update: offboardingPayload,
+      });
+
+      if (Array.isArray(data.assetHandovers) && data.assetHandovers.length > 0) {
+        await assetService.processEmployeeHandovers(
+          tenantId,
+          id,
+          data.assetHandovers,
+          tx,
+        );
+      }
+
+      const updated = await tx.employee.findFirst({
+        where: { id, tenantId },
+        include: {
+          department: true,
+          shift: true,
+          documents: true,
+          offboarding: true,
+          reportingManager: {
+            select: this.employeeSummarySelect,
+          },
+        },
+      });
+
+      if (!updated) {
+        throw employeeNotFoundError();
+      }
+
+      const dataRetentionUntil = computeDataRetentionUntil(now);
+      return {
+        ...updated,
+        retentionDays: OFFBOARD_RETENTION_DAYS,
+        dataRetentionUntil: dataRetentionUntil.toISOString(),
+        dataRetentionUntilLabel: formatRetentionDate(dataRetentionUntil),
+      };
+    });
+  }
+
+  async restore(id: string, tenantId: string) {
+    const employee = await prisma.employee.findFirst({
+      where: { id, tenantId, ...disabledEmployeeFilter },
+      include: { offboarding: true },
+    });
+    if (!employee) {
+      throw employeeNotFoundError();
+    }
+
+    return prisma.$transaction(async (tx) => {
+      await tx.employee.update({
+        where: { id },
+        data: {
+          status: "active",
+          isActive: true,
+          inactiveAt: null,
+          offboardedAt: null,
+          offboardedBy: null,
+        },
+      });
+
+      await tx.user.updateMany({
+        where: { employeeId: id, tenantId },
+        data: {
+          isActive: true,
+          authTokenVersion: { increment: 1 },
+        },
+      });
+
+      return tx.employee.findFirst({
+        where: { id, tenantId },
+        include: {
+          department: true,
+          shift: true,
+          documents: true,
+          offboarding: true,
+          reportingManager: {
+            select: this.employeeSummarySelect,
+          },
+        },
+      });
+    });
+  }
+
+  /**
+   * Permanently hard-delete a disabled employee and all employee-scoped records.
+   * Super Admin only (enforced in controller). Prefer waiting for the 30-day retention job.
+   */
+  async permanentDelete(id: string, tenantId: string) {
+    return hardDeleteOffboardedEmployee(id, tenantId);
   }
 
   async assignReportingManager(

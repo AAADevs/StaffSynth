@@ -24,6 +24,7 @@ import {
   Wallet,
   ScrollText,
   Network,
+  UserMinus,
 } from "lucide-react";
 import { APP_LOGO } from "@/lib/constants";
 import { useAuth } from "@/hooks/useAuth";
@@ -75,6 +76,13 @@ const hrMenuItems = [
   { title: "Team", url: "/my-team", icon: "", lucideIcon: Users, required: HR_APP_PERMISSIONS },
   { title: "Employees", url: "/employees", icon: imgIcon2, lucideIcon: Users, required: ["employees:view"] },
   {
+    title: "Disabled Employees",
+    url: "/employees/disabled",
+    icon: "",
+    lucideIcon: UserMinus,
+    required: ["employees:view"],
+  },
+  {
     title: "Attendance",
     url: "/attendance",
     icon: imgIcon4,
@@ -86,12 +94,6 @@ const hrMenuItems = [
 
   { title: "Reports", url: "/reports", icon: imgIcon5, lucideIcon: FileText, required: ["reports:view"] },
   { title: "Payroll", url: "/payroll", icon: imgIcon6, lucideIcon: DollarSign, required: ["payroll:view"] },
-  // {
-  //   title: "New Payroll",
-  //   url: "/new-payroll",
-  //   icon: imgIcon6,
-  //   lucideIcon: DollarSign,
-  // },
   {
     title: "Leave Management",
     url: "/leave-management",
@@ -222,6 +224,9 @@ export function NewSidebar() {
 
   const isNavItemActive = (url: string) => {
     if (url === "/") return location === "/";
+    // Exact match only for nested paths so /employees does not steal
+    // /employees/disabled (and similar parent/child nav pairs).
+    if (url === "/employees") return location === "/employees";
     return location === url || location.startsWith(`${url}/`);
   };
   const activeModeConfig =
@@ -475,51 +480,15 @@ export function NewSidebar() {
           <div className="flex flex-col gap-1 w-full">
             {modeItems.map((item) => {
               const isActive = isNavItemActive(item.url);
-              // Calculate text width based on item title (approximate from Figma)
-              const textWidths: { [key: string]: string } = {
-                Dashboard: "w-[72px]",
-                Employees: "w-[68.125px]",
-                "Organization Chart": "w-[130px]",
-                Departments: "w-[81.063px]",
-                Attendance: "w-[72.031px]",
-                Shifts: "w-[40px]",
-                Stats: "w-[31.875px]",
-                Reports: "w-[48.188px]",
-                Payroll: "w-[48.188px]",
-                "Leave Management": "w-[130px]",
-                Users: "w-[35.5px]",
-                Profile: "w-[72px]",
-                Leaves: "w-[65px]",
-                Team: "w-[64px]",
-                Tasks: "w-[66px]",
-                Notifications: "w-[86px]",
-                Holidays: "w-[58px]",
-                Announcements: "w-[112px]",
-                Directory: "w-[66px]",
-                "New Payroll": "w-[96.375px]",
-              };
-              const textLefts: { [key: string]: string } = {
-                Dashboard: "left-[36px]",
-                Employees: "left-[34.5px]",
-                "Organization Chart": "left-[65px]",
-                Departments: "left-[41px]",
-                Attendance: "left-[36px]",
-                Shifts: "left-[20.5px]",
-                Stats: "left-[16px]",
-                Reports: "left-[24.5px]",
-                Payroll: "left-[24.5px]",
-                "New Payroll": "left-[24.5px]",
-                "Leave Management": "left-[65px]",
-                Users: "left-[18px]",
-                Profile: "left-[36px]",
-                Leaves: "left-[33px]",
-                Team: "left-[32px]",
-                Tasks: "left-[33px]",
-                Notifications: "left-[43px]",
-                Holidays: "left-[29px]",
-                Announcements: "left-[56px]",
-                Directory: "left-[33px]",
-              };
+              const Icon = item.lucideIcon;
+              const useLucideIcon =
+                !item.icon ||
+                iconErrors[item.title] ||
+                item.title === "Shifts" ||
+                item.title === "Payroll" ||
+                item.title === "New Payroll" ||
+                item.title === "Disabled Employees";
+
               return (
                 <Link
                   key={item.title}
@@ -529,77 +498,41 @@ export function NewSidebar() {
                   }}
                 >
                   <div
-                    className={`relative rounded-[10px] transition-all duration-300 ${displayCollapsed ? "h-10 w-10 mx-auto" : "h-10 w-full"}`}
+                    className={cn(
+                      "relative flex items-center rounded-[10px] transition-all duration-300",
+                      displayCollapsed ? "h-10 w-10 mx-auto justify-center" : "h-10 w-full gap-3 px-3",
+                      isActive && "shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]",
+                    )}
                   >
-                    {isActive ? (
+                    {isActive && (
                       <div
-                        className={`absolute rounded-[10px] top-0 bg-transparent shadow-[inset_0_0_10px_rgba(255,255,255,0.1)] relative transition-all duration-300 ${displayCollapsed ? "h-10 w-10" : "h-10 left-0"}`}
-                        style={{ width: displayCollapsed ? "40px" : "224px" }}
-                      >
-                        <div
-                          className="absolute inset-0 rounded-[10px]"
-                          style={{
-                            padding: "1px",
-                            background:
-                              "linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)",
-                            WebkitMask:
-                              "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
-                            WebkitMaskComposite: "xor",
-                            mask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
-                            maskComposite: "exclude",
-                            pointerEvents: "none",
-                          }}
-                        />
-                      </div>
-                    ) : (
-                      <div
-                        className={`absolute bg-transparent rounded-[10px] top-0 transition-all duration-300 ${displayCollapsed ? "h-10 w-10" : "h-10 left-0"}`}
-                        style={{ width: displayCollapsed ? "40px" : "224px" }}
+                        className="pointer-events-none absolute inset-0 rounded-[10px]"
+                        style={{
+                          padding: "1px",
+                          background:
+                            "linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)",
+                          WebkitMask:
+                            "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
+                          WebkitMaskComposite: "xor",
+                          mask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
+                          maskComposite: "exclude",
+                        }}
                       />
                     )}
-                    <div
-                      className={`absolute flex items-center justify-center shrink-0 ${displayCollapsed ? "inset-0" : "left-3 top-3 w-4 h-4"}`}
-                    >
-                      {!item.icon || iconErrors[item.title] ? (
-                        <item.lucideIcon
-                          className="w-4 h-4 shrink-0"
+                    <div className="relative z-10 flex h-4 w-4 shrink-0 items-center justify-center">
+                      {useLucideIcon ? (
+                        <Icon
+                          className="h-4 w-4 shrink-0"
                           style={{
                             color: isActive ? "#76b4ff" : "#c3c8d9",
                             opacity: isActive ? 1 : 0.75,
                           }}
                         />
-                      ) : item.title === "Shifts" ? (
-                        // Use Timer icon directly for Shifts
-                        <Timer
-                          className="w-4 h-4 shrink-0"
-                          style={{
-                            color: isActive ? "#76b4ff" : "#c3c8d9",
-                            opacity: isActive ? 1 : 0.75,
-                          }}
-                        />
-                      ) : item.title === "Payroll" ? (
-                        // Use DollarSign icon directly for Payroll
-                        <DollarSign
-                          className="w-4 h-4 shrink-0"
-                          style={{
-                            color: isActive ? "#76b4ff" : "#c3c8d9",
-                            opacity: isActive ? 1 : 0.75,
-                          }}
-                        />
-                      ) : item.title === "New Payroll" ? (
-                        // Use DollarSign icon directly for Payroll
-                        <DollarSign
-                          className="w-4 h-4 shrink-0"
-                          style={{
-                            color: isActive ? "#76b4ff" : "#c3c8d9",
-                            opacity: isActive ? 1 : 0.75,
-                          }}
-                        />
-                      ) : !iconErrors[item.title] ? (
+                      ) : (
                         <img
                           src={item.icon}
                           alt=""
-                          className="w-4 h-4"
+                          className="h-4 w-4"
                           style={{
                             filter: isActive
                               ? "brightness(0) saturate(100%) invert(67%) sepia(99%) saturate(1352%) hue-rotate(189deg) brightness(101%) contrast(101%) drop-shadow(0px 0px 4px rgba(47, 140, 255, 0.8))"
@@ -613,41 +546,17 @@ export function NewSidebar() {
                             }))
                           }
                         />
-                      ) : (
-                        (() => {
-                          const IconComponent = {
-                            Employees: Users,
-                            "Organization Chart": Network,
-                            Departments: Building2,
-                            Attendance: Calendar,
-                            Shifts: Timer,
-                            Reports: FileText,
-                            Payroll: DollarSign,
-                            Users: UserCog,
-                          }[item.title];
-
-                          return IconComponent ? (
-                            <IconComponent
-                              className="w-4 h-4"
-                              style={{
-                                color: isActive ? "#76b4ff" : "#c3c8d9",
-                                opacity: isActive ? 1 : 0.75,
-                              }}
-                            />
-                          ) : null;
-                        })()
                       )}
                     </div>
                     {!displayCollapsed && (
-                      <div
-                        className={`absolute h-5 left-10 top-2.5 ${textWidths[item.title] || "w-auto"}`}
+                      <p
+                        className={cn(
+                          "relative z-10 truncate font-['Aeonik',sans-serif] text-sm leading-5 not-italic",
+                          isActive ? "text-[#f9faff]" : "text-[#c3c8d9]",
+                        )}
                       >
-                        <p
-                          className={`absolute font-['Aeonik',sans-serif] leading-5 ${textLefts[item.title] || "left-0"} not-italic ${isActive ? "text-[#f9faff]" : "text-[#c3c8d9]"} text-sm text-center top-[-1px] translate-x-[-50%] whitespace-nowrap`}
-                        >
-                          {item.title}
-                        </p>
-                      </div>
+                        {item.title}
+                      </p>
                     )}
                   </div>
                 </Link>

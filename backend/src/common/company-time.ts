@@ -1,4 +1,3 @@
-import { parse } from "date-fns";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { prisma } from "../services/prisma.service";
 
@@ -85,29 +84,134 @@ export function iterateCompanyDateKeys(
   return keys;
 }
 
-/** Parse device-local punch strings using company timezone (not server TZ). */
+const UTC_ISO_SUFFIX = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+/** Strip JS-style " GMT+0500" suffix from device strings before parsing. */
+export function normalizeDeviceTimeInput(raw: string): string {
+  return raw.trim().split(" GMT")[0].trim();
+}
+
+function padTimeToHms(timePart: string): string {
+  const withoutMs = timePart.replace(/\.\d+$/, "");
+  if (/^\d{1,2}:\d{2}:\d{2}$/.test(withoutMs)) {
+    const [h, m, s] = withoutMs.split(":");
+    return `${h.padStart(2, "0")}:${m}:${s}`;
+  }
+  if (/^\d{1,2}:\d{2}$/.test(withoutMs)) {
+    const [h, m] = withoutMs.split(":");
+    return `${h.padStart(2, "0")}:${m}:00`;
+  }
+  return withoutMs;
+}
+
+function parseNaiveWallClock(
+  datePart: string,
+  timePart: string,
+  timezone: string,
+): Date | null {
+  try {
+    return fromZonedTime(`${datePart}T${padTimeToHms(timePart)}`, timezone);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Parse device-local punch strings using company timezone (never server TZ).
+ * Naive wall-clock values (no Z/offset) are interpreted in `timezone`.
+ */
 export function parseDeviceLocalTimeString(
   localTime: string,
   timezone: string,
 ): Date | null {
-  const trimmed = localTime.trim();
-  const formats = [
-    "yyyy-MM-dd HH:mm:ss",
-    "yyyy-MM-dd HH:mm",
-    "yyyy/MM/dd HH:mm:ss",
-  ];
-  for (const fmt of formats) {
-    try {
-      const local = parse(trimmed, fmt, new Date());
-      if (!isNaN(local.getTime())) {
-        return fromZonedTime(local, timezone);
-      }
-    } catch {
-      // try next format
-    }
+  const trimmed = normalizeDeviceTimeInput(localTime);
+  if (!trimmed) return null;
+
+  if (UTC_ISO_SUFFIX.test(trimmed)) {
+    const instant = new Date(trimmed);
+    return isNaN(instant.getTime()) ? null : instant;
   }
-  const d = new Date(trimmed);
-  return isNaN(d.getTime()) ? null : d;
+
+  const naiveMatch = trimmed.match(
+    /^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}:\d{2}(?::\d{2})?(?:\.\d{1,3})?)/,
+  );
+  if (naiveMatch) {
+    return parseNaiveWallClock(naiveMatch[1], naiveMatch[2], timezone);
+  }
+
+  const slashMatch = trimmed.match(
+    /^(\d{4})\/(\d{2})\/(\d{2})\s+(\d{1,2}:\d{2}(?::\d{2})?)/,
+  );
+  if (slashMatch) {
+    return parseNaiveWallClock(
+      `${slashMatch[1]}-${slashMatch[2]}-${slashMatch[3]}`,
+      slashMatch[4],
+      timezone,
+    );
+  }
+
+  if (/^\d{10,13}$/.test(trimmed)) {
+    const ms =
+      trimmed.length === 13
+        ? parseInt(trimmed, 10)
+        : parseInt(trimmed, 10) * 1000;
+    const instant = new Date(ms);
+    return isNaN(instant.getTime()) ? null : instant;
+  }
+
+  return null;
+}
+
+/**
+ * Normalize ZKTeco / node-zklib punch times (Date, epoch, or string) to a UTC instant.
+ * node-zklib returns `recordTime` as a Date — do not stringify those before parsing.
+ */
+export function coerceDevicePunchInstant(
+  value: unknown,
+  timezone: string = DEFAULT_COMPANY_TIMEZONE,
+): Date | null {
+  if (value instanceof Date) {
+    return isNaN(value.getTime()) ? null : value;
+  }
+
+  if (typeof value === "number" && Number.isFinite(value)) {
+    const ms = value < 1e12 ? value * 1000 : value;
+    const instant = new Date(ms);
+    return isNaN(instant.getTime()) ? null : instant;
+  }
+
+  const rawTime = String(value ?? "").trim();
+  if (!rawTime) return null;
+
+  const parsed = parseDeviceLocalTimeString(rawTime, timezone);
+  if (parsed) return parsed;
+
+  const fallback = new Date(normalizeDeviceTimeInput(rawTime));
+  return isNaN(fallback.getTime()) ? null : fallback;
+}
+
+/**
+ * UTC-server bug: device wall clock was stored as a UTC instant (e.g. 10:54Z instead of 05:54Z).
+ * Reinterpret the UTC date/time digits as company-local wall clock.
+ */
+export function correctWallClockMisstoredUtcInstant(
+  instant: Date,
+  timezone: string,
+): Date {
+  const utcWall = formatInTimeZone(instant, "UTC", "yyyy-MM-dd HH:mm:ss");
+  return fromZonedTime(utcWall.replace(" ", "T"), timezone);
+}
+
+/** Heuristic for punches ingested before the wall-clock parser fix on UTC servers. */
+export function isLikelyWallClockStoredAsUtc(
+  instant: Date,
+  timezone: string,
+): boolean {
+  const utcHour = parseInt(formatInTimeZone(instant, "UTC", "H"), 10);
+  const tzHour = parseInt(formatInTimeZone(instant, timezone, "H"), 10);
+  let hourDiff = tzHour - utcHour;
+  if (hourDiff < 0) hourDiff += 24;
+  return hourDiff >= 4 && hourDiff <= 6 && utcHour >= 8 && utcHour <= 12;
 }
 
 export function holidayDateKey(date: Date, timezone: string): string {

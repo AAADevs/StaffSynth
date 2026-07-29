@@ -11,8 +11,10 @@ import {
   employeeDisplayName,
   getMyDirectReports,
   getMyReportingManager,
+  getMyTeamTodayStatus,
   type ReportingEmployee,
 } from "@/lib/reporting-hierarchy";
+import { TeamMemberTodayCard } from "@/components/ess/team-member-today-card";
 
 interface TeamLeaveRequest {
   id: string;
@@ -34,6 +36,12 @@ export default function MyTeam() {
   const { data: directReports = [], isLoading: reportsLoading } = useQuery<ReportingEmployee[]>({
     queryKey: ["/api/employees/me/direct-reports"],
     queryFn: getMyDirectReports,
+  });
+
+  const { data: teamTodayStatus, isLoading: teamTodayLoading } = useQuery({
+    queryKey: ["/api/my/team/today-status"],
+    queryFn: getMyTeamTodayStatus,
+    refetchInterval: 60_000,
   });
 
   const { data: reportingManager, isLoading: managerLoading } = useQuery<ReportingEmployee | null>({
@@ -69,7 +77,8 @@ export default function MyTeam() {
     },
   });
 
-  const isLoading = reportsLoading || managerLoading;
+  const isLoading = reportsLoading || managerLoading || teamTodayLoading;
+  const teamMembers = teamTodayStatus?.members ?? [];
 
   return (
     <EssPageShell className="space-y-6">
@@ -109,11 +118,16 @@ export default function MyTeam() {
       <Card className={`rounded-[16px] ${ESS_CARD_CLASS}`}>
         <CardHeader>
           <CardTitle className="text-[#f9faff]">Team Members</CardTitle>
+          {teamTodayStatus?.date && (
+            <p className="text-sm text-[#8a90a3]">
+              Today&apos;s attendance · {teamTodayStatus.date}
+            </p>
+          )}
         </CardHeader>
         <CardContent>
           {isLoading ? (
             <p className="py-10 text-center text-[#c3c8d9]">Loading your team...</p>
-          ) : directReports.length === 0 ? (
+          ) : teamMembers.length === 0 ? (
             <div className="py-12 text-center">
               <Users className="mx-auto mb-3 h-10 w-10 text-[#8fc4ff]" />
               <p className="text-[#f9faff]">No direct reports yet</p>
@@ -122,9 +136,9 @@ export default function MyTeam() {
               </p>
             </div>
           ) : (
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-              {directReports.map((employee) => (
-                <EmployeeCard key={employee.id} employee={employee} />
+            <div className="space-y-3">
+              {teamMembers.map((member) => (
+                <TeamMemberTodayCard key={member.id} member={member} />
               ))}
             </div>
           )}

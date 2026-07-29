@@ -1,10 +1,15 @@
 import { Response, NextFunction } from "express";
 import { EmployeeService } from "./employee.service";
 import { AuthRequest } from "../../src/middlewares/auth.middleware";
-import { TenantSettingController } from "../tenant/tenant.controller";
 import { zkService } from "../../src/services/zk.service";
 import { DeviceService } from "../device/device.service";
 import logger from "../../src/common/logger";
+import {
+  buildAttendanceCsv,
+  buildOffboardRecordsPdf,
+  emailOffboardExport,
+  loadOffboardExportPackage,
+} from "./employee-offboard-export.service";
 
 const employeeService = new EmployeeService();
 const deviceService = new DeviceService();
@@ -139,6 +144,125 @@ export class EmployeeController {
 
       const archived = await employeeService.softDelete(id, tenantId);
       res.json({ success: true, archived });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getDisabled(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId as string;
+      const employees = await employeeService.getDisabled(tenantId);
+      res.json(employees);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async offboard(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const id = req.params.id as string;
+      const tenantId = req.tenantId as string;
+      const performedByUserId = req.user?.id as string;
+
+      const employee = await employeeService.offboard(id, tenantId, performedByUserId, req.body);
+      res.json(employee);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async restore(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const id = req.params.id as string;
+      const tenantId = req.tenantId as string;
+      const employee = await employeeService.restore(id, tenantId);
+      res.json(employee);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async permanentDelete(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const id = req.params.id as string;
+      const tenantId = req.tenantId as string;
+
+      if (String(req.user?.role ?? "").toUpperCase() !== "SUPER_ADMIN") {
+        res.status(403).json({ message: "Only Super Admins can permanently delete employees." });
+        return;
+      }
+
+      const deleted = await employeeService.permanentDelete(id, tenantId);
+      res.json({ success: true, hardDeleted: true, ...deleted });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async downloadOffboardAttendanceCsv(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const id = req.params.id as string;
+      const tenantId = req.tenantId as string;
+
+      const pkg = await loadOffboardExportPackage(id, tenantId);
+      const csv = buildAttendanceCsv(pkg);
+      const safeCode = pkg.employee.employeeId.replace(/[^a-zA-Z0-9_-]/g, "_");
+
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="attendance-${safeCode}.csv"`,
+      );
+      res.setHeader("X-Data-Retention-Until", pkg.dataRetentionUntil.toISOString());
+      res.send(csv);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async downloadOffboardRecordsPdf(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const id = req.params.id as string;
+      const tenantId = req.tenantId as string;
+
+      const pkg = await loadOffboardExportPackage(id, tenantId);
+      const pdf = await buildOffboardRecordsPdf(pkg);
+      const safeCode = pkg.employee.employeeId.replace(/[^a-zA-Z0-9_-]/g, "_");
+
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="offboard-records-${safeCode}.pdf"`,
+      );
+      res.setHeader("X-Data-Retention-Until", pkg.dataRetentionUntil.toISOString());
+      res.send(pdf);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async emailOffboardExport(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const id = req.params.id as string;
+      const tenantId = req.tenantId as string;
+      const sentByUserId = req.user?.id as string;
+      const { email, includeCsv, includePdf } = req.body as {
+        email: string;
+        includeCsv: boolean;
+        includePdf: boolean;
+      };
+
+      const result = await emailOffboardExport({
+        employeeId: id,
+        tenantId,
+        toEmail: email,
+        includeCsv,
+        includePdf,
+        sentByUserId,
+      });
+
+      res.json({ success: true, ...result });
     } catch (error) {
       next(error);
     }

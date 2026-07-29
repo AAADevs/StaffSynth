@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Calendar,
   Users,
@@ -351,15 +351,28 @@ const statusLabel = (value: string) =>
 
 export default function Reports() {
   const currentYear = new Date().getFullYear();
+  const searchParams =
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search)
+      : new URLSearchParams();
+  const initialEmployee = searchParams.get("employee") || "all";
+  const initialMode = searchParams.get("mode");
+  const initialReportMode =
+    initialMode === "attendance" || initialMode === "payroll" || initialMode === "hr"
+      ? initialMode
+      : "hr";
+
   const [reportMode, setReportMode] = useState<"hr" | "attendance" | "payroll">(
-    "hr",
+    initialReportMode,
   );
   const [reportPeriod, setReportPeriod] = useState("month");
-  const [selectedEmployee, setSelectedEmployee] = useState<string>("all");
+  const [selectedEmployee, setSelectedEmployee] = useState<string>(initialEmployee);
   const [departmentFilter, setDepartmentFilter] = useState("all");
   const [locationFilter, setLocationFilter] = useState("all");
   const [employmentTypeFilter, setEmploymentTypeFilter] = useState("all");
-  const [statusFilter, setStatusFilter] = useState("active");
+  const [statusFilter, setStatusFilter] = useState(
+    initialEmployee !== "all" ? "all" : "active",
+  );
   const [customDateRange, setCustomDateRange] = useState<{
     from: Date | undefined;
     to: Date | undefined;
@@ -382,12 +395,29 @@ export default function Reports() {
     { value: "payroll", label: "Payroll" },
   ];
 
-  // Fetch employees for selector
-  const { data: employees = [], isLoading: employeesLoading } = useQuery<
+  // Fetch active + disabled so reports can include archived employees
+  const { data: activeEmployees = [], isLoading: employeesLoading } = useQuery<
     ReportEmployee[]
   >({
     queryKey: ["/api/employees"],
   });
+
+  const { data: disabledEmployees = [] } = useQuery<ReportEmployee[]>({
+    queryKey: ["/api/employees/disabled"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/employees/disabled");
+      if (!res.ok) return [];
+      return res.json();
+    },
+  });
+
+  const employees = useMemo(() => {
+    const byId = new Map<string, ReportEmployee>();
+    for (const employee of [...activeEmployees, ...disabledEmployees]) {
+      byId.set(String(employee.id), employee);
+    }
+    return Array.from(byId.values());
+  }, [activeEmployees, disabledEmployees]);
 
   const { data: departments = [] } = useQuery<DepartmentOption[]>({
     queryKey: ["/api/departments"],
@@ -413,12 +443,16 @@ export default function Reports() {
   ];
   const statusOptions = [
     { value: "all", label: "All Statuses" },
-    ...uniqueValues(employees.map((employee) => employee.status || undefined)).map(
-      (status) => ({
-        value: status,
-        label: statusLabel(status),
-      }),
-    ),
+    { value: "active", label: "Active" },
+    { value: "disabled", label: "Disabled" },
+    ...uniqueValues(
+      employees
+        .map((employee) => employee.status || undefined)
+        .filter((status) => status && status !== "active" && status !== "disabled"),
+    ).map((status) => ({
+      value: status,
+      label: statusLabel(status),
+    })),
   ];
   const locationOptions = [
     { value: "all", label: "All Locations" },
@@ -446,7 +480,11 @@ export default function Reports() {
   });
 
   // Fetch report data - overall or employee-specific
-  const { data: reportData, isLoading: reportLoading } = useQuery({
+  const {
+    data: reportData,
+    isLoading: reportLoading,
+    isError: reportError,
+  } = useQuery({
     queryKey: [
       "/api/reports",
       reportPeriod,
@@ -467,9 +505,7 @@ export default function Reports() {
       if (employmentTypeFilter !== "all") {
         params.set("employeeType", employmentTypeFilter);
       }
-      if (statusFilter !== "all") {
-        params.set("status", statusFilter);
-      }
+      params.set("status", statusFilter);
 
       // Add custom date range if period is "custom"
       if (
@@ -494,6 +530,7 @@ export default function Reports() {
     enabled:
       reportPeriod !== "custom" ||
       (customDateRange.from !== undefined && customDateRange.to !== undefined),
+    retry: 1,
   });
 
   const isEmployeeView = selectedEmployee !== "all";
@@ -527,7 +564,10 @@ export default function Reports() {
           department:
             employee.department?.name ||
             (employee.departmentId ? `Dept #${employee.departmentId}` : "Unassigned"),
-          status: employee.status || "active",
+          status:
+            employee.status === "disabled"
+              ? "Disabled"
+              : statusLabel(employee.status || "active"),
           risk: "Low",
         }));
 
@@ -1184,10 +1224,10 @@ export default function Reports() {
                       className="text-3xl font-semibold text-[#f9faff] mb-1"
                       style={{ fontFamily: "'Aeonik', sans-serif" }}
                     >
-                      {employeeData.stats?.presentDays > 0
+                      {(employeeData?.stats?.presentDays ?? 0) > 0
                         ? (
-                            employeeData.stats.totalHours /
-                            employeeData.stats.presentDays
+                            (employeeData?.stats?.totalHours ?? 0) /
+                            (employeeData?.stats?.presentDays ?? 1)
                           ).toFixed(1)
                         : "0.0"}
                     </div>
@@ -1427,6 +1467,16 @@ export default function Reports() {
                   </div>
                 </div>
               </div>
+            ) : reportError ? (
+              <div className="relative bg-[rgba(14,22,42,0.6)] rounded-[14px] border border-[rgba(38,52,83,0.5)] p-8 text-center">
+                <p
+                  className="text-sm text-[#c3c8d9]"
+                  style={{ fontFamily: "'Aeonik', sans-serif" }}
+                >
+                  Could not load employee analytics. Try another period or
+                  employee.
+                </p>
+              </div>
             ) : (
               <div className="space-y-6">
                 {[...Array(4)].map((_, i) => (
@@ -1515,7 +1565,7 @@ export default function Reports() {
                     </h4>
                     <div className="text-[26px] font-semibold leading-none text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       {isEmployeeView
-                        ? (employeeData.stats?.attendanceRate ?? 0)
+                        ? (employeeData?.stats?.attendanceRate ?? 0)
                         : (overallData?.attendanceRate ?? 0)}
                       %
                     </div>
@@ -1530,7 +1580,7 @@ export default function Reports() {
                     </h4>
                     <div className="text-[26px] font-semibold leading-none text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
                       {isEmployeeView
-                        ? 100 - (employeeData.stats?.attendanceRate ?? 0)
+                        ? 100 - (employeeData?.stats?.attendanceRate ?? 0)
                         : (overallData?.absenteeismRate ?? 0)}
                       %
                     </div>
@@ -2069,7 +2119,9 @@ export default function Reports() {
                                   {row.department}
                                 </td>
                                 <td className="px-4 py-3 capitalize">
-                                  {row.status}
+                                  {row.status === "disabled"
+                                    ? "Disabled"
+                                    : statusLabel(String(row.status || "active"))}
                                 </td>
                                 <td className="px-4 py-3">{row.risk}</td>
                               </>

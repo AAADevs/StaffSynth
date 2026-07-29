@@ -99,6 +99,37 @@ export function buildAttendanceListQueryKey(options: AttendanceListQueryOptions 
   ] as const;
 }
 
+export function attendanceListOptionsFromQueryKey(
+  queryKey: readonly unknown[],
+): AttendanceListQueryOptions {
+  const [
+    ,
+    employeeId,
+    startDate,
+    endDate,
+    month,
+    year,
+    activeOnly,
+    page,
+    limit,
+    source,
+  ] = queryKey;
+
+  return {
+    filters: {
+      employeeId: (employeeId as string | null) ?? null,
+      startDate: (startDate as string | null) ?? null,
+      endDate: (endDate as string | null) ?? null,
+      month: (month as number | null) ?? null,
+      year: (year as number | null) ?? null,
+      activeOnly: activeOnly === true,
+    },
+    page: typeof page === "number" ? page : undefined,
+    limit: typeof limit === "number" ? limit : undefined,
+    source: typeof source === "string" ? source : undefined,
+  };
+}
+
 function normalizeAttendanceRecord(record: Record<string, unknown>): AttendanceWithEmployee {
   const employee = record.employee as AttendanceWithEmployee["employee"] | undefined;
   const nestedEmployee = record.employee as { firstName?: string; lastName?: string } | undefined;
@@ -166,7 +197,8 @@ export function useAttendanceList(filters: AttendanceFilters, page: number, page
 
   const query = useQuery({
     queryKey,
-    queryFn: () => fetchAttendanceList(options),
+    queryFn: ({ queryKey: currentKey }) =>
+      fetchAttendanceList(attendanceListOptionsFromQueryKey(currentKey)),
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
@@ -197,9 +229,12 @@ export function useAttendanceCursorList(options: {
     source: options.source ?? "attendance",
   };
 
+  const queryKey = buildAttendanceListQueryKey(queryOptions);
+
   return useQuery<AttendanceListResponse>({
-    queryKey: buildAttendanceListQueryKey(queryOptions),
-    queryFn: () => fetchAttendanceList(queryOptions),
+    queryKey,
+    queryFn: ({ queryKey: currentKey }) =>
+      fetchAttendanceList(attendanceListOptionsFromQueryKey(currentKey)),
     enabled: options.enabled ?? true,
     staleTime: 30_000,
     // Removed refetchInterval: 30_000 — SSE events via attendance-events.ts handle

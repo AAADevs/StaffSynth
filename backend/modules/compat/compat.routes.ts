@@ -7,6 +7,12 @@ import { validateRequest } from "../../src/middlewares/validation.middleware";
 import {
   registerSchema,
   loginSchema,
+  verifySignupOtpSchema,
+  forgotPasswordSchema,
+  verifyResetOtpSchema,
+  resetPasswordSchema,
+  resendAuthOtpSchema,
+  changePasswordSchema,
   myAnnouncementsQuerySchema,
   myDirectoryQuerySchema,
   myHolidayQuerySchema,
@@ -21,7 +27,7 @@ import { SubscriptionPlanController } from "../subscription-plans/subscription-p
 import { Role } from "@prisma/client";
 import { SubscriptionController } from "../subscriptions/subscription.controller";
 import { OnboardingController } from "../onboarding/onboarding.controller";
-import { upload } from "../../src/middlewares/upload.middleware";
+import { upload, documentUpload } from "../../src/middlewares/upload.middleware";
 
 const router = Router();
 const userController = new UserController();
@@ -37,7 +43,39 @@ router.post("/auth/signin", validateRequest(loginSchema), (req, res, next) =>
 router.post("/auth/signup", validateRequest(registerSchema), (req, res, next) =>
   userController.register(req, res, next),
 );
+router.post(
+  "/auth/verify-signup-otp",
+  validateRequest(verifySignupOtpSchema),
+  (req, res, next) => userController.verifySignupOtp(req, res, next),
+);
+router.post(
+  "/auth/forgot-password",
+  validateRequest(forgotPasswordSchema),
+  (req, res, next) => userController.forgotPassword(req, res, next),
+);
+router.post(
+  "/auth/verify-reset-otp",
+  validateRequest(verifyResetOtpSchema),
+  (req, res, next) => userController.verifyResetOtp(req, res, next),
+);
+router.post(
+  "/auth/reset-password",
+  validateRequest(resetPasswordSchema),
+  (req, res, next) => userController.resetPassword(req, res, next),
+);
+router.post(
+  "/auth/resend-otp",
+  validateRequest(resendAuthOtpSchema),
+  (req, res, next) => userController.resendAuthOtp(req, res, next),
+);
 router.get("/logout", (req, res, next) => userController.logout(req, res, next));
+router.post(
+  "/auth/change-password",
+  authMiddleware,
+  tenantIsolationMiddleware,
+  validateRequest(changePasswordSchema),
+  (req, res, next) => userController.changePassword(req as any, res, next),
+);
 
 // Public subscription plan catalog
 router.get("/subscription-plans", (req, res, next) =>
@@ -73,6 +111,15 @@ router.post(
   ]),
   upload.single("file"),
   (req, res, next) => compat.uploadPhoto(req, res, next),
+);
+router.post(
+  "/documents/upload",
+  requireAnyPermission([
+    { resource: "employees", action: "create" },
+    { resource: "employees", action: "edit" },
+  ]),
+  documentUpload.single("document"),
+  (req, res, next) => compat.uploadDocument(req, res, next),
 );
 router.post("/objects/upload", requirePermission("settings", "edit"), upload.single("file"), (req, res, next) =>
   compat.uploadObject(req, res, next),
@@ -245,6 +292,9 @@ router.post("/my/leave-requests", (req, res, next) =>
 router.delete("/my/leave-requests/:id", (req, res, next) =>
   compat.cancelMyLeaveRequest(req, res, next),
 );
+router.get("/my/team/today-status", (req, res, next) =>
+  compat.getMyTeamTodayStatus(req, res, next),
+);
 router.get("/my/team/leave-requests", (req, res, next) =>
   compat.getMyTeamLeaveRequests(req, res, next),
 );
@@ -287,6 +337,9 @@ router.get("/leave-settings-audit", requirePermission("leaves", "view"), (req, r
 
 router.get("/system/super-admins/current", requireSystemRole(Role.SUPER_ADMIN), (req, res, next) =>
   compat.getCurrentSuperAdmin(req, res, next),
+);
+router.get("/system/online-users", requireSystemRole(Role.SUPER_ADMIN), (req, res, next) =>
+  compat.getOnlineUsers(req, res, next),
 );
 router.delete("/system/super-admins/current", requireSystemRole(Role.SUPER_ADMIN), (req, res, next) =>
   compat.deleteCurrentSuperAdmin(req, res, next),
@@ -355,6 +408,9 @@ router.post("/admin/attendance/reprocess", requirePermission("attendance", "mana
 router.post("/admin/attendance/dedup", requirePermission("attendance", "manage"), (req, res, next) => compat.dedupAttendance(req, res, next));
 router.post("/admin/attendance/fix-timezone-offset", requirePermission("attendance", "manage"), (req, res, next) =>
   compat.fixTimezoneOffset(req, res, next),
+);
+router.post("/admin/attendance/repair-device-timestamps", requirePermission("attendance", "manage"), (req, res, next) =>
+  compat.repairDeviceWallClockTimestamps(req, res, next),
 );
 router.get("/admin/device-mapping/unmapped", requirePermission("biometric_devices", "view"), (req, res, next) =>
   compat.getUnmappedDeviceUsers(req, res, next),

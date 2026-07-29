@@ -93,6 +93,7 @@ export async function onPunchProcessed(ctx: PunchNotifyContext): Promise<void> {
           : "Initial sync — check-out",
       message: `${label} ${actionLabel} at ${timeStr}`,
       meta: {
+        audience: "super_admin",
         employeeId: ctx.employeeId,
         deviceUserId: ctx.deviceUserId,
         deviceId: ctx.deviceId,
@@ -140,7 +141,7 @@ export async function notifyInitialImportSummary(
     type: "attendance.initial_import_complete",
     title: `Initial ${sourceLabel} complete`,
     message: `Processed ${stats.processed} punch(es)${devicePart}. ${stats.failed} failed, ${stats.skipped} skipped.`,
-    meta: { ...stats },
+    meta: { audience: "super_admin", ...stats },
     dedupeHash: createHash("sha256")
       .update(
         `${tenantId}:initial_complete:${stats.source}:${stats.deviceId ?? "all"}:${Date.now()}`,

@@ -130,7 +130,10 @@ function loanToForm(loan: EmployeeLoan) {
 export default function LoansAdvancesPage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const [searchTerm, setSearchTerm] = useState("");
+  const [searchTerm, setSearchTerm] = useState(() => {
+    if (typeof window === "undefined") return "";
+    return new URLSearchParams(window.location.search).get("employee") || "";
+  });
   const [typeFilter, setTypeFilter] = useState<"all" | "loan" | "advance">("all");
   const [archiveView, setArchiveView] = useState<"active" | "archived">("active");
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -283,11 +286,15 @@ export default function LoansAdvancesPage() {
   });
 
   const filteredLoans = useMemo(() => {
+    const term = searchTerm.toLowerCase();
     return loans.filter((loan) => {
       const name = loan.employeeName ?? "";
       const matchesSearch =
-        name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        loan.employeeId.toLowerCase().includes(searchTerm.toLowerCase());
+        !term ||
+        name.toLowerCase().includes(term) ||
+        String(loan.employeeId || "").toLowerCase().includes(term) ||
+        String(loan.employee?.id || "").toLowerCase().includes(term) ||
+        String(loan.employee?.employeeId || "").toLowerCase().includes(term);
       const matchesType = typeFilter === "all" || loan.loanType === typeFilter;
       return matchesSearch && matchesType;
     });

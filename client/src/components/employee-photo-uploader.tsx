@@ -45,6 +45,7 @@ export function EmployeePhotoUploader({
   const { toast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [isCropping, setIsCropping] = useState(false);
   const [cropSession, setCropSession] = useState<CropSession | null>(null);
   const [zoom, setZoom] = useState(1.2);
@@ -308,35 +309,98 @@ export function EmployeePhotoUploader({
     setError(null);
   };
 
+  const resolvePhotoSrc = (src: string) => {
+    if (src.startsWith("data:") || src.startsWith("http") || src.startsWith("/")) {
+      return src;
+    }
+    return `/uploads/${src}`;
+  };
+
   return (
     <>
-      <button
-        type="button"
-        onClick={handleUploadClick}
-        className="relative h-[36px] w-[190px] bg-transparent rounded-[10px] overflow-hidden hover:opacity-80 transition-opacity shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]"
+      <div
+        className={cn(
+          "flex w-full items-center gap-4 rounded-[14px] px-4 py-3.5",
+          value
+            ? "bg-[rgba(178,76,255,0.08)] ring-1 ring-[rgba(178,76,255,0.22)]"
+            : "bg-[rgba(14,22,42,0.55)]",
+        )}
       >
-        {/* Liquid-button border effect */}
-        <div 
-          className="absolute inset-0 rounded-[10px] z-0"
-          style={{
-            padding: '1px',
-            background: 'linear-gradient(-45deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.15) 25%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.15) 75%, rgba(255,255,255,0.4) 100%)',
-            WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-            WebkitMaskComposite: 'xor',
-            mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-            maskComposite: 'exclude',
-            pointerEvents: 'none'
-          }}
-        />
-        <div className="absolute inset-0 bg-[rgba(8,13,31,0.6)] rounded-[10px] z-0" />
-        <div className="absolute inset-0 bg-gradient-to-b from-[#b24cff] to-[#ff3fbf] opacity-10 rounded-[10px] z-0" />
-        <div className="relative flex items-center justify-center gap-2 h-full z-10">
-          <Upload className="w-4 h-4 text-[#c3c8d9]" />
-          <span className="text-sm text-[#c3c8d9] leading-5" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-            Upload Profile Picture
-          </span>
+        {value ? (
+          <button
+            type="button"
+            onClick={() => setIsPreviewOpen(true)}
+            className="relative h-16 w-16 shrink-0 overflow-hidden rounded-full bg-[rgba(38,52,83,0.55)] ring-2 ring-[rgba(178,76,255,0.35)] cursor-zoom-in transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b24cff]"
+            aria-label="View profile photo"
+          >
+            <img
+              src={resolvePhotoSrc(value)}
+              alt="Profile"
+              className="h-full w-full object-cover"
+            />
+          </button>
+        ) : (
+          <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-full bg-[rgba(38,52,83,0.55)] ring-2 ring-[rgba(178,76,255,0.35)]">
+            <div
+              className="flex h-full w-full items-center justify-center bg-[rgba(14,22,42,0.8)] text-sm font-medium text-[#c3c8d9]"
+              style={{ fontFamily: "'Aeonik', sans-serif" }}
+            >
+              {(fallbackLabel || "EE").slice(0, 2).toUpperCase()}
+            </div>
+          </div>
+        )}
+
+        <div className="min-w-0 flex-1">
+          <p
+            className="text-sm font-medium text-[#f9faff] leading-5"
+            style={{ fontFamily: "'Aeonik', sans-serif" }}
+          >
+            Profile photo
+          </p>
+          <p
+            className="mt-0.5 text-[11px] text-[#676d7f] leading-4"
+            style={{ fontFamily: "'Aeonik', sans-serif" }}
+          >
+            JPG, PNG, or WEBP · Max 5MB · Cropped to square
+          </p>
+          {error && (
+            <p
+              className="mt-1 text-[11px] text-[#ff3e7a] leading-4"
+              style={{ fontFamily: "'Aeonik', sans-serif" }}
+            >
+              {error}
+            </p>
+          )}
         </div>
-      </button>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {value && (
+            <button
+              type="button"
+              onClick={handleRemove}
+              className="inline-flex h-8 items-center rounded-lg px-3 text-[11px] font-medium text-[#676d7f] hover:bg-[rgba(255,62,122,0.12)] hover:text-[#ff3e7a] transition-colors"
+              style={{ fontFamily: "'Aeonik', sans-serif" }}
+            >
+              Remove
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleUploadClick}
+            className={cn(
+              "inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[11px] font-medium transition-colors",
+              value
+                ? "bg-[rgba(14,22,42,0.8)] text-[#c3c8d9] hover:text-[#f9faff]"
+                : "bg-[rgba(178,76,255,0.2)] text-[#f9faff] hover:bg-[rgba(178,76,255,0.32)]",
+            )}
+            style={{ fontFamily: "'Aeonik', sans-serif" }}
+          >
+            <Upload className="h-3.5 w-3.5" />
+            {value ? "Change" : "Upload"}
+          </button>
+        </div>
+      </div>
+
       <input
         ref={fileInputRef}
         type="file"
@@ -345,12 +409,36 @@ export function EmployeePhotoUploader({
         onChange={handleFileChange}
       />
 
+      <Dialog open={isPreviewOpen} onOpenChange={setIsPreviewOpen}>
+        <DialogContent className="sm:max-w-[420px] bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.6)] text-[#f9faff] p-4">
+          <DialogHeader>
+            <DialogTitle className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              Profile photo
+            </DialogTitle>
+            <DialogDescription className="sr-only">
+              Full-size profile photo preview
+            </DialogDescription>
+          </DialogHeader>
+          {value && (
+            <div className="mx-auto overflow-hidden rounded-2xl bg-[rgba(5,8,20,0.8)]">
+              <img
+                src={resolvePhotoSrc(value)}
+                alt="Profile photo preview"
+                className="max-h-[70vh] w-full object-contain"
+              />
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={isCropping} onOpenChange={handleCropDialogOpenChange}>
         <DialogContent className="sm:max-w-[460px] bg-[rgba(8,13,31,0.95)] border-[rgba(38,52,83,0.6)] text-[#f9faff]">
           <DialogHeader>
-            <DialogTitle className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>Crop Photo</DialogTitle>
+            <DialogTitle className="text-[#f9faff]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+              Crop Photo
+            </DialogTitle>
             <DialogDescription className="text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-              Drag the image to re-center and use the zoom slider to adjust framing.
+              Drag to re-center, then use the zoom slider to frame the face.
             </DialogDescription>
           </DialogHeader>
 
@@ -383,7 +471,10 @@ export function EmployeePhotoUploader({
           </div>
 
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs font-medium text-[#c3c8d9]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
+            <div
+              className="flex items-center justify-between text-xs font-medium text-[#c3c8d9]"
+              style={{ fontFamily: "'Aeonik', sans-serif" }}
+            >
               <span>Zoom</span>
               <span>{zoom.toFixed(2)}x</span>
             </div>
@@ -397,7 +488,13 @@ export function EmployeePhotoUploader({
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="ghost" size="sm" onClick={() => handleCropDialogOpenChange(false)} className="text-[#c3c8d9] hover:text-[#f9faff]">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => handleCropDialogOpenChange(false)}
+              className="text-[#c3c8d9] hover:text-[#f9faff]"
+            >
               Cancel
             </Button>
             <PurpleLiquidButton
@@ -413,12 +510,6 @@ export function EmployeePhotoUploader({
           </div>
         </DialogContent>
       </Dialog>
-
-      {error && (
-        <p className="mt-2 text-xs text-[#ff3e7a]" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-          {error}
-        </p>
-      )}
     </>
   );
 }

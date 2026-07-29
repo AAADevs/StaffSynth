@@ -4,6 +4,7 @@ import { socketService } from './src/services/socket.service';
 import { initAttendanceWorker } from './src/services/queue.service';
 import { initInvitationEmailQueue } from './src/services/invitation-email.queue';
 import { startAttendanceSchedulers } from './src/attendance/attendance-scheduler.service';
+import { startOffboardRetentionScheduler } from './modules/employee/employee-retention.scheduler';
 import { restoreActiveEmployeeAttendance } from './modules/employee/employee-archive.service';
 import { prisma } from './src/services/prisma.service';
 import logger from './src/common/logger';
@@ -38,6 +39,13 @@ server.listen(port, async () => {
     logger.info('Attendance schedulers started');
   } catch (error) {
     logger.error('Failed to start attendance schedulers', error);
+  }
+
+  try {
+    startOffboardRetentionScheduler();
+    logger.info('Offboard retention scheduler started');
+  } catch (error) {
+    logger.error('Failed to start offboard retention scheduler', error);
   }
 
   try {

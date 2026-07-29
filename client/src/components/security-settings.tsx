@@ -5,7 +5,6 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { useState } from "react";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
-import { SubscriptionManagement } from "@/components/subscription-management";
 
 export function SecuritySettings({ isBasicUser = false }: { isBasicUser?: boolean }) {
   const { toast } = useToast();
@@ -19,6 +18,7 @@ export function SecuritySettings({ isBasicUser = false }: { isBasicUser?: boolea
       const response = await fetch("/api/auth/change-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify(data),
       });
       if (!response.ok) {
@@ -27,10 +27,12 @@ export function SecuritySettings({ isBasicUser = false }: { isBasicUser?: boolea
       }
       return response.json();
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
       toast({
         title: "Success",
-        description: "Your password has been changed successfully",
+        description:
+          data?.message ||
+          "Your password has been changed. Other devices were signed out.",
       });
       setCurrentPassword("");
       setNewPassword("");
@@ -250,10 +252,6 @@ export function SecuritySettings({ isBasicUser = false }: { isBasicUser?: boolea
         </div>
       </div>
 
-      {/* Subscription Management Section */}
-      <div className="mt-6">
-        <SubscriptionManagement />
-      </div>
     </>
   );
 }
