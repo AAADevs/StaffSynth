@@ -14,6 +14,8 @@ import {
 import { assertWorkDatesMutable } from "../../src/payroll/payroll-period-lock.service";
 import { leaveAccrualService } from "./leave-accrual.service";
 import { assertEmployeeOperational } from "../employee/employee.filters";
+import { sendLeaveApprovedEmail } from "../../src/services/leave-email.service";
+import logger from "../../src/common/logger";
 
 function inferLeaveType(name: string): LeaveType {
   const normalized = name.toLowerCase();
@@ -454,7 +456,7 @@ export class LeaveService {
   ) {
     const normalizedStatus = status.toUpperCase() as LeaveStatus;
 
-    return prisma.$transaction(async (tx) => {
+    const { leave, newlyApproved } = await prisma.$transaction(async (tx) => {
       const existingLeave = await tx.leaveApplication.findFirst({
         where: { id, tenantId },
         include: {
@@ -578,7 +580,69 @@ export class LeaveService {
         );
       }
 
-      return leave;
+      return {
+        leave,
+        newlyApproved: willBeApproved && !wasApproved,
+      };
+    });
+
+    if (newlyApproved) {
+      void this.notifyLeaveApproved(leave.id, tenantId).catch((error) => {
+        logger.error("Failed to send leave approved email", {
+          leaveId: leave.id,
+          tenantId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    }
+
+    return leave;
+  }
+
+  private async notifyLeaveApproved(leaveId: string, tenantId: string) {
+    const leave = await prisma.leaveApplication.findFirst({
+      where: { id: leaveId, tenantId },
+      include: {
+        employee: {
+          select: {
+            firstName: true,
+            lastName: true,
+            email: true,
+            user: { select: { email: true } },
+          },
+        },
+        policy: {
+          select: { name: true },
+        },
+      },
+    });
+
+    if (!leave) return;
+
+    const to = leave.employee.email?.trim() || leave.employee.user?.email?.trim();
+    if (!to) {
+      logger.warn("Leave approved email skipped: employee has no email", {
+        leaveId,
+        tenantId,
+        employeeId: leave.employeeId,
+      });
+      return;
+    }
+
+    await sendLeaveApprovedEmail({
+      to,
+      firstName: leave.employee.firstName,
+      leaveTypeName: leave.policy.name,
+      startDateLabel: formatInTimeZone(leave.startDate, "UTC", "yyyy-MM-dd"),
+      endDateLabel: formatInTimeZone(leave.endDate, "UTC", "yyyy-MM-dd"),
+      totalDays: Number(leave.totalDays),
+      approvalComment: leave.approvalComment,
+    });
+
+    logger.info("Leave approved email sent", {
+      leaveId,
+      tenantId,
+      to,
     });
   }
 
