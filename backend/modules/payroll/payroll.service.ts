@@ -23,6 +23,13 @@ import {
   assertPeriodInApprovalScope,
   type PayrollApprovalScope,
 } from "./payroll-approval-scope";
+import {
+  buildPayrollPeriodLabel,
+  buildSalarySlipFileName,
+  mapWithConcurrency,
+  sendSalarySlipEmail,
+} from "../../src/services/payroll-email.service";
+import logger from "../../src/common/logger";
 
 const db = prisma as any;
 
@@ -723,6 +730,9 @@ export class PayrollService {
       throw new Error("Only approved payroll periods can be locked/paid");
     }
 
+    // Only email slips on the first lock transition (approved → locked).
+    const shouldEmailSalarySlips = period.status === "approved";
+
     const now = new Date();
     const result = await prisma.$transaction(async (tx) => {
       const payrolls = await tx.payroll.findMany({
@@ -778,8 +788,27 @@ export class PayrollService {
         tx,
       );
 
-      return { updatedPeriod, paidCount: payrollIds.length, attendanceRecordsLocked };
+      return {
+        updatedPeriod,
+        paidCount: payrollIds.length,
+        payrollIds,
+        attendanceRecordsLocked,
+      };
     });
+
+    if (shouldEmailSalarySlips && result.payrollIds.length > 0) {
+      void this.notifySalarySlipsForPaidPayrolls(
+        tenantId,
+        result.updatedPeriod,
+        result.payrollIds,
+      ).catch((error) => {
+        logger.error("Failed to send salary slip emails after payroll lock", {
+          tenantId,
+          periodId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    }
 
     const heldCount = await prisma.payroll.count({
       where: { tenantId, periodId, onHold: true } as any,
@@ -792,6 +821,87 @@ export class PayrollService {
       attendanceRecordsLocked: result.attendanceRecordsLocked,
       period: mapPeriod(result.updatedPeriod),
     };
+  }
+
+  private async notifySalarySlipsForPaidPayrolls(
+    tenantId: string,
+    period: { periodStart?: Date | string; periodEnd?: Date | string },
+    payrollIds: string[],
+  ) {
+    const records = await db.payroll.findMany({
+      where: {
+        tenantId,
+        id: { in: payrollIds },
+        onHold: false,
+        status: "PAID",
+      },
+      select: {
+        id: true,
+        netSalary: true,
+        employee: {
+          select: {
+            employeeId: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            currency: true,
+          },
+        },
+      },
+    });
+
+    const periodLabel = buildPayrollPeriodLabel(
+      period.periodStart ?? new Date(),
+      period.periodEnd ?? new Date(),
+    );
+
+    await mapWithConcurrency(records, 3, async (record: any) => {
+      const to = record.employee?.email?.trim();
+      if (!to) {
+        logger.warn("Salary slip email skipped: employee has no email", {
+          tenantId,
+          payrollId: record.id,
+          employeeCode: record.employee?.employeeId,
+        });
+        return;
+      }
+
+      try {
+        const pdfBuffer = await this.generateSalarySlipPdfForEmployee(
+          tenantId,
+          record.id,
+        );
+        const pdfFileName = buildSalarySlipFileName({
+          employeeCode: record.employee.employeeId,
+          periodStart: period.periodStart ?? new Date(),
+        });
+
+        await sendSalarySlipEmail({
+          to,
+          firstName: record.employee.firstName,
+          lastName: record.employee.lastName,
+          employeeCode: record.employee.employeeId,
+          periodLabel,
+          netSalary: toNumber(record.netSalary),
+          currency: record.employee.currency || "PKR",
+          pdfBuffer,
+          pdfFileName,
+        });
+
+        logger.info("Salary slip email sent", {
+          tenantId,
+          payrollId: record.id,
+          to,
+        });
+      } catch (error) {
+        logger.error("Failed to send salary slip email", {
+          tenantId,
+          payrollId: record.id,
+          to,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    });
   }
 
   async savePayrollRecord(tenantId: string, data: any) {

@@ -16,6 +16,18 @@ import {
   assetService,
   type AssetAllocationInput,
 } from "../assets/asset.service";
+import {
+  notifyEmployeeOffboarded,
+  notifyEmployeeOnboarded,
+} from "../../src/services/employee-lifecycle-email.service";
+import logger from "../../src/common/logger";
+
+function formatDateLabel(value: Date | string | null | undefined): string | null {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString().slice(0, 10);
+}
 
 type EmployeeTreeNode = {
   id: string;
@@ -361,25 +373,59 @@ export class EmployeeService {
       );
     }
 
-    if (hasDocumentFields || hasAssetAllocations) {
-      return prisma.employee.findFirst({
-        where: { id: employee.id, tenantId },
-        include: {
-          department: true,
-          shift: true,
-          documents: true,
-          assetAssignments: {
-            where: { status: "ACTIVE" },
-            include: { asset: true },
-          },
-          reportingManager: {
-            select: this.employeeSummarySelect,
-          },
-        },
-      });
+    const created =
+      hasDocumentFields || hasAssetAllocations
+        ? await prisma.employee.findFirst({
+            where: { id: employee.id, tenantId },
+            include: {
+              department: true,
+              shift: true,
+              documents: true,
+              assetAssignments: {
+                where: { status: "ACTIVE" },
+                include: { asset: true },
+              },
+              reportingManager: {
+                select: this.employeeSummarySelect,
+              },
+            },
+          })
+        : employee;
+
+    if (!created) {
+      throw employeeNotFoundError();
     }
 
-    return employee;
+    const departmentName =
+      "department" in created && created.department
+        ? (created.department as { name?: string }).name ?? null
+        : (
+            await prisma.department.findFirst({
+              where: { id: created.departmentId, tenantId },
+              select: { name: true },
+            })
+          )?.name ?? null;
+
+    void notifyEmployeeOnboarded({
+      tenantId,
+      details: {
+        employeeCode: created.employeeId,
+        firstName: created.firstName,
+        lastName: created.lastName,
+        email: created.email,
+        departmentName,
+        position: created.position,
+        hireDateLabel: formatDateLabel(created.hireDate),
+      },
+    }).catch((error) => {
+      logger.error("Failed to notify onboarding emails", {
+        tenantId,
+        employeeId: created.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+
+    return created;
   }
 
   async getAll(tenantId: string) {
@@ -743,6 +789,28 @@ export class EmployeeService {
         dataRetentionUntil: dataRetentionUntil.toISOString(),
         dataRetentionUntilLabel: formatRetentionDate(dataRetentionUntil),
       };
+    }).then((result) => {
+      void notifyEmployeeOffboarded({
+        tenantId,
+        details: {
+          employeeCode: result.employeeId,
+          firstName: result.firstName,
+          lastName: result.lastName,
+          email: result.email,
+          departmentName: result.department?.name ?? null,
+          position: result.position,
+          lastWorkingDayLabel: formatDateLabel(result.offboarding?.lastWorkingDay),
+          reasonForLeaving: result.offboarding?.reasonForLeaving ?? null,
+        },
+      }).catch((error) => {
+        logger.error("Failed to notify offboarding emails", {
+          tenantId,
+          employeeId: result.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+
+      return result;
     });
   }
 
