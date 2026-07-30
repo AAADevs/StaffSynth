@@ -1,5 +1,5 @@
 import { Response, NextFunction } from "express";
-import { Role } from "@prisma/client";
+import { Role, SubscriptionStatus } from "@prisma/client";
 import { AuthRequest } from "../../src/middlewares/auth.middleware";
 import { subscriptionService } from "./subscription.service";
 import { subscriptionPlanService } from "../subscription-plans/subscription-plan.service";
@@ -93,13 +93,18 @@ export class SubscriptionController {
         return res.status(404).json({ message: "No subscription found" });
       }
 
-      const expiryDate = new Date(subscriptionStatus.subscription.expiryDate);
-      const daysRemaining = Math.ceil(
-        (expiryDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24),
-      );
+      const periodEnd = subscriptionStatus.subscription.currentPeriodEnd
+        ? new Date(subscriptionStatus.subscription.currentPeriodEnd)
+        : null;
+      const daysRemaining = periodEnd
+        ? Math.ceil(
+            (periodEnd.getTime() - Date.now()) / (1000 * 60 * 60 * 24),
+          )
+        : 0;
 
       res.json({
         ...subscriptionStatus.subscription,
+        expiryDate: periodEnd,
         isActive: subscriptionStatus.isActive,
         daysRemaining: daysRemaining > 0 ? daysRemaining : 0,
         plan: subscriptionStatus.plan,
@@ -143,16 +148,18 @@ export class SubscriptionController {
       }
 
       const now = new Date();
-      const expiryDate = new Date(now);
-      expiryDate.setDate(
-        expiryDate.getDate() + (Number(plan.monthlyPrice) > 0 ? 30 : 3),
+      const currentPeriodEnd = new Date(now);
+      const isPaid = Number(plan.monthlyPrice) > 0;
+      currentPeriodEnd.setDate(
+        currentPeriodEnd.getDate() + (isPaid ? 30 : 15),
       );
 
       const created = await subscriptionService.create({
         tenantId,
         planId: plan.id,
+        status: isPaid ? SubscriptionStatus.ACTIVE : SubscriptionStatus.TRIALING,
         startDate: now,
-        expiryDate,
+        currentPeriodEnd,
       });
 
       res.json({

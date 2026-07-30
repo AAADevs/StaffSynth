@@ -100,7 +100,7 @@ export class SubscriptionPlanService {
         features: [
           "Basic attendance tracking",
           "Employee management",
-          "3-day trial",
+          "15-day trial",
         ],
         isActive: true,
         isDefault: true,

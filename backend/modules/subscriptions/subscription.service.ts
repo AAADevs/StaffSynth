@@ -1,4 +1,4 @@
-import { SubscriptionStatus } from "@prisma/client";
+import { PaymentProvider, SubscriptionStatus } from "@prisma/client";
 import { prisma } from "../../src/services/prisma.service";
 import { subscriptionPlanService } from "../subscription-plans/subscription-plan.service";
 
@@ -6,9 +6,19 @@ export interface CreateSubscriptionInput {
   tenantId: string;
   planId: string;
   status?: SubscriptionStatus;
-  startDate: Date;
-  expiryDate: Date;
+  startDate?: Date;
+  currentPeriodEnd?: Date | null;
+  provider?: PaymentProvider | null;
+  providerSubscriptionId?: string | null;
+  providerCustomerId?: string | null;
+  providerPriceId?: string | null;
 }
+
+const ACCESS_STATUSES: SubscriptionStatus[] = [
+  SubscriptionStatus.TRIALING,
+  SubscriptionStatus.ACTIVE,
+  SubscriptionStatus.PAST_DUE,
+];
 
 export class SubscriptionService {
   async create(data: CreateSubscriptionInput) {
@@ -16,15 +26,22 @@ export class SubscriptionService {
       data: {
         tenantId: data.tenantId,
         planId: data.planId,
-        status: data.status ?? SubscriptionStatus.active,
-        startDate: data.startDate,
-        expiryDate: data.expiryDate,
+        status: data.status ?? SubscriptionStatus.TRIALING,
+        startDate: data.startDate ?? new Date(),
+        currentPeriodEnd: data.currentPeriodEnd ?? null,
+        provider: data.provider ?? null,
+        providerSubscriptionId: data.providerSubscriptionId ?? null,
+        providerCustomerId: data.providerCustomerId ?? null,
+        providerPriceId: data.providerPriceId ?? null,
       },
       include: { plan: true },
     });
   }
 
   async createTrialForTenant(tenantId: string) {
+    const existing = await this.findByTenantId(tenantId);
+    if (existing) return existing;
+
     let defaultPlan = await subscriptionPlanService.findDefault();
     if (!defaultPlan) {
       await subscriptionPlanService.initializeDefaultPlans();
@@ -35,14 +52,15 @@ export class SubscriptionService {
     }
 
     const now = new Date();
-    const expiryDate = new Date(now);
-    expiryDate.setDate(expiryDate.getDate() + 3);
+    const currentPeriodEnd = new Date(now);
+    currentPeriodEnd.setDate(currentPeriodEnd.getDate() + 15);
 
     return this.create({
       tenantId,
       planId: defaultPlan.id,
+      status: SubscriptionStatus.TRIALING,
       startDate: now,
-      expiryDate,
+      currentPeriodEnd,
     });
   }
 
@@ -54,19 +72,15 @@ export class SubscriptionService {
   }
 
   async findByTenantId(tenantId: string) {
-    return prisma.subscription.findFirst({
-      where: { tenantId, status: SubscriptionStatus.active },
-      orderBy: { createdAt: "desc" },
+    return prisma.subscription.findUnique({
+      where: { tenantId },
       include: { plan: true },
     });
   }
 
   async findAllByTenantId(tenantId: string) {
-    return prisma.subscription.findMany({
-      where: { tenantId },
-      orderBy: { createdAt: "desc" },
-      include: { plan: true },
-    });
+    const subscription = await this.findByTenantId(tenantId);
+    return subscription ? [subscription] : [];
   }
 
   async update(
@@ -74,9 +88,13 @@ export class SubscriptionService {
     data: {
       planId?: string;
       status?: SubscriptionStatus;
-      expiryDate?: Date;
-      cancelledAt?: Date;
-      cancelledReason?: string;
+      currentPeriodEnd?: Date | null;
+      cancelledAt?: Date | null;
+      cancelledReason?: string | null;
+      provider?: PaymentProvider | null;
+      providerSubscriptionId?: string | null;
+      providerCustomerId?: string | null;
+      providerPriceId?: string | null;
     },
   ) {
     const subscription = await prisma.subscription.findUnique({ where: { id } });
@@ -86,10 +104,12 @@ export class SubscriptionService {
     if (data.planId && data.planId !== subscription.planId) {
       const plan = await subscriptionPlanService.findById(data.planId);
       if (plan && Number(plan.monthlyPrice) > 0) {
-        const newExpiry = new Date();
-        newExpiry.setDate(newExpiry.getDate() + 30);
-        updateData.expiryDate = newExpiry;
-        updateData.status = SubscriptionStatus.active;
+        const newPeriodEnd = new Date();
+        newPeriodEnd.setDate(newPeriodEnd.getDate() + 30);
+        updateData.currentPeriodEnd = newPeriodEnd;
+        updateData.status = SubscriptionStatus.ACTIVE;
+      } else if (plan && Number(plan.monthlyPrice) === 0) {
+        updateData.status = SubscriptionStatus.TRIALING;
       }
     }
 
@@ -102,9 +122,9 @@ export class SubscriptionService {
 
   async cancel(id: string, reason?: string) {
     return this.update(id, {
-      status: SubscriptionStatus.cancelled,
+      status: SubscriptionStatus.CANCELED,
       cancelledAt: new Date(),
-      cancelledReason: reason,
+      cancelledReason: reason ?? null,
     });
   }
 
@@ -120,9 +140,12 @@ export class SubscriptionService {
       };
     }
 
+    const periodOk =
+      !subscription.currentPeriodEnd ||
+      subscription.currentPeriodEnd > new Date();
+
     const isActive =
-      subscription.status === SubscriptionStatus.active &&
-      subscription.expiryDate > new Date();
+      ACCESS_STATUSES.includes(subscription.status) && periodOk;
 
     return {
       isActive,

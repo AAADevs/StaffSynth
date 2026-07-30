@@ -489,7 +489,7 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
       : mode === "signup"
         ? invitationToken
           ? "You've been invited! Create your account to join the team."
-          : "Create your company workspace and start your 3-day free trial. You'll be the admin."
+          : "Create your company workspace and start your 15-day free trial. You'll be the admin."
         : mode === "signup-otp"
           ? `Enter the 6-digit code sent to ${email} to verify your account`
           : mode === "reset-otp"

@@ -281,7 +281,7 @@ export function SubscriptionBilling() {
                   <span className="text-2xl font-bold text-[#f9faff]">{priceLabel}</span>
                   <span className="text-sm text-[#c3c8d9]">
                     {plan.monthlyPrice === 0
-                      ? "/3 days"
+                      ? "/15 days"
                       : `/${billingInterval === "yearly" ? "year" : "month"}`}
                   </span>
                 </div>

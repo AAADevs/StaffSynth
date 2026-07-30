@@ -20,7 +20,7 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlanDefinition[] = [
   {
     slug: "free-trial",
     name: "Free Trial",
-    description: "Explore StaffSynth with full feature access for 3 days.",
+    description: "Explore StaffSynth with full feature access for 15 days.",
     monthlyPrice: 0,
     userLimit: 1,
     adminLimit: 1,
@@ -100,7 +100,7 @@ export const PLAN_HIERARCHY: Record<PlanSlug, number> = {
 export const MOCK_CURRENT_PLAN: PlanSlug = "free-trial";
 
 export const MOCK_SUBSCRIPTION = {
-  status: "active" as const,
+  status: "TRIALING" as const,
   daysRemaining: 2,
   renewalDate: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000),
   startDate: new Date(Date.now() - 1 * 24 * 60 * 60 * 1000),
