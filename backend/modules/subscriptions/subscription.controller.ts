@@ -1,5 +1,5 @@
-import { Response, NextFunction } from "express";
-import { Role, SubscriptionStatus } from "@prisma/client";
+import { Response, NextFunction, Request } from "express";
+import { PaymentProvider, Role, SubscriptionStatus } from "@prisma/client";
 import { AuthRequest } from "../../src/middlewares/auth.middleware";
 import { subscriptionService } from "./subscription.service";
 import { subscriptionPlanService } from "../subscription-plans/subscription-plan.service";
@@ -115,6 +115,82 @@ export class SubscriptionController {
     }
   }
 
+  /**
+   * POST /api/subscription/checkout
+   */
+  async createCheckout(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      if (req.user?.role !== Role.SUPER_ADMIN) {
+        return res
+          .status(403)
+          .json({ error: "Forbidden: Super Admin access required" });
+      }
+
+      const { planSlug, interval } = req.body ?? {};
+      if (!planSlug) {
+        return res.status(400).json({ error: "planSlug is required" });
+      }
+
+      const checkout = await subscriptionService.createCheckout({
+        tenantId: req.tenantId!,
+        email: req.user.email,
+        planSlug,
+        interval: interval === "yearly" ? "yearly" : "monthly",
+      });
+
+      res.json(checkout);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * POST /api/subscription/confirm-checkout
+   * Called after Paddle Overlay completes so entitlement updates without waiting for webhooks.
+   */
+  async confirmCheckout(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      if (req.user?.role !== Role.SUPER_ADMIN) {
+        return res
+          .status(403)
+          .json({ error: "Forbidden: Super Admin access required" });
+      }
+
+      const { planSlug, transactionId, providerSubscriptionId } = req.body ?? {};
+      if (!planSlug) {
+        return res.status(400).json({ error: "planSlug is required" });
+      }
+
+      const subscription = await subscriptionService.confirmCheckout({
+        tenantId: req.tenantId!,
+        planSlug,
+        transactionId,
+        providerSubscriptionId,
+      });
+
+      res.json({
+        message: "Subscription activated",
+        subscription,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async paddleWebhook(req: Request, res: Response, next: NextFunction) {
+    try {
+      const rawBody = (req as Request & { rawBody?: Buffer }).rawBody ?? req.body;
+      const result = await subscriptionService.syncFromWebhook(
+        PaymentProvider.PADDLE,
+        rawBody,
+        req.headers as Record<string, string | string[] | undefined>,
+      );
+      res.status(200).json({ ok: true, ...result });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   /** POST /api/subscription/change-plan */
   async changePlan(req: AuthRequest, res: Response, next: NextFunction) {
     try {
@@ -124,7 +200,7 @@ export class SubscriptionController {
           .json({ error: "Forbidden: Super Admin access required" });
       }
 
-      const { planSlug } = req.body;
+      const { planSlug, interval } = req.body;
       if (!planSlug) {
         return res.status(400).json({ error: "Plan slug is required" });
       }
@@ -133,6 +209,27 @@ export class SubscriptionController {
       const plan = await subscriptionPlanService.findBySlug(planSlug);
       if (!plan) {
         return res.status(404).json({ error: "Subscription plan not found" });
+      }
+
+      const isPaid = Number(plan.monthlyPrice) > 0;
+      const hasPaddlePrice = Boolean(
+        plan.paddlePriceIdMonthly || plan.paddlePriceIdYearly,
+      );
+
+
+      if (isPaid && hasPaddlePrice) {
+        const checkout = await subscriptionService.createCheckout({
+          tenantId,
+          email: req.user.email,
+          planSlug,
+          interval: interval === "yearly" ? "yearly" : "monthly",
+        });
+        return res.json({
+          requiresCheckout: true,
+          message: `Complete checkout to switch to ${plan.name}`,
+          checkout,
+          plan,
+        });
       }
 
       const current = await subscriptionService.findByTenantId(tenantId);
@@ -149,7 +246,6 @@ export class SubscriptionController {
 
       const now = new Date();
       const currentPeriodEnd = new Date(now);
-      const isPaid = Number(plan.monthlyPrice) > 0;
       currentPeriodEnd.setDate(
         currentPeriodEnd.getDate() + (isPaid ? 30 : 15),
       );

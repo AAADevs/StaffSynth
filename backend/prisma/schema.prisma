@@ -1011,9 +1011,14 @@ model SubscriptionPlan {
   isDefault            Boolean        @default(false)
   whatsappEnabled      Boolean        @default(false)
   whatsappMonthlyLimit Int            @default(1000)
+  paddlePriceIdMonthly String?
+  paddlePriceIdYearly  String?
   createdAt            DateTime       @default(now())
   updatedAt            DateTime       @updatedAt
   subscriptions        Subscription[]
+
+  @@index([paddlePriceIdMonthly])
+  @@index([paddlePriceIdYearly])
 }
 
 model Subscription {
@@ -1042,6 +1047,19 @@ model Subscription {
 
   @@index([status])
   @@index([currentPeriodEnd])
+}
+
+/// Idempotent store for provider webhook events (retries must not double-apply)
+model BillingEvent {
+  id              String          @id @default(uuid())
+  provider        PaymentProvider
+  providerEventId String          @unique
+  eventType       String
+  tenantId        String?
+  payload         Json?
+  processedAt     DateTime        @default(now())
+
+  @@index([provider, processedAt])
 }
 
 model WhatsAppIntegration {

@@ -13,6 +13,8 @@ export interface CreateSubscriptionPlanInput {
   isDefault?: boolean;
   whatsappEnabled?: boolean;
   whatsappMonthlyLimit?: number;
+  paddlePriceIdMonthly?: string | null;
+  paddlePriceIdYearly?: string | null;
 }
 
 export class SubscriptionPlanService {
@@ -30,6 +32,8 @@ export class SubscriptionPlanService {
         isDefault: data.isDefault ?? false,
         whatsappEnabled: data.whatsappEnabled ?? false,
         whatsappMonthlyLimit: data.whatsappMonthlyLimit ?? 1000,
+        paddlePriceIdMonthly: data.paddlePriceIdMonthly ?? null,
+        paddlePriceIdYearly: data.paddlePriceIdYearly ?? null,
       },
     });
   }
@@ -40,6 +44,17 @@ export class SubscriptionPlanService {
 
   async findBySlug(slug: string) {
     return prisma.subscriptionPlan.findUnique({ where: { slug } });
+  }
+
+  async findByPaddlePriceId(priceId: string) {
+    return prisma.subscriptionPlan.findFirst({
+      where: {
+        OR: [
+          { paddlePriceIdMonthly: priceId },
+          { paddlePriceIdYearly: priceId },
+        ],
+      },
+    });
   }
 
   async findAll(activeOnly = false) {
@@ -78,6 +93,12 @@ export class SubscriptionPlanService {
         }),
         ...(data.whatsappMonthlyLimit !== undefined && {
           whatsappMonthlyLimit: data.whatsappMonthlyLimit,
+        }),
+        ...(data.paddlePriceIdMonthly !== undefined && {
+          paddlePriceIdMonthly: data.paddlePriceIdMonthly,
+        }),
+        ...(data.paddlePriceIdYearly !== undefined && {
+          paddlePriceIdYearly: data.paddlePriceIdYearly,
         }),
       },
     });

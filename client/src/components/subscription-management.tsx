@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { CreditCard, CheckCircle2, ArrowUp, ArrowDown, Lock, AlertTriangle } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { openPaddleCheckout, type PaddleCheckoutPayload } from "@/lib/paddle-checkout";
 import { PurpleLiquidButton } from "@/components/ui/purple-liquid-button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useAuth } from "@/hooks/useAuth";
@@ -99,12 +100,66 @@ export function SubscriptionManagement() {
         const error = await res.json();
         throw new Error(error.error || "Failed to change subscription plan");
       }
-      return await res.json();
+      return (await res.json()) as {
+        requiresCheckout?: boolean;
+        checkout?: PaddleCheckoutPayload;
+        message?: string;
+      };
     },
-    onSuccess: () => {
+    onSuccess: async (data, planSlug) => {
+      if (data.requiresCheckout && data.checkout) {
+        try {
+          await openPaddleCheckout(data.checkout, async (completed) => {
+            try {
+              const confirmRes = await apiRequest(
+                "POST",
+                "/api/subscription/confirm-checkout",
+                {
+                  planSlug,
+                  transactionId: completed.transactionId,
+                  providerSubscriptionId: completed.providerSubscriptionId,
+                },
+              );
+              if (!confirmRes.ok) {
+                const err = await confirmRes.json().catch(() => ({}));
+                throw new Error(
+                  err.error || err.message || "Failed to activate subscription",
+                );
+              }
+              queryClient.invalidateQueries({ queryKey: ["/api/subscription/status"] });
+              queryClient.invalidateQueries({ queryKey: ["/api/subscription-plans"] });
+              toast({
+                title: "Payment successful",
+                description: "Your subscription is now active.",
+              });
+            } catch (error: any) {
+              toast({
+                title: "Payment received",
+                description:
+                  error?.message ||
+                  "Payment completed in Paddle, but activation failed. Refresh or contact support.",
+                variant: "destructive",
+              });
+            }
+          });
+          toast({
+            title: "Checkout opened",
+            description:
+              "Complete payment in the Paddle window. Your plan will update when payment finishes.",
+          });
+        } catch (error: any) {
+          toast({
+            title: "Checkout failed",
+            description: error?.message || "Unable to open Paddle checkout",
+            variant: "destructive",
+          });
+        }
+        return;
+      }
+
       toast({
         title: "Success",
-        description: "Subscription plan updated successfully",
+        description: data.message || "Subscription plan updated successfully",
       });
       queryClient.invalidateQueries({ queryKey: ["/api/subscription/status"] });
       queryClient.invalidateQueries({ queryKey: ["/api/subscription-plans"] });
@@ -120,12 +175,11 @@ export function SubscriptionManagement() {
 
   const isLoading = plansLoading || subscriptionLoading;
   
-  // Determine current plan - check plan object first, then planId
+  // Determine current plan
   let currentPlanSlug = "free-trial";
   if (subscription?.plan?.slug) {
     currentPlanSlug = subscription.plan.slug;
   } else if (subscription?.planId) {
-    // If we have planId but no plan object, try to find the plan in the plans list
     const planById = plans?.find(p => p.id === subscription.planId);
     if (planById) {
       currentPlanSlug = planById.slug;
@@ -134,7 +188,6 @@ export function SubscriptionManagement() {
   
   const currentPlanHierarchy = PLAN_HIERARCHY[currentPlanSlug] ?? 0;
 
-  // Filter out Enterprise plan (isActive: false) and sort by price
   const displayPlans = (plans || [])
     .filter((plan) => plan.isActive && plan.slug !== "enterprise")
     .sort((a, b) => getMonthlyPrice(a.monthlyPrice) - getMonthlyPrice(b.monthlyPrice));

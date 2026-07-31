@@ -1,6 +1,8 @@
 import { PaymentProvider, SubscriptionStatus } from "@prisma/client";
 import { prisma } from "../../src/services/prisma.service";
 import { subscriptionPlanService } from "../subscription-plans/subscription-plan.service";
+import { BillingFactory } from "../../src/services/billing/billing.factory";
+import type { CheckoutResult } from "../../src/services/billing/payment-provider.interface";
 
 export interface CreateSubscriptionInput {
   tenantId: string;
@@ -121,6 +123,17 @@ export class SubscriptionService {
   }
 
   async cancel(id: string, reason?: string) {
+    const subscription = await prisma.subscription.findUnique({ where: { id } });
+    if (!subscription) return null;
+
+    if (subscription.provider && subscription.providerSubscriptionId) {
+      try {
+        const provider = BillingFactory.getProvider(subscription.provider);
+        await provider.cancelSubscription(subscription.providerSubscriptionId);
+      } catch {
+      }
+    }
+
     return this.update(id, {
       status: SubscriptionStatus.CANCELED,
       cancelledAt: new Date(),
@@ -160,6 +173,198 @@ export class SubscriptionService {
     if (!status.isActive) return false;
     if (status.userLimit === -1) return true;
     return currentUserCount < status.userLimit;
+  }
+
+  /** Build checkout payload for the active payment provider (Paddle Overlay, etc.). */
+  async createCheckout(input: {
+    tenantId: string;
+    email: string;
+    planSlug: string;
+    interval?: "monthly" | "yearly";
+  }): Promise<CheckoutResult> {
+    const plan = await subscriptionPlanService.findBySlug(input.planSlug);
+    if (!plan || !plan.isActive) {
+      throw new Error("Subscription plan not found");
+    }
+
+    const interval = input.interval ?? "monthly";
+    const priceId = (
+      interval === "yearly" ? plan.paddlePriceIdYearly : plan.paddlePriceIdMonthly
+    )?.trim();
+
+    if (!priceId) {
+      throw new Error(
+        `No Paddle price configured for plan "${plan.slug}" (${interval})`,
+      );
+    }
+
+    const provider = BillingFactory.getProvider();
+    return provider.createCheckout({
+      tenantId: input.tenantId,
+      email: input.email,
+      priceId,
+    });
+  }
+
+  /**
+   * Activate subscription after Paddle Overlay complete
+   * Prefer verifying via Paddle transaction id when provided.
+   */
+  async confirmCheckout(input: {
+    tenantId: string;
+    planSlug: string;
+    transactionId?: string;
+    providerSubscriptionId?: string;
+  }) {
+    const plan = await subscriptionPlanService.findBySlug(input.planSlug);
+    if (!plan || !plan.isActive) {
+      throw new Error("Subscription plan not found");
+    }
+
+    const provider = BillingFactory.getProvider();
+    let providerSubscriptionId = input.providerSubscriptionId;
+    let providerCustomerId: string | undefined;
+    let providerPriceId =
+      plan.paddlePriceIdMonthly?.trim() || plan.paddlePriceIdYearly?.trim() || undefined;
+    let status = SubscriptionStatus.ACTIVE;
+    let currentPeriodEnd = new Date();
+    currentPeriodEnd.setDate(currentPeriodEnd.getDate() + 30);
+
+    if (input.transactionId && provider.resolveCheckoutTransaction) {
+      try {
+        const resolved = await provider.resolveCheckoutTransaction(
+          input.transactionId,
+        );
+        if (resolved) {
+          providerSubscriptionId =
+            resolved.providerSubscriptionId ?? providerSubscriptionId;
+          providerCustomerId = resolved.providerCustomerId;
+          providerPriceId = resolved.providerPriceId ?? providerPriceId;
+          if (resolved.currentPeriodEnd) {
+            currentPeriodEnd = resolved.currentPeriodEnd;
+          }
+          if (resolved.status) status = resolved.status;
+        }
+      } catch {
+        // Fall back to local activation if Paddle lookup fails
+      }
+    }
+
+    return prisma.subscription.upsert({
+      where: { tenantId: input.tenantId },
+      update: {
+        planId: plan.id,
+        provider: provider.name,
+        providerSubscriptionId: providerSubscriptionId ?? undefined,
+        providerCustomerId: providerCustomerId ?? undefined,
+        providerPriceId: providerPriceId ?? undefined,
+        status,
+        currentPeriodEnd,
+        cancelledAt: null,
+        cancelledReason: null,
+      },
+      create: {
+        tenantId: input.tenantId,
+        planId: plan.id,
+        provider: provider.name,
+        providerSubscriptionId: providerSubscriptionId ?? null,
+        providerCustomerId: providerCustomerId ?? null,
+        providerPriceId: providerPriceId ?? null,
+        status,
+        currentPeriodEnd,
+      },
+      include: { plan: true },
+    });
+  }
+
+  async syncFromWebhook(
+    providerName: PaymentProvider,
+    rawBody: Buffer | string,
+    headers: Record<string, string | string[] | undefined>,
+  ) {
+    const provider = BillingFactory.getProvider(providerName);
+    const result = await provider.handleWebhook(rawBody, headers);
+
+    if (!result) {
+      return { ignored: true };
+    }
+
+    const existingEvent = await prisma.billingEvent.findUnique({
+      where: { providerEventId: result.providerEventId },
+    });
+    if (existingEvent) {
+      return { duplicate: true, providerEventId: result.providerEventId };
+    }
+
+    let tenantId = result.tenantId;
+    if (!tenantId && result.providerSubscriptionId) {
+      const byProviderSub = await prisma.subscription.findFirst({
+        where: { providerSubscriptionId: result.providerSubscriptionId },
+      });
+      tenantId = byProviderSub?.tenantId;
+    }
+
+    if (!tenantId) {
+      await prisma.billingEvent.create({
+        data: {
+          provider: providerName,
+          providerEventId: result.providerEventId,
+          eventType: result.eventType,
+          payload: result.rawPayload as object | undefined,
+        },
+      });
+      return { skipped: true, reason: "missing_tenantId" };
+    }
+
+    const plan =
+      (result.providerPriceId
+        ? await subscriptionPlanService.findByPaddlePriceId(result.providerPriceId)
+        : null) ??
+      (await this.findByTenantId(tenantId))?.plan ??
+      (await subscriptionPlanService.findDefault());
+
+    if (!plan) {
+      throw new Error("Unable to resolve subscription plan for webhook");
+    }
+
+    const subscription = await prisma.subscription.upsert({
+      where: { tenantId },
+      update: {
+        provider: providerName,
+        providerSubscriptionId: result.providerSubscriptionId,
+        providerCustomerId: result.providerCustomerId ?? undefined,
+        providerPriceId: result.providerPriceId ?? undefined,
+        planId: plan.id,
+        status: result.status,
+        currentPeriodEnd: result.currentPeriodEnd ?? undefined,
+        ...(result.status === SubscriptionStatus.CANCELED
+          ? { cancelledAt: new Date() }
+          : {}),
+      },
+      create: {
+        tenantId,
+        planId: plan.id,
+        provider: providerName,
+        providerSubscriptionId: result.providerSubscriptionId,
+        providerCustomerId: result.providerCustomerId ?? null,
+        providerPriceId: result.providerPriceId ?? null,
+        status: result.status,
+        currentPeriodEnd: result.currentPeriodEnd ?? null,
+      },
+      include: { plan: true },
+    });
+
+    await prisma.billingEvent.create({
+      data: {
+        provider: providerName,
+        providerEventId: result.providerEventId,
+        eventType: result.eventType,
+        tenantId,
+        payload: result.rawPayload as object | undefined,
+      },
+    });
+
+    return { subscription };
   }
 }
 

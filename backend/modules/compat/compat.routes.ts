@@ -129,6 +129,12 @@ router.post("/objects/upload", requirePermission("settings", "edit"), upload.sin
 router.get("/subscription/status", (req, res, next) =>
   subscriptionController.getMyStatus(req, res, next),
 );
+router.post("/subscription/checkout", requirePermission("settings", "manage"), (req, res, next) =>
+  subscriptionController.createCheckout(req, res, next),
+);
+router.post("/subscription/confirm-checkout", requirePermission("settings", "manage"), (req, res, next) =>
+  subscriptionController.confirmCheckout(req, res, next),
+);
 router.post("/subscription/change-plan", requirePermission("settings", "manage"), (req, res, next) =>
   subscriptionController.changePlan(req, res, next),
 );

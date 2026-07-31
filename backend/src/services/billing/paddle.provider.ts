@@ -1,0 +1,172 @@
+import { Environment, EventName, Paddle } from "@paddle/paddle-node-sdk";
+import { PaymentProvider, SubscriptionStatus } from "@prisma/client";
+import {
+  CreateCheckoutOptions,
+  CheckoutResult,
+  PaymentProviderService,
+  WebhookEventResult,
+} from "./payment-provider.interface";
+
+function headerValue(
+  headers: Record<string, string | string[] | undefined>,
+  name: string,
+): string | undefined {
+  const value = headers[name] ?? headers[name.toLowerCase()];
+  return Array.isArray(value) ? value[0] : value;
+}
+
+function mapPaddleStatus(status: string | undefined): SubscriptionStatus {
+  switch (status) {
+    case "active":
+      return SubscriptionStatus.ACTIVE;
+    case "trialing":
+      return SubscriptionStatus.TRIALING;
+    case "past_due":
+      return SubscriptionStatus.PAST_DUE;
+    case "canceled":
+      return SubscriptionStatus.CANCELED;
+    default:
+      return SubscriptionStatus.PAST_DUE;
+  }
+}
+
+export class PaddleProviderService extends PaymentProviderService {
+  readonly name = PaymentProvider.PADDLE;
+  private readonly paddle: Paddle;
+
+  constructor() {
+    super();
+    const apiKey = process.env.PADDLE_API_KEY;
+    if (!apiKey) {
+      throw new Error("PADDLE_API_KEY is not configured");
+    }
+    const env =
+      process.env.PADDLE_ENVIRONMENT === "production"
+        ? Environment.production
+        : Environment.sandbox;
+    this.paddle = new Paddle(apiKey, { environment: env });
+  }
+
+  async createCheckout(options: CreateCheckoutOptions): Promise<CheckoutResult> {
+    const clientToken = process.env.PADDLE_CLIENT_TOKEN;
+    if (!clientToken) {
+      throw new Error("PADDLE_CLIENT_TOKEN is not configured");
+    }
+
+    return {
+      clientToken,
+      priceId: options.priceId,
+      customData: { tenantId: options.tenantId },
+      customer: { email: options.email },
+      environment:
+        process.env.PADDLE_ENVIRONMENT === "production" ||
+        process.env.PADDLE_ENV === "production"
+          ? "production"
+          : "sandbox",
+            ...(options.successUrl ? { checkoutUrl: options.successUrl } : {}),
+          };
+      }
+
+  async handleWebhook(
+    rawBody: Buffer | string,
+    headers: Record<string, string | string[] | undefined>,
+  ): Promise<WebhookEventResult | null> {
+    const secret = process.env.PADDLE_WEBHOOK_SECRET;
+    if (!secret) {
+      throw new Error("PADDLE_WEBHOOK_SECRET is not configured");
+    }
+
+    const signature = headerValue(headers, "paddle-signature");
+    if (!signature) {
+      throw new Error("Missing paddle-signature header");
+    }
+
+    const body = typeof rawBody === "string" ? rawBody : rawBody.toString("utf8");
+    const event = await this.paddle.webhooks.unmarshal(body, secret, signature);
+
+    const handled: EventName[] = [
+      EventName.SubscriptionCreated,
+      EventName.SubscriptionUpdated,
+      EventName.SubscriptionCanceled,
+      EventName.SubscriptionPastDue,
+      EventName.SubscriptionActivated,
+    ];
+
+    if (!handled.includes(event.eventType)) {
+      return null;
+    }
+
+    const sub = event.data as {
+      id: string;
+      status?: string;
+      customerId?: string;
+      customData?: { tenantId?: string } | null;
+      items?: Array<{ price?: { id?: string } | null } | null>;
+      currentBillingPeriod?: { endsAt?: string | null } | null;
+    };
+
+    const tenantId = sub.customData?.tenantId;
+    const providerPriceId = sub.items?.[0]?.price?.id;
+
+    return {
+      providerEventId: event.eventId,
+      eventType: event.eventType,
+      tenantId,
+      providerSubscriptionId: sub.id,
+      providerCustomerId: sub.customerId,
+      providerPriceId,
+      status:
+        event.eventType === EventName.SubscriptionCanceled
+          ? SubscriptionStatus.CANCELED
+          : mapPaddleStatus(sub.status),
+      currentPeriodEnd: sub.currentBillingPeriod?.endsAt
+        ? new Date(sub.currentBillingPeriod.endsAt)
+        : undefined,
+      rawPayload: event,
+    };
+  }
+
+  async cancelSubscription(providerSubscriptionId: string): Promise<boolean> {
+    await this.paddle.subscriptions.cancel(providerSubscriptionId, {
+      effectiveFrom: "next_billing_period",
+    });
+    return true;
+  }
+
+  async resolveCheckoutTransaction(transactionId: string) {
+    const txn = await this.paddle.transactions.get(transactionId);
+    const subscriptionId =
+      typeof (txn as { subscriptionId?: string }).subscriptionId === "string"
+        ? (txn as { subscriptionId?: string }).subscriptionId
+        : undefined;
+
+    let currentPeriodEnd: Date | undefined;
+    let status: SubscriptionStatus | undefined;
+    let providerCustomerId =
+      typeof (txn as { customerId?: string }).customerId === "string"
+        ? (txn as { customerId?: string }).customerId
+        : undefined;
+    let providerPriceId: string | undefined;
+
+    const items = (txn as { items?: Array<{ price?: { id?: string } }> }).items;
+    providerPriceId = items?.[0]?.price?.id;
+
+    if (subscriptionId) {
+      const sub = await this.paddle.subscriptions.get(subscriptionId);
+      providerCustomerId = sub.customerId ?? providerCustomerId;
+      providerPriceId = sub.items?.[0]?.price?.id ?? providerPriceId;
+      currentPeriodEnd = sub.currentBillingPeriod?.endsAt
+        ? new Date(sub.currentBillingPeriod.endsAt)
+        : undefined;
+      status = mapPaddleStatus(sub.status);
+    }
+
+    return {
+      providerSubscriptionId: subscriptionId,
+      providerCustomerId,
+      providerPriceId,
+      currentPeriodEnd,
+      status: status ?? SubscriptionStatus.ACTIVE,
+    };
+  }
+}

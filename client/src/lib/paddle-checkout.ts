@@ -1,0 +1,110 @@
+export type PaddleCheckoutPayload = {
+  clientToken?: string;
+  priceId: string;
+  customData: { tenantId: string };
+  customer: { email: string };
+  environment?: "sandbox" | "production";
+};
+
+export type PaddleCheckoutCompleted = {
+  transactionId?: string;
+  providerSubscriptionId?: string;
+};
+
+type PaddleCheckoutApi = {
+  Initialize: (opts: {
+    token: string;
+    eventCallback?: (event: {
+      name?: string;
+      data?: {
+        transaction_id?: string;
+        id?: string;
+        subscription_id?: string;
+      };
+    }) => void;
+  }) => void;
+  Environment: { set: (env: "sandbox" | "production") => void };
+  Checkout: {
+    open: (opts: {
+      items: Array<{ priceId: string; quantity: number }>;
+      customer?: { email: string };
+      customData?: Record<string, string>;
+    }) => void;
+  };
+};
+
+declare global {
+  interface Window {
+    Paddle?: PaddleCheckoutApi;
+  }
+}
+
+let paddleScriptPromise: Promise<void> | null = null;
+
+function loadPaddleScript(): Promise<void> {
+  if (typeof window === "undefined") {
+    return Promise.reject(new Error("Paddle checkout is browser-only"));
+  }
+  if (window.Paddle) return Promise.resolve();
+  if (paddleScriptPromise) return paddleScriptPromise;
+
+  paddleScriptPromise = new Promise((resolve, reject) => {
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[data-paddle-js="true"]',
+    );
+    if (existing) {
+      existing.addEventListener("load", () => resolve());
+      existing.addEventListener("error", () =>
+        reject(new Error("Failed to load Paddle.js")),
+      );
+      return;
+    }
+
+    const script = document.createElement("script");
+    script.src = "https://cdn.paddle.com/paddle/v2/paddle.js";
+    script.async = true;
+    script.dataset.paddleJs = "true";
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error("Failed to load Paddle.js"));
+    document.head.appendChild(script);
+  });
+
+  return paddleScriptPromise;
+}
+
+/** Opens Paddle Overlay checkout for realtime payment collection. */
+export async function openPaddleCheckout(
+  checkout: PaddleCheckoutPayload,
+  onCompleted?: (result: PaddleCheckoutCompleted) => void | Promise<void>,
+): Promise<void> {
+  if (!checkout.clientToken) {
+    throw new Error("Missing Paddle client token from checkout response");
+  }
+  if (!checkout.priceId) {
+    throw new Error("Missing Paddle price id from checkout response");
+  }
+
+  await loadPaddleScript();
+  if (!window.Paddle) {
+    throw new Error("Paddle.js failed to initialize");
+  }
+
+  const environment = checkout.environment === "production" ? "production" : "sandbox";
+  window.Paddle.Environment.set(environment);
+  window.Paddle.Initialize({
+    token: checkout.clientToken,
+    eventCallback: (event) => {
+      if (event?.name !== "checkout.completed") return;
+      const data = event.data ?? {};
+      void onCompleted?.({
+        transactionId: data.transaction_id ?? data.id,
+        providerSubscriptionId: data.subscription_id,
+      });
+    },
+  });
+  window.Paddle.Checkout.open({
+    items: [{ priceId: checkout.priceId.trim(), quantity: 1 }],
+    customer: { email: checkout.customer.email },
+    customData: { tenantId: checkout.customData.tenantId },
+  });
+}

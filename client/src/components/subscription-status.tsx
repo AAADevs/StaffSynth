@@ -1,14 +1,52 @@
 import { Link } from "wouter";
+import { useQuery } from "@tanstack/react-query";
 import { CreditCard, Sparkles } from "lucide-react";
-import { MOCK_SUBSCRIPTION, getPlanBySlug } from "@/lib/subscription-plans";
+import { apiRequest } from "@/lib/queryClient";
+import { getPlanBySlug, type PlanSlug } from "@/lib/subscription-plans";
 
 const aeonik = { fontFamily: "'Aeonik', sans-serif" } as const;
 
+type SubscriptionStatusResponse = {
+  status?: string;
+  isActive?: boolean;
+  daysRemaining?: number;
+  currentPeriodEnd?: string | null;
+  plan?: { slug?: string; name?: string };
+};
+
 export function SubscriptionStatus() {
-  const currentPlan = getPlanBySlug("free-trial");
-  const isTrial = true;
-  const isExpired = MOCK_SUBSCRIPTION.status !== "active";
-  const daysRemaining = MOCK_SUBSCRIPTION.daysRemaining;
+  const { data: subscription, isLoading } = useQuery<SubscriptionStatusResponse | null>({
+    queryKey: ["/api/subscription/status"],
+    retry: false,
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/subscription/status");
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error("Failed to fetch subscription status");
+      return res.json();
+    },
+  });
+
+  const planSlug = (subscription?.plan?.slug ?? "free-trial") as PlanSlug;
+  const currentPlan = getPlanBySlug(planSlug);
+  const status = (subscription?.status ?? "").toUpperCase();
+  const isTrial = status === "TRIALING" || planSlug === "free-trial";
+  const isActive = Boolean(subscription?.isActive);
+  const isExpired = !isActive;
+  const daysRemaining = subscription?.daysRemaining ?? 0;
+  const planLabel = isTrial
+    ? "Free Trial"
+    : subscription?.plan?.name ?? currentPlan?.name ?? "Paid Plan";
+
+  if (isLoading) {
+    return (
+      <div
+        className="subscription-status-root relative flex h-full flex-col gap-4 pb-6 pt-6"
+        style={aeonik}
+      >
+        <div className="h-24 animate-pulse rounded-[10px] bg-[rgba(8,13,31,0.5)]" />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -25,9 +63,7 @@ export function SubscriptionStatus() {
         <div className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
             <p className="text-base font-medium leading-6 text-[#f9faff]">Subscription Status</p>
-            <p className="text-sm leading-5 text-[#c3c8d9]">
-              {isTrial ? "Free Trial" : currentPlan?.name ?? "Paid Plan"}
-            </p>
+            <p className="text-sm leading-5 text-[#c3c8d9]">{planLabel}</p>
           </div>
           {!isExpired && daysRemaining > 0 && (
             <div className="relative inline-flex h-[31px] shrink-0 items-center">
@@ -61,6 +97,15 @@ export function SubscriptionStatus() {
               </li>
             ))}
           </ul>
+        </div>
+      )}
+
+      {!isExpired && !isTrial && (
+        <div className="rounded-[10px] border border-[rgba(34,197,94,0.25)] bg-[rgba(34,197,94,0.08)] px-4 py-3">
+          <p className="text-sm font-medium text-[#4ade80]">Subscription active</p>
+          <p className="mt-1 text-sm text-[#c3c8d9]">
+            You&apos;re on {planLabel}. Manage billing anytime from Settings.
+          </p>
         </div>
       )}
 

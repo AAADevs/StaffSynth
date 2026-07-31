@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link } from "wouter";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   CreditCard,
@@ -18,6 +19,8 @@ import { Progress } from "@/components/ui/progress";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
+import { apiRequest } from "@/lib/queryClient";
+import { openPaddleCheckout, type PaddleCheckoutPayload } from "@/lib/paddle-checkout";
 import { cn } from "@/lib/utils";
 import {
   SUBSCRIPTION_PLANS,
@@ -31,8 +34,27 @@ import {
 
 const aeonik = { fontFamily: "'Aeonik', sans-serif" } as const;
 
+type SubscriptionStatusResponse = {
+  status?: string;
+  isActive?: boolean;
+  daysRemaining?: number;
+  plan?: { slug?: string; name?: string; userLimit?: number };
+  userLimit?: number;
+};
+
+type ChangePlanResponse = {
+  requiresCheckout?: boolean;
+  checkout?: PaddleCheckoutPayload;
+  message?: string;
+  plan?: { name?: string; slug?: string };
+};
+
 function StatusBadge({ status }: { status: string }) {
-  const isActive = status === "active";
+  const normalized = status.toLowerCase();
+  const isActive =
+    normalized === "active" ||
+    normalized === "trialing" ||
+    normalized === "past_due";
   return (
     <span
       className={cn(
@@ -50,23 +72,61 @@ function StatusBadge({ status }: { status: string }) {
 
 export function SubscriptionBilling() {
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const { user } = useAuth();
   const normalizedRole = user?.role?.toLowerCase().replace(/[\s-]/g, "_");
   const isSuperAdmin =
     normalizedRole === "super_admin" || /super.*admin/i.test(user?.role || "");
 
-  const [currentPlanSlug, setCurrentPlanSlug] = useState<PlanSlug>("free-trial");
   const [billingInterval, setBillingInterval] = useState<"monthly" | "yearly">("monthly");
   const [isProcessing, setIsProcessing] = useState(false);
 
+  const { data: subscription } = useQuery<SubscriptionStatusResponse | null>({
+    queryKey: ["/api/subscription/status"],
+    retry: false,
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/subscription/status");
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error("Failed to fetch subscription status");
+      return res.json();
+    },
+  });
+
+  const apiPlanSlug = subscription?.plan?.slug;
+  const currentPlanSlug: PlanSlug =
+    apiPlanSlug && apiPlanSlug in PLAN_HIERARCHY
+      ? (apiPlanSlug as PlanSlug)
+      : "free-trial";
+
   const currentPlan = getPlanBySlug(currentPlanSlug) ?? SUBSCRIPTION_PLANS[0];
   const currentHierarchy = PLAN_HIERARCHY[currentPlanSlug];
+  const usersLimit =
+    subscription?.userLimit ??
+    subscription?.plan?.userLimit ??
+    MOCK_SUBSCRIPTION.usersLimit;
   const usagePercent = Math.min(
     100,
-    Math.round((MOCK_SUBSCRIPTION.usersUsed / MOCK_SUBSCRIPTION.usersLimit) * 100),
+    Math.round((MOCK_SUBSCRIPTION.usersUsed / Math.max(usersLimit, 1)) * 100),
   );
+  const statusLabel = subscription?.status ?? MOCK_SUBSCRIPTION.status;
+  const daysRemaining =
+    subscription?.daysRemaining ?? MOCK_SUBSCRIPTION.daysRemaining;
 
-  const handlePlanSelect = (slug: PlanSlug) => {
+  const planChangeMutation = useMutation({
+    mutationFn: async (planSlug: PlanSlug) => {
+      const res = await apiRequest("POST", "/api/subscription/change-plan", {
+        planSlug,
+        interval: billingInterval,
+      });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.error || error.message || "Failed to change plan");
+      }
+      return (await res.json()) as ChangePlanResponse;
+    },
+  });
+
+  const handlePlanSelect = async (slug: PlanSlug) => {
     if (!isSuperAdmin) return;
     if (slug === currentPlanSlug) {
       toast({ title: "Current plan", description: "This is already your active plan." });
@@ -74,15 +134,68 @@ export function SubscriptionBilling() {
     }
 
     setIsProcessing(true);
-    window.setTimeout(() => {
-      setCurrentPlanSlug(slug);
-      setIsProcessing(false);
-      const plan = getPlanBySlug(slug);
+    try {
+      const result = await planChangeMutation.mutateAsync(slug);
+
+      if (result.requiresCheckout && result.checkout) {
+        await openPaddleCheckout(result.checkout, async (completed) => {
+          try {
+            const confirmRes = await apiRequest(
+              "POST",
+              "/api/subscription/confirm-checkout",
+              {
+                planSlug: slug,
+                transactionId: completed.transactionId,
+                providerSubscriptionId: completed.providerSubscriptionId,
+              },
+            );
+            if (!confirmRes.ok) {
+              const err = await confirmRes.json().catch(() => ({}));
+              throw new Error(
+                err.error || err.message || "Failed to activate subscription",
+              );
+            }
+            await queryClient.invalidateQueries({
+              queryKey: ["/api/subscription/status"],
+            });
+            toast({
+              title: "Payment successful",
+              description: "Your subscription is now active.",
+            });
+          } catch (error: any) {
+            toast({
+              title: "Payment received",
+              description:
+                error?.message ||
+                "Payment completed in Paddle, but activation failed. Refresh or contact support.",
+              variant: "destructive",
+            });
+          }
+        });
+        toast({
+          title: "Checkout opened",
+          description:
+            "Complete payment in the Paddle window. Your plan will update when payment finishes.",
+        });
+        return;
+      }
+
       toast({
         title: "Plan updated",
-        description: `You're now on the ${plan?.name ?? slug} plan. Payment integration coming soon.`,
+        description:
+          result.message ||
+          `You're now on the ${result.plan?.name ?? slug} plan.`,
       });
-    }, 600);
+      queryClient.invalidateQueries({ queryKey: ["/api/subscription/status"] });
+    } catch (error: any) {
+      toast({
+        title: "Unable to change plan",
+        description: error?.message || "Something went wrong",
+        variant: "destructive",
+      });
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   const getPlanAction = (slug: PlanSlug) => {
@@ -119,10 +232,10 @@ export function SubscriptionBilling() {
               </div>
             </div>
             <div className="flex flex-col items-start gap-2 sm:items-end">
-              <StatusBadge status={MOCK_SUBSCRIPTION.status} />
-              {currentPlanSlug === "free-trial" && MOCK_SUBSCRIPTION.daysRemaining > 0 && (
+              <StatusBadge status={statusLabel} />
+              {currentPlanSlug === "free-trial" && daysRemaining > 0 && (
                 <span className="rounded-full bg-[rgba(178,76,255,0.15)] px-3 py-1 text-[11px] font-medium text-[#d08cff]">
-                  {MOCK_SUBSCRIPTION.daysRemaining} days left in trial
+                  {daysRemaining} days left in trial
                 </span>
               )}
             </div>
@@ -153,7 +266,7 @@ export function SubscriptionBilling() {
               <p className="text-xs text-[#8a90a3]">User seats</p>
               <p className="mt-1 flex items-center gap-1.5 text-sm text-[#f9faff]">
                 <Users className="h-4 w-4 text-[#b24cff]" />
-                {currentPlan.userLimit} included
+                {usersLimit < 0 ? "Unlimited" : `${usersLimit} included`}
               </p>
             </div>
           </div>
@@ -167,14 +280,16 @@ export function SubscriptionBilling() {
             {MOCK_SUBSCRIPTION.usersUsed}
             <span className="text-lg font-normal text-[#8a90a3]">
               {" "}
-              / {currentPlan.userLimit}
+              / {usersLimit < 0 ? "∞" : usersLimit}
             </span>
           </p>
-          <Progress value={usagePercent} className="mt-4 h-2 bg-[rgba(8,13,31,0.6)]" />
+          <Progress value={usersLimit < 0 ? 0 : usagePercent} className="mt-4 h-2 bg-[rgba(8,13,31,0.6)]" />
           <p className="mt-2 text-xs text-[#c3c8d9]">
-            {usagePercent}% of your plan seats are in use
+            {usersLimit < 0
+              ? "Unlimited seats on this plan"
+              : `${usagePercent}% of your plan seats are in use`}
           </p>
-          {usagePercent >= 80 && (
+          {usersLimit > 0 && usagePercent >= 80 && (
             <p className="mt-3 text-xs text-[#f59e0b]">
               You're approaching your seat limit. Consider upgrading.
             </p>
@@ -196,7 +311,7 @@ export function SubscriptionBilling() {
         <div>
           <h3 className="text-base font-medium text-[#f9faff]">Choose your plan</h3>
           <p className="mt-1 text-sm text-[#c3c8d9]">
-            Compare plans and pick what fits your team. Payment checkout coming soon.
+            Compare plans and pick what fits your team. Paid plans open Paddle checkout.
           </p>
         </div>
         <div className="inline-flex rounded-[10px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.5)] p-1">
@@ -323,8 +438,8 @@ export function SubscriptionBilling() {
       <Alert className="border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.3)]">
         <AlertTriangle className="h-4 w-4 text-[#c3c8d9]" />
         <AlertDescription className="text-xs text-[#c3c8d9]">
-          Plan changes are preview-only until payment is connected. Downgrades apply at the end of
-          the current billing cycle.
+          Paid upgrades open Paddle checkout and activate your plan when payment completes.
+          Webhooks will later keep status in sync automatically.
         </AlertDescription>
       </Alert>
 
@@ -339,9 +454,9 @@ export function SubscriptionBilling() {
             <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[rgba(178,76,255,0.12)]">
               <Sparkles className="h-5 w-5 text-[#d08cff]" />
             </div>
-            <p className="text-sm font-medium text-[#f9faff]">No payment method on file</p>
+            <p className="text-sm font-medium text-[#f9faff]">Checkout via Paddle</p>
             <p className="mt-1 max-w-xs text-xs text-[#8a90a3]">
-              Stripe checkout will be available here. Add a card when you're ready to subscribe.
+              Choosing a paid plan opens Paddle Overlay to collect payment in realtime.
             </p>
             <PurpleLiquidButton
               className="mt-5"
@@ -350,12 +465,12 @@ export function SubscriptionBilling() {
               disabled={!isSuperAdmin}
               onClick={() =>
                 toast({
-                  title: "Coming soon",
-                  description: "Payment method setup will be available in a future update.",
+                  title: "Use plan cards",
+                  description: "Select an upgrade above to open Paddle checkout.",
                 })
               }
             >
-              Add payment method
+              Open checkout
             </PurpleLiquidButton>
           </div>
         </div>

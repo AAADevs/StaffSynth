@@ -8,6 +8,7 @@ import { ShiftController } from './modules/shift/shift.controller';
 import { UserController } from './modules/user/user.controller';
 import { DepartmentController } from './modules/department/department.controller';
 import { AttendanceController } from './modules/attendance/attendance.controller';
+import { SubscriptionController } from './modules/subscriptions/subscription.controller';
 import { authMiddleware } from './src/middlewares/auth.middleware';
 import { tenantIsolationMiddleware } from './src/middlewares/tenant.middleware';
 import { requirePermission } from './src/middlewares/rbac.middleware';
@@ -31,6 +32,7 @@ import path from 'path';
 
 const app = express();
 const apiRouter = express.Router();
+const subscriptionController = new SubscriptionController();
 
 app.use(cookieParser()); 
 app.use(cors({
@@ -43,6 +45,17 @@ app.use(cors({
   ].filter(Boolean) as string[],
   credentials: true,
 }));
+
+// Paddle webhooks need the raw body for signature verification
+app.post(
+  '/api/webhooks/paddle',
+  express.raw({ type: 'application/json' }),
+  (req, res, next) => {
+    (req as express.Request & { rawBody?: Buffer }).rawBody = req.body as Buffer;
+    subscriptionController.paddleWebhook(req, res, next);
+  },
+);
+
 // Large JSON payloads (e.g. bulk biometric CSV import — thousands of rows)
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));

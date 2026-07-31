@@ -1,0 +1,57 @@
+import { PaymentProvider, SubscriptionStatus } from "@prisma/client";
+
+export interface CreateCheckoutOptions {
+  tenantId: string;
+  email: string;
+  priceId: string;
+  successUrl?: string;
+  cancelUrl?: string;
+}
+
+export interface CheckoutResult {
+  /** Paddle.js client token for Overlay / inline checkout */
+  clientToken?: string;
+  /** Hosted checkout URL when using transaction links */
+  checkoutUrl?: string;
+  /** Price the frontend should open with */
+  priceId: string;
+  /** Passed through to Paddle customData for webhook correlation */
+  customData: { tenantId: string };
+  customer: { email: string };
+  /** sandbox | production — so the client can init Paddle correctly */
+  environment?: "sandbox" | "production";
+}
+
+export interface WebhookEventResult {
+  providerEventId: string;
+  eventType: string;
+  tenantId?: string;
+  providerSubscriptionId: string;
+  providerCustomerId?: string;
+  providerPriceId?: string;
+  status: SubscriptionStatus;
+  currentPeriodEnd?: Date;
+  rawPayload?: unknown;
+}
+
+export abstract class PaymentProviderService {
+  abstract readonly name: PaymentProvider;
+
+  abstract createCheckout(options: CreateCheckoutOptions): Promise<CheckoutResult>;
+
+  abstract handleWebhook(
+    rawBody: Buffer | string,
+    headers: Record<string, string | string[] | undefined>,
+  ): Promise<WebhookEventResult | null>;
+
+  abstract cancelSubscription(providerSubscriptionId: string): Promise<boolean>;
+
+  /** Optional: resolve a completed checkout transaction into subscription fields */
+  async resolveCheckoutTransaction?(transactionId: string): Promise<{
+    providerSubscriptionId?: string;
+    providerCustomerId?: string;
+    providerPriceId?: string;
+    currentPeriodEnd?: Date;
+    status?: SubscriptionStatus;
+  } | null>;
+}
