@@ -104,6 +104,17 @@ export class SubscriptionController {
 
   async cancel(req: AuthRequest, res: Response, next: NextFunction) {
     try {
+      if (req.user?.role !== Role.SUPER_ADMIN) {
+        return res
+          .status(403)
+          .json({ error: "Forbidden: Super Admin access required" });
+      }
+
+      const existing = await subscriptionService.findById(String(req.params.id));
+      if (!existing || existing.tenantId !== req.tenantId) {
+        return res.status(404).json({ error: "Subscription not found" });
+      }
+
       const subscription = await subscriptionService.cancel(
         String(req.params.id),
         req.body?.reason,
@@ -111,8 +122,58 @@ export class SubscriptionController {
       if (!subscription) {
         return res.status(404).json({ error: "Subscription not found" });
       }
-      res.json(subscription);
-    } catch (error) {
+      res.json({
+        ...subscription,
+        message: subscription.cancelledAt
+          ? "Subscription cancellation scheduled. Access continues until the end of the billing period."
+          : "Subscription canceled",
+      });
+    } catch (error: any) {
+      if (error?.message) {
+        return res.status(400).json({ error: error.message });
+      }
+      next(error);
+    }
+  }
+
+  /** POST /api/subscription/cancel */
+  async cancelMySubscription(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      if (req.user?.role !== Role.SUPER_ADMIN) {
+        return res
+          .status(403)
+          .json({ error: "Forbidden: Super Admin access required" });
+      }
+
+      const tenantId = req.tenantId!;
+      const subscription = await subscriptionService.cancelForTenant(
+        tenantId,
+        req.body?.reason,
+      );
+      if (!subscription) {
+        return res.status(404).json({ error: "No subscription found" });
+      }
+
+      const endsAt = subscription.currentPeriodEnd
+        ? new Date(subscription.currentPeriodEnd)
+        : null;
+      const keepsAccess =
+        subscription.status === SubscriptionStatus.ACTIVE ||
+        subscription.status === SubscriptionStatus.TRIALING ||
+        subscription.status === SubscriptionStatus.PAST_DUE;
+
+      res.json({
+        ...subscription,
+        cancelAtPeriodEnd: Boolean(subscription.cancelledAt && keepsAccess),
+        message:
+          subscription.cancelledAt && keepsAccess && endsAt
+            ? `Subscription will cancel on ${endsAt.toLocaleDateString()}. You keep access until then.`
+            : "Subscription canceled",
+      });
+    } catch (error: any) {
+      if (error?.message) {
+        return res.status(400).json({ error: error.message });
+      }
       next(error);
     }
   }
@@ -137,13 +198,30 @@ export class SubscriptionController {
           )
         : 0;
 
+      const sub = subscriptionStatus.subscription;
+      const cancelAtPeriodEnd = Boolean(
+        sub.cancelledAt &&
+          subscriptionStatus.isActive &&
+          sub.status !== SubscriptionStatus.CANCELED &&
+          sub.status !== SubscriptionStatus.EXPIRED,
+      );
+
+      const paymentMethod =
+        await subscriptionService.getPaymentMethodForTenant(tenantId);
+
+      const needsCardSetup = subscriptionService.needsCardSetup(sub);
+
       res.json({
-        ...subscriptionStatus.subscription,
+        ...sub,
         expiryDate: periodEnd,
         isActive: subscriptionStatus.isActive,
         daysRemaining: daysRemaining > 0 ? daysRemaining : 0,
         plan: subscriptionStatus.plan,
         userLimit: subscriptionStatus.userLimit,
+        cancelAtPeriodEnd,
+        paymentMethod,
+        needsCardSetup,
+        trialDays: 14,
       });
     } catch (error) {
       next(error);
@@ -198,7 +276,8 @@ export class SubscriptionController {
           .json({ error: "Forbidden: Super Admin access required" });
       }
 
-      const { planSlug, transactionId, providerSubscriptionId } = req.body ?? {};
+      const { planSlug, transactionId, providerSubscriptionId, startTrial, autoRenew } =
+        req.body ?? {};
       if (!planSlug || !assertAllowedPlanSlug(String(planSlug))) {
         return res.status(400).json({
           error: "Invalid plan. Only free-trial and tier-1 are available.",
@@ -215,13 +294,49 @@ export class SubscriptionController {
         planSlug,
         transactionId,
         providerSubscriptionId,
+        startTrial: Boolean(startTrial),
+        autoRenew: autoRenew !== false,
       });
 
       res.json({
-        message: "Subscription activated",
+        message: startTrial
+          ? "Trial started. Your card is saved for renewal after the trial."
+          : "Subscription activated",
         subscription,
       });
     } catch (error) {
+      next(error);
+    }
+  }
+
+  /** POST /api/subscription/auto-renew */
+  async setAutoRenew(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      if (req.user?.role !== Role.SUPER_ADMIN) {
+        return res
+          .status(403)
+          .json({ error: "Forbidden: Super Admin access required" });
+      }
+
+      const enabled = Boolean(req.body?.enabled);
+      const subscription = await subscriptionService.setAutoRenew(
+        req.tenantId!,
+        enabled,
+      );
+      if (!subscription) {
+        return res.status(404).json({ error: "No subscription found" });
+      }
+
+      res.json({
+        ...subscription,
+        message: enabled
+          ? "Auto-renewal enabled. You will be charged when the trial or period ends."
+          : "Auto-renewal disabled. Access continues until the current period ends.",
+      });
+    } catch (error: any) {
+      if (error?.message) {
+        return res.status(400).json({ error: error.message });
+      }
       next(error);
     }
   }

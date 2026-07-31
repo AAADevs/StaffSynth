@@ -34,6 +34,14 @@ export interface WebhookEventResult {
   rawPayload?: unknown;
 }
 
+export interface SavedPaymentMethod {
+  brand: string;
+  last4: string;
+  expMonth?: number;
+  expYear?: number;
+  cardholderName?: string | null;
+}
+
 export abstract class PaymentProviderService {
   abstract readonly name: PaymentProvider;
 
@@ -46,7 +54,10 @@ export abstract class PaymentProviderService {
 
   abstract cancelSubscription(providerSubscriptionId: string): Promise<boolean>;
 
-  /** Optional: resolve a completed checkout transaction into subscription fields */
+  async getCustomerPaymentMethod?(
+    providerCustomerId: string,
+  ): Promise<SavedPaymentMethod | null>;
+
   async resolveCheckoutTransaction?(transactionId: string): Promise<{
     providerSubscriptionId?: string;
     providerCustomerId?: string;

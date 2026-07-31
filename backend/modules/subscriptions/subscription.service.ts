@@ -22,6 +22,8 @@ const ACCESS_STATUSES: SubscriptionStatus[] = [
   SubscriptionStatus.PAST_DUE,
 ];
 
+export const TRIAL_DAYS = 14;
+
 export class SubscriptionService {
   async create(data: CreateSubscriptionInput) {
     return prisma.subscription.create({
@@ -55,7 +57,7 @@ export class SubscriptionService {
 
     const now = new Date();
     const currentPeriodEnd = new Date(now);
-    currentPeriodEnd.setDate(currentPeriodEnd.getDate() + 15);
+    currentPeriodEnd.setDate(currentPeriodEnd.getDate() + TRIAL_DAYS);
 
     return this.create({
       tenantId,
@@ -126,22 +128,73 @@ export class SubscriptionService {
   }
 
   async cancel(id: string, reason?: string) {
-    const subscription = await prisma.subscription.findUnique({ where: { id } });
+    const subscription = await this.findById(id);
     if (!subscription) return null;
+    return this.cancelSubscriptionRecord(subscription, reason);
+  }
 
-    if (subscription.provider && subscription.providerSubscriptionId) {
-      try {
-        const provider = BillingFactory.getProvider(subscription.provider);
-        await provider.cancelSubscription(subscription.providerSubscriptionId);
-      } catch {
-      }
+  async cancelForTenant(tenantId: string, reason?: string) {
+    const subscription = await this.findByTenantId(tenantId);
+    if (!subscription) return null;
+    return this.cancelSubscriptionRecord(subscription, reason);
+  }
+
+  private async cancelSubscriptionRecord(
+    subscription: NonNullable<Awaited<ReturnType<SubscriptionService["findById"]>>>,
+    reason?: string,
+  ) {
+    if (
+      subscription.status === SubscriptionStatus.CANCELED ||
+      subscription.status === SubscriptionStatus.EXPIRED
+    ) {
+      throw new Error("Subscription is already canceled");
+    }
+    if (subscription.cancelledAt) {
+      throw new Error("Cancellation is already scheduled for this subscription");
     }
 
-    return this.update(id, {
-      status: SubscriptionStatus.CANCELED,
-      cancelledAt: new Date(),
-      cancelledReason: reason ?? null,
+    const hasProviderSub = Boolean(
+      subscription.provider && subscription.providerSubscriptionId,
+    );
+
+    if (hasProviderSub) {
+      const provider = BillingFactory.getProvider(subscription.provider!);
+      await provider.cancelSubscription(subscription.providerSubscriptionId!);
+
+      return prisma.subscription.update({
+        where: { id: subscription.id },
+        data: {
+          cancelledAt: new Date(),
+          cancelledReason: reason ?? null,
+        },
+        include: { plan: true },
+      });
+    }
+
+    return prisma.subscription.update({
+      where: { id: subscription.id },
+      data: {
+        status: SubscriptionStatus.CANCELED,
+        cancelledAt: new Date(),
+        cancelledReason: reason ?? null,
+        currentPeriodEnd: new Date(),
+      },
+      include: { plan: true },
     });
+  }
+
+  async getPaymentMethodForTenant(tenantId: string) {
+    const subscription = await this.findByTenantId(tenantId);
+    if (!subscription?.provider || !subscription.providerCustomerId) {
+      return null;
+    }
+    try {
+      const provider = BillingFactory.getProvider(subscription.provider);
+      if (!provider.getCustomerPaymentMethod) return null;
+      return provider.getCustomerPaymentMethod(subscription.providerCustomerId);
+    } catch {
+      return null;
+    }
   }
 
   async checkSubscriptionStatus(tenantId: string) {
@@ -213,15 +266,13 @@ export class SubscriptionService {
     });
   }
 
-  /**
-   * Activate subscription after Paddle Overlay complete
-   * Prefer verifying via Paddle transaction id when provided.
-   */
   async confirmCheckout(input: {
     tenantId: string;
     planSlug: string;
     transactionId?: string;
     providerSubscriptionId?: string;
+    startTrial?: boolean;
+    autoRenew?: boolean;
   }) {
     if (input.planSlug !== "tier-1") {
       throw new Error("Only the Starter (tier-1) plan can be confirmed");
@@ -240,6 +291,7 @@ export class SubscriptionService {
     let status = SubscriptionStatus.ACTIVE;
     let currentPeriodEnd = new Date();
     currentPeriodEnd.setDate(currentPeriodEnd.getDate() + 30);
+    const autoRenew = input.autoRenew !== false;
 
     if (input.transactionId && provider.resolveCheckoutTransaction) {
       try {
@@ -261,6 +313,26 @@ export class SubscriptionService {
       }
     }
 
+    if (input.startTrial) {
+      status = SubscriptionStatus.TRIALING;
+      currentPeriodEnd = new Date();
+      currentPeriodEnd.setDate(currentPeriodEnd.getDate() + TRIAL_DAYS);
+    }
+
+    let cancelledAt: Date | null = null;
+    let cancelledReason: string | null = null;
+
+    if (!autoRenew && providerSubscriptionId) {
+      try {
+        await provider.cancelSubscription(providerSubscriptionId);
+        cancelledAt = new Date();
+        cancelledReason = "Auto-renewal disabled at trial start";
+      } catch {
+        cancelledAt = new Date();
+        cancelledReason = "Auto-renewal disabled at trial start";
+      }
+    }
+
     return prisma.subscription.upsert({
       where: { tenantId: input.tenantId },
       update: {
@@ -271,8 +343,9 @@ export class SubscriptionService {
         providerPriceId: providerPriceId ?? undefined,
         status,
         currentPeriodEnd,
-        cancelledAt: null,
-        cancelledReason: null,
+        autoRenew,
+        cancelledAt,
+        cancelledReason,
       },
       create: {
         tenantId: input.tenantId,
@@ -283,9 +356,66 @@ export class SubscriptionService {
         providerPriceId: providerPriceId ?? null,
         status,
         currentPeriodEnd,
+        autoRenew,
+        cancelledAt,
+        cancelledReason,
       },
       include: { plan: true },
     });
+  }
+
+  async setAutoRenew(tenantId: string, enabled: boolean) {
+    const subscription = await this.findByTenantId(tenantId);
+    if (!subscription) return null;
+
+    if (enabled) {
+      if (
+        subscription.status === SubscriptionStatus.CANCELED ||
+        subscription.status === SubscriptionStatus.EXPIRED
+      ) {
+        throw new Error("Cannot enable auto-renewal on a canceled subscription");
+      }
+      return prisma.subscription.update({
+        where: { id: subscription.id },
+        data: {
+          autoRenew: true,
+          cancelledAt: null,
+          cancelledReason: null,
+        },
+        include: { plan: true },
+      });
+    }
+
+    if (subscription.provider && subscription.providerSubscriptionId) {
+      try {
+        const provider = BillingFactory.getProvider(subscription.provider);
+        await provider.cancelSubscription(subscription.providerSubscriptionId);
+      } catch {
+        // Local flag still updated; webhook may sync later
+      }
+    }
+
+    return prisma.subscription.update({
+      where: { id: subscription.id },
+      data: {
+        autoRenew: false,
+        cancelledAt: subscription.cancelledAt ?? new Date(),
+        cancelledReason:
+          subscription.cancelledReason ?? "Auto-renewal turned off by user",
+      },
+      include: { plan: true },
+    });
+  }
+
+  needsCardSetup(subscription: {
+    status: SubscriptionStatus;
+    providerCustomerId?: string | null;
+  } | null) {
+    if (!subscription) return true;
+    if (subscription.status === SubscriptionStatus.TRIALING) {
+      return !subscription.providerCustomerId;
+    }
+    return false;
   }
 
   async syncFromWebhook(

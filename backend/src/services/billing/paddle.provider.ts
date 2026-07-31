@@ -133,6 +133,71 @@ export class PaddleProviderService extends PaymentProviderService {
     return true;
   }
 
+  async getCustomerPaymentMethod(providerCustomerId: string) {
+    try {
+      const collection = this.paddle.paymentMethods.list(providerCustomerId);
+      const methods = await collection.next();
+      const method = methods?.[0] as
+        | {
+            type?: string;
+            card?: {
+              type?: string;
+              last4?: string;
+              expiryMonth?: number;
+              expiry_month?: number;
+              expiryYear?: number;
+              expiry_year?: number;
+              cardholderName?: string | null;
+              cardholder_name?: string | null;
+            };
+          }
+        | undefined;
+
+      if (method?.card?.last4) {
+        return {
+          brand: method.card.type || method.type || "card",
+          last4: method.card.last4,
+          expMonth: method.card.expiryMonth ?? method.card.expiry_month,
+          expYear: method.card.expiryYear ?? method.card.expiry_year,
+          cardholderName:
+            method.card.cardholderName ?? method.card.cardholder_name ?? null,
+        };
+      }
+    } catch {
+      // Fall through to transaction lookup
+    }
+
+    // Sandbox / some checkouts don't populate saved payment-methods list;
+    // card details are still available on completed transactions.
+    try {
+      const txCollection = this.paddle.transactions.list({
+        customerId: [providerCustomerId],
+        status: ["completed"],
+      } as any);
+      const transactions = await txCollection.next();
+      for (const txn of transactions ?? []) {
+        const payments = (txn as { payments?: any[] }).payments ?? [];
+        for (const payment of payments) {
+          const card = payment?.methodDetails?.card;
+          if (card?.last4) {
+            return {
+              brand: card.type || payment?.methodDetails?.type || "card",
+              last4: String(card.last4),
+              expMonth: card.expiryMonth ?? card.expiry_month,
+              expYear: card.expiryYear ?? card.expiry_year,
+              cardholderName:
+                card.cardholderName ?? card.cardholder_name ?? null,
+            };
+          }
+        }
+      }
+    } catch {
+      return null;
+    }
+
+    return null;
+  }
+
   async resolveCheckoutTransaction(transactionId: string) {
     const txn = await this.paddle.transactions.get(transactionId);
     const subscriptionId =

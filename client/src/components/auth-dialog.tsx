@@ -109,9 +109,9 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
     window.location.href = `/api/auth/google?mode=${modeParam}`;
   };
 
-  const goToApp = () => {
+  const goToApp = (afterSignup = false) => {
     setTimeout(() => {
-      window.location.href = "/";
+      window.location.href = afterSignup ? "/trial-setup" : "/";
     }, 800);
   };
 
@@ -232,7 +232,7 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
               : "Your account and company workspace have been created. Signing you in...",
         });
 
-        goToApp();
+        goToApp(!invitationToken);
       } else if (mode === "signin") {
         if (!email || !password) {
           toast({
@@ -328,7 +328,7 @@ export function AuthDialog({ open, onOpenChange, defaultMode = "signin", invitat
           title: "Email verified!",
           description: "Welcome to StaffSynth. Signing you in...",
         });
-        goToApp();
+        goToApp(!invitationToken);
       } else if (mode === "forgot") {
         if (!email) {
           toast({

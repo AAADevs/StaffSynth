@@ -138,6 +138,12 @@ router.post("/subscription/confirm-checkout", requirePermission("settings", "man
 router.post("/subscription/change-plan", requirePermission("settings", "manage"), (req, res, next) =>
   subscriptionController.changePlan(req, res, next),
 );
+router.post("/subscription/cancel", requirePermission("settings", "manage"), (req, res, next) =>
+  subscriptionController.cancelMySubscription(req, res, next),
+);
+router.post("/subscription/auto-renew", requirePermission("settings", "manage"), (req, res, next) =>
+  subscriptionController.setAutoRenew(req, res, next),
+);
 router.post("/subscriptions", requireSystemRole(Role.SUPER_ADMIN), (req, res, next) =>
   subscriptionController.create(req, res, next),
 );

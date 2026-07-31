@@ -1041,6 +1041,8 @@ model Subscription {
   currentPeriodEnd       DateTime?
   cancelledAt            DateTime?
   cancelledReason        String?
+  /// When true, after trial ends Paddle renews into paid Starter automatically
+  autoRenew              Boolean            @default(true)
 
   createdAt              DateTime           @default(now())
   updatedAt              DateTime           @updatedAt

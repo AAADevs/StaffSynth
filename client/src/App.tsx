@@ -40,6 +40,7 @@ import PayrollPeriodEntries from "@/pages/payroll-period-entries";
 import LoansAdvances from "@/pages/loans-advances";
 import AcceptInvitation from "@/pages/accept-invitation";
 import Onboarding from "@/pages/onboarding";
+import TrialSetup from "@/pages/trial-setup";
 import NotFound from "@/pages/not-found";
 import EmployeeDashboard from "@/pages/employee-dashboard";
 import MyProfile from "@/pages/my-profile";
@@ -81,12 +82,33 @@ function ProtectedRoute({
 
 function Router() {
   const { isAuthenticated, isLoading, user } = useAuth();
+  const [location, setLocation] = useLocation();
   const { isLoading: permissionsLoading, hasPermission, hasAnyPermission, canViewHrDashboard } = usePermissions();
   const hasHrAccess = hasAnyPermission(HR_APP_PERMISSIONS);
   const canViewAllAttendance = hasPermission("attendance", "view");
   const canViewAllPayroll = hasPermission("payroll", "view");
   const canManageLeaves = hasAnyPermission(["leaves:view", "leaves:edit", "leaves:manage"]);
   const hasLinkedEmployee = Boolean(user?.employeeId);
+
+  const { data: subscriptionStatus } = useQuery<{ needsCardSetup?: boolean } | null>({
+    queryKey: ["/api/subscription/status"],
+    enabled: isAuthenticated,
+    retry: false,
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/subscription/status");
+      if (res.status === 404) return null;
+      if (!res.ok) return null;
+      return res.json();
+    },
+  });
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    if (location === "/trial-setup" || location === "/accept-invitation") return;
+    if (subscriptionStatus?.needsCardSetup) {
+      setLocation("/trial-setup");
+    }
+  }, [isAuthenticated, location, subscriptionStatus?.needsCardSetup, setLocation]);
 
   const protectedPage = (component: ComponentType, route: AppRouteKey) => (
     <ProtectedRoute component={component} anyOf={ROUTE_PERMISSIONS[route]} />
@@ -100,6 +122,9 @@ function Router() {
       </Route>
       <Route path="/onboarding">
         <Onboarding />
+      </Route>
+      <Route path="/trial-setup">
+        <TrialSetup />
       </Route>
       {isLoading || !isAuthenticated ? (
         <>

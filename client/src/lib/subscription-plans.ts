@@ -28,9 +28,9 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlanDefinition[] = [
     features: [
       "Full access to all features",
       "1 user included",
-      "15-day free trial",
+      "14-day free trial",
       "Priority onboarding support",
-      "No credit card required",
+      "Card required — charged only after trial if auto-renew is on",
     ],
     icon: Sparkles,
     iconColor: "text-blue-400",
@@ -39,7 +39,7 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlanDefinition[] = [
   {
     slug: "tier-1",
     name: "Starter",
-    description: "Monthly plan after trial — ideal for small teams.",
+    description: "Monthly plan after trial ideal for small teams.",
     monthlyPrice: 9.99,
     userLimit: 10,
     adminLimit: 1,
