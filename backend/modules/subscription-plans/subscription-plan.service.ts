@@ -129,53 +129,11 @@ export class SubscriptionPlanService {
       {
         name: "Tier 1",
         slug: "tier-1",
-        description: "For small teams",
+        description: "Monthly plan for small teams",
         userLimit: 10,
         monthlyPrice: 9.99,
         features: ["Up to 10 users", "All basic features", "Email support"],
         isActive: true,
-      },
-      {
-        name: "Tier 2",
-        slug: "tier-2",
-        description: "For growing businesses",
-        userLimit: 25,
-        monthlyPrice: 17.99,
-        features: [
-          "Up to 25 users",
-          "Advanced reporting",
-          "Priority support",
-        ],
-        isActive: true,
-      },
-      {
-        name: "Tier 3",
-        slug: "tier-3",
-        description: "For established companies",
-        userLimit: 50,
-        monthlyPrice: 31.99,
-        features: [
-          "Up to 50 users",
-          "Custom integrations",
-          "Dedicated support",
-        ],
-        isActive: true,
-      },
-      {
-        name: "Enterprise",
-        slug: "enterprise",
-        description: "Unlimited users and features",
-        userLimit: -1,
-        monthlyPrice: 299.99,
-        features: [
-          "Unlimited users",
-          "All features",
-          "Custom development",
-          "24/7 support",
-        ],
-        isActive: false,
-        whatsappEnabled: true,
-        whatsappMonthlyLimit: -1,
       },
     ];
 
@@ -185,6 +143,12 @@ export class SubscriptionPlanService {
         await this.create(planData);
       }
     }
+
+    // Retire legacy plans (tier-2 / tier-3 / enterprise)
+    await prisma.subscriptionPlan.updateMany({
+      where: { slug: { in: ["tier-2", "tier-3", "enterprise"] } },
+      data: { isActive: false },
+    });
   }
 }
 

@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { CreditCard, CheckCircle2, ArrowUp, ArrowDown, Lock, AlertTriangle } from "lucide-react";
+import { CreditCard, CheckCircle2, ArrowUp, Lock, AlertTriangle } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { openPaddleCheckout, type PaddleCheckoutPayload } from "@/lib/paddle-checkout";
@@ -41,18 +41,12 @@ interface SubscriptionData {
 const PLAN_HIERARCHY: Record<string, number> = {
   "free-trial": 0,
   "tier-1": 1,
-  "tier-2": 2,
-  "tier-3": 3,
-  "enterprise": 4,
 };
 
 // Plan display names mapping
 const PLAN_DISPLAY_NAMES: Record<string, string> = {
   "free-trial": "Free Trial",
   "tier-1": "Starter",
-  "tier-2": "Growth",
-  "tier-3": "Scale",
-  "enterprise": "Enterprise",
 };
 
 export function SubscriptionManagement() {
@@ -189,7 +183,11 @@ export function SubscriptionManagement() {
   const currentPlanHierarchy = PLAN_HIERARCHY[currentPlanSlug] ?? 0;
 
   const displayPlans = (plans || [])
-    .filter((plan) => plan.isActive && plan.slug !== "enterprise")
+    .filter(
+      (plan) =>
+        plan.isActive &&
+        (plan.slug === "free-trial" || plan.slug === "tier-1"),
+    )
     .sort((a, b) => getMonthlyPrice(a.monthlyPrice) - getMonthlyPrice(b.monthlyPrice));
 
   const handlePlanAction = (planSlug: string) => {
@@ -197,6 +195,14 @@ export function SubscriptionManagement() {
       toast({
         title: "Info",
         description: "This is your current plan",
+      });
+      return;
+    }
+    if (planSlug === "free-trial") {
+      toast({
+        title: "Free trial unavailable",
+        description: "Each company can use the free trial only once at signup.",
+        variant: "destructive",
       });
       return;
     }
@@ -208,14 +214,15 @@ export function SubscriptionManagement() {
     if (planSlug === currentPlanSlug) {
       return { label: "Current Plan", disabled: true, variant: "current" as const };
     }
+    if (planSlug === "free-trial") {
+      return { label: "Trial used once", disabled: true, variant: "select" as const };
+    }
 
     const planHierarchy = PLAN_HIERARCHY[planSlug] ?? 0;
     if (planHierarchy > currentPlanHierarchy) {
       return { label: "Upgrade", disabled: false, variant: "upgrade" as const };
-    } else if (planHierarchy < currentPlanHierarchy) {
-      return { label: "Downgrade", disabled: false, variant: "downgrade" as const };
     }
-    return { label: "Select Plan", disabled: false, variant: "select" as const };
+    return { label: "Unavailable", disabled: true, variant: "select" as const };
   };
 
   // Show read-only message for non-super-admin users
@@ -373,7 +380,7 @@ export function SubscriptionManagement() {
                     borderRadius={10}
                     onClick={() => handlePlanAction(plan.slug)}
                     disabled={action.disabled || planChangeMutation.isPending}
-                    icon={action.variant === "upgrade" ? ArrowUp : action.variant === "downgrade" ? ArrowDown : undefined}
+                    icon={action.variant === "upgrade" ? ArrowUp : undefined}
                     iconSize={16}
                   >
                     {planChangeMutation.isPending ? "Processing..." : action.label}
@@ -388,7 +395,7 @@ export function SubscriptionManagement() {
         <Alert className="bg-[rgba(8,13,31,0.3)] border-[rgba(38,52,83,0.5)]">
           <AlertTriangle className="h-4 w-4 text-[#c3c8d9]" />
           <AlertDescription className="text-[#c3c8d9] text-xs" style={{ fontFamily: "'Aeonik', sans-serif" }}>
-            Plan changes may take effect immediately. Downgrades will be applied at the end of your current billing cycle.
+            Free trial is available once at signup. Paid upgrades open Paddle checkout and activate when payment completes.
           </AlertDescription>
         </Alert>
       </div>

@@ -105,6 +105,9 @@ export class SubscriptionService {
     const updateData = { ...data };
     if (data.planId && data.planId !== subscription.planId) {
       const plan = await subscriptionPlanService.findById(data.planId);
+      if (plan && !["free-trial", "tier-1"].includes(plan.slug)) {
+        throw new Error("Only free-trial and tier-1 plans are supported");
+      }
       if (plan && Number(plan.monthlyPrice) > 0) {
         const newPeriodEnd = new Date();
         newPeriodEnd.setDate(newPeriodEnd.getDate() + 30);
@@ -182,6 +185,10 @@ export class SubscriptionService {
     planSlug: string;
     interval?: "monthly" | "yearly";
   }): Promise<CheckoutResult> {
+    if (input.planSlug !== "tier-1") {
+      throw new Error("Only the Starter (tier-1) plan supports checkout");
+    }
+
     const plan = await subscriptionPlanService.findBySlug(input.planSlug);
     if (!plan || !plan.isActive) {
       throw new Error("Subscription plan not found");
@@ -216,6 +223,10 @@ export class SubscriptionService {
     transactionId?: string;
     providerSubscriptionId?: string;
   }) {
+    if (input.planSlug !== "tier-1") {
+      throw new Error("Only the Starter (tier-1) plan can be confirmed");
+    }
+
     const plan = await subscriptionPlanService.findBySlug(input.planSlug);
     if (!plan || !plan.isActive) {
       throw new Error("Subscription plan not found");

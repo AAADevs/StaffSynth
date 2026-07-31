@@ -35,7 +35,7 @@ export function AnimatedBorder({
 }: AnimatedBorderProps) {
   return (
     <div
-      className={cn("relative", className)}
+      className={cn("relative h-full", className)}
       style={{
         borderRadius: borderRadius || "inherit",
       }}
@@ -64,8 +64,8 @@ export function AnimatedBorder({
           zIndex: 0,
         }}
       />
-      {/* Content wrapper */}
-      <div className="relative z-10">{children}</div>
+      {/* Content wrapper — stretch so sibling cards share equal height */}
+      <div className="relative z-10 flex h-full flex-col">{children}</div>
     </div>
   );
 }

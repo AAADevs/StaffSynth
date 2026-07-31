@@ -7,7 +7,6 @@ import {
   Calendar,
   Users,
   ArrowUp,
-  ArrowDown,
   Lock,
   AlertTriangle,
   Receipt,
@@ -78,7 +77,7 @@ export function SubscriptionBilling() {
   const isSuperAdmin =
     normalizedRole === "super_admin" || /super.*admin/i.test(user?.role || "");
 
-  const [billingInterval, setBillingInterval] = useState<"monthly" | "yearly">("monthly");
+  const billingInterval = "monthly" as const;
   const [isProcessing, setIsProcessing] = useState(false);
 
   const { data: subscription } = useQuery<SubscriptionStatusResponse | null>({
@@ -116,7 +115,7 @@ export function SubscriptionBilling() {
     mutationFn: async (planSlug: PlanSlug) => {
       const res = await apiRequest("POST", "/api/subscription/change-plan", {
         planSlug,
-        interval: billingInterval,
+        interval: "monthly",
       });
       if (!res.ok) {
         const error = await res.json().catch(() => ({}));
@@ -130,6 +129,14 @@ export function SubscriptionBilling() {
     if (!isSuperAdmin) return;
     if (slug === currentPlanSlug) {
       toast({ title: "Current plan", description: "This is already your active plan." });
+      return;
+    }
+    if (slug === "free-trial") {
+      toast({
+        title: "Free trial unavailable",
+        description: "Each company can use the free trial only once at signup.",
+        variant: "destructive",
+      });
       return;
     }
 
@@ -202,14 +209,19 @@ export function SubscriptionBilling() {
     if (slug === currentPlanSlug) {
       return { label: "Current Plan", disabled: true, variant: "current" as const };
     }
+    // Free trial is one-time at signup — never offer downgrade / re-claim
+    if (slug === "free-trial") {
+      return {
+        label: "Trial used once",
+        disabled: true,
+        variant: "select" as const,
+      };
+    }
     const hierarchy = PLAN_HIERARCHY[slug];
     if (hierarchy > currentHierarchy) {
       return { label: "Upgrade", disabled: false, variant: "upgrade" as const };
     }
-    if (hierarchy < currentHierarchy) {
-      return { label: "Downgrade", disabled: false, variant: "downgrade" as const };
-    }
-    return { label: "Select Plan", disabled: false, variant: "select" as const };
+    return { label: "Unavailable", disabled: true, variant: "select" as const };
   };
 
   return (
@@ -306,38 +318,18 @@ export function SubscriptionBilling() {
         </Alert>
       )}
 
-      {/* Billing interval toggle */}
+      {/* Plan cards — Free Trial + Starter only */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h3 className="text-base font-medium text-[#f9faff]">Choose your plan</h3>
           <p className="mt-1 text-sm text-[#c3c8d9]">
-            Compare plans and pick what fits your team. Paid plans open Paddle checkout.
+            15-day free trial, then Starter monthly via Paddle checkout.
           </p>
-        </div>
-        <div className="inline-flex rounded-[10px] border border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.5)] p-1">
-          {(["monthly", "yearly"] as const).map((interval) => (
-            <button
-              key={interval}
-              type="button"
-              onClick={() => setBillingInterval(interval)}
-              className={cn(
-                "rounded-[8px] px-4 py-2 text-xs font-medium capitalize transition-colors",
-                billingInterval === interval
-                  ? "bg-[rgba(178,76,255,0.25)] text-[#f9faff]"
-                  : "text-[#c3c8d9] hover:text-[#f9faff]",
-              )}
-            >
-              {interval}
-              {interval === "yearly" && (
-                <span className="ml-1.5 text-[10px] text-[#4ade80]">Save 17%</span>
-              )}
-            </button>
-          ))}
         </div>
       </div>
 
       {/* Plan cards */}
-      <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 items-stretch gap-5 md:grid-cols-2">
         {SUBSCRIPTION_PLANS.map((plan) => {
           const isCurrent = plan.slug === currentPlanSlug;
           const action = getPlanAction(plan.slug);
@@ -352,13 +344,14 @@ export function SubscriptionBilling() {
           return (
             <AnimatedBorder
               key={plan.slug}
+              className="h-full"
               borderRadius="16px"
               duration={4 + PLAN_HIERARCHY[plan.slug]}
               lightColor="rgba(195, 196, 197, 0.8)"
             >
               <div
                 className={cn(
-                  "relative flex h-full flex-col rounded-[16px] border p-5",
+                  "relative flex h-full min-h-[420px] flex-col rounded-[16px] border p-5 pt-7",
                   plan.popular
                     ? "border-[rgba(255,184,76,0.35)] bg-[rgba(255,184,76,0.06)]"
                     : isCurrent
@@ -377,7 +370,7 @@ export function SubscriptionBilling() {
                   </div>
                 )}
 
-                <div className="relative mb-4 flex h-12 w-12 items-center justify-center rounded-full">
+                <div className="relative mb-4 flex h-12 w-12 shrink-0 items-center justify-center rounded-full">
                   <PlanIcon className={cn("relative z-10 h-6 w-6", plan.iconColor)} />
                   <div
                     className={cn(
@@ -388,15 +381,15 @@ export function SubscriptionBilling() {
                 </div>
 
                 <h4 className="text-lg font-bold text-[#f9faff]">{plan.name}</h4>
-                <p className="mt-2 min-h-[40px] text-xs leading-relaxed text-[#c3c8d9]">
+                <p className="mt-2 min-h-[2.5rem] text-xs leading-relaxed text-[#c3c8d9]">
                   {plan.description}
                 </p>
 
-                <div className="mt-4 flex items-baseline gap-1">
+                <div className="mt-4 flex min-h-[2.25rem] items-baseline gap-1">
                   <span className="text-2xl font-bold text-[#f9faff]">{priceLabel}</span>
                   <span className="text-sm text-[#c3c8d9]">
                     {plan.monthlyPrice === 0
-                      ? "/15 days"
+                      ? "/ 15 days"
                       : `/${billingInterval === "yearly" ? "year" : "month"}`}
                   </span>
                 </div>
@@ -410,18 +403,14 @@ export function SubscriptionBilling() {
                   ))}
                 </ul>
 
-                <div className="mt-5">
+                <div className="mt-auto pt-5">
                   <PurpleLiquidButton
                     className="w-full"
                     height={40}
                     borderRadius={10}
                     disabled={!isSuperAdmin || action.disabled || isProcessing}
                     icon={
-                      action.variant === "upgrade"
-                        ? ArrowUp
-                        : action.variant === "downgrade"
-                          ? ArrowDown
-                          : undefined
+                      action.variant === "upgrade" ? ArrowUp : undefined
                     }
                     iconSize={16}
                     onClick={() => handlePlanSelect(plan.slug)}
@@ -438,8 +427,7 @@ export function SubscriptionBilling() {
       <Alert className="border-[rgba(38,52,83,0.5)] bg-[rgba(8,13,31,0.3)]">
         <AlertTriangle className="h-4 w-4 text-[#c3c8d9]" />
         <AlertDescription className="text-xs text-[#c3c8d9]">
-          Paid upgrades open Paddle checkout and activate your plan when payment completes.
-          Webhooks will later keep status in sync automatically.
+          Free trial is available once at signup only. Paid upgrades open Paddle checkout and activate when payment completes.
         </AlertDescription>
       </Alert>
 

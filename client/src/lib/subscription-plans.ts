@@ -1,6 +1,6 @@
-import { Sparkles, Users, TrendingUp, Zap, type LucideIcon } from "lucide-react";
+import { Sparkles, Users, type LucideIcon } from "lucide-react";
 
-export type PlanSlug = "free-trial" | "tier-1" | "tier-2" | "tier-3";
+export type PlanSlug = "free-trial" | "tier-1";
 
 export interface SubscriptionPlanDefinition {
   slug: PlanSlug;
@@ -16,6 +16,7 @@ export interface SubscriptionPlanDefinition {
   popular?: boolean;
 }
 
+/** Only these two plans are offered in the product. */
 export const SUBSCRIPTION_PLANS: SubscriptionPlanDefinition[] = [
   {
     slug: "free-trial",
@@ -27,7 +28,9 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlanDefinition[] = [
     features: [
       "Full access to all features",
       "1 user included",
+      "15-day free trial",
       "Priority onboarding support",
+      "No credit card required",
     ],
     icon: Sparkles,
     iconColor: "text-blue-400",
@@ -36,7 +39,7 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlanDefinition[] = [
   {
     slug: "tier-1",
     name: "Starter",
-    description: "Ideal for small teams getting started with workforce management.",
+    description: "Monthly plan after trial — ideal for small teams.",
     monthlyPrice: 9.99,
     userLimit: 10,
     adminLimit: 1,
@@ -50,52 +53,16 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlanDefinition[] = [
     icon: Users,
     iconColor: "text-purple-400",
     iconGlow: "bg-[rgba(204,142,255,0.1)]",
-  },
-  {
-    slug: "tier-2",
-    name: "Growth",
-    description: "Scale operations with payroll automation and advanced reporting.",
-    monthlyPrice: 17.99,
-    userLimit: 25,
-    adminLimit: 1,
-    features: [
-      "Up to 25 employees",
-      "1 Admin",
-      "Automated payroll",
-      "Leave management",
-      "Advanced reports",
-    ],
-    icon: TrendingUp,
-    iconColor: "text-pink-400",
-    iconGlow: "bg-[rgba(255,123,212,0.1)]",
     popular: true,
-  },
-  {
-    slug: "tier-3",
-    name: "Scale",
-    description: "For larger teams that need biometric devices and priority support.",
-    monthlyPrice: 31.99,
-    userLimit: 50,
-    adminLimit: 2,
-    features: [
-      "Up to 50 employees",
-      "2 Admins",
-      "Biometric device integration",
-      "Org chart & departments",
-      "Priority support",
-    ],
-    icon: Zap,
-    iconColor: "text-amber-400",
-    iconGlow: "bg-[rgba(255,184,76,0.1)]",
   },
 ];
 
 export const PLAN_HIERARCHY: Record<PlanSlug, number> = {
   "free-trial": 0,
   "tier-1": 1,
-  "tier-2": 2,
-  "tier-3": 3,
 };
+
+export const ALLOWED_PLAN_SLUGS: PlanSlug[] = ["free-trial", "tier-1"];
 
 export const MOCK_CURRENT_PLAN: PlanSlug = "free-trial";
 
@@ -131,6 +98,10 @@ export function formatPlanPrice(price: number, interval: "monthly" | "yearly" = 
   return `$${displayPrice.toFixed(2)}`;
 }
 
-export function getPlanBySlug(slug: PlanSlug) {
+export function getPlanBySlug(slug: string) {
   return SUBSCRIPTION_PLANS.find((p) => p.slug === slug);
+}
+
+export function isAllowedPlanSlug(slug: string): slug is PlanSlug {
+  return ALLOWED_PLAN_SLUGS.includes(slug as PlanSlug);
 }

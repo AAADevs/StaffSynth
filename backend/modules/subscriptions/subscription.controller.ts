@@ -4,14 +4,26 @@ import { AuthRequest } from "../../src/middlewares/auth.middleware";
 import { subscriptionService } from "./subscription.service";
 import { subscriptionPlanService } from "../subscription-plans/subscription-plan.service";
 
+/** Only Free Trial + Tier 1 (Starter) are sellable. */
+const ALLOWED_PLAN_SLUGS = new Set(["free-trial", "tier-1"]);
+
+function assertAllowedPlanSlug(planSlug: string): boolean {
+  return ALLOWED_PLAN_SLUGS.has(planSlug);
+}
+
 export class SubscriptionController {
   async create(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const subscription = await subscriptionService.create({
-        ...req.body,
-        tenantId: req.body.companyId || req.body.tenantId || req.tenantId,
+      if (req.user?.role !== Role.SUPER_ADMIN) {
+        return res
+          .status(403)
+          .json({ error: "Forbidden: Super Admin access required" });
+      }
+
+      return res.status(400).json({
+        error:
+          "Direct subscription create is disabled. Free trial is created at signup; paid plans require Paddle checkout.",
       });
-      res.status(201).json(subscription);
     } catch (error) {
       next(error);
     }
@@ -54,9 +66,32 @@ export class SubscriptionController {
 
   async update(req: AuthRequest, res: Response, next: NextFunction) {
     try {
+      if (req.user?.role !== Role.SUPER_ADMIN) {
+        return res
+          .status(403)
+          .json({ error: "Forbidden: Super Admin access required" });
+      }
+
+      const existing = await subscriptionService.findById(String(req.params.id));
+      if (!existing || existing.tenantId !== req.tenantId) {
+        return res.status(404).json({ error: "Subscription not found" });
+      }
+
+      // Block arbitrary plan / status spoofing via API body
+      if (req.body?.planId || req.body?.status || req.body?.provider) {
+        return res.status(400).json({
+          error:
+            "Plan and billing status cannot be changed via this endpoint. Use checkout or change-plan.",
+        });
+      }
+
       const subscription = await subscriptionService.update(
         String(req.params.id),
-        req.body,
+        {
+          cancelledAt: req.body?.cancelledAt,
+          cancelledReason: req.body?.cancelledReason,
+          currentPeriodEnd: req.body?.currentPeriodEnd,
+        },
       );
       if (!subscription) {
         return res.status(404).json({ error: "Subscription not found" });
@@ -127,8 +162,15 @@ export class SubscriptionController {
       }
 
       const { planSlug, interval } = req.body ?? {};
-      if (!planSlug) {
-        return res.status(400).json({ error: "planSlug is required" });
+      if (!planSlug || !assertAllowedPlanSlug(String(planSlug))) {
+        return res.status(400).json({
+          error: "Invalid plan. Only free-trial and tier-1 are available.",
+        });
+      }
+      if (planSlug === "free-trial") {
+        return res.status(400).json({
+          error: "Free trial does not require checkout",
+        });
       }
 
       const checkout = await subscriptionService.createCheckout({
@@ -157,8 +199,15 @@ export class SubscriptionController {
       }
 
       const { planSlug, transactionId, providerSubscriptionId } = req.body ?? {};
-      if (!planSlug) {
-        return res.status(400).json({ error: "planSlug is required" });
+      if (!planSlug || !assertAllowedPlanSlug(String(planSlug))) {
+        return res.status(400).json({
+          error: "Invalid plan. Only free-trial and tier-1 are available.",
+        });
+      }
+      if (planSlug !== "tier-1") {
+        return res.status(400).json({
+          error: "Only the Starter (tier-1) plan can be confirmed via checkout",
+        });
       }
 
       const subscription = await subscriptionService.confirmCheckout({
@@ -201,23 +250,39 @@ export class SubscriptionController {
       }
 
       const { planSlug, interval } = req.body;
-      if (!planSlug) {
-        return res.status(400).json({ error: "Plan slug is required" });
+      if (!planSlug || !assertAllowedPlanSlug(String(planSlug))) {
+        return res.status(400).json({
+          error: "Invalid plan. Only free-trial and tier-1 (Starter) are available.",
+        });
       }
 
       const tenantId = req.tenantId!;
       const plan = await subscriptionPlanService.findBySlug(planSlug);
-      if (!plan) {
+      if (!plan || !plan.isActive) {
         return res.status(404).json({ error: "Subscription plan not found" });
+      }
+
+      // Free trial is signup-only — never allow switch/downgrade back to trial
+      if (planSlug === "free-trial") {
+        return res.status(400).json({
+          error:
+            "Free trial can only be used once at signup. Downgrade to trial is not allowed.",
+        });
       }
 
       const isPaid = Number(plan.monthlyPrice) > 0;
       const hasPaddlePrice = Boolean(
-        plan.paddlePriceIdMonthly || plan.paddlePriceIdYearly,
+        plan.paddlePriceIdMonthly?.trim() || plan.paddlePriceIdYearly?.trim(),
       );
 
-
-      if (isPaid && hasPaddlePrice) {
+      // Paid plan → must go through Paddle (no free DB upgrade)
+      if (isPaid) {
+        if (!hasPaddlePrice) {
+          return res.status(400).json({
+            error:
+              "Paddle price is not configured for this plan. Contact support.",
+          });
+        }
         const checkout = await subscriptionService.createCheckout({
           tenantId,
           email: req.user.email,
@@ -232,37 +297,7 @@ export class SubscriptionController {
         });
       }
 
-      const current = await subscriptionService.findByTenantId(tenantId);
-      if (current) {
-        const updated = await subscriptionService.update(current.id, {
-          planId: plan.id,
-        });
-        return res.json({
-          message: `Successfully changed plan to ${plan.name}`,
-          subscription: updated,
-          plan,
-        });
-      }
-
-      const now = new Date();
-      const currentPeriodEnd = new Date(now);
-      currentPeriodEnd.setDate(
-        currentPeriodEnd.getDate() + (isPaid ? 30 : 15),
-      );
-
-      const created = await subscriptionService.create({
-        tenantId,
-        planId: plan.id,
-        status: isPaid ? SubscriptionStatus.ACTIVE : SubscriptionStatus.TRIALING,
-        startDate: now,
-        currentPeriodEnd,
-      });
-
-      res.json({
-        message: `Successfully subscribed to ${plan.name}`,
-        subscription: created,
-        plan,
-      });
+      return res.status(400).json({ error: "Unsupported plan change" });
     } catch (error) {
       next(error);
     }
