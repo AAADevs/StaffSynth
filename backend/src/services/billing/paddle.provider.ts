@@ -172,7 +172,7 @@ export class PaddleProviderService extends PaymentProviderService {
     try {
       const txCollection = this.paddle.transactions.list({
         customerId: [providerCustomerId],
-        status: ["completed"],
+        status: ["completed", "billed", "paid"],
       } as any);
       const transactions = await txCollection.next();
       for (const txn of transactions ?? []) {

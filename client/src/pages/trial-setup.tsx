@@ -46,7 +46,7 @@ export default function TrialSetup() {
   const startTrialMutation = useMutation({
     mutationFn: async () => {
       const checkoutRes = await apiRequest("POST", "/api/subscription/checkout", {
-        planSlug: "tier-1",
+        planSlug: "free-trial",
         interval: "monthly",
       });
       if (!checkoutRes.ok) {
@@ -60,7 +60,7 @@ export default function TrialSetup() {
           "POST",
           "/api/subscription/confirm-checkout",
           {
-            planSlug: "tier-1",
+            planSlug: "free-trial",
             transactionId: completed.transactionId,
             providerSubscriptionId: completed.providerSubscriptionId,
             startTrial: true,
@@ -79,13 +79,16 @@ export default function TrialSetup() {
       await queryClient.invalidateQueries({
         queryKey: ["/api/subscription/status"],
       });
+      await queryClient.refetchQueries({
+        queryKey: ["/api/subscription/status"],
+      });
       toast({
         title: "Trial started",
         description: autoRenew
-          ? "Your card is saved. Starter renews automatically after 14 days unless you turn auto-renew off."
+          ? "Your card is saved. You won't be charged during the 14-day trial. Auto-renew stays on after trial unless you turn it off."
           : "Your card is saved. Auto-renew is off — access ends when the trial finishes.",
       });
-      setTimeout(() => setLocation("/"), 600);
+      setLocation("/");
     },
     onError: (error: Error) => {
       toast({
@@ -116,7 +119,7 @@ export default function TrialSetup() {
     );
   }
 
-  if (cardReady && !subscription?.needsCardSetup) {
+  if (cardReady || subscription?.needsCardSetup === false) {
     return (
       <div
         className="flex min-h-screen items-center justify-center bg-[#070b18] px-4"
@@ -231,6 +234,14 @@ export default function TrialSetup() {
               ? "Opening checkout..."
               : "Add card & start 14-day trial"}
           </PurpleLiquidButton>
+
+          <button
+            type="button"
+            className="mt-4 w-full text-center text-xs text-[#8a90a3] underline-offset-2 hover:text-[#c3c8d9] hover:underline"
+            onClick={() => setLocation("/settings?tab=billing")}
+          >
+            Continue to Settings instead
+          </button>
         </section>
       </div>
     </div>

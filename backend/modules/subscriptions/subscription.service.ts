@@ -238,8 +238,8 @@ export class SubscriptionService {
     planSlug: string;
     interval?: "monthly" | "yearly";
   }): Promise<CheckoutResult> {
-    if (input.planSlug !== "tier-1") {
-      throw new Error("Only the Starter (tier-1) plan supports checkout");
+    if (!["free-trial", "tier-1"].includes(input.planSlug)) {
+      throw new Error("Only free-trial and tier-1 plans support checkout");
     }
 
     const plan = await subscriptionPlanService.findBySlug(input.planSlug);
@@ -274,8 +274,8 @@ export class SubscriptionService {
     startTrial?: boolean;
     autoRenew?: boolean;
   }) {
-    if (input.planSlug !== "tier-1") {
-      throw new Error("Only the Starter (tier-1) plan can be confirmed");
+    if (!["free-trial", "tier-1"].includes(input.planSlug)) {
+      throw new Error("Only free-trial and tier-1 plans can be confirmed");
     }
 
     const plan = await subscriptionPlanService.findBySlug(input.planSlug);
@@ -288,9 +288,15 @@ export class SubscriptionService {
     let providerCustomerId: string | undefined;
     let providerPriceId =
       plan.paddlePriceIdMonthly?.trim() || plan.paddlePriceIdYearly?.trim() || undefined;
-    let status = SubscriptionStatus.ACTIVE;
+    const isTrialCheckout =
+      input.planSlug === "free-trial" || Boolean(input.startTrial);
+    let status = isTrialCheckout
+      ? SubscriptionStatus.TRIALING
+      : SubscriptionStatus.ACTIVE;
     let currentPeriodEnd = new Date();
-    currentPeriodEnd.setDate(currentPeriodEnd.getDate() + 30);
+    currentPeriodEnd.setDate(
+      currentPeriodEnd.getDate() + (isTrialCheckout ? TRIAL_DAYS : 30),
+    );
     const autoRenew = input.autoRenew !== false;
 
     if (input.transactionId && provider.resolveCheckoutTransaction) {
@@ -306,14 +312,16 @@ export class SubscriptionService {
           if (resolved.currentPeriodEnd) {
             currentPeriodEnd = resolved.currentPeriodEnd;
           }
-          if (resolved.status) status = resolved.status;
+          if (resolved.status && !isTrialCheckout) {
+            status = resolved.status;
+          }
         }
       } catch {
         // Fall back to local activation if Paddle lookup fails
       }
     }
 
-    if (input.startTrial) {
+    if (isTrialCheckout) {
       status = SubscriptionStatus.TRIALING;
       currentPeriodEnd = new Date();
       currentPeriodEnd.setDate(currentPeriodEnd.getDate() + TRIAL_DAYS);
@@ -410,10 +418,14 @@ export class SubscriptionService {
   needsCardSetup(subscription: {
     status: SubscriptionStatus;
     providerCustomerId?: string | null;
+    providerSubscriptionId?: string | null;
   } | null) {
     if (!subscription) return true;
     if (subscription.status === SubscriptionStatus.TRIALING) {
-      return !subscription.providerCustomerId;
+      // Card is collected once Paddle customer or subscription exists.
+      return !(
+        subscription.providerCustomerId || subscription.providerSubscriptionId
+      );
     }
     return false;
   }

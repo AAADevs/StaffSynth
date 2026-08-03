@@ -104,7 +104,15 @@ function Router() {
 
   useEffect(() => {
     if (!isAuthenticated) return;
-    if (location === "/trial-setup" || location === "/accept-invitation") return;
+    // Keep trial-setup / invite / settings reachable so users aren't hard-locked
+    // out of the app (billing lives under Settings) while card setup is pending.
+    if (
+      location === "/trial-setup" ||
+      location === "/accept-invitation" ||
+      location.startsWith("/settings")
+    ) {
+      return;
+    }
     if (subscriptionStatus?.needsCardSetup) {
       setLocation("/trial-setup");
     }
@@ -225,11 +233,12 @@ function Router() {
 function AuthenticatedLayout() {
   const { user } = useAuth();
   const [isInvitationRoute] = useRoute("/accept-invitation");
+  const [isTrialSetupRoute] = useRoute("/trial-setup");
   const [location] = useLocation();
   const { hasAnyPermission, hasPermission, canViewHrDashboard } = usePermissions();
   
-  // Never show layout for invitation page
-  if (isInvitationRoute) {
+  // Never show layout for invitation / trial card setup
+  if (isInvitationRoute || isTrialSetupRoute) {
     return <Router />;
   }
   
@@ -612,10 +621,12 @@ function AuthenticatedLayout() {
 function AppContent() {
   const { isAuthenticated, isLoading } = useAuth();
   const [isInvitationRoute] = useRoute("/accept-invitation");
+  const [isTrialSetupRoute] = useRoute("/trial-setup");
+  const isStandaloneAuthRoute = isInvitationRoute || isTrialSetupRoute;
 
   // Initialize Change Stream event source when authenticated
   useEffect(() => {
-    if (isAuthenticated && !isInvitationRoute) {
+    if (isAuthenticated && !isStandaloneAuthRoute) {
       startAttendanceEventSource(queryClient);
 
       // Cleanup on unmount
@@ -623,10 +634,10 @@ function AppContent() {
         stopAttendanceEventSource();
       };
     }
-  }, [isAuthenticated, isInvitationRoute]);
+  }, [isAuthenticated, isStandaloneAuthRoute]);
 
   useEffect(() => {
-    if (!isAuthenticated || isInvitationRoute) {
+    if (!isAuthenticated || isStandaloneAuthRoute) {
       return;
     }
 
@@ -684,11 +695,10 @@ function AppContent() {
       clearInterval(intervalId);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [isAuthenticated, isInvitationRoute]);
+  }, [isAuthenticated, isStandaloneAuthRoute]);
 
-  // Always show accept-invitation as standalone page (no layout)
-  // Router now handles this route first, so it will render without layout
-  if (isInvitationRoute) {
+  // Invitation + trial card setup are standalone (no app chrome / sidebar)
+  if (isStandaloneAuthRoute) {
     return <Router />;
   }
 

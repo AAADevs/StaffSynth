@@ -43,10 +43,16 @@ import {
   PLAN_HIERARCHY,
   MOCK_SUBSCRIPTION,
   MOCK_INVOICES,
+  EXTRA_USER_PRICE,
   formatPlanPrice,
   getPlanBySlug,
+  mergePlansWithApi,
+  starterTotalMonthlyPrice,
+  starterTotalUsers,
+  type ApiSubscriptionPlan,
   type PlanSlug,
 } from "@/lib/subscription-plans";
+import { Input } from "@/components/ui/input";
 
 const aeonik = { fontFamily: "'Aeonik', sans-serif" } as const;
 
@@ -313,10 +319,8 @@ function CardBrandLogo({ brand }: { brand: string }) {
 
 function PaymentCardVisual({
   paymentMethod,
-  hasPaidPlan,
 }: {
   paymentMethod?: PaymentMethodInfo | null;
-  hasPaidPlan: boolean;
 }) {
   const brandKey = normalizeCardBrand(paymentMethod?.brand);
   const theme = CARD_BRAND_UI[brandKey] ?? CARD_BRAND_UI.card;
@@ -328,7 +332,7 @@ function PaymentCardVisual({
         ).slice(-2)}`
       : null;
 
-  if (!hasPaidPlan || !last4) {
+  if (!last4) {
     return (
       <div className="flex h-full w-full flex-col justify-between rounded-2xl border border-dashed border-white/10 bg-black/25 p-5 aspect-[1.586/1]">
         <div className="flex items-center gap-2 text-[#8a90a3]">
@@ -419,6 +423,8 @@ export function SubscriptionBilling() {
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
   const [autoRenewDialogOpen, setAutoRenewDialogOpen] = useState(false);
   const [autoRenewDraft, setAutoRenewDraft] = useState(true);
+  /** Extra seats beyond the 10 included in Starter ($2.99 each). */
+  const [extraUsers, setExtraUsers] = useState(0);
 
   const { data: subscription } = useQuery<SubscriptionStatusResponse | null>({
     queryKey: ["/api/subscription/status"],
@@ -431,13 +437,28 @@ export function SubscriptionBilling() {
     },
   });
 
+  const { data: apiPlans } = useQuery<ApiSubscriptionPlan[]>({
+    queryKey: ["/api/subscription-plans"],
+    queryFn: async () => {
+      const res = await apiRequest("GET", "/api/subscription-plans?active=true");
+      if (!res.ok) throw new Error("Failed to fetch subscription plans");
+      return res.json();
+    },
+  });
+
+  const displayPlans = mergePlansWithApi(apiPlans);
+
   const apiPlanSlug = subscription?.plan?.slug;
   const currentPlanSlug: PlanSlug =
     apiPlanSlug && apiPlanSlug in PLAN_HIERARCHY
       ? (apiPlanSlug as PlanSlug)
       : "free-trial";
 
-  const currentPlan = getPlanBySlug(currentPlanSlug) ?? SUBSCRIPTION_PLANS[0];
+  const currentPlan =
+    displayPlans.find((p) => p.slug === currentPlanSlug) ??
+    getPlanBySlug(currentPlanSlug) ??
+    displayPlans[0] ??
+    SUBSCRIPTION_PLANS[0];
   const currentHierarchy = PLAN_HIERARCHY[currentPlanSlug];
   const usersLimit =
     subscription?.userLimit ??
@@ -776,7 +797,6 @@ export function SubscriptionBilling() {
             <div className="sm:col-span-2 xl:col-span-1">
               <PaymentCardVisual
                 paymentMethod={subscription?.paymentMethod}
-                hasPaidPlan={currentPlanSlug !== "free-trial"}
               />
             </div>
           </div>
@@ -825,14 +845,21 @@ export function SubscriptionBilling() {
         </div>
 
         <div className="grid grid-cols-1 items-stretch gap-5 md:grid-cols-2">
-          {SUBSCRIPTION_PLANS.map((plan) => {
+          {displayPlans.map((plan) => {
             const isCurrent = plan.slug === currentPlanSlug;
             const action = getPlanAction(plan.slug);
             const PlanIcon = plan.icon;
+            const isStarter = plan.slug === "tier-1";
+            const displayMonthlyPrice = isStarter
+              ? starterTotalMonthlyPrice(plan.monthlyPrice, extraUsers)
+              : plan.monthlyPrice;
+            const totalUsers = isStarter
+              ? starterTotalUsers(plan.userLimit, extraUsers)
+              : plan.userLimit;
             const priceLabel =
-              plan.monthlyPrice === 0
+              displayMonthlyPrice === 0
                 ? "$0"
-                : formatPlanPrice(plan.monthlyPrice, billingInterval);
+                : formatPlanPrice(displayMonthlyPrice, billingInterval);
 
             return (
               <div
@@ -886,18 +913,71 @@ export function SubscriptionBilling() {
                         : "/ month"}
                   </span>
                 </div>
+                {isStarter && extraUsers > 0 && (
+                  <p className="relative mt-1.5 text-xs text-[#8a90a3]">
+                    {formatPlanPrice(plan.monthlyPrice, billingInterval)} base
+                    {" + "}
+                    {extraUsers} × {formatPlanPrice(EXTRA_USER_PRICE, billingInterval)}
+                  </p>
+                )}
+
+                {isStarter && (
+                  <div className="relative mt-5 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3.5">
+                    <label
+                      htmlFor="starter-extra-users"
+                      className="block text-[11px] uppercase tracking-[0.6px] text-[#7d8499]"
+                    >
+                      Additional users
+                    </label>
+                    <div className="mt-2 flex items-center gap-3">
+                      <Input
+                        id="starter-extra-users"
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        placeholder="0"
+                        value={extraUsers === 0 ? "" : String(extraUsers)}
+                        onChange={(e) => {
+                          const digits = e.target.value.replace(/\D/g, "");
+                          if (digits === "") {
+                            setExtraUsers(0);
+                            return;
+                          }
+                          const next = Number.parseInt(digits, 10);
+                          if (Number.isNaN(next)) return;
+                          setExtraUsers(Math.max(0, Math.min(next, 990)));
+                        }}
+                        className="h-10 w-24 border-white/[0.1] bg-[rgba(8,13,31,0.7)] text-center text-[#f9faff] placeholder:text-[#7d8499]/70 [appearance:textfield]"
+                        aria-describedby="starter-extra-users-hint"
+                      />
+                      <p
+                        id="starter-extra-users-hint"
+                        className="min-w-0 flex-1 text-xs leading-relaxed text-[#8a90a3]"
+                      >
+                        {plan.userLimit} included. +
+                        {formatPlanPrice(EXTRA_USER_PRICE)}/user beyond that.
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 <div className="relative my-6 h-px bg-gradient-to-r from-transparent via-white/10 to-transparent" />
 
                 <ul className="relative flex flex-1 flex-col gap-3.5">
-                  {plan.features.map((feature) => (
-                    <li key={feature} className="flex items-start gap-3">
-                      <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500/15">
-                        <Check className="h-3 w-3 text-emerald-400" strokeWidth={2.5} />
-                      </span>
-                      <span className="text-sm text-[#c3c8d9]">{feature}</span>
-                    </li>
-                  ))}
+                  {plan.features.map((feature) => {
+                    const label =
+                      isStarter && /^Up to \d+/.test(feature)
+                        ? `Up to ${totalUsers} employees`
+                        : feature;
+                    return (
+                      <li key={feature} className="flex items-start gap-3">
+                        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500/15">
+                          <Check className="h-3 w-3 text-emerald-400" strokeWidth={2.5} />
+                        </span>
+                        <span className="text-sm text-[#c3c8d9]">{label}</span>
+                      </li>
+                    );
+                  })}
                 </ul>
 
                 <div className="relative mt-auto pt-7">

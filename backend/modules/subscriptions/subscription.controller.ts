@@ -245,11 +245,6 @@ export class SubscriptionController {
           error: "Invalid plan. Only free-trial and tier-1 are available.",
         });
       }
-      if (planSlug === "free-trial") {
-        return res.status(400).json({
-          error: "Free trial does not require checkout",
-        });
-      }
 
       const checkout = await subscriptionService.createCheckout({
         tenantId: req.tenantId!,
@@ -260,6 +255,14 @@ export class SubscriptionController {
 
       res.json(checkout);
     } catch (error) {
+      const message = error instanceof Error ? error.message : "Checkout failed";
+      if (
+        message.includes("No Paddle price configured") ||
+        message.includes("Subscription plan not found") ||
+        message.includes("support checkout")
+      ) {
+        return res.status(400).json({ error: message });
+      }
       next(error);
     }
   }
@@ -283,23 +286,19 @@ export class SubscriptionController {
           error: "Invalid plan. Only free-trial and tier-1 are available.",
         });
       }
-      if (planSlug !== "tier-1") {
-        return res.status(400).json({
-          error: "Only the Starter (tier-1) plan can be confirmed via checkout",
-        });
-      }
 
+      const isTrialCheckout = planSlug === "free-trial" || Boolean(startTrial);
       const subscription = await subscriptionService.confirmCheckout({
         tenantId: req.tenantId!,
         planSlug,
         transactionId,
         providerSubscriptionId,
-        startTrial: Boolean(startTrial),
+        startTrial: isTrialCheckout,
         autoRenew: autoRenew !== false,
       });
 
       res.json({
-        message: startTrial
+        message: isTrialCheckout
           ? "Trial started. Your card is saved for renewal after the trial."
           : "Subscription activated",
         subscription,

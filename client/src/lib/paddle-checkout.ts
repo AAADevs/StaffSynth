@@ -11,17 +11,19 @@ export type PaddleCheckoutCompleted = {
   providerSubscriptionId?: string;
 };
 
+type PaddleEvent = {
+  name?: string;
+  data?: {
+    transaction_id?: string;
+    id?: string;
+    subscription_id?: string;
+  };
+};
+
 type PaddleCheckoutApi = {
   Initialize: (opts: {
     token: string;
-    eventCallback?: (event: {
-      name?: string;
-      data?: {
-        transaction_id?: string;
-        id?: string;
-        subscription_id?: string;
-      };
-    }) => void;
+    eventCallback?: (event: PaddleEvent) => void;
   }) => void;
   Environment: { set: (env: "sandbox" | "production") => void };
   Checkout: {
@@ -40,6 +42,8 @@ declare global {
 }
 
 let paddleScriptPromise: Promise<void> | null = null;
+let paddleInitialized = false;
+let activeEventHandler: ((event: PaddleEvent) => void) | null = null;
 
 function loadPaddleScript(): Promise<void> {
   if (typeof window === "undefined") {
@@ -72,7 +76,7 @@ function loadPaddleScript(): Promise<void> {
   return paddleScriptPromise;
 }
 
-/** Opens Paddle Overlay checkout for realtime payment collection. */
+/** Opens Paddle Overlay checkout and resolves only after payment completes. */
 export async function openPaddleCheckout(
   checkout: PaddleCheckoutPayload,
   onCompleted?: (result: PaddleCheckoutCompleted) => void | Promise<void>,
@@ -91,20 +95,59 @@ export async function openPaddleCheckout(
 
   const environment = checkout.environment === "production" ? "production" : "sandbox";
   window.Paddle.Environment.set(environment);
-  window.Paddle.Initialize({
-    token: checkout.clientToken,
-    eventCallback: (event) => {
+
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+
+    const settle = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      if (activeEventHandler === handleEvent) {
+        activeEventHandler = null;
+      }
+      fn();
+    };
+
+    const handleEvent = (event: PaddleEvent) => {
+      if (event?.name === "checkout.closed" && !settled) {
+        settle(() =>
+          reject(new Error("Checkout was closed before payment completed")),
+        );
+        return;
+      }
       if (event?.name !== "checkout.completed") return;
+
       const data = event.data ?? {};
-      void onCompleted?.({
+      const result: PaddleCheckoutCompleted = {
         transactionId: data.transaction_id ?? data.id,
         providerSubscriptionId: data.subscription_id,
+      };
+
+      void Promise.resolve(onCompleted?.(result))
+        .then(() => settle(resolve))
+        .catch((error) =>
+          settle(() =>
+            reject(error instanceof Error ? error : new Error(String(error))),
+          ),
+        );
+    };
+
+    activeEventHandler = handleEvent;
+
+    if (!paddleInitialized) {
+      window.Paddle!.Initialize({
+        token: checkout.clientToken,
+        eventCallback: (event) => {
+          activeEventHandler?.(event);
+        },
       });
-    },
-  });
-  window.Paddle.Checkout.open({
-    items: [{ priceId: checkout.priceId.trim(), quantity: 1 }],
-    customer: { email: checkout.customer.email },
-    customData: { tenantId: checkout.customData.tenantId },
+      paddleInitialized = true;
+    }
+
+    window.Paddle!.Checkout.open({
+      items: [{ priceId: checkout.priceId.trim(), quantity: 1 }],
+      customer: { email: checkout.customer.email },
+      customData: { tenantId: checkout.customData.tenantId },
+    });
   });
 }
