@@ -6,6 +6,8 @@ export interface CreateCheckoutOptions {
   priceId: string;
   successUrl?: string;
   cancelUrl?: string;
+  /** Existing Paddle customer — enables saved payment methods at checkout */
+  providerCustomerId?: string;
 }
 
 export interface CheckoutResult {
@@ -17,7 +19,9 @@ export interface CheckoutResult {
   priceId: string;
   /** Passed through to Paddle customData for webhook correlation */
   customData: { tenantId: string };
-  customer: { email: string };
+  customer: { email: string; id?: string };
+  /** Auth token so Paddle Overlay can show saved payment methods */
+  customerAuthToken?: string;
   /** sandbox | production — so the client can init Paddle correctly */
   environment?: "sandbox" | "production";
 }
@@ -40,6 +44,30 @@ export interface SavedPaymentMethod {
   expMonth?: number;
   expYear?: number;
   cardholderName?: string | null;
+}
+
+export type ProrationBillingMode =
+  | "prorated_immediately"
+  | "prorated_next_billing_period"
+  | "full_immediately"
+  | "full_next_billing_period"
+  | "do_not_bill";
+
+export interface UpdateSubscriptionPriceOptions {
+  providerSubscriptionId: string;
+  priceId: string;
+  /** Default: full_immediately — charge Starter now when leaving trial */
+  prorationBillingMode?: ProrationBillingMode;
+  /** Remove a scheduled cancel/pause so the upgrade can proceed */
+  clearScheduledChange?: boolean;
+}
+
+export interface UpdateSubscriptionPriceResult {
+  providerSubscriptionId: string;
+  providerCustomerId?: string;
+  providerPriceId?: string;
+  status: SubscriptionStatus;
+  currentPeriodEnd?: Date;
 }
 
 export abstract class PaymentProviderService {
@@ -65,4 +93,13 @@ export abstract class PaymentProviderService {
     currentPeriodEnd?: Date;
     status?: SubscriptionStatus;
   } | null>;
+
+  /** Switch price on an existing subscription (uses card already on file). */
+  async updateSubscriptionPrice?(
+    options: UpdateSubscriptionPriceOptions,
+  ): Promise<UpdateSubscriptionPriceResult>;
+
+  async createCustomerAuthToken?(
+    providerCustomerId: string,
+  ): Promise<string | null>;
 }

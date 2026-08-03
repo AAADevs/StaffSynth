@@ -84,6 +84,7 @@ type ChangePlanResponse = {
   checkout?: PaddleCheckoutPayload;
   message?: string;
   plan?: { name?: string; slug?: string };
+  subscription?: { status?: string; plan?: { slug?: string; name?: string } };
 };
 
 function StatusBadge({ status }: { status: string }) {
@@ -608,16 +609,17 @@ export function SubscriptionBilling() {
         toast({
           title: "Checkout opened",
           description:
+            result.message ||
             "Complete payment in the Paddle window. Your plan will update when payment finishes.",
         });
         return;
       }
 
       toast({
-        title: "Plan updated",
+        title: "Upgraded",
         description:
           result.message ||
-          `You're now on the ${result.plan?.name ?? slug} plan.`,
+          `You're now on the ${result.plan?.name ?? slug} plan. Your card on file was charged.`,
       });
       queryClient.invalidateQueries({ queryKey: ["/api/subscription/status"] });
     } catch (error: any) {
@@ -819,7 +821,7 @@ export function SubscriptionBilling() {
               Choose your plan
             </h3>
             <p className="mt-1.5 text-sm text-[#8a90a3]">
-              15-day trial once per company, then Starter via secure Paddle checkout.
+              15-day trial once per company. Upgrade to Starter anytime — we charge your card on file.
             </p>
           </div>
           <div className="inline-flex rounded-[10px] border border-white/[0.08] bg-black/25 p-1">

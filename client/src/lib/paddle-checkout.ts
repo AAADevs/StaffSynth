@@ -2,7 +2,8 @@ export type PaddleCheckoutPayload = {
   clientToken?: string;
   priceId: string;
   customData: { tenantId: string };
-  customer: { email: string };
+  customer: { email: string; id?: string };
+  customerAuthToken?: string;
   environment?: "sandbox" | "production";
 };
 
@@ -29,7 +30,8 @@ type PaddleCheckoutApi = {
   Checkout: {
     open: (opts: {
       items: Array<{ priceId: string; quantity: number }>;
-      customer?: { email: string };
+      customer?: { email: string; id?: string };
+      customerAuthToken?: string;
       customData?: Record<string, string>;
     }) => void;
   };
@@ -146,7 +148,13 @@ export async function openPaddleCheckout(
 
     window.Paddle!.Checkout.open({
       items: [{ priceId: checkout.priceId.trim(), quantity: 1 }],
-      customer: { email: checkout.customer.email },
+      customer: {
+        email: checkout.customer.email,
+        ...(checkout.customer.id ? { id: checkout.customer.id } : {}),
+      },
+      ...(checkout.customerAuthToken
+        ? { customerAuthToken: checkout.customerAuthToken }
+        : {}),
       customData: { tenantId: checkout.customData.tenantId },
     });
   });

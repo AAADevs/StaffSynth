@@ -4,6 +4,8 @@ import {
   CreateCheckoutOptions,
   CheckoutResult,
   PaymentProviderService,
+  UpdateSubscriptionPriceOptions,
+  UpdateSubscriptionPriceResult,
   WebhookEventResult,
 } from "./payment-provider.interface";
 
@@ -53,19 +55,72 @@ export class PaddleProviderService extends PaymentProviderService {
       throw new Error("PADDLE_CLIENT_TOKEN is not configured");
     }
 
+    let customerAuthToken: string | undefined;
+    if (options.providerCustomerId) {
+      try {
+        const token = await this.createCustomerAuthToken(
+          options.providerCustomerId,
+        );
+        if (token) customerAuthToken = token;
+      } catch {
+        // Checkout still works without saved-method auth; user re-enters card
+      }
+    }
+
     return {
       clientToken,
       priceId: options.priceId,
       customData: { tenantId: options.tenantId },
-      customer: { email: options.email },
+      customer: {
+        email: options.email,
+        ...(options.providerCustomerId
+          ? { id: options.providerCustomerId }
+          : {}),
+      },
+      ...(customerAuthToken ? { customerAuthToken } : {}),
       environment:
         process.env.PADDLE_ENVIRONMENT === "production" ||
         process.env.PADDLE_ENV === "production"
           ? "production"
           : "sandbox",
-            ...(options.successUrl ? { checkoutUrl: options.successUrl } : {}),
-          };
-      }
+      ...(options.successUrl ? { checkoutUrl: options.successUrl } : {}),
+    };
+  }
+
+  async updateSubscriptionPrice(
+    options: UpdateSubscriptionPriceOptions,
+  ): Promise<UpdateSubscriptionPriceResult> {
+    const updated = await this.paddle.subscriptions.update(
+      options.providerSubscriptionId,
+      {
+        items: [{ priceId: options.priceId, quantity: 1 }],
+        prorationBillingMode: options.prorationBillingMode ?? "full_immediately",
+        onPaymentFailure: "prevent_change",
+        ...(options.clearScheduledChange !== false
+          ? { scheduledChange: null }
+          : {}),
+      },
+    );
+
+    return {
+      providerSubscriptionId: updated.id,
+      providerCustomerId: updated.customerId,
+      providerPriceId: updated.items?.[0]?.price?.id,
+      status: mapPaddleStatus(updated.status),
+      currentPeriodEnd: updated.currentBillingPeriod?.endsAt
+        ? new Date(updated.currentBillingPeriod.endsAt)
+        : undefined,
+    };
+  }
+
+  async createCustomerAuthToken(
+    providerCustomerId: string,
+  ): Promise<string | null> {
+    const token = await this.paddle.customers.generateAuthToken(
+      providerCustomerId,
+    );
+    return token?.customerAuthToken ?? null;
+  }
 
   async handleWebhook(
     rawBody: Buffer | string,

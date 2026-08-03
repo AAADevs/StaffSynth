@@ -370,12 +370,6 @@ export class SubscriptionController {
         });
       }
 
-      const tenantId = req.tenantId!;
-      const plan = await subscriptionPlanService.findBySlug(planSlug);
-      if (!plan || !plan.isActive) {
-        return res.status(404).json({ error: "Subscription plan not found" });
-      }
-
       // Free trial is signup-only — never allow switch/downgrade back to trial
       if (planSlug === "free-trial") {
         return res.status(400).json({
@@ -384,35 +378,25 @@ export class SubscriptionController {
         });
       }
 
-      const isPaid = Number(plan.monthlyPrice) > 0;
-      const hasPaddlePrice = Boolean(
-        plan.paddlePriceIdMonthly?.trim() || plan.paddlePriceIdYearly?.trim(),
-      );
+      const result = await subscriptionService.changePlan({
+        tenantId: req.tenantId!,
+        email: req.user.email,
+        planSlug,
+        interval: interval === "yearly" ? "yearly" : "monthly",
+      });
 
-      // Paid plan → must go through Paddle (no free DB upgrade)
-      if (isPaid) {
-        if (!hasPaddlePrice) {
-          return res.status(400).json({
-            error:
-              "Paddle price is not configured for this plan. Contact support.",
-          });
-        }
-        const checkout = await subscriptionService.createCheckout({
-          tenantId,
-          email: req.user.email,
-          planSlug,
-          interval: interval === "yearly" ? "yearly" : "monthly",
-        });
-        return res.json({
-          requiresCheckout: true,
-          message: `Complete checkout to switch to ${plan.name}`,
-          checkout,
-          plan,
-        });
-      }
-
-      return res.status(400).json({ error: "Unsupported plan change" });
+      return res.json(result);
     } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Unable to change plan";
+      if (
+        message.includes("No Paddle price configured") ||
+        message.includes("Subscription plan not found") ||
+        message.includes("No subscription found") ||
+        message.includes("Only tier-1")
+      ) {
+        return res.status(400).json({ error: message });
+      }
       next(error);
     }
   }

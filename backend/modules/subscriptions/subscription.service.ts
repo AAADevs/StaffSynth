@@ -237,6 +237,7 @@ export class SubscriptionService {
     email: string;
     planSlug: string;
     interval?: "monthly" | "yearly";
+    providerCustomerId?: string;
   }): Promise<CheckoutResult> {
     if (!["free-trial", "tier-1"].includes(input.planSlug)) {
       throw new Error("Only free-trial and tier-1 plans support checkout");
@@ -263,7 +264,137 @@ export class SubscriptionService {
       tenantId: input.tenantId,
       email: input.email,
       priceId,
+      providerCustomerId: input.providerCustomerId,
     });
+  }
+
+  /**
+   * Upgrade to a paid plan using the card already on the Paddle subscription.
+   * Falls back to checkout (with saved-method auth when possible) if update isn't possible.
+   */
+  async changePlan(input: {
+    tenantId: string;
+    email: string;
+    planSlug: string;
+    interval?: "monthly" | "yearly";
+  }): Promise<{
+    requiresCheckout: boolean;
+    checkout?: CheckoutResult;
+    message: string;
+    plan: Awaited<ReturnType<typeof subscriptionPlanService.findBySlug>>;
+    subscription?: Awaited<ReturnType<SubscriptionService["findByTenantId"]>>;
+  }> {
+    if (!["tier-1"].includes(input.planSlug)) {
+      throw new Error("Only tier-1 (Starter) plan changes are supported");
+    }
+
+    const plan = await subscriptionPlanService.findBySlug(input.planSlug);
+    if (!plan || !plan.isActive) {
+      throw new Error("Subscription plan not found");
+    }
+
+    const interval = input.interval ?? "monthly";
+    const priceId = (
+      interval === "yearly" ? plan.paddlePriceIdYearly : plan.paddlePriceIdMonthly
+    )?.trim();
+
+    if (!priceId) {
+      throw new Error(
+        `No Paddle price configured for plan "${plan.slug}" (${interval})`,
+      );
+    }
+
+    const existing = await this.findByTenantId(input.tenantId);
+    if (!existing) {
+      throw new Error("No subscription found");
+    }
+
+    if (existing.plan?.slug === input.planSlug) {
+      return {
+        requiresCheckout: false,
+        message: `Already on the ${plan.name} plan`,
+        plan,
+        subscription: existing,
+      };
+    }
+
+    const canUpdateInPlace =
+      Boolean(existing.providerSubscriptionId) &&
+      existing.status !== SubscriptionStatus.CANCELED &&
+      existing.status !== SubscriptionStatus.EXPIRED;
+
+    if (canUpdateInPlace && existing.providerSubscriptionId) {
+      const provider = BillingFactory.getProvider(
+        existing.provider ?? undefined,
+      );
+
+      if (provider.updateSubscriptionPrice) {
+        try {
+          const updated = await provider.updateSubscriptionPrice({
+            providerSubscriptionId: existing.providerSubscriptionId,
+            priceId,
+            prorationBillingMode: "full_immediately",
+            clearScheduledChange: true,
+          });
+
+          const periodEnd =
+            updated.currentPeriodEnd ??
+            (() => {
+              const d = new Date();
+              d.setDate(d.getDate() + 30);
+              return d;
+            })();
+
+          const subscription = await prisma.subscription.update({
+            where: { id: existing.id },
+            data: {
+              planId: plan.id,
+              status: SubscriptionStatus.ACTIVE,
+              provider: provider.name,
+              providerSubscriptionId: updated.providerSubscriptionId,
+              providerCustomerId:
+                updated.providerCustomerId ?? existing.providerCustomerId,
+              providerPriceId: updated.providerPriceId ?? priceId,
+              currentPeriodEnd: periodEnd,
+              autoRenew: true,
+              cancelledAt: null,
+              cancelledReason: null,
+            },
+            include: { plan: true },
+          });
+
+          return {
+            requiresCheckout: false,
+            message: `Upgraded to ${plan.name}. Charged using your card on file.`,
+            plan,
+            subscription,
+          };
+        } catch (error) {
+          console.warn(
+            "[billing] In-place plan upgrade failed; falling back to checkout:",
+            error instanceof Error ? error.message : error,
+          );
+          // Fall through to checkout (e.g. canceled on Paddle, payment failed)
+        }
+      }
+    }
+
+    const checkout = await this.createCheckout({
+      tenantId: input.tenantId,
+      email: input.email,
+      planSlug: input.planSlug,
+      interval,
+      providerCustomerId: existing.providerCustomerId ?? undefined,
+    });
+
+    return {
+      requiresCheckout: true,
+      checkout,
+      message: existing.providerCustomerId
+        ? `Complete checkout to switch to ${plan.name}. Your saved card should be available.`
+        : `Complete checkout to switch to ${plan.name}`,
+      plan,
+    };
   }
 
   async confirmCheckout(input: {
@@ -290,7 +421,7 @@ export class SubscriptionService {
       plan.paddlePriceIdMonthly?.trim() || plan.paddlePriceIdYearly?.trim() || undefined;
     const isTrialCheckout =
       input.planSlug === "free-trial" || Boolean(input.startTrial);
-    let status = isTrialCheckout
+    let status: SubscriptionStatus = isTrialCheckout
       ? SubscriptionStatus.TRIALING
       : SubscriptionStatus.ACTIVE;
     let currentPeriodEnd = new Date();
