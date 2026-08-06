@@ -98,7 +98,6 @@ export function startAttendanceEventSource(queryClient: QueryClient): void {
     eventSource = new EventSource("/api/attendance/events");
 
     eventSource.onopen = () => {
-      console.log("[AttendanceEvents] Connected to event stream");
       isConnecting = false;
       currentReconnectDelay = RECONNECT_DELAY;
     };

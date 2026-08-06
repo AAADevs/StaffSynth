@@ -1472,8 +1472,6 @@ export class AttendanceService {
 
       const holidayMatch = this.findHolidayForDate(workDateStr, holidays, tz);
 
-      // console.log(holidays, holidayMatch, workDateStr);
-
       for (const employee of employees) {
         if (
           !isEmployeeExpectedWorkDay(

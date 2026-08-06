@@ -183,7 +183,10 @@ export class SubscriptionController {
     try {
       const tenantId = req.tenantId!;
       const subscriptionStatus =
-        await subscriptionService.checkSubscriptionStatus(tenantId);
+        await subscriptionService.checkSubscriptionStatus(
+          tenantId,
+          req.user?.email,
+        );
 
       if (!subscriptionStatus.subscription) {
         return res.status(404).json({ message: "No subscription found" });
@@ -223,6 +226,7 @@ export class SubscriptionController {
         cancelAtPeriodEnd,
         paymentMethod,
         needsCardSetup,
+        hasBilledSubscription: subscriptionStatus.hasBilledSubscription,
         trialDays: 14,
       });
     } catch (error) {
@@ -422,6 +426,9 @@ export class SubscriptionController {
           .status(403)
           .json({ error: "Forbidden: Super Admin access required" });
       }
+      if (!req.user.email) {
+        return res.status(400).json({ error: "User email is required for checkout" });
+      }
 
       const { extraUsers, interval } = req.body ?? {};
       if (extraUsers === undefined || extraUsers === null) {
@@ -430,6 +437,7 @@ export class SubscriptionController {
 
       const result = await subscriptionService.updateSeats({
         tenantId: req.tenantId!,
+        email: req.user.email,
         extraUsers,
         interval: interval === "yearly" ? "yearly" : undefined,
       });
@@ -445,7 +453,8 @@ export class SubscriptionController {
         message.includes("Cannot reduce seats") ||
         message.includes("Extra users require") ||
         message.includes("No Paddle price") ||
-        message.includes("does not support")
+        message.includes("does not support") ||
+        message.includes("Complete checkout")
       ) {
         return res.status(400).json({ error: message });
       }

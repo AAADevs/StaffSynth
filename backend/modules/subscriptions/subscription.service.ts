@@ -218,8 +218,8 @@ export class SubscriptionService {
     }
   }
 
-  async checkSubscriptionStatus(tenantId: string) {
-    const subscription = await this.findByTenantId(tenantId);
+  async checkSubscriptionStatus(tenantId: string, email?: string) {
+    let subscription = await this.findByTenantId(tenantId);
 
     if (!subscription) {
       return {
@@ -229,7 +229,18 @@ export class SubscriptionService {
         userLimit: 0,
         extraUsers: 0,
         pendingExtraUsers: null,
+        hasBilledSubscription: false,
       };
+    }
+
+    if (
+      subscription.plan?.slug === "tier-1" &&
+      !this.hasActiveBilledSubscription(subscription)
+    ) {
+      subscription = await this.ensureBilledSubscriptionLink(
+        subscription,
+        email,
+      );
     }
 
     const periodOk =
@@ -249,6 +260,7 @@ export class SubscriptionService {
       ),
       extraUsers: subscription.extraUsers ?? 0,
       pendingExtraUsers: subscription.pendingExtraUsers ?? null,
+      hasBilledSubscription: this.hasActiveBilledSubscription(subscription),
     };
   }
 
@@ -337,10 +349,7 @@ export class SubscriptionService {
       };
     }
 
-    const canUpdateInPlace =
-      Boolean(existing.providerSubscriptionId) &&
-      existing.status !== SubscriptionStatus.CANCELED &&
-      existing.status !== SubscriptionStatus.EXPIRED;
+    const canUpdateInPlace = this.hasActiveBilledSubscription(existing);
 
     if (canUpdateInPlace && existing.providerSubscriptionId) {
       const provider = BillingFactory.getProvider(
@@ -420,30 +429,107 @@ export class SubscriptionService {
     };
   }
 
-  /** Mid-cycle seat change on an active paid subscription. */
+  private hasActiveBilledSubscription(
+    sub: {
+      providerSubscriptionId?: string | null;
+      status: SubscriptionStatus;
+    } | null | undefined,
+  ): boolean {
+    return Boolean(
+      sub?.providerSubscriptionId &&
+        sub.status !== SubscriptionStatus.CANCELED &&
+        sub.status !== SubscriptionStatus.EXPIRED,
+    );
+  }
+
+  /**
+   * If local row is missing providerSubscriptionId but Paddle already has an
+   * active sub for this customer, re-link it so seat updates prorate in place
+   * instead of opening a full Starter+seats checkout.
+   */
+  private async ensureBilledSubscriptionLink(
+    existing: NonNullable<Awaited<ReturnType<SubscriptionService["findByTenantId"]>>>,
+    email?: string,
+  ) {
+    if (this.hasActiveBilledSubscription(existing)) {
+      return existing;
+    }
+
+    try {
+      const provider = BillingFactory.getProvider(existing.provider ?? undefined);
+      let customerId = existing.providerCustomerId?.trim() || null;
+
+      if (!customerId && email && provider.findCustomerIdByEmail) {
+        customerId = await provider.findCustomerIdByEmail(email);
+      }
+
+      if (!customerId || !provider.findActiveSubscriptionForCustomer) {
+        return existing;
+      }
+
+      const found = await provider.findActiveSubscriptionForCustomer(customerId);
+      if (!found?.providerSubscriptionId) {
+        return existing;
+      }
+
+      const seatQty = seatQuantityFromItems(found.items, [
+        existing.plan?.paddleSeatPriceIdMonthly,
+        existing.plan?.paddleSeatPriceIdYearly,
+      ]);
+
+      return prisma.subscription.update({
+        where: { id: existing.id },
+        data: {
+          provider: provider.name,
+          providerSubscriptionId: found.providerSubscriptionId,
+          providerCustomerId:
+            found.providerCustomerId ?? customerId ?? existing.providerCustomerId,
+          providerPriceId: found.providerPriceId ?? existing.providerPriceId,
+          status: found.status,
+          ...(found.currentPeriodEnd
+            ? { currentPeriodEnd: found.currentPeriodEnd }
+            : {}),
+          ...(seatQty != null && seatQty > (existing.extraUsers ?? 0)
+            ? { extraUsers: seatQty }
+            : {}),
+        },
+        include: { plan: true },
+      });
+    } catch (error) {
+      console.warn(
+        "[billing] Failed to recover Paddle subscription:",
+        error instanceof Error ? error.message : error,
+      );
+      return existing;
+    }
+  }
+
+  /**
+   * Mid-cycle seat change on an active paid subscription.
+   * - Billed Starter: updates Paddle quantity in place (only the seat delta is prorated).
+   * - No billed sub yet: returns checkout for base + seats together.
+   */
   async updateSeats(input: {
     tenantId: string;
+    email: string;
     extraUsers: number;
     interval?: "monthly" | "yearly";
   }) {
-    const existing = await this.findByTenantId(input.tenantId);
+    let existing = await this.findByTenantId(input.tenantId);
     if (!existing) {
       throw new Error("No subscription found");
     }
     if (existing.plan?.slug !== "tier-1") {
       throw new Error("Extra seats are only available on the Starter plan");
     }
-    if (
-      !existing.providerSubscriptionId ||
-      existing.status === SubscriptionStatus.CANCELED ||
-      existing.status === SubscriptionStatus.EXPIRED
-    ) {
-      throw new Error("No active billed subscription to update seats on");
-    }
+
+    // Re-link lost Paddle subscription ids before deciding checkout vs proration.
+    existing = await this.ensureBilledSubscriptionLink(existing, input.email);
 
     const change = resolveSeatChange(existing.extraUsers ?? 0, input.extraUsers);
     if (change.kind === "noop") {
       return {
+        requiresCheckout: false,
         subscription: existing,
         message: "Seat count unchanged",
         scheduled: false,
@@ -472,13 +558,33 @@ export class SubscriptionService {
       }
     }
 
+    // No Paddle subscription on file → must checkout (base + seats). Cannot
+    // attach seat-only charges without an existing billed subscription.
+    if (!this.hasActiveBilledSubscription(existing)) {
+      const checkout = await this.createCheckout({
+        tenantId: input.tenantId,
+        email: input.email,
+        planSlug: "tier-1",
+        interval,
+        extraUsers: change.extraUsers,
+        providerCustomerId: existing.providerCustomerId ?? undefined,
+      });
+      return {
+        requiresCheckout: true,
+        checkout,
+        message:
+          "Complete checkout to bill Starter and extra seats. After this, adding more seats only charges the new seats.",
+        scheduled: false,
+      };
+    }
+
     const provider = BillingFactory.getProvider(existing.provider ?? undefined);
     if (!provider.updateSubscriptionPrice) {
       throw new Error("Payment provider does not support seat updates");
     }
 
     const updated = await provider.updateSubscriptionPrice({
-      providerSubscriptionId: existing.providerSubscriptionId,
+      providerSubscriptionId: existing.providerSubscriptionId!,
       priceId: basePriceId,
       items,
       prorationBillingMode: change.prorationBillingMode,
@@ -486,6 +592,10 @@ export class SubscriptionService {
     });
 
     const isUpgrade = change.kind === "upgrade";
+    const addedSeats = Math.max(
+      0,
+      change.extraUsers - normalizeExtraUsers(existing.extraUsers ?? 0),
+    );
     const subscription = await prisma.subscription.update({
       where: { id: existing.id },
       data: {
@@ -501,9 +611,12 @@ export class SubscriptionService {
     });
 
     return {
+      requiresCheckout: false,
       subscription,
       message: isUpgrade
-        ? `Seats updated to ${effectiveUserLimit(subscription.plan.userLimit, change.extraUsers)}. Charged using your card on file.`
+        ? addedSeats > 0
+          ? `Added ${addedSeats} seat${addedSeats === 1 ? "" : "s"} (total ${effectiveUserLimit(subscription.plan.userLimit, change.extraUsers)} users). Only the new seats were charged on your card — base plan was not re-billed.`
+          : `Seats updated to ${effectiveUserLimit(subscription.plan.userLimit, change.extraUsers)}.`
         : `Seat reduction to ${effectiveUserLimit(subscription.plan.userLimit, change.extraUsers)} scheduled for the next billing period.`,
       scheduled: !isUpgrade,
     };
@@ -570,9 +683,18 @@ export class SubscriptionService {
             extraUsers = fromItems;
           }
         }
-      } catch {
-        // Fall back to local activation if Paddle lookup fails
+      } catch (error) {
+        console.warn(
+          "[billing] resolveCheckoutTransaction failed:",
+          error instanceof Error ? error.message : error,
+        );
       }
+    }
+
+    if (!isTrialCheckout && !providerSubscriptionId) {
+      console.warn(
+        `[billing] confirmCheckout for tenant ${input.tenantId} has no providerSubscriptionId yet; seat updates will require checkout until webhook/sync.`,
+      );
     }
 
     if (isTrialCheckout) {

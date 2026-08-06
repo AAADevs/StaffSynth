@@ -3,7 +3,8 @@ export type PaddleCheckoutPayload = {
   priceId: string;
   items?: Array<{ priceId: string; quantity: number }>;
   customData: { tenantId: string };
-  customer: { email: string; id?: string };
+  /** Paddle: customer id OR email — never both. */
+  customer: { id: string } | { email: string };
   customerAuthToken?: string;
   environment?: "sandbox" | "production";
 };
@@ -31,7 +32,7 @@ type PaddleCheckoutApi = {
   Checkout: {
     open: (opts: {
       items: Array<{ priceId: string; quantity: number }>;
-      customer?: { email: string; id?: string };
+      customer?: { id: string } | { email: string };
       customerAuthToken?: string;
       customData?: Record<string, string>;
     }) => void;
@@ -159,12 +160,16 @@ export async function openPaddleCheckout(
       paddleInitialized = true;
     }
 
+    const customer =
+      "id" in checkout.customer && checkout.customer.id
+        ? { id: checkout.customer.id }
+        : "email" in checkout.customer && checkout.customer.email
+          ? { email: checkout.customer.email }
+          : undefined;
+
     window.Paddle!.Checkout.open({
       items,
-      customer: {
-        email: checkout.customer.email,
-        ...(checkout.customer.id ? { id: checkout.customer.id } : {}),
-      },
+      ...(customer ? { customer } : {}),
       ...(checkout.customerAuthToken
         ? { customerAuthToken: checkout.customerAuthToken }
         : {}),

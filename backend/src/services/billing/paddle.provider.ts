@@ -72,12 +72,10 @@ export class PaddleProviderService extends PaymentProviderService {
       priceId: options.priceId,
       ...(options.items?.length ? { items: options.items } : {}),
       customData: { tenantId: options.tenantId },
-      customer: {
-        email: options.email,
-        ...(options.providerCustomerId
-          ? { id: options.providerCustomerId }
-          : {}),
-      },
+      // Paddle rejects payloads that include both customer.id and email/details.
+      customer: options.providerCustomerId
+        ? { id: options.providerCustomerId }
+        : { email: options.email },
       ...(customerAuthToken ? { customerAuthToken } : {}),
       environment:
         process.env.PADDLE_ENVIRONMENT === "production" ||
@@ -100,15 +98,32 @@ export class PaddleProviderService extends PaymentProviderService {
       quantity: item.quantity,
     }));
 
+    // Paddle rejects combining scheduled_change with other fields in one update.
+    if (options.clearScheduledChange !== false) {
+      try {
+        const current = await this.paddle.subscriptions.get(
+          options.providerSubscriptionId,
+        );
+        if (current.scheduledChange) {
+          await this.paddle.subscriptions.update(
+            options.providerSubscriptionId,
+            { scheduledChange: null },
+          );
+        }
+      } catch (error) {
+        console.warn(
+          "[billing] Could not clear scheduled change before subscription update:",
+          error instanceof Error ? error.message : error,
+        );
+      }
+    }
+
     const updated = await this.paddle.subscriptions.update(
       options.providerSubscriptionId,
       {
         items,
         prorationBillingMode: options.prorationBillingMode ?? "full_immediately",
         onPaymentFailure: "prevent_change",
-        ...(options.clearScheduledChange !== false
-          ? { scheduledChange: null }
-          : {}),
       },
     );
 
@@ -136,6 +151,60 @@ export class PaddleProviderService extends PaymentProviderService {
       providerCustomerId,
     );
     return token?.customerAuthToken ?? null;
+  }
+
+  async findActiveSubscriptionForCustomer(providerCustomerId: string) {
+    const collection = this.paddle.subscriptions.list({
+      customerId: [providerCustomerId],
+      status: ["active", "trialing", "past_due"],
+    } as any);
+
+    const page = await collection.next();
+    const sub = page?.[0] as
+      | {
+          id?: string;
+          customerId?: string;
+          status?: string;
+          items?: Array<{
+            quantity?: number | null;
+            price?: { id?: string } | null;
+          } | null>;
+          currentBillingPeriod?: { endsAt?: string | null } | null;
+        }
+      | undefined;
+
+    if (!sub?.id) return null;
+
+    return {
+      providerSubscriptionId: sub.id,
+      providerCustomerId: sub.customerId ?? providerCustomerId,
+      providerPriceId: sub.items?.[0]?.price?.id,
+      items: (sub.items ?? [])
+        .filter((item): item is NonNullable<typeof item> => Boolean(item))
+        .map((item) => ({
+          priceId: item.price?.id,
+          quantity: item.quantity ?? undefined,
+        })),
+      status: mapPaddleStatus(sub.status),
+      currentPeriodEnd: sub.currentBillingPeriod?.endsAt
+        ? new Date(sub.currentBillingPeriod.endsAt)
+        : undefined,
+    };
+  }
+
+  async findCustomerIdByEmail(email: string): Promise<string | null> {
+    const trimmed = email?.trim();
+    if (!trimmed) return null;
+    try {
+      const collection = this.paddle.customers.list({
+        email: [trimmed],
+      } as any);
+      const page = await collection.next();
+      const customer = page?.[0] as { id?: string } | undefined;
+      return customer?.id ?? null;
+    } catch {
+      return null;
+    }
   }
 
   async handleWebhook(
@@ -280,23 +349,47 @@ export class PaddleProviderService extends PaymentProviderService {
   }
 
   async resolveCheckoutTransaction(transactionId: string) {
+    // subscription_id is attached after Paddle finishes transaction processing —
+    // retry briefly so confirm-checkout can persist the billed subscription id.
+    const maxAttempts = 5;
+    let last: Awaited<ReturnType<PaddleProviderService["readCheckoutTransaction"]>> | null =
+      null;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      last = await this.readCheckoutTransaction(transactionId);
+      if (last.providerSubscriptionId || attempt === maxAttempts - 1) {
+        return last;
+      }
+      await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+    }
+
+    return last!;
+  }
+
+  private async readCheckoutTransaction(transactionId: string) {
     const txn = await this.paddle.transactions.get(transactionId);
+    const raw = txn as {
+      subscriptionId?: string | null;
+      subscription_id?: string | null;
+      customerId?: string | null;
+      customer_id?: string | null;
+      items?: Array<{ quantity?: number; price?: { id?: string } }>;
+    };
+
     const subscriptionId =
-      typeof (txn as { subscriptionId?: string }).subscriptionId === "string"
-        ? (txn as { subscriptionId?: string }).subscriptionId
-        : undefined;
+      (typeof raw.subscriptionId === "string" && raw.subscriptionId) ||
+      (typeof raw.subscription_id === "string" && raw.subscription_id) ||
+      undefined;
 
     let currentPeriodEnd: Date | undefined;
     let status: SubscriptionStatus | undefined;
     let providerCustomerId =
-      typeof (txn as { customerId?: string }).customerId === "string"
-        ? (txn as { customerId?: string }).customerId
-        : undefined;
+      (typeof raw.customerId === "string" && raw.customerId) ||
+      (typeof raw.customer_id === "string" && raw.customer_id) ||
+      undefined;
     let providerPriceId: string | undefined;
 
-    const txnItems = (
-      txn as { items?: Array<{ quantity?: number; price?: { id?: string } }> }
-    ).items;
+    const txnItems = raw.items;
     providerPriceId = txnItems?.[0]?.price?.id;
 
     let lineItems = (txnItems ?? []).map((item) => ({

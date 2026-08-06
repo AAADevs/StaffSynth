@@ -23,7 +23,8 @@ export interface CheckoutResult {
   items?: Array<{ priceId: string; quantity: number }>;
   /** Passed through to Paddle customData for webhook correlation */
   customData: { tenantId: string };
-  customer: { email: string; id?: string };
+  /** Paddle: pass customer id OR email details — never both. */
+  customer: { id: string } | { email: string };
   /** Auth token so Paddle Overlay can show saved payment methods */
   customerAuthToken?: string;
   /** sandbox | production — so the client can init Paddle correctly */
@@ -113,4 +114,19 @@ export abstract class PaymentProviderService {
   async createCustomerAuthToken?(
     providerCustomerId: string,
   ): Promise<string | null>;
+
+  /**
+   * Recover an active/trialing/past_due subscription for a customer when local
+   * providerSubscriptionId was lost (e.g. confirm-checkout race).
+   */
+  async findActiveSubscriptionForCustomer?(providerCustomerId: string): Promise<{
+    providerSubscriptionId: string;
+    providerCustomerId?: string;
+    providerPriceId?: string;
+    items?: Array<{ priceId?: string; quantity?: number }>;
+    status: SubscriptionStatus;
+    currentPeriodEnd?: Date;
+  } | null>;
+
+  async findCustomerIdByEmail?(email: string): Promise<string | null>;
 }

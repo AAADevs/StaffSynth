@@ -79,6 +79,16 @@ type SubscriptionStatusResponse = {
   pendingExtraUsers?: number | null;
   paymentMethod?: PaymentMethodInfo | null;
   needsCardSetup?: boolean;
+  /** True when Paddle subscription id exists — seat changes prorate in place. */
+  hasBilledSubscription?: boolean;
+  providerSubscriptionId?: string | null;
+};
+
+type UpdateSeatsResponse = {
+  requiresCheckout?: boolean;
+  checkout?: PaddleCheckoutPayload;
+  message?: string;
+  scheduled?: boolean;
 };
 
 type ChangePlanResponse = {
@@ -571,7 +581,7 @@ export function SubscriptionBilling() {
         const error = await res.json().catch(() => ({}));
         throw new Error(error.error || error.message || "Failed to update seats");
       }
-      return res.json() as Promise<{ message?: string; scheduled?: boolean }>;
+      return res.json() as Promise<UpdateSeatsResponse>;
     },
   });
 
@@ -587,6 +597,53 @@ export function SubscriptionBilling() {
       setIsProcessing(true);
       try {
         const result = await updateSeatsMutation.mutateAsync();
+
+        if (result.requiresCheckout && result.checkout) {
+          await openPaddleCheckout(result.checkout, async (completed) => {
+            try {
+              const confirmRes = await apiRequest(
+                "POST",
+                "/api/subscription/confirm-checkout",
+                {
+                  planSlug: "tier-1",
+                  transactionId: completed.transactionId,
+                  providerSubscriptionId: completed.providerSubscriptionId,
+                  extraUsers,
+                },
+              );
+              if (!confirmRes.ok) {
+                const err = await confirmRes.json().catch(() => ({}));
+                throw new Error(
+                  err.error || err.message || "Failed to activate subscription",
+                );
+              }
+              await queryClient.invalidateQueries({
+                queryKey: ["/api/subscription/status"],
+              });
+              toast({
+                title: "Payment successful",
+                description:
+                  "Starter and seats are active. Future seat adds only charge new seats.",
+              });
+            } catch (error: any) {
+              toast({
+                title: "Payment received",
+                description:
+                  error?.message ||
+                  "Payment completed in Paddle, but activation failed. Refresh or contact support.",
+                variant: "destructive",
+              });
+            }
+          });
+          toast({
+            title: "Checkout opened",
+            description:
+              result.message ||
+              "Complete payment for Starter and extra seats.",
+          });
+          return;
+        }
+
         await queryClient.invalidateQueries({ queryKey: ["/api/subscription/status"] });
         toast({
           title: result.scheduled ? "Seat change scheduled" : "Seats updated",
@@ -1038,6 +1095,11 @@ export function SubscriptionBilling() {
                       >
                         {plan.userLimit} included. +
                         {formatPlanPrice(EXTRA_USER_PRICE)}/user beyond that.
+                        {isCurrent && subscription?.hasBilledSubscription
+                          ? " Already on Starter — only new seats are charged."
+                          : isCurrent
+                            ? " Checkout bills Starter + seats together once."
+                            : ""}
                       </p>
                     </div>
                   </div>
