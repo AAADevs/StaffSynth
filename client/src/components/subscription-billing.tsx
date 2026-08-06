@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -75,6 +75,8 @@ type SubscriptionStatusResponse = {
   currentPeriodEnd?: string | null;
   plan?: { slug?: string; name?: string; userLimit?: number };
   userLimit?: number;
+  extraUsers?: number;
+  pendingExtraUsers?: number | null;
   paymentMethod?: PaymentMethodInfo | null;
   needsCardSetup?: boolean;
 };
@@ -438,6 +440,12 @@ export function SubscriptionBilling() {
     },
   });
 
+  useEffect(() => {
+    if (typeof subscription?.extraUsers === "number") {
+      setExtraUsers(Math.max(0, subscription.extraUsers));
+    }
+  }, [subscription?.extraUsers]);
+
   const { data: apiPlans } = useQuery<ApiSubscriptionPlan[]>({
     queryKey: ["/api/subscription-plans"],
     queryFn: async () => {
@@ -543,6 +551,7 @@ export function SubscriptionBilling() {
       const res = await apiRequest("POST", "/api/subscription/change-plan", {
         planSlug,
         interval: billingInterval,
+        extraUsers,
       });
       if (!res.ok) {
         const error = await res.json().catch(() => ({}));
@@ -552,8 +561,49 @@ export function SubscriptionBilling() {
     },
   });
 
+  const updateSeatsMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/subscription/update-seats", {
+        extraUsers,
+        interval: billingInterval,
+      });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.error || error.message || "Failed to update seats");
+      }
+      return res.json() as Promise<{ message?: string; scheduled?: boolean }>;
+    },
+  });
+
   const handlePlanSelect = async (slug: PlanSlug) => {
     if (!isSuperAdmin) return;
+
+    if (slug === currentPlanSlug && slug === "tier-1") {
+      const currentExtras = subscription?.extraUsers ?? 0;
+      if (extraUsers === currentExtras) {
+        toast({ title: "Current plan", description: "This is already your active plan." });
+        return;
+      }
+      setIsProcessing(true);
+      try {
+        const result = await updateSeatsMutation.mutateAsync();
+        await queryClient.invalidateQueries({ queryKey: ["/api/subscription/status"] });
+        toast({
+          title: result.scheduled ? "Seat change scheduled" : "Seats updated",
+          description: result.message,
+        });
+      } catch (error: any) {
+        toast({
+          title: "Unable to update seats",
+          description: error?.message || "Something went wrong",
+          variant: "destructive",
+        });
+      } finally {
+        setIsProcessing(false);
+      }
+      return;
+    }
+
     if (slug === currentPlanSlug) {
       toast({ title: "Current plan", description: "This is already your active plan." });
       return;
@@ -581,6 +631,7 @@ export function SubscriptionBilling() {
                 planSlug: slug,
                 transactionId: completed.transactionId,
                 providerSubscriptionId: completed.providerSubscriptionId,
+                extraUsers,
               },
             );
             if (!confirmRes.ok) {
@@ -634,6 +685,17 @@ export function SubscriptionBilling() {
   };
 
   const getPlanAction = (slug: PlanSlug) => {
+    if (slug === currentPlanSlug && slug === "tier-1") {
+      const currentExtras = subscription?.extraUsers ?? 0;
+      if (extraUsers !== currentExtras) {
+        return {
+          label: "Update seats",
+          disabled: false,
+          variant: "upgrade" as const,
+        };
+      }
+      return { label: "Current Plan", disabled: true, variant: "current" as const };
+    }
     if (slug === currentPlanSlug) {
       return { label: "Current Plan", disabled: true, variant: "current" as const };
     }
@@ -750,11 +812,29 @@ export function SubscriptionBilling() {
                 {billingInterval === "yearly" ? "Yearly cost" : "Monthly cost"}
               </p>
               <p className="mt-auto pt-4 text-xl font-semibold text-[#f9faff]">
-                {formatPlanPrice(currentPlan.monthlyPrice, billingInterval)}
+                {formatPlanPrice(
+                  currentPlanSlug === "tier-1"
+                    ? starterTotalMonthlyPrice(
+                        currentPlan.monthlyPrice,
+                        subscription?.extraUsers ?? 0,
+                      )
+                    : currentPlan.monthlyPrice,
+                  billingInterval,
+                )}
                 <span className="ml-1 text-sm font-normal text-[#7d8499]">
                   /{billingInterval === "yearly" ? "yr" : "mo"}
                 </span>
               </p>
+              {typeof subscription?.pendingExtraUsers === "number" && (
+                <p className="mt-2 text-xs text-amber-400">
+                  Seats reduce to{" "}
+                  {starterTotalUsers(
+                    currentPlan.userLimit,
+                    subscription.pendingExtraUsers,
+                  )}{" "}
+                  next billing period
+                </p>
+              )}
             </div>
 
             <div className="flex min-h-[140px] flex-col rounded-2xl border border-white/[0.06] bg-white/[0.03] p-4 xl:min-h-0">

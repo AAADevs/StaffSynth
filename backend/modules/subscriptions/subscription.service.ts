@@ -3,6 +3,14 @@ import { prisma } from "../../src/services/prisma.service";
 import { subscriptionPlanService } from "../subscription-plans/subscription-plan.service";
 import { BillingFactory } from "../../src/services/billing/billing.factory";
 import type { CheckoutResult } from "../../src/services/billing/payment-provider.interface";
+import {
+  billingPeriodAdvanced,
+  buildCheckoutItems,
+  effectiveUserLimit,
+  normalizeExtraUsers,
+  resolveSeatChange,
+  seatQuantityFromItems,
+} from "./subscription-seats";
 
 export interface CreateSubscriptionInput {
   tenantId: string;
@@ -14,6 +22,8 @@ export interface CreateSubscriptionInput {
   providerSubscriptionId?: string | null;
   providerCustomerId?: string | null;
   providerPriceId?: string | null;
+  extraUsers?: number;
+  pendingExtraUsers?: number | null;
 }
 
 const ACCESS_STATUSES: SubscriptionStatus[] = [
@@ -37,6 +47,8 @@ export class SubscriptionService {
         providerSubscriptionId: data.providerSubscriptionId ?? null,
         providerCustomerId: data.providerCustomerId ?? null,
         providerPriceId: data.providerPriceId ?? null,
+        extraUsers: normalizeExtraUsers(data.extraUsers ?? 0),
+        pendingExtraUsers: data.pendingExtraUsers ?? null,
       },
       include: { plan: true },
     });
@@ -99,12 +111,21 @@ export class SubscriptionService {
       providerSubscriptionId?: string | null;
       providerCustomerId?: string | null;
       providerPriceId?: string | null;
+      extraUsers?: number;
+      pendingExtraUsers?: number | null;
     },
   ) {
     const subscription = await prisma.subscription.findUnique({ where: { id } });
     if (!subscription) return null;
 
-    const updateData = { ...data };
+    const updateData = { ...data } as typeof data & {
+      currentPeriodEnd?: Date | null;
+      status?: SubscriptionStatus;
+      extraUsers?: number;
+    };
+    if (data.extraUsers !== undefined) {
+      updateData.extraUsers = normalizeExtraUsers(data.extraUsers);
+    }
     if (data.planId && data.planId !== subscription.planId) {
       const plan = await subscriptionPlanService.findById(data.planId);
       if (plan && !["free-trial", "tier-1"].includes(plan.slug)) {
@@ -206,6 +227,8 @@ export class SubscriptionService {
         subscription: null,
         plan: null,
         userLimit: 0,
+        extraUsers: 0,
+        pendingExtraUsers: null,
       };
     }
 
@@ -220,7 +243,12 @@ export class SubscriptionService {
       isActive,
       subscription,
       plan: subscription.plan,
-      userLimit: subscription.plan?.userLimit ?? 0,
+      userLimit: effectiveUserLimit(
+        subscription.plan?.userLimit ?? 0,
+        subscription.extraUsers ?? 0,
+      ),
+      extraUsers: subscription.extraUsers ?? 0,
+      pendingExtraUsers: subscription.pendingExtraUsers ?? null,
     };
   }
 
@@ -237,6 +265,7 @@ export class SubscriptionService {
     email: string;
     planSlug: string;
     interval?: "monthly" | "yearly";
+    extraUsers?: number;
     providerCustomerId?: string;
   }): Promise<CheckoutResult> {
     if (!["free-trial", "tier-1"].includes(input.planSlug)) {
@@ -249,21 +278,16 @@ export class SubscriptionService {
     }
 
     const interval = input.interval ?? "monthly";
-    const priceId = (
-      interval === "yearly" ? plan.paddlePriceIdYearly : plan.paddlePriceIdMonthly
-    )?.trim();
-
-    if (!priceId) {
-      throw new Error(
-        `No Paddle price configured for plan "${plan.slug}" (${interval})`,
-      );
-    }
+    const { basePriceId, seatPriceId } = this.resolvePlanPriceIds(plan, interval);
+    const extraUsers = normalizeExtraUsers(input.extraUsers ?? 0);
+    const items = buildCheckoutItems(basePriceId, seatPriceId, extraUsers);
 
     const provider = BillingFactory.getProvider();
     return provider.createCheckout({
       tenantId: input.tenantId,
       email: input.email,
-      priceId,
+      priceId: basePriceId,
+      items,
       providerCustomerId: input.providerCustomerId,
     });
   }
@@ -277,6 +301,7 @@ export class SubscriptionService {
     email: string;
     planSlug: string;
     interval?: "monthly" | "yearly";
+    extraUsers?: number;
   }): Promise<{
     requiresCheckout: boolean;
     checkout?: CheckoutResult;
@@ -294,15 +319,9 @@ export class SubscriptionService {
     }
 
     const interval = input.interval ?? "monthly";
-    const priceId = (
-      interval === "yearly" ? plan.paddlePriceIdYearly : plan.paddlePriceIdMonthly
-    )?.trim();
-
-    if (!priceId) {
-      throw new Error(
-        `No Paddle price configured for plan "${plan.slug}" (${interval})`,
-      );
-    }
+    const { basePriceId, seatPriceId } = this.resolvePlanPriceIds(plan, interval);
+    const extraUsers = normalizeExtraUsers(input.extraUsers ?? 0);
+    const items = buildCheckoutItems(basePriceId, seatPriceId, extraUsers);
 
     const existing = await this.findByTenantId(input.tenantId);
     if (!existing) {
@@ -332,7 +351,8 @@ export class SubscriptionService {
         try {
           const updated = await provider.updateSubscriptionPrice({
             providerSubscriptionId: existing.providerSubscriptionId,
-            priceId,
+            priceId: basePriceId,
+            items,
             prorationBillingMode: "full_immediately",
             clearScheduledChange: true,
           });
@@ -354,7 +374,9 @@ export class SubscriptionService {
               providerSubscriptionId: updated.providerSubscriptionId,
               providerCustomerId:
                 updated.providerCustomerId ?? existing.providerCustomerId,
-              providerPriceId: updated.providerPriceId ?? priceId,
+              providerPriceId: updated.providerPriceId ?? basePriceId,
+              extraUsers,
+              pendingExtraUsers: null,
               currentPeriodEnd: periodEnd,
               autoRenew: true,
               cancelledAt: null,
@@ -384,6 +406,7 @@ export class SubscriptionService {
       email: input.email,
       planSlug: input.planSlug,
       interval,
+      extraUsers,
       providerCustomerId: existing.providerCustomerId ?? undefined,
     });
 
@@ -397,6 +420,95 @@ export class SubscriptionService {
     };
   }
 
+  /** Mid-cycle seat change on an active paid subscription. */
+  async updateSeats(input: {
+    tenantId: string;
+    extraUsers: number;
+    interval?: "monthly" | "yearly";
+  }) {
+    const existing = await this.findByTenantId(input.tenantId);
+    if (!existing) {
+      throw new Error("No subscription found");
+    }
+    if (existing.plan?.slug !== "tier-1") {
+      throw new Error("Extra seats are only available on the Starter plan");
+    }
+    if (
+      !existing.providerSubscriptionId ||
+      existing.status === SubscriptionStatus.CANCELED ||
+      existing.status === SubscriptionStatus.EXPIRED
+    ) {
+      throw new Error("No active billed subscription to update seats on");
+    }
+
+    const change = resolveSeatChange(existing.extraUsers ?? 0, input.extraUsers);
+    if (change.kind === "noop") {
+      return {
+        subscription: existing,
+        message: "Seat count unchanged",
+        scheduled: false,
+      };
+    }
+
+    const interval =
+      input.interval ??
+      this.inferIntervalFromPriceId(existing.plan, existing.providerPriceId);
+    const { basePriceId, seatPriceId } = this.resolvePlanPriceIds(
+      existing.plan,
+      interval,
+    );
+    const items = buildCheckoutItems(basePriceId, seatPriceId, change.extraUsers);
+
+    if (change.kind === "downgrade") {
+      const included = existing.plan.userLimit;
+      const nextLimit = effectiveUserLimit(included, change.extraUsers);
+      const used = await prisma.user.count({
+        where: { tenantId: input.tenantId },
+      });
+      if (nextLimit >= 0 && used > nextLimit) {
+        throw new Error(
+          `Cannot reduce seats below current users (${used}). Remove users first.`,
+        );
+      }
+    }
+
+    const provider = BillingFactory.getProvider(existing.provider ?? undefined);
+    if (!provider.updateSubscriptionPrice) {
+      throw new Error("Payment provider does not support seat updates");
+    }
+
+    const updated = await provider.updateSubscriptionPrice({
+      providerSubscriptionId: existing.providerSubscriptionId,
+      priceId: basePriceId,
+      items,
+      prorationBillingMode: change.prorationBillingMode,
+      clearScheduledChange: true,
+    });
+
+    const isUpgrade = change.kind === "upgrade";
+    const subscription = await prisma.subscription.update({
+      where: { id: existing.id },
+      data: {
+        providerPriceId: updated.providerPriceId ?? basePriceId,
+        ...(updated.currentPeriodEnd
+          ? { currentPeriodEnd: updated.currentPeriodEnd }
+          : {}),
+        ...(isUpgrade
+          ? { extraUsers: change.extraUsers, pendingExtraUsers: null }
+          : { pendingExtraUsers: change.extraUsers }),
+      },
+      include: { plan: true },
+    });
+
+    return {
+      subscription,
+      message: isUpgrade
+        ? `Seats updated to ${effectiveUserLimit(subscription.plan.userLimit, change.extraUsers)}. Charged using your card on file.`
+        : `Seat reduction to ${effectiveUserLimit(subscription.plan.userLimit, change.extraUsers)} scheduled for the next billing period.`,
+      scheduled: !isUpgrade,
+    };
+  }
+
   async confirmCheckout(input: {
     tenantId: string;
     planSlug: string;
@@ -404,6 +516,7 @@ export class SubscriptionService {
     providerSubscriptionId?: string;
     startTrial?: boolean;
     autoRenew?: boolean;
+    extraUsers?: number;
   }) {
     if (!["free-trial", "tier-1"].includes(input.planSlug)) {
       throw new Error("Only free-trial and tier-1 plans can be confirmed");
@@ -419,6 +532,7 @@ export class SubscriptionService {
     let providerCustomerId: string | undefined;
     let providerPriceId =
       plan.paddlePriceIdMonthly?.trim() || plan.paddlePriceIdYearly?.trim() || undefined;
+    let extraUsers = normalizeExtraUsers(input.extraUsers ?? 0);
     const isTrialCheckout =
       input.planSlug === "free-trial" || Boolean(input.startTrial);
     let status: SubscriptionStatus = isTrialCheckout
@@ -446,6 +560,15 @@ export class SubscriptionService {
           if (resolved.status && !isTrialCheckout) {
             status = resolved.status;
           }
+          const fromItems = seatQuantityFromItems(resolved.items, [
+            plan.paddleSeatPriceIdMonthly,
+            plan.paddleSeatPriceIdYearly,
+          ]);
+          if (fromItems != null && input.extraUsers === undefined) {
+            extraUsers = fromItems;
+          } else if (fromItems != null && fromItems > 0) {
+            extraUsers = fromItems;
+          }
         }
       } catch {
         // Fall back to local activation if Paddle lookup fails
@@ -456,6 +579,7 @@ export class SubscriptionService {
       status = SubscriptionStatus.TRIALING;
       currentPeriodEnd = new Date();
       currentPeriodEnd.setDate(currentPeriodEnd.getDate() + TRIAL_DAYS);
+      extraUsers = 0;
     }
 
     let cancelledAt: Date | null = null;
@@ -480,6 +604,8 @@ export class SubscriptionService {
         providerSubscriptionId: providerSubscriptionId ?? undefined,
         providerCustomerId: providerCustomerId ?? undefined,
         providerPriceId: providerPriceId ?? undefined,
+        extraUsers,
+        pendingExtraUsers: null,
         status,
         currentPeriodEnd,
         autoRenew,
@@ -493,6 +619,8 @@ export class SubscriptionService {
         providerSubscriptionId: providerSubscriptionId ?? null,
         providerCustomerId: providerCustomerId ?? null,
         providerPriceId: providerPriceId ?? null,
+        extraUsers,
+        pendingExtraUsers: null,
         status,
         currentPeriodEnd,
         autoRenew,
@@ -600,15 +728,51 @@ export class SubscriptionService {
       return { skipped: true, reason: "missing_tenantId" };
     }
 
-    const plan =
+    const existingSub = await this.findByTenantId(tenantId);
+    const previousPeriodEnd = existingSub?.currentPeriodEnd ?? null;
+
+    let plan =
       (result.providerPriceId
         ? await subscriptionPlanService.findByPaddlePriceId(result.providerPriceId)
         : null) ??
-      (await this.findByTenantId(tenantId))?.plan ??
+      existingSub?.plan ??
       (await subscriptionPlanService.findDefault());
+
+    if (!plan && result.items?.length) {
+      for (const item of result.items) {
+        if (!item.priceId) continue;
+        plan = await subscriptionPlanService.findByPaddlePriceId(item.priceId);
+        if (plan) break;
+      }
+    }
 
     if (!plan) {
       throw new Error("Unable to resolve subscription plan for webhook");
+    }
+
+    const seatQty = seatQuantityFromItems(result.items, [
+      plan.paddleSeatPriceIdMonthly,
+      plan.paddleSeatPriceIdYearly,
+    ]);
+
+    const periodAdvanced = billingPeriodAdvanced(
+      previousPeriodEnd,
+      result.currentPeriodEnd,
+    );
+
+    let extraUsers = existingSub?.extraUsers ?? 0;
+    let pendingExtraUsers = existingSub?.pendingExtraUsers ?? null;
+
+    if (seatQty != null && seatQty > extraUsers) {
+      extraUsers = seatQty;
+      pendingExtraUsers = null;
+    } else if (
+      pendingExtraUsers != null &&
+      periodAdvanced &&
+      (seatQty == null || seatQty === pendingExtraUsers)
+    ) {
+      extraUsers = pendingExtraUsers;
+      pendingExtraUsers = null;
     }
 
     const subscription = await prisma.subscription.upsert({
@@ -621,6 +785,8 @@ export class SubscriptionService {
         planId: plan.id,
         status: result.status,
         currentPeriodEnd: result.currentPeriodEnd ?? undefined,
+        extraUsers,
+        pendingExtraUsers,
         ...(result.status === SubscriptionStatus.CANCELED
           ? { cancelledAt: new Date() }
           : {}),
@@ -634,6 +800,8 @@ export class SubscriptionService {
         providerPriceId: result.providerPriceId ?? null,
         status: result.status,
         currentPeriodEnd: result.currentPeriodEnd ?? null,
+        extraUsers: seatQty ?? 0,
+        pendingExtraUsers: null,
       },
       include: { plan: true },
     });
@@ -649,6 +817,49 @@ export class SubscriptionService {
     });
 
     return { subscription };
+  }
+
+  private resolvePlanPriceIds(
+    plan: {
+      slug: string;
+      paddlePriceIdMonthly?: string | null;
+      paddlePriceIdYearly?: string | null;
+      paddleSeatPriceIdMonthly?: string | null;
+      paddleSeatPriceIdYearly?: string | null;
+    },
+    interval: "monthly" | "yearly",
+  ) {
+    const basePriceId = (
+      interval === "yearly" ? plan.paddlePriceIdYearly : plan.paddlePriceIdMonthly
+    )?.trim();
+
+    if (!basePriceId) {
+      throw new Error(
+        `No Paddle price configured for plan "${plan.slug}" (${interval})`,
+      );
+    }
+
+    const seatPriceId = (
+      interval === "yearly"
+        ? plan.paddleSeatPriceIdYearly
+        : plan.paddleSeatPriceIdMonthly
+    )?.trim() || null;
+
+    return { basePriceId, seatPriceId };
+  }
+
+  private inferIntervalFromPriceId(
+    plan: {
+      paddlePriceIdMonthly?: string | null;
+      paddlePriceIdYearly?: string | null;
+    } | null | undefined,
+    providerPriceId?: string | null,
+  ): "monthly" | "yearly" {
+    const priceId = providerPriceId?.trim();
+    if (priceId && plan?.paddlePriceIdYearly?.trim() === priceId) {
+      return "yearly";
+    }
+    return "monthly";
   }
 }
 

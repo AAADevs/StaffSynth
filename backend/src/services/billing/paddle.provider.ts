@@ -70,6 +70,7 @@ export class PaddleProviderService extends PaymentProviderService {
     return {
       clientToken,
       priceId: options.priceId,
+      ...(options.items?.length ? { items: options.items } : {}),
       customData: { tenantId: options.tenantId },
       customer: {
         email: options.email,
@@ -90,10 +91,19 @@ export class PaddleProviderService extends PaymentProviderService {
   async updateSubscriptionPrice(
     options: UpdateSubscriptionPriceOptions,
   ): Promise<UpdateSubscriptionPriceResult> {
+    const items = (
+      options.items?.length
+        ? options.items
+        : [{ priceId: options.priceId, quantity: 1 }]
+    ).map((item) => ({
+      priceId: item.priceId,
+      quantity: item.quantity,
+    }));
+
     const updated = await this.paddle.subscriptions.update(
       options.providerSubscriptionId,
       {
-        items: [{ priceId: options.priceId, quantity: 1 }],
+        items,
         prorationBillingMode: options.prorationBillingMode ?? "full_immediately",
         onPaymentFailure: "prevent_change",
         ...(options.clearScheduledChange !== false
@@ -102,10 +112,16 @@ export class PaddleProviderService extends PaymentProviderService {
       },
     );
 
+    const mappedItems = (updated.items ?? []).map((item) => ({
+      priceId: item.price?.id,
+      quantity: item.quantity,
+    }));
+
     return {
       providerSubscriptionId: updated.id,
       providerCustomerId: updated.customerId,
       providerPriceId: updated.items?.[0]?.price?.id,
+      items: mappedItems,
       status: mapPaddleStatus(updated.status),
       currentPeriodEnd: updated.currentBillingPeriod?.endsAt
         ? new Date(updated.currentBillingPeriod.endsAt)
@@ -156,12 +172,21 @@ export class PaddleProviderService extends PaymentProviderService {
       status?: string;
       customerId?: string;
       customData?: { tenantId?: string } | null;
-      items?: Array<{ price?: { id?: string } | null } | null>;
+      items?: Array<{
+        quantity?: number | null;
+        price?: { id?: string } | null;
+      } | null>;
       currentBillingPeriod?: { endsAt?: string | null } | null;
     };
 
     const tenantId = sub.customData?.tenantId;
     const providerPriceId = sub.items?.[0]?.price?.id;
+    const items = (sub.items ?? [])
+      .filter((item): item is NonNullable<typeof item> => Boolean(item))
+      .map((item) => ({
+        priceId: item.price?.id,
+        quantity: item.quantity ?? undefined,
+      }));
 
     return {
       providerEventId: event.eventId,
@@ -170,6 +195,7 @@ export class PaddleProviderService extends PaymentProviderService {
       providerSubscriptionId: sub.id,
       providerCustomerId: sub.customerId,
       providerPriceId,
+      items,
       status:
         event.eventType === EventName.SubscriptionCanceled
           ? SubscriptionStatus.CANCELED
@@ -268,8 +294,15 @@ export class PaddleProviderService extends PaymentProviderService {
         : undefined;
     let providerPriceId: string | undefined;
 
-    const items = (txn as { items?: Array<{ price?: { id?: string } }> }).items;
-    providerPriceId = items?.[0]?.price?.id;
+    const txnItems = (
+      txn as { items?: Array<{ quantity?: number; price?: { id?: string } }> }
+    ).items;
+    providerPriceId = txnItems?.[0]?.price?.id;
+
+    let lineItems = (txnItems ?? []).map((item) => ({
+      priceId: item.price?.id,
+      quantity: item.quantity,
+    }));
 
     if (subscriptionId) {
       const sub = await this.paddle.subscriptions.get(subscriptionId);
@@ -279,6 +312,12 @@ export class PaddleProviderService extends PaymentProviderService {
         ? new Date(sub.currentBillingPeriod.endsAt)
         : undefined;
       status = mapPaddleStatus(sub.status);
+      if (sub.items?.length) {
+        lineItems = sub.items.map((item) => ({
+          priceId: item.price?.id,
+          quantity: item.quantity,
+        }));
+      }
     }
 
     return {
@@ -287,6 +326,7 @@ export class PaddleProviderService extends PaymentProviderService {
       providerPriceId,
       currentPeriodEnd,
       status: status ?? SubscriptionStatus.ACTIVE,
+      items: lineItems,
     };
   }
 }

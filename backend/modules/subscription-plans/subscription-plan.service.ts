@@ -15,6 +15,8 @@ export interface CreateSubscriptionPlanInput {
   whatsappMonthlyLimit?: number;
   paddlePriceIdMonthly?: string | null;
   paddlePriceIdYearly?: string | null;
+  paddleSeatPriceIdMonthly?: string | null;
+  paddleSeatPriceIdYearly?: string | null;
 }
 
 export class SubscriptionPlanService {
@@ -34,6 +36,8 @@ export class SubscriptionPlanService {
         whatsappMonthlyLimit: data.whatsappMonthlyLimit ?? 1000,
         paddlePriceIdMonthly: data.paddlePriceIdMonthly ?? null,
         paddlePriceIdYearly: data.paddlePriceIdYearly ?? null,
+        paddleSeatPriceIdMonthly: data.paddleSeatPriceIdMonthly ?? null,
+        paddleSeatPriceIdYearly: data.paddleSeatPriceIdYearly ?? null,
       },
     });
   }
@@ -52,6 +56,8 @@ export class SubscriptionPlanService {
         OR: [
           { paddlePriceIdMonthly: priceId },
           { paddlePriceIdYearly: priceId },
+          { paddleSeatPriceIdMonthly: priceId },
+          { paddleSeatPriceIdYearly: priceId },
         ],
       },
     });
@@ -99,6 +105,12 @@ export class SubscriptionPlanService {
         }),
         ...(data.paddlePriceIdYearly !== undefined && {
           paddlePriceIdYearly: data.paddlePriceIdYearly,
+        }),
+        ...(data.paddleSeatPriceIdMonthly !== undefined && {
+          paddleSeatPriceIdMonthly: data.paddleSeatPriceIdMonthly,
+        }),
+        ...(data.paddleSeatPriceIdYearly !== undefined && {
+          paddleSeatPriceIdYearly: data.paddleSeatPriceIdYearly,
         }),
       },
     });

@@ -138,6 +138,9 @@ router.post("/subscription/confirm-checkout", requirePermission("settings", "man
 router.post("/subscription/change-plan", requirePermission("settings", "manage"), (req, res, next) =>
   subscriptionController.changePlan(req, res, next),
 );
+router.post("/subscription/update-seats", requirePermission("settings", "manage"), (req, res, next) =>
+  subscriptionController.updateSeats(req, res, next),
+);
 router.post("/subscription/cancel", requirePermission("settings", "manage"), (req, res, next) =>
   subscriptionController.cancelMySubscription(req, res, next),
 );

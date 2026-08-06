@@ -4,6 +4,8 @@ export interface CreateCheckoutOptions {
   tenantId: string;
   email: string;
   priceId: string;
+  /** When set, Overlay opens with these items (base + optional seats). */
+  items?: Array<{ priceId: string; quantity: number }>;
   successUrl?: string;
   cancelUrl?: string;
   /** Existing Paddle customer — enables saved payment methods at checkout */
@@ -15,8 +17,10 @@ export interface CheckoutResult {
   clientToken?: string;
   /** Hosted checkout URL when using transaction links */
   checkoutUrl?: string;
-  /** Price the frontend should open with */
+  /** Price the frontend should open with (base plan) */
   priceId: string;
+  /** Full line items for Overlay (base + seats). Falls back to priceId qty 1. */
+  items?: Array<{ priceId: string; quantity: number }>;
   /** Passed through to Paddle customData for webhook correlation */
   customData: { tenantId: string };
   customer: { email: string; id?: string };
@@ -33,6 +37,8 @@ export interface WebhookEventResult {
   providerSubscriptionId: string;
   providerCustomerId?: string;
   providerPriceId?: string;
+  /** Line items for seat quantity sync */
+  items?: Array<{ priceId?: string; quantity?: number }>;
   status: SubscriptionStatus;
   currentPeriodEnd?: Date;
   rawPayload?: unknown;
@@ -56,6 +62,8 @@ export type ProrationBillingMode =
 export interface UpdateSubscriptionPriceOptions {
   providerSubscriptionId: string;
   priceId: string;
+  /** Full replacement items (base + seats). Defaults to [{ priceId, quantity: 1 }]. */
+  items?: Array<{ priceId: string; quantity: number }>;
   /** Default: full_immediately — charge Starter now when leaving trial */
   prorationBillingMode?: ProrationBillingMode;
   /** Remove a scheduled cancel/pause so the upgrade can proceed */
@@ -66,9 +74,11 @@ export interface UpdateSubscriptionPriceResult {
   providerSubscriptionId: string;
   providerCustomerId?: string;
   providerPriceId?: string;
+  items?: Array<{ priceId?: string; quantity?: number }>;
   status: SubscriptionStatus;
   currentPeriodEnd?: Date;
 }
+
 
 export abstract class PaymentProviderService {
   abstract readonly name: PaymentProvider;
@@ -90,6 +100,7 @@ export abstract class PaymentProviderService {
     providerSubscriptionId?: string;
     providerCustomerId?: string;
     providerPriceId?: string;
+    items?: Array<{ priceId?: string; quantity?: number }>;
     currentPeriodEnd?: Date;
     status?: SubscriptionStatus;
   } | null>;

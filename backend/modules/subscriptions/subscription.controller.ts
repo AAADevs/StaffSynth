@@ -218,6 +218,8 @@ export class SubscriptionController {
         daysRemaining: daysRemaining > 0 ? daysRemaining : 0,
         plan: subscriptionStatus.plan,
         userLimit: subscriptionStatus.userLimit,
+        extraUsers: subscriptionStatus.extraUsers,
+        pendingExtraUsers: subscriptionStatus.pendingExtraUsers,
         cancelAtPeriodEnd,
         paymentMethod,
         needsCardSetup,
@@ -239,7 +241,7 @@ export class SubscriptionController {
           .json({ error: "Forbidden: Super Admin access required" });
       }
 
-      const { planSlug, interval } = req.body ?? {};
+      const { planSlug, interval, extraUsers } = req.body ?? {};
       if (!planSlug || !assertAllowedPlanSlug(String(planSlug))) {
         return res.status(400).json({
           error: "Invalid plan. Only free-trial and tier-1 are available.",
@@ -251,6 +253,7 @@ export class SubscriptionController {
         email: req.user.email,
         planSlug,
         interval: interval === "yearly" ? "yearly" : "monthly",
+        extraUsers,
       });
 
       res.json(checkout);
@@ -259,7 +262,8 @@ export class SubscriptionController {
       if (
         message.includes("No Paddle price configured") ||
         message.includes("Subscription plan not found") ||
-        message.includes("support checkout")
+        message.includes("support checkout") ||
+        message.includes("Extra users require")
       ) {
         return res.status(400).json({ error: message });
       }
@@ -279,8 +283,14 @@ export class SubscriptionController {
           .json({ error: "Forbidden: Super Admin access required" });
       }
 
-      const { planSlug, transactionId, providerSubscriptionId, startTrial, autoRenew } =
-        req.body ?? {};
+      const {
+        planSlug,
+        transactionId,
+        providerSubscriptionId,
+        startTrial,
+        autoRenew,
+        extraUsers,
+      } = req.body ?? {};
       if (!planSlug || !assertAllowedPlanSlug(String(planSlug))) {
         return res.status(400).json({
           error: "Invalid plan. Only free-trial and tier-1 are available.",
@@ -295,6 +305,7 @@ export class SubscriptionController {
         providerSubscriptionId,
         startTrial: isTrialCheckout,
         autoRenew: autoRenew !== false,
+        extraUsers,
       });
 
       res.json({
@@ -363,7 +374,7 @@ export class SubscriptionController {
           .json({ error: "Forbidden: Super Admin access required" });
       }
 
-      const { planSlug, interval } = req.body;
+      const { planSlug, interval, extraUsers } = req.body;
       if (!planSlug || !assertAllowedPlanSlug(String(planSlug))) {
         return res.status(400).json({
           error: "Invalid plan. Only free-trial and tier-1 (Starter) are available.",
@@ -383,6 +394,7 @@ export class SubscriptionController {
         email: req.user.email,
         planSlug,
         interval: interval === "yearly" ? "yearly" : "monthly",
+        extraUsers,
       });
 
       return res.json(result);
@@ -393,7 +405,47 @@ export class SubscriptionController {
         message.includes("No Paddle price configured") ||
         message.includes("Subscription plan not found") ||
         message.includes("No subscription found") ||
-        message.includes("Only tier-1")
+        message.includes("Only tier-1") ||
+        message.includes("Extra users require")
+      ) {
+        return res.status(400).json({ error: message });
+      }
+      next(error);
+    }
+  }
+
+  /** POST /api/subscription/update-seats */
+  async updateSeats(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      if (req.user?.role !== Role.SUPER_ADMIN) {
+        return res
+          .status(403)
+          .json({ error: "Forbidden: Super Admin access required" });
+      }
+
+      const { extraUsers, interval } = req.body ?? {};
+      if (extraUsers === undefined || extraUsers === null) {
+        return res.status(400).json({ error: "extraUsers is required" });
+      }
+
+      const result = await subscriptionService.updateSeats({
+        tenantId: req.tenantId!,
+        extraUsers,
+        interval: interval === "yearly" ? "yearly" : undefined,
+      });
+
+      return res.json(result);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Unable to update seats";
+      if (
+        message.includes("No subscription found") ||
+        message.includes("Extra seats") ||
+        message.includes("No active billed") ||
+        message.includes("Cannot reduce seats") ||
+        message.includes("Extra users require") ||
+        message.includes("No Paddle price") ||
+        message.includes("does not support")
       ) {
         return res.status(400).json({ error: message });
       }

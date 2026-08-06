@@ -1,6 +1,7 @@
 export type PaddleCheckoutPayload = {
   clientToken?: string;
   priceId: string;
+  items?: Array<{ priceId: string; quantity: number }>;
   customData: { tenantId: string };
   customer: { email: string; id?: string };
   customerAuthToken?: string;
@@ -86,7 +87,19 @@ export async function openPaddleCheckout(
   if (!checkout.clientToken) {
     throw new Error("Missing Paddle client token from checkout response");
   }
-  if (!checkout.priceId) {
+
+  const items =
+    checkout.items?.length &&
+    checkout.items.every((item) => item.priceId?.trim())
+      ? checkout.items.map((item) => ({
+          priceId: item.priceId.trim(),
+          quantity: Math.max(1, Math.floor(item.quantity) || 1),
+        }))
+      : checkout.priceId
+        ? [{ priceId: checkout.priceId.trim(), quantity: 1 }]
+        : null;
+
+  if (!items?.length) {
     throw new Error("Missing Paddle price id from checkout response");
   }
 
@@ -147,7 +160,7 @@ export async function openPaddleCheckout(
     }
 
     window.Paddle!.Checkout.open({
-      items: [{ priceId: checkout.priceId.trim(), quantity: 1 }],
+      items,
       customer: {
         email: checkout.customer.email,
         ...(checkout.customer.id ? { id: checkout.customer.id } : {}),
