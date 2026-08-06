@@ -6,10 +6,8 @@ import { createHash } from "crypto";
 import { prisma } from "../../src/services/prisma.service";
 import { zktecoOps } from "../../src/device/zkteco-ops.service";
 import { zkService } from "../../src/services/zk.service";
-import {
-  ingestPunchBatch,
-  parseDeviceLocalTime,
-} from "../../src/attendance/punch-ingestion.service";
+import { ingestPunchBatch } from "../../src/attendance/punch-ingestion.service";
+import { coerceDevicePunchInstant } from "../../src/common/company-time";
 import { runNightlyReconciliation } from "../../src/attendance/attendance-reconciliation.service";
 import {
   isInitialImportMode,
@@ -504,10 +502,15 @@ export class DeviceManagerService {
         continue;
       }
 
-      const punchTimeUTC =
-        timeRaw instanceof Date
-          ? timeRaw
-          : parseDeviceLocalTime(String(timeRaw), timezone);
+      let punchTimeUTC: Date | null = null;
+      if (log.punchTimeUTC != null) {
+        const raw = log.punchTimeUTC;
+        punchTimeUTC =
+          raw instanceof Date ? new Date(raw.getTime()) : new Date(String(raw));
+        if (isNaN(punchTimeUTC.getTime())) punchTimeUTC = null;
+      } else {
+        punchTimeUTC = coerceDevicePunchInstant(timeRaw, timezone);
+      }
       if (!punchTimeUTC) {
         errors.push(`Row ${i + 1}: Invalid punch time`);
         continue;

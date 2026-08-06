@@ -4,8 +4,8 @@
   "description": "",
   "main": "server.ts",
   "scripts": {
-    "start": "tsx watch server.ts",
-    "dev": "tsx watch server.ts",
+    "start": "TZ=UTC tsx watch server.ts",
+    "dev": "TZ=UTC tsx watch server.ts",
     "db:push": "prisma db push",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",

@@ -12,6 +12,8 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
+process.env.TZ = "UTC";
+
 const port = process.env.PORT || 5000;
 const server = http.createServer(app);
 

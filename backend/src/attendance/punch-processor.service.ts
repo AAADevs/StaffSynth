@@ -7,8 +7,9 @@ import { createHash } from "crypto";
 import { prisma } from "../services/prisma.service";
 import { AttendanceStatus, Prisma } from "@prisma/client";
 import { Decimal } from "@prisma/client/runtime/library";
-import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
+import { fromZonedTime } from "date-fns-tz";
 import logger from "../common/logger";
+import { formatCompanyLocalDateTime } from "../common/company-time";
 import {
   processPunch,
   computeAttendanceStatus,
@@ -55,7 +56,7 @@ type AttendancePolicyLike = {
 } | null;
 
 function formatPunchLocal(timestamp: Date, timezone: string): string {
-  return formatInTimeZone(timestamp, timezone, "yyyy-MM-dd HH:mm:ss");
+  return formatCompanyLocalDateTime(timestamp, timezone);
 }
 
 function deriveStateFromRecord(

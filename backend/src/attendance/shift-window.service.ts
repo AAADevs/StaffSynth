@@ -138,6 +138,9 @@ export function resolveLogicalWorkDateKey(
   return punchDateStr;
 }
 
+/** Single source of truth for attendance upsert workDate (write + read paths). */
+export const getWorkDateKey = resolveLogicalWorkDateKey;
+
 /** True when the shift window (+ clock-out grace) for workDateKey has fully ended. */
 export function shiftCrossesMidnight(
   shift: {

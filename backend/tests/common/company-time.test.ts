@@ -1,9 +1,12 @@
 import { describe, it, expect } from "vitest";
+import { formatInTimeZone } from "date-fns-tz";
 import {
   normalizeDeviceTimeInput,
   parseDeviceLocalTimeString,
   correctWallClockMisstoredUtcInstant,
   isLikelyWallClockStoredAsUtc,
+  coerceDevicePunchInstant,
+  reinterpretHostLocalWallAsCompanyInstant,
 } from "../../src/common/company-time";
 
 const KARACHI = "Asia/Karachi";
@@ -79,5 +82,37 @@ describe("normalizeDeviceTimeInput", () => {
     expect(normalizeDeviceTimeInput("2026-07-09 09:00:00 GMT+0500")).toBe(
       "2026-07-09 09:00:00",
     );
+  });
+});
+
+describe("coerceDevicePunchInstant — node-zklib host-local Date", () => {
+  it("reinterprets host-local wall clock digits in company timezone", () => {
+    // Mimics node-zklib: new Date(y, m, d, h, mi, s) from device wall clock.
+    const deviceWall = new Date(2026, 7, 5, 23, 45, 0);
+    const coerced = coerceDevicePunchInstant(deviceWall, KARACHI);
+    expect(coerced).not.toBeNull();
+    expect(formatInTimeZone(coerced!, KARACHI, "yyyy-MM-dd HH:mm:ss")).toBe(
+      "2026-08-05 23:45:00",
+    );
+    expect(coerced!.toISOString()).toBe("2026-08-05T18:45:00.000Z");
+  });
+
+  it("does not shift evening punches across midnight when formatting in company TZ", () => {
+    const deviceWall = new Date(2026, 7, 5, 23, 45, 0);
+    const coerced = reinterpretHostLocalWallAsCompanyInstant(deviceWall, KARACHI);
+    const workDateKey = formatInTimeZone(coerced, KARACHI, "yyyy-MM-dd");
+    const punchTimeStr = formatInTimeZone(
+      coerced,
+      KARACHI,
+      "yyyy-MM-dd HH:mm:ss",
+    );
+    expect(workDateKey).toBe("2026-08-05");
+    expect(punchTimeStr).toBe("2026-08-05 23:45:00");
+  });
+
+  it("still parses naive strings as company-local wall clock", () => {
+    const coerced = coerceDevicePunchInstant("2026-08-05 23:45:00", KARACHI);
+    expect(coerced).not.toBeNull();
+    expect(coerced!.toISOString()).toBe("2026-08-05T18:45:00.000Z");
   });
 });
